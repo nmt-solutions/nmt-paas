@@ -1,0 +1,18 @@
+{
+  "verifiedAt": "2026-11-07T11:15:04.665Z",
+  "totalTickets": 96,
+  "newTickets": 94,
+  "reusedIssues": [26, 27],
+  "parentIssue": 28,
+  "parentBodyTitleStateLabelsCommentsUnchanged": true,
+  "nativeParentsVerified": 96,
+  "nativeBlockerSetsVerified": 96,
+  "newBodiesAndLabelsVerified": 94,
+  "frontier": [
+    {
+      "ticket": "01",
+      "issue": 26,
+      "title": "Provide secure access to the sample host"
+    }
+  ]
+}

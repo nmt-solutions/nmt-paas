@@ -1,0 +1,1765 @@
+{
+  "status": "published-and-verified",
+  "repository": "nmt-solutions/nmt-paas",
+  "parentIssue": 28,
+  "parentUrl": "https://github.com/nmt-solutions/nmt-paas/issues/28",
+  "sourceCatalogUrl": "https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875",
+  "preserveParentBodyStateLabelsAndComments": true,
+  "executionOrdering": "strict-linear-by-user-instruction",
+  "totalTickets": 96,
+  "newTickets": 94,
+  "reusedIssues": [
+    {
+      "ticket": "01",
+      "issue": 26
+    },
+    {
+      "ticket": "09",
+      "issue": 27
+    }
+  ],
+  "primaryAcceptance": "UI end-to-end journeys; real POC/operational evidence for prerequisite/release gates",
+  "tickets": [
+    {
+      "title": "Provide secure access to the sample host",
+      "deliver": "The human supplies SSH/equivalent access; an agent verifies the intended host and permitted test scope.",
+      "sources": [0],
+      "existing": 26,
+      "kind": "human",
+      "checks": [
+        "The target address/identity and secure credential reference permit a real agent connection.",
+        "The human is not assigned installation, test commands or evidence collection."
+      ],
+      "id": "01",
+      "blockedBy": [],
+      "state": "published-and-verified",
+      "filename": "01-provide-secure-access-to-the-sample-host.md",
+      "issueNumber": 26,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/26",
+      "nativeBlockers": []
+    },
+    {
+      "title": "POC: inventory the host and boot the pinned Kata stack",
+      "deliver": "An agent inspects the supplied host, installs permitted prerequisites and boots a real KVM-backed Kata guest.",
+      "sources": [1],
+      "pocs": ["P00", "P01"],
+      "kind": "poc",
+      "checks": [
+        "Record OS/firmware/CPU/RAM/storage, identity, privileges, existing workloads and bounded test/cleanup scope.",
+        "Verify usable KVM/vsock and required cgroup v2 controllers; record approved runtime and image versions/digests.",
+        "Demonstrate an actual guest boot; report missing privileges, incompatible virtualization or insufficient capacity as blockers."
+      ],
+      "id": "02",
+      "blockedBy": ["01"],
+      "state": "published-and-verified",
+      "filename": "02-poc-inventory-the-host-and-boot-the-pinned-kata-stack.md",
+      "issueNumber": 29,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/29",
+      "nativeBlockers": [26]
+    },
+    {
+      "title": "POC: prove independent limits and workload isolation",
+      "deliver": "Two disposable guests enforce their own hardware limits and cannot reach protected networks, host authority or foreign secrets.",
+      "sources": [1],
+      "pocs": ["P02", "P03", "P04", "P06"],
+      "kind": "poc",
+      "checks": [
+        "Demonstrate free app/task and minimum PG limits, CPU quotas, separate guest identities and bounded resource stress.",
+        "Measure boot/steady overhead and p99 basis; preserve workload allocations and another guest's responsiveness.",
+        "Exercise IPv4/IPv6 allow/deny paths, secret canaries, mount/runtime overrides and log/PID/FD exhaustion; retain redacted evidence."
+      ],
+      "id": "03",
+      "blockedBy": ["02"],
+      "state": "published-and-verified",
+      "filename": "03-poc-prove-independent-limits-and-workload-isolation.md",
+      "issueNumber": 30,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/30",
+      "nativeBlockers": [29]
+    },
+    {
+      "title": "POC: build ordinary JS/TS in a disposable VM",
+      "deliver": "A representative FE, BE and task package builds in rootless BuildKit and exports a runnable immutable OCI image.",
+      "sources": [1],
+      "pocs": ["P05", "P14"],
+      "kind": "poc",
+      "checks": [
+        "Retain the build process sandbox and enforce build time, scratch and output bounds without host Docker sockets or privileged fallback.",
+        "Test cancellation, malformed archives/symlinks and trusted image transport using an identified local registry where necessary.",
+        "Inspect real image layers/caches for platform-injected synthetic secrets; no broad registry credential reaches the guest."
+      ],
+      "id": "04",
+      "blockedBy": ["03"],
+      "state": "published-and-verified",
+      "filename": "04-poc-build-ordinary-js-ts-in-a-disposable-vm.md",
+      "issueNumber": 31,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/31",
+      "nativeBlockers": [30]
+    },
+    {
+      "title": "POC: validate PostgreSQL SQL, usable storage and WAL limits",
+      "deliver": "Real minimum-profile PostgreSQL survives query/connection pressure and safely enforces customer data versus protected reserves.",
+      "sources": [1],
+      "pocs": ["P07", "P08", "P09"],
+      "kind": "poc",
+      "checks": [
+        "Demonstrate 0.25 CU/1 GB workload RAM/1 GB usable data, approved tuning and reserved administrative connections.",
+        "Run migrations, transactions, indexes/TOAST, concurrent queries, vacuum, connection exhaustion and storage/WAL/temp stress.",
+        "Verify dedicated durable encrypted storage, committed markers after restart, protected-reserve warning/suspension and safe growth rejection."
+      ],
+      "id": "05",
+      "blockedBy": ["04"],
+      "state": "published-and-verified",
+      "filename": "05-poc-validate-postgresql-sql-usable-storage-and-wal-limits.md",
+      "issueNumber": 32,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/32",
+      "nativeBlockers": [31]
+    },
+    {
+      "title": "POC: recover PostgreSQL and fence old writers",
+      "deliver": "An agent restores encrypted base/WAL backups and proves stop/wake/resize and fencing primitives on disposable targets.",
+      "sources": [1],
+      "pocs": ["P11", "P12", "P13"],
+      "kind": "poc",
+      "checks": [
+        "Restore named timestamps with actual SQL markers and separately held/rotated keys; label local archive transport accurately.",
+        "Exercise resize reconnects, idle wake versus deliberate stop, interrupted replacement and an exclusive writer volume.",
+        "Simulate partition/lost stop acknowledgment/reboot; prove termination or retain recovery-required capacity instead of an unsafe replacement."
+      ],
+      "id": "06",
+      "blockedBy": ["05"],
+      "state": "published-and-verified",
+      "filename": "06-poc-recover-postgresql-and-fence-old-writers.md",
+      "issueNumber": 33,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/33",
+      "nativeBlockers": [32]
+    },
+    {
+      "title": "POC: verify available identity, image, object and email integrations",
+      "deliver": "An agent tests authorized WorkOS/GitHub, GHCR, R2 and Resend access and records exact activation blockers where access is missing.",
+      "sources": [1],
+      "pocs": ["P10", "P14", "P15", "P17"],
+      "kind": "poc",
+      "checks": [
+        "Run available real signed identity/source/domain, private digest-image and encrypted private-object round trips with negative permission checks.",
+        "Exercise available real sender delivery/bounce/signature/idempotency behavior without contacting real customers.",
+        "For unavailable access, record the smallest missing input and affected feature gate; local fixtures never count as real provider PASS."
+      ],
+      "id": "07",
+      "blockedBy": ["06"],
+      "state": "published-and-verified",
+      "filename": "07-poc-verify-available-identity-image-object-and-email-integrations.md",
+      "issueNumber": 34,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/34",
+      "nativeBlockers": [33]
+    },
+    {
+      "title": "POC: verify available India billing and provisioning integrations",
+      "deliver": "An agent checks authorized Razorpay India/INR and MAAS feasibility without assuming extra machines, live charges or provider approval.",
+      "sources": [1],
+      "pocs": ["P16", "P18"],
+      "kind": "poc",
+      "checks": [
+        "With authorized access, test Orders/capture, fixed future renewals, replacement mandate consent, signed event replay and unknown-outcome reconciliation.",
+        "With authorized disposable targets, test MAAS allocate/deploy/bootstrap/drain/release, response-loss reconciliation and sanitization.",
+        "Record unavailable merchant/controller/target/permission as a precise activation blocker; do not reimage the sample host or perform unapproved live financial actions."
+      ],
+      "id": "08",
+      "blockedBy": ["07"],
+      "state": "published-and-verified",
+      "filename": "08-poc-verify-available-india-billing-and-provisioning-integrations.md",
+      "issueNumber": 35,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/35",
+      "nativeBlockers": [34]
+    },
+    {
+      "title": "Accept the agent POC evidence and supported-capability matrix",
+      "deliver": "The agent produces the P19 report, confirms mandatory core PASS and closes the existing validation gate before feature implementation.",
+      "sources": [1],
+      "pocs": ["P19"],
+      "existing": 27,
+      "kind": "poc-gate",
+      "checks": [
+        "All core checks in existing #27 pass with reproducible real-host evidence and owned-fixture cleanup.",
+        "Every profile and real integration is classified PASS/FAIL/BLOCKED/UNTESTED, with exact missing inputs and affected activation gates.",
+        "Preserve #27's existing scope/body; add the final POC-ticket blocker, retain its #26 prerequisite, and do not claim production readiness."
+      ],
+      "id": "09",
+      "blockedBy": ["08"],
+      "state": "published-and-verified",
+      "retainedExistingBlockers": [26],
+      "filename": "09-accept-the-agent-poc-evidence-and-supported-capability-matrix.md",
+      "issueNumber": 27,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/27",
+      "nativeBlockers": [26, 35]
+    },
+    {
+      "title": "Prefactor the existing status/log UI into the E2E acceptance harness",
+      "deliver": "A signed-in owner can inspect an existing deployment and bounded logs through a browser-tested workflow while new Effect services preserve current public contracts.",
+      "sources": [2],
+      "kind": "feature",
+      "checks": [
+        "Introduce compatible Effect services/adapters beside current entry points; migrate only the status/log journey and keep existing clients green.",
+        "Browser E2E covers login/owned status/log output, foreign IDs, revoked access and a provider failure without production auth bypasses.",
+        "Record the threat boundary and test fixtures for later slices; public self-service admission stays disabled."
+      ],
+      "id": "10",
+      "blockedBy": ["09"],
+      "state": "published-and-verified",
+      "filename": "10-prefactor-the-existing-status-log-ui-into-the-e2e-acceptance-harness.md",
+      "issueNumber": 36,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/36",
+      "nativeBlockers": [27]
+    },
+    {
+      "title": "Initialize fresh NMT test state and show the cleanup result",
+      "deliver": "An authorized operator initializes verified disposable NMT project state and sees retained unrelated resources and any incomplete cleanup.",
+      "sources": [3],
+      "kind": "feature",
+      "checks": [
+        "Fence stale test messages/runtimes/credentials before admitting new state and target immutable owned identities.",
+        "Persist the operation/report and show completion or recovery-required state; never use host-wide pruning.",
+        "Verify through the operator journey that unrelated projects/volumes/runtime fixtures survive."
+      ],
+      "id": "11",
+      "blockedBy": ["10"],
+      "state": "published-and-verified",
+      "filename": "11-initialize-fresh-nmt-test-state-and-show-the-cleanup-result.md",
+      "issueNumber": 37,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/37",
+      "nativeBlockers": [36]
+    },
+    {
+      "title": "Create one account plan and Free allowance through sign-in",
+      "deliver": "A WorkOS-authenticated user sees one account plan and Free allowance across all owned projects.",
+      "sources": [4],
+      "kind": "feature",
+      "checks": [
+        "Create the account and initial 200-CU-hour grant once, including callback/reload retries, without an operator allowlist.",
+        "Show the same ledger/reset information after signing back in; project creation cannot mint or reset allowance.",
+        "Deny access to another account's plan or usage and gate real identity activation on its POC."
+      ],
+      "id": "12",
+      "blockedBy": ["11"],
+      "state": "published-and-verified",
+      "filename": "12-create-one-account-plan-and-free-allowance-through-sign-in.md",
+      "issueNumber": 38,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/38",
+      "nativeBlockers": [37]
+    },
+    {
+      "title": "Protect management sessions and sensitive administrator actions",
+      "deliver": "Management login and sensitive actions enforce session expiry, origin checks, administrative MFA and step-up.",
+      "sources": [5],
+      "kind": "feature",
+      "checks": [
+        "Use secure host-scoped sessions and keep management authority separate from hosted-content origins.",
+        "Browser tests cover expiry/revocation, CSRF/origin/CORS rejection and required administrator step-up.",
+        "Show actionable authentication errors without leaking session/token material."
+      ],
+      "id": "13",
+      "blockedBy": ["12"],
+      "state": "published-and-verified",
+      "filename": "13-protect-management-sessions-and-sensitive-administrator-actions.md",
+      "issueNumber": 39,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/39",
+      "nativeBlockers": [38]
+    },
+    {
+      "title": "Issue and revoke a scoped service credential from the console",
+      "deliver": "An owner issues a bounded service client credential, inspects its scope/last use, and revokes further access.",
+      "sources": [6],
+      "kind": "feature",
+      "checks": [
+        "Persist project/environment/service/operation scope, expiry and revocation using appropriate verification storage.",
+        "Demonstrate one permitted operation and denied foreign/out-of-scope/expired/revoked requests through the UI-visible flow.",
+        "Keep execution/worker/admin authority distinct and exclude credential values from ordinary diagnostics."
+      ],
+      "id": "14",
+      "blockedBy": ["13"],
+      "state": "published-and-verified",
+      "filename": "14-issue-and-revoke-a-scoped-service-credential-from-the-console.md",
+      "issueNumber": 40,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/40",
+      "nativeBlockers": [39]
+    },
+    {
+      "title": "Deny cross-account project and deployment actions",
+      "deliver": "Owners can inspect or mutate their own projects/deployments while forged foreign IDs fail in both immediate and delayed operations.",
+      "sources": [7],
+      "kind": "feature",
+      "checks": [
+        "Exercise current management, log and retirement entry points with foreign ownership and stale credential changes.",
+        "Recheck durable operation ownership and prevent pooled connection/cache authorization leakage.",
+        "Browser E2E observes denied access and unchanged foreign data; carry this ownership contract into every later feature."
+      ],
+      "id": "15",
+      "blockedBy": ["14"],
+      "state": "published-and-verified",
+      "filename": "15-deny-cross-account-project-and-deployment-actions.md",
+      "issueNumber": 41,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/41",
+      "nativeBlockers": [40]
+    },
+    {
+      "title": "Create unlimited optional project and service definitions",
+      "deliver": "An owner creates empty or optional-service projects beyond former count caps without extra fees or CU grants.",
+      "sources": [8],
+      "kind": "feature",
+      "checks": [
+        "Support FE-only, BE-only, DB-only, Jobs-only and mixed definitions; creation alone starts no workload.",
+        "Persist transactional per-project FE/BE/DB singleton slots and unlimited account project/app/job-service counts.",
+        "Show shared storage/rate/compute limits separately and reject concurrent duplicate singleton creation."
+      ],
+      "id": "16",
+      "blockedBy": ["15"],
+      "state": "published-and-verified",
+      "filename": "16-create-unlimited-optional-project-and-service-definitions.md",
+      "issueNumber": 42,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/42",
+      "nativeBlockers": [41]
+    },
+    {
+      "title": "Choose a production service's deployed branch",
+      "deliver": "An owner selects the default or another repository branch for the project's single production environment.",
+      "sources": [9],
+      "kind": "feature",
+      "checks": [
+        "Persist independent service source root/commands/branch settings and validate access to the selected repository/commit.",
+        "Browser reload preserves the selection and foreign repository access fails.",
+        "Keep preview/staging creation unavailable in this first release."
+      ],
+      "id": "17",
+      "blockedBy": ["16"],
+      "state": "published-and-verified",
+      "filename": "17-choose-a-production-service-s-deployed-branch.md",
+      "issueNumber": 43,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/43",
+      "nativeBlockers": [42]
+    },
+    {
+      "title": "Save independent hardware choices from the validated catalog",
+      "deliver": "Each resource saves its own entitled CPU/RAM/data choice while the console rejects unsupported profiles and aggregate-limit violations.",
+      "sources": [10, 11],
+      "kind": "feature",
+      "checks": [
+        "Use catalog 2026-11-07.3, exact units and runtime-validated profile evidence; null count caps mean unlimited.",
+        "Changing one resource's selection leaves siblings unchanged and creates no independent CU grant.",
+        "Show finite active-CU/storage/transfer and creation-rate limits; invalid catalog entries and untested sizes fail closed."
+      ],
+      "id": "18",
+      "blockedBy": ["17"],
+      "state": "published-and-verified",
+      "filename": "18-save-independent-hardware-choices-from-the-validated-catalog.md",
+      "issueNumber": 44,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/44",
+      "nativeBlockers": [43]
+    },
+    {
+      "title": "Retry a deployment request and recover the same operation",
+      "deliver": "A repeated management request returns one durable operation whose visible status survives worker or process restarts.",
+      "sources": [12],
+      "kind": "feature",
+      "checks": [
+        "Persist ownership, desired/observed state, generation and outbox intent atomically.",
+        "Inject duplicate delivery, a lost response and restart between commit and dispatch; do not duplicate runtime authority.",
+        "Browser reload shows the same operation and a truthful pending/failed/recovery outcome."
+      ],
+      "id": "19",
+      "blockedBy": ["18"],
+      "state": "published-and-verified",
+      "filename": "19-retry-a-deployment-request-and-recover-the-same-operation.md",
+      "issueNumber": 45,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/45",
+      "nativeBlockers": [44]
+    },
+    {
+      "title": "Create and update an encrypted scoped secret",
+      "deliver": "An owner manages a versioned secret whose stored ciphertext is bound to its project/service/environment and authorized consumers.",
+      "sources": [13],
+      "kind": "feature",
+      "checks": [
+        "Persist authenticated context-bound ciphertext and key-version metadata, keeping root keys outside ordinary databases/backups.",
+        "Reject copied ciphertext or foreign secret IDs; audit authorized secret operations without returning values in ordinary views.",
+        "Browser E2E covers create/update/read-policy errors and persistence across reload."
+      ],
+      "id": "20",
+      "blockedBy": ["19"],
+      "state": "published-and-verified",
+      "filename": "20-create-and-update-an-encrypted-scoped-secret.md",
+      "issueNumber": 46,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/46",
+      "nativeBlockers": [45]
+    },
+    {
+      "title": "Classify public configuration and private secret consumers",
+      "deliver": "The console distinguishes public frontend values, build credentials and server/job/runtime secrets and saves explicit consumer bindings.",
+      "sources": [14],
+      "kind": "feature",
+      "checks": [
+        "A frontend build cannot inherit all project secrets or publish private values based only on variable names.",
+        "Deliver only authorized operation-scoped material, avoiding URLs, argv, payloads, labels and ordinary traces.",
+        "Browser E2E verifies allowed bindings, denied cross-service use and visible configuration changes."
+      ],
+      "id": "21",
+      "blockedBy": ["20"],
+      "state": "published-and-verified",
+      "filename": "21-classify-public-configuration-and-private-secret-consumers.md",
+      "issueNumber": 47,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/47",
+      "nativeBlockers": [46]
+    },
+    {
+      "title": "Rotate secret keys and revoke affected consumers",
+      "deliver": "An owner rotates or revokes a secret/key version, sees affected consumers and recovers encrypted state without restoring revoked authority.",
+      "sources": [15],
+      "kind": "feature",
+      "checks": [
+        "Persist key/secret versions and rotation/revocation metadata; update or restart authorized consumers where required.",
+        "Demonstrate recovery using separately held keys and controlled removal of identified exposed artifacts.",
+        "Browser E2E shows old authority denied and current consumers/recovery status correctly."
+      ],
+      "id": "22",
+      "blockedBy": ["21"],
+      "state": "published-and-verified",
+      "filename": "22-rotate-secret-keys-and-revoke-affected-consumers.md",
+      "issueNumber": 48,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/48",
+      "nativeBlockers": [47]
+    },
+    {
+      "title": "Inspect and stop an owned runtime through scoped node authority",
+      "deliver": "An operator controls an owned test runtime through the private restricted node contract and sees its operation result in the console.",
+      "sources": [16],
+      "kind": "feature",
+      "checks": [
+        "Preserve a versioned private authenticated contract for owned start/inspect/stop/bounded-log/capability/maintenance requests.",
+        "Reject arbitrary Docker/shell/filesystem/MAAS operations, shared host credentials and runtime/mount/device overrides.",
+        "Browser E2E observes success, foreign-runtime denial and partial/unknown failure without broad host authority."
+      ],
+      "id": "23",
+      "blockedBy": ["22"],
+      "state": "published-and-verified",
+      "filename": "23-inspect-and-stop-an-owned-runtime-through-scoped-node-authority.md",
+      "issueNumber": 49,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/49",
+      "nativeBlockers": [48]
+    },
+    {
+      "title": "Enroll a verified node and revoke its capacity advertisement",
+      "deliver": "An operator enrolls an owned host through single-use bootstrap and sees only verified capacity advertised.",
+      "sources": [17],
+      "kind": "feature",
+      "checks": [
+        "Persist immutable ownership, scoped node identity and real KVM/runtime/storage/network capability evidence.",
+        "Reject rogue/replayed bootstrap, unauthenticated capability advertisements and revoked nodes.",
+        "Console reports enrollment/preflight failure accurately and removes invalid capacity."
+      ],
+      "id": "24",
+      "blockedBy": ["23"],
+      "state": "published-and-verified",
+      "filename": "24-enroll-a-verified-node-and-revoke-its-capacity-advertisement.md",
+      "issueNumber": 50,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/50",
+      "nativeBlockers": [49]
+    },
+    {
+      "title": "Reserve hardware or show a bounded capacity wait",
+      "deliver": "A resource start request reserves its workload plus measured overhead or visibly waits/rejects when account or host capacity is unavailable.",
+      "sources": [18],
+      "kind": "feature",
+      "checks": [
+        "Reserve CPU/RAM/data/scratch/image/system/maintenance capacity before execution without overcommit.",
+        "Include catalog platform/sandbox safety floors or measured p99 plus 25%, whichever is greater.",
+        "Browser E2E covers two competing requests, a bounded wait deadline, reservation cleanup and no phantom running state."
+      ],
+      "id": "25",
+      "blockedBy": ["24"],
+      "state": "published-and-verified",
+      "filename": "25-reserve-hardware-or-show-a-bounded-capacity-wait.md",
+      "issueNumber": 51,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/51",
+      "nativeBlockers": [50]
+    },
+    {
+      "title": "Run an owned execution in an independent Kata VM",
+      "deliver": "The console starts and inspects a bounded execution with its own VM, hardware limits, credential and volume identity.",
+      "sources": [19],
+      "kind": "feature",
+      "checks": [
+        "Use the pinned validated Kata/containerd/QEMU path and separate identities for service/build/task/hook execution classes.",
+        "Verify guest and host CPU/RAM/PID/FD/storage/time/log enforcement and deny privileged/host-network/shared-sandbox fallback.",
+        "Browser E2E correlates the operation with real isolated runtime effects and correct failure/cleanup status."
+      ],
+      "id": "26",
+      "blockedBy": ["25"],
+      "state": "published-and-verified",
+      "filename": "26-run-an-owned-execution-in-an-independent-kata-vm.md",
+      "issueNumber": 52,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/52",
+      "nativeBlockers": [51]
+    },
+    {
+      "title": "Connect one private service binding and deny foreign routes",
+      "deliver": "An owner enables one explicit project-private connection while protected and other-project networks remain unreachable.",
+      "sources": [20],
+      "kind": "feature",
+      "checks": [
+        "Persist binding ownership and apply IPv4/IPv6 infrastructure policy outside customer-code cooperation.",
+        "Prove the declared connection succeeds while management, metadata, internal databases, MAAS/BMC and foreign targets fail.",
+        "Browser E2E shows binding changes and denied cross-project attempts without broad private-network exemption."
+      ],
+      "id": "27",
+      "blockedBy": ["26"],
+      "state": "published-and-verified",
+      "filename": "27-connect-one-private-service-binding-and-deny-foreign-routes.md",
+      "issueNumber": 53,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/53",
+      "nativeBlockers": [52]
+    },
+    {
+      "title": "Attach a verified HTTPS domain and reject unsafe destinations",
+      "deliver": "An owner binds a verified domain to a service and sees safe routing without access to reserved management origins or SSRF targets.",
+      "sources": [21],
+      "kind": "feature",
+      "checks": [
+        "Verify ownership/uniqueness, generate routes from validated service records and trust forwarded headers only from configured proxies.",
+        "Reject SSRF redirects, DNS rebinding, alternate/private addresses and foreign or reserved domains.",
+        "Browser E2E checks HTTPS routing, safe log/output rendering and actionable failed verification."
+      ],
+      "id": "28",
+      "blockedBy": ["27"],
+      "state": "published-and-verified",
+      "filename": "28-attach-a-verified-https-domain-and-reject-unsafe-destinations.md",
+      "issueNumber": 54,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/54",
+      "nativeBlockers": [53]
+    },
+    {
+      "title": "Expose recovery-required state after uncertain termination",
+      "deliver": "After a partition or lost stop acknowledgment, the console preserves an execution's reservation until termination or fencing is proven.",
+      "sources": [22],
+      "kind": "feature",
+      "checks": [
+        "Use generations, locally enforced expiring leases, heartbeat/renewal bounds and stale-result rejection.",
+        "Do not infer death from heartbeat loss or start a duplicate writer/unsafe attempt.",
+        "Demonstrate stop/fence evidence and bounded recovery through a browser-visible incident workflow."
+      ],
+      "id": "29",
+      "blockedBy": ["28"],
+      "state": "published-and-verified",
+      "filename": "29-expose-recovery-required-state-after-uncertain-termination.md",
+      "issueNumber": 55,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/55",
+      "nativeBlockers": [54]
+    },
+    {
+      "title": "Build a selected commit and run its resulting image",
+      "deliver": "An owner requests one source release and sees its code build in a disposable VM, then serve from the resulting immutable image.",
+      "sources": [23],
+      "kind": "feature",
+      "checks": [
+        "Use validated rootless BuildKit with process sandboxing and bounded time/scratch/OCI output.",
+        "Keep host sockets, arbitrary mounts and registry publication authority out of repository-controlled code.",
+        "Browser E2E verifies source commit, build/status/logs, image identity and the running result or a preserved prior version on failure."
+      ],
+      "id": "30",
+      "blockedBy": ["29"],
+      "state": "published-and-verified",
+      "filename": "30-build-a-selected-commit-and-run-its-resulting-image.md",
+      "issueNumber": 56,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/56",
+      "nativeBlockers": [55]
+    },
+    {
+      "title": "Publish images without retaining platform build credentials",
+      "deliver": "A release uses authorized source/build secrets and trusted digest publication while its provenance and safety outcome are visible.",
+      "sources": [24],
+      "kind": "feature",
+      "checks": [
+        "Separate repository-fetch authority, temporary build-secret delivery and management registry publication.",
+        "Validate extraction/symlinks, partition caches and inspect real layers for platform-injected secret canaries; scan dependencies/images.",
+        "Browser E2E shows commit/provenance/publication failure, never credentials; require actual GHCR verification before activation."
+      ],
+      "id": "31",
+      "blockedBy": ["30"],
+      "state": "published-and-verified",
+      "filename": "31-publish-images-without-retaining-platform-build-credentials.md",
+      "issueNumber": 57,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/57",
+      "nativeBlockers": [56]
+    },
+    {
+      "title": "Apply releases through one warning and force flow",
+      "deliver": "The same publish/apply operation shows warnings and explicit force acknowledgment in the console and its supported CLI contract.",
+      "sources": [25],
+      "kind": "feature",
+      "checks": [
+        "There is no separate publish approval stage; preserve the selected source and operation identity.",
+        "Force cannot clear compatibility holds or bypass quota, authorization or isolation.",
+        "Browser E2E covers ordinary apply, warning acknowledgment, force and denied bypass attempts."
+      ],
+      "id": "32",
+      "blockedBy": ["31"],
+      "state": "published-and-verified",
+      "filename": "32-apply-releases-through-one-warning-and-force-flow.md",
+      "issueNumber": 58,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/58",
+      "nativeBlockers": [57]
+    },
+    {
+      "title": "Automatically release deployed-branch pushes without stale promotion",
+      "deliver": "A signed source push requests a quota-checked release and the console tracks coalesced commits without old completions replacing newer production.",
+      "sources": [26],
+      "kind": "feature",
+      "checks": [
+        "Verify GitHub App webhook/source authority and only trigger the selected deployed branch.",
+        "Coalesce pending work to newest commit, retain history and do not kill active builds solely for a newer push.",
+        "Browser E2E verifies queued commits, stale completion races and correct production selection."
+      ],
+      "id": "33",
+      "blockedBy": ["32"],
+      "state": "published-and-verified",
+      "filename": "33-automatically-release-deployed-branch-pushes-without-stale-promotion.md",
+      "issueNumber": 59,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/59",
+      "nativeBlockers": [58]
+    },
+    {
+      "title": "Promote only ready releases and preserve truthful rollback state",
+      "deliver": "The console promotes a ready replacement and retains the previous serving version when readiness fails.",
+      "sources": [27],
+      "kind": "feature",
+      "checks": [
+        "Enforce 120-second readiness, one replacement overlap and 180-second maximum overlap within capacity.",
+        "Record source/image/release identity and prevent stale promotion.",
+        "Exercise failure before versus after possible production change; preserve or refresh compatibility state appropriately through rollback."
+      ],
+      "id": "34",
+      "blockedBy": ["33"],
+      "state": "published-and-verified",
+      "filename": "34-promote-only-ready-releases-and-preserve-truthful-rollback-state.md",
+      "issueNumber": 60,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/60",
+      "nativeBlockers": [59]
+    },
+    {
+      "title": "Start, stop and restart one service independently",
+      "deliver": "An owner controls one service's desired state while sibling services and retained data remain unchanged.",
+      "sources": [28],
+      "kind": "feature",
+      "checks": [
+        "Persist desired/observed state, owned operation identities and bounded stop evidence.",
+        "Browser E2E covers idempotent start/stop/restart and a lost acknowledgment with recovery state.",
+        "Retain volume identity and leave manually stopped siblings untouched."
+      ],
+      "id": "35",
+      "blockedBy": ["34"],
+      "state": "published-and-verified",
+      "filename": "35-start-stop-and-restart-one-service-independently.md",
+      "issueNumber": 61,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/61",
+      "nativeBlockers": [60]
+    },
+    {
+      "title": "Resize an app without changing its siblings",
+      "deliver": "An owner selects an entitled app profile and observes a controlled replacement using only that app's new hardware.",
+      "sources": [28],
+      "kind": "feature",
+      "checks": [
+        "Check shared account allowance, active-CU and physical reservations before replacement.",
+        "Retain persistent data, independent sibling profiles and correct start/stop/usage transitions.",
+        "Browser E2E covers successful resize, ineligible profile, insufficient capacity and failed replacement."
+      ],
+      "id": "36",
+      "blockedBy": ["35"],
+      "state": "published-and-verified",
+      "filename": "36-resize-an-app-without-changing-its-siblings.md",
+      "issueNumber": 62,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/62",
+      "nativeBlockers": [61]
+    },
+    {
+      "title": "Retire an owned service and recover partial cleanup",
+      "deliver": "An owner retires one service and sees idempotent cleanup or a recoverable partial failure without deleting sibling resources.",
+      "sources": [28],
+      "kind": "feature",
+      "checks": [
+        "Target verified immutable owned runtime/image/route/data identities and preserve policy-governed retained data.",
+        "Revoke authority and confirm termination before reusing capacity.",
+        "Browser E2E retries cleanup safely and demonstrates unrelated resources survive."
+      ],
+      "id": "37",
+      "blockedBy": ["36"],
+      "state": "published-and-verified",
+      "filename": "37-retire-an-owned-service-and-recover-partial-cleanup.md",
+      "issueNumber": 63,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/63",
+      "nativeBlockers": [62]
+    },
+    {
+      "title": "Operate frontend and backend as independent services",
+      "deliver": "Frontend-only, backend-only and combined projects retain separate source, commands, ports, secrets, domains and hardware.",
+      "sources": [29],
+      "kind": "feature",
+      "checks": [
+        "Create, deploy and edit each supported combination without implicitly creating another service.",
+        "Stop or replace one sibling while verifying the other's serving result and independent configuration.",
+        "Browser E2E exercises both paths and accurate status/logs/ownership."
+      ],
+      "id": "38",
+      "blockedBy": ["37"],
+      "state": "published-and-verified",
+      "filename": "38-operate-frontend-and-backend-as-independent-services.md",
+      "issueNumber": 64,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/64",
+      "nativeBlockers": [63]
+    },
+    {
+      "title": "Provision PostgreSQL with private and explicitly enabled external access",
+      "deliver": "A database-only project provisions an owned PostgreSQL instance, private binding and protected credentials, with optional public TLS/IP-allowlisted access.",
+      "sources": [30],
+      "kind": "feature",
+      "checks": [
+        "Pin the supported engine/image and owned volume; separate administrative and least-privilege consumer credentials.",
+        "Public access defaults off; explicit opt-in applies TLS and the configured allowlist without generic unauthenticated SQL routing.",
+        "Browser E2E provisions without an app, verifies usable authorized SQL and denies foreign connections/credential access."
+      ],
+      "id": "39",
+      "blockedBy": ["38"],
+      "state": "published-and-verified",
+      "filename": "39-provision-postgresql-with-private-and-explicitly-enabled-external-access.md",
+      "issueNumber": 65,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/65",
+      "nativeBlockers": [64]
+    },
+    {
+      "title": "Enforce usable PostgreSQL storage without consuming its system reserve",
+      "deliver": "The database console shows truthful customer data usage and safe growth rejection while protected system/WAL space remains available.",
+      "sources": [31],
+      "kind": "feature",
+      "checks": [
+        "Minimum profile provides 0.25 CU/1 GB RAM/1 GB relation/index/TOAST data plus protected overhead.",
+        "Exercise WAL/temp/long-transaction/checkpoint pressure and safe warning/suspension thresholds without weakening durability.",
+        "Browser E2E shows quota failure, existing data/recovery access and untouched sibling resources."
+      ],
+      "id": "40",
+      "blockedBy": ["39"],
+      "state": "published-and-verified",
+      "filename": "40-enforce-usable-postgresql-storage-without-consuming-its-system-reserve.md",
+      "issueNumber": 66,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/66",
+      "nativeBlockers": [65]
+    },
+    {
+      "title": "Suspend idle PostgreSQL and wake its stable endpoint",
+      "deliver": "An eligible idle database stops compute and wakes on the next connection while manual, quota and administrative stops remain stopped.",
+      "sources": [32],
+      "kind": "feature",
+      "checks": [
+        "Persist the suspension reason and plan-specific idle timeout/disable eligibility.",
+        "Close/reconnect clients safely, preserve endpoint/volume identity and stop compute accounting after confirmed termination.",
+        "Browser E2E distinguishes idle wake from forbidden wake and verifies no sibling resource resizing."
+      ],
+      "id": "41",
+      "blockedBy": ["40"],
+      "state": "published-and-verified",
+      "filename": "41-suspend-idle-postgresql-and-wake-its-stable-endpoint.md",
+      "issueNumber": 67,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/67",
+      "nativeBlockers": [66]
+    },
+    {
+      "title": "Resize and autoscale PostgreSQL within validated profile limits",
+      "deliver": "An owner chooses fixed or bounded autoscaling PG sizes and observes a fenced replacement with accurate hardware/status.",
+      "sources": [32],
+      "kind": "feature",
+      "checks": [
+        "Enforce the exact size ladder, Free/Starter/Pro ceilings, 16-CU autoscaling maximum and 8-CU spread.",
+        "Reserve replacement capacity, fence the old writer and retain one writer for the same volume; larger fixed sizes stay always on.",
+        "Browser E2E verifies reconnects, failed resizing, unavailable/untested profiles and correct usage transitions."
+      ],
+      "id": "42",
+      "blockedBy": ["41"],
+      "state": "published-and-verified",
+      "filename": "42-resize-and-autoscale-postgresql-within-validated-profile-limits.md",
+      "issueNumber": 68,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/68",
+      "nativeBlockers": [67]
+    },
+    {
+      "title": "Create an encrypted PostgreSQL backup and bounded snapshot",
+      "deliver": "An owner sees a verified consistent backup/snapshot with owned encrypted storage, retention and degraded-space status.",
+      "sources": [33],
+      "kind": "feature",
+      "checks": [
+        "Use private R2-backed base backups with separately held recovery keys; require real R2 verification before activation.",
+        "Respect snapshot counts and shared backup-object byte caps, preserving the only usable restore point according to policy.",
+        "Browser E2E creates/inspects an owned snapshot, rejects foreign access and reports archive/storage failures truthfully."
+      ],
+      "id": "43",
+      "blockedBy": ["42"],
+      "state": "published-and-verified",
+      "filename": "43-create-an-encrypted-postgresql-backup-and-bounded-snapshot.md",
+      "issueNumber": 69,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/69",
+      "nativeBlockers": [68]
+    },
+    {
+      "title": "Retain WAL and display the available point-in-time restore window",
+      "deliver": "The database UI shows an actually recoverable history window backed by a base backup and continuous WAL archive.",
+      "sources": [33],
+      "kind": "feature",
+      "checks": [
+        "Enforce Free six-hour/1-GB-changes and paid seven/thirty-day ceilings with one-day paid default.",
+        "Retain the prerequisite base/WAL chain and reduce the displayed window accurately when bytes or archive continuity are insufficient.",
+        "Browser E2E verifies named timestamp choices, archive failure/degradation and no false history guarantee."
+      ],
+      "id": "44",
+      "blockedBy": ["43"],
+      "state": "published-and-verified",
+      "filename": "44-retain-wal-and-display-the-available-point-in-time-restore-window.md",
+      "issueNumber": 70,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/70",
+      "nativeBlockers": [69]
+    },
+    {
+      "title": "Restore PostgreSQL to an admitted owned target",
+      "deliver": "An owner selects a restore point and receives a verified restored database without touching another project's data or reviving an old writer.",
+      "sources": [34],
+      "kind": "feature",
+      "checks": [
+        "Authorize source/target/keys and reserve normal hardware/CU allowance for the restore.",
+        "Validate marker data, requested timestamp, key rotation and writer fencing; persist recoverable restore status.",
+        "Browser E2E covers success, invalid/foreign backup, missing keys and interrupted restore."
+      ],
+      "id": "45",
+      "blockedBy": ["44"],
+      "state": "published-and-verified",
+      "filename": "45-restore-postgresql-to-an-admitted-owned-target.md",
+      "issueNumber": 71,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/71",
+      "nativeBlockers": [70]
+    },
+    {
+      "title": "Upgrade a PostgreSQL engine through a controlled operation",
+      "deliver": "An owner applies a supported engine upgrade and sees verified data, connection and rollback/recovery outcomes.",
+      "sources": [34],
+      "kind": "feature",
+      "checks": [
+        "Validate version/image compatibility and backup/recovery prerequisites before changing the writer.",
+        "Preserve volume ownership and single-writer rules; failed upgrades cannot silently destroy or shrink data.",
+        "Browser E2E verifies explicit operation status, reconnects, integrity and failure recovery."
+      ],
+      "id": "46",
+      "blockedBy": ["45"],
+      "state": "published-and-verified",
+      "filename": "46-upgrade-a-postgresql-engine-through-a-controlled-operation.md",
+      "issueNumber": 72,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/72",
+      "nativeBlockers": [71]
+    },
+    {
+      "title": "Preserve PostgreSQL data during stop and quota exhaustion",
+      "deliver": "A stopped or quota-suspended database closes compute safely while its volume, backups and explicit deletion controls remain available.",
+      "sources": [35],
+      "kind": "feature",
+      "checks": [
+        "Ordinary replacement and quota exhaustion retain data; v1 has no automatic inactivity/data deletion.",
+        "Show the exact stop reason and prohibit automatic resize/shrink to regain eligibility.",
+        "Browser E2E verifies retained SQL markers after allowed resume and only explicit owned retirement deletes identified data."
+      ],
+      "id": "47",
+      "blockedBy": ["46"],
+      "state": "published-and-verified",
+      "filename": "47-preserve-postgresql-data-during-stop-and-quota-exhaustion.md",
+      "issueNumber": 73,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/73",
+      "nativeBlockers": [72]
+    },
+    {
+      "title": "Register ordinary JavaScript and TypeScript task modules",
+      "deliver": "An owner registers a job service from ordinary JS/TS and sees validated task names, resources and serialization contracts.",
+      "sources": [36],
+      "kind": "feature",
+      "checks": [
+        "Use Effect within the first-party SDK while customer modules need no Effect dependency or internal style compliance.",
+        "Persist definition identity, authorized source/consumer bindings and clear registration errors.",
+        "Browser E2E covers registration and invalid definitions; supporting SDK contracts exercise ordinary customer modules."
+      ],
+      "id": "48",
+      "blockedBy": ["47"],
+      "state": "published-and-verified",
+      "filename": "48-register-ordinary-javascript-and-typescript-task-modules.md",
+      "issueNumber": 74,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/74",
+      "nativeBlockers": [73]
+    },
+    {
+      "title": "Publish immutable job releases without moving existing runs",
+      "deliver": "The console publishes a new immutable task implementation and shows distinct release/source/digest identities.",
+      "sources": [37],
+      "kind": "feature",
+      "checks": [
+        "Never edit published code in place; owner can release updates at any time.",
+        "New unversioned submissions and future schedules select the newest successful release; accepted runs keep their original version.",
+        "Browser E2E verifies release history and failed publication preserving the prior successful version."
+      ],
+      "id": "49",
+      "blockedBy": ["48"],
+      "state": "published-and-verified",
+      "filename": "49-publish-immutable-job-releases-without-moving-existing-runs.md",
+      "issueNumber": 75,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/75",
+      "nativeBlockers": [74]
+    },
+    {
+      "title": "Submit one durable idempotent task run from the console",
+      "deliver": "A task submission returns one accepted run identity, queues it durably and rejects duplicate/conflicting or oversized requests correctly.",
+      "sources": [38, 64],
+      "kind": "feature",
+      "checks": [
+        "Persist acceptance and outbox intent before acknowledgment; scope key/fingerprint to project/environment.",
+        "Enforce payload, queue-byte/count and fanout limits; retain idempotency at least 30 days after acceptance and terminal state without active expiry.",
+        "Browser E2E covers lost response/resubmit, conflicting keys, quota-zero unaccepted rejection and foreign definitions."
+      ],
+      "id": "50",
+      "blockedBy": ["49"],
+      "state": "published-and-verified",
+      "filename": "50-submit-one-durable-idempotent-task-run-from-the-console.md",
+      "issueNumber": 76,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/76",
+      "nativeBlockers": [75]
+    },
+    {
+      "title": "Execute a queued run and display its result",
+      "deliver": "An accepted task is claimed once with current execution authority, runs in its own VM and exposes the result in the console.",
+      "sources": [39],
+      "kind": "feature",
+      "checks": [
+        "Reconcile durable PostgreSQL/outbox/BullMQ delivery through duplicate/lost notifications and restart.",
+        "Enforce current generation/lease and isolated task credentials; stale claims/results cannot commit.",
+        "Browser E2E observes queue-to-running-to-terminal state and a correct result without duplicate unsafe execution."
+      ],
+      "id": "51",
+      "blockedBy": ["50"],
+      "state": "published-and-verified",
+      "filename": "51-execute-a-queued-run-and-display-its-result.md",
+      "issueNumber": 77,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/77",
+      "nativeBlockers": [76]
+    },
+    {
+      "title": "Retry only declared-safe tasks with bounded policy",
+      "deliver": "The task UI shows an allowed retry timeline and refuses automatic replay of unsafe interrupted work.",
+      "sources": [40],
+      "kind": "feature",
+      "checks": [
+        "Default retries off; apply catalog bounds, backoff/full jitter, original release, deadlines and holds.",
+        "Capacity wait is not a failed attempt, and unsafe interruption requires review.",
+        "Browser E2E covers fail-then-success, exhausted retries, restart and denied unsafe replay."
+      ],
+      "id": "52",
+      "blockedBy": ["51"],
+      "state": "published-and-verified",
+      "filename": "52-retry-only-declared-safe-tasks-with-bounded-policy.md",
+      "issueNumber": 78,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/78",
+      "nativeBlockers": [77]
+    },
+    {
+      "title": "Schedule minute-resolution tasks without catch-up bursts",
+      "deliver": "An owner saves a schedule and sees deduplicated future occurrences run against the newest successful eligible release.",
+      "sources": [41],
+      "kind": "feature",
+      "checks": [
+        "Persist schedule occurrence identity and account active-schedule limits with a 60-second minimum interval.",
+        "Skip occurrences missed during quota suspension and retain absolute run deadlines.",
+        "Browser E2E uses controlled time for occurrence dedupe, release selection and next-future resume."
+      ],
+      "id": "53",
+      "blockedBy": ["52"],
+      "state": "published-and-verified",
+      "filename": "53-schedule-minute-resolution-tasks-without-catch-up-bursts.md",
+      "issueNumber": 79,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/79",
+      "nativeBlockers": [78]
+    },
+    {
+      "title": "Checkpoint a task, release hardware and resume the handler",
+      "deliver": "A task durably waits with serializable progress, releases billed runtime resources and later restarts the pinned handler from its checkpoint.",
+      "sources": [42],
+      "kind": "feature",
+      "checks": [
+        "Persist bounded validated progress and wait identity, confirming old termination before resource release.",
+        "Honor the original release, deadlines, quota and compatibility holds; never claim arbitrary JS stack snapshots or exactly-once effects.",
+        "Browser E2E follows running/waiting/resumed states and verifies restart, checkpoint access and zero runtime CU while stopped."
+      ],
+      "id": "54",
+      "blockedBy": ["53"],
+      "state": "published-and-verified",
+      "filename": "54-checkpoint-a-task-release-hardware-and-resume-the-handler.md",
+      "issueNumber": 80,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/80",
+      "nativeBlockers": [79]
+    },
+    {
+      "title": "Cancel tasks and enforce absolute run deadlines",
+      "deliver": "An owner cancels queued/running/waiting work and sees bounded termination or recovery-required state.",
+      "sources": [43],
+      "kind": "feature",
+      "checks": [
+        "Apply cancellation grace, stop/fencing evidence and deadline checks across capacity/compatibility/quota pauses.",
+        "Expired runs cannot launch after reset, purchase or acknowledgment.",
+        "Browser E2E covers each cancellation state, delayed/stale completion and owned/foreign operations."
+      ],
+      "id": "55",
+      "blockedBy": ["54"],
+      "state": "published-and-verified",
+      "filename": "55-cancel-tasks-and-enforce-absolute-run-deadlines.md",
+      "issueNumber": 81,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/81",
+      "nativeBlockers": [80]
+    },
+    {
+      "title": "Recover mandatory task cleanup independently of customer code",
+      "deliver": "The task UI shows cleanup progress surviving crashes even when customer hooks cannot run.",
+      "sources": [44],
+      "kind": "feature",
+      "checks": [
+        "Persist cleanup/revocation intent and retry idempotently after worker/process failure.",
+        "Release capacity only after termination/fencing and retain uncertain reservations.",
+        "Browser E2E demonstrates cleanup failure/recovery with customer finalization disabled or failing."
+      ],
+      "id": "56",
+      "blockedBy": ["55"],
+      "state": "published-and-verified",
+      "filename": "56-recover-mandatory-task-cleanup-independently-of-customer-code.md",
+      "issueNumber": 82,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/82",
+      "nativeBlockers": [81]
+    },
+    {
+      "title": "Run bounded failure and cancellation hooks as separate attempts",
+      "deliver": "A task author registers failure/cancel hooks and sees their separately tracked outcomes without controlling NMT cleanup.",
+      "sources": [45],
+      "kind": "feature",
+      "checks": [
+        "Pin hooks to the original release, meter the same owner pool and enforce duration/retry bounds.",
+        "Respect quota/compatibility holds while mandatory platform cleanup proceeds independently.",
+        "Browser E2E covers both hook triggers, denied execution while held and later eligible recovery."
+      ],
+      "id": "57",
+      "blockedBy": ["56"],
+      "state": "published-and-verified",
+      "filename": "57-run-bounded-failure-and-cancellation-hooks-as-separate-attempts.md",
+      "issueNumber": 83,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/83",
+      "nativeBlockers": [82]
+    },
+    {
+      "title": "Hold older task attempts after a new job release",
+      "deliver": "A new job release pauses future starts/retries/checkpoint resumptions of affected older runs and shows a compatibility-review notice.",
+      "sources": [46],
+      "kind": "feature",
+      "checks": [
+        "Persist the immutable old release and hold reason; queue an owner notification durably.",
+        "Already-running attempts continue unless separately cancelled.",
+        "Browser E2E verifies new unversioned work selects the new release and old future attempts stay held across restart."
+      ],
+      "id": "58",
+      "blockedBy": ["57"],
+      "state": "published-and-verified",
+      "filename": "58-hold-older-task-attempts-after-a-new-job-release.md",
+      "issueNumber": 84,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/84",
+      "nativeBlockers": [83]
+    },
+    {
+      "title": "Hold task versions when their linked backend changes",
+      "deliver": "An owner declares an API dependency and sees affected job versions held after the linked backend release.",
+      "sources": [47],
+      "kind": "feature",
+      "checks": [
+        "Bind holds to environment and current dependency versions; preserve a fresh hold whenever production may have changed.",
+        "Distinguish failed release before change from possible change/rollback.",
+        "Browser E2E covers linked/unlinked backends, in-flight attempt behavior and repeated backend releases."
+      ],
+      "id": "59",
+      "blockedBy": ["58"],
+      "state": "published-and-verified",
+      "filename": "59-hold-task-versions-when-their-linked-backend-changes.md",
+      "issueNumber": 85,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/85",
+      "nativeBlockers": [84]
+    },
+    {
+      "title": "Resume reviewed compatibility holds and flag external changes",
+      "deliver": "An owner explicitly acknowledges one held release against current dependencies or manually flags an external API compatibility change.",
+      "sources": [48],
+      "kind": "feature",
+      "checks": [
+        "Scope acknowledgment to release/environment/dependency versions and deny stale acknowledgment replay.",
+        "Force apply, quota restoration and an older email cannot clear a newer hold.",
+        "Browser E2E demonstrates manual external hold/resume and independent quota/deadline/retry restrictions."
+      ],
+      "id": "60",
+      "blockedBy": ["59"],
+      "state": "published-and-verified",
+      "filename": "60-resume-reviewed-compatibility-holds-and-flag-external-changes.md",
+      "issueNumber": 86,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/86",
+      "nativeBlockers": [85]
+    },
+    {
+      "title": "Run a task in isolated local development",
+      "deliver": "An author exercises ordinary customer task modules locally using separate state and credentials visible as development execution.",
+      "sources": [49],
+      "kind": "feature",
+      "checks": [
+        "Keep local secrets/data/identities isolated from production and use the same SDK task/checkpoint contract.",
+        "Prevent local configuration or credentials from authorizing production operations.",
+        "Demonstrate the local run and its supported UI/dev diagnostics, with supporting SDK integration tests."
+      ],
+      "id": "61",
+      "blockedBy": ["60"],
+      "state": "published-and-verified",
+      "filename": "61-run-a-task-in-isolated-local-development.md",
+      "issueNumber": 87,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/87",
+      "nativeBlockers": [86]
+    },
+    {
+      "title": "Coordinate task execution through provider replicas",
+      "deliver": "Two provider/worker replicas accept and claim durable task work without duplicating authority or unsafe attempts.",
+      "sources": [49],
+      "kind": "feature",
+      "checks": [
+        "Persist one acceptance/claim outcome across replica races, duplicate transport and restart.",
+        "Reject stale generation writes and preserve original release/checkpoint/idempotency contracts.",
+        "Browser E2E observes one coherent run/attempt timeline despite replica failure."
+      ],
+      "id": "62",
+      "blockedBy": ["61"],
+      "state": "published-and-verified",
+      "filename": "62-coordinate-task-execution-through-provider-replicas.md",
+      "issueNumber": 88,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/88",
+      "nativeBlockers": [87]
+    },
+    {
+      "title": "Explore task attempts, checkpoints, results and hooks",
+      "deliver": "The run console exposes bounded authorized diagnostics and actionable hold/retry/deadline state.",
+      "sources": [50],
+      "kind": "feature",
+      "checks": [
+        "Show pinned release/dependency versions, attempt history, hooks, checkpoint/result availability and safe bounded logs.",
+        "Deny foreign payload/checkpoint/log access and show expired results without recreating old idempotent runs.",
+        "Browser E2E covers refresh/stream/reconnect and supported cancellation/review actions."
+      ],
+      "id": "63",
+      "blockedBy": ["62"],
+      "state": "published-and-verified",
+      "filename": "63-explore-task-attempts-checkpoints-results-and-hooks.md",
+      "issueNumber": 89,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/89",
+      "nativeBlockers": [88]
+    },
+    {
+      "title": "Reconcile one CU-hour ledger across all workload types",
+      "deliver": "The account usage view reconciles exact resource-attributed compute from every project, including idle runtimes, builds, tasks and hooks.",
+      "sources": [51],
+      "kind": "feature",
+      "checks": [
+        "Use max(vCPU, RAM/4 GB) times running time and integer milliCU-milliseconds; stopped resources and released waits stop accruing.",
+        "Reconcile boot/stop/resize/replacement overlap and lost acknowledgments without duplicate charging or per-project grants.",
+        "Browser E2E compares a mixed-resource timeline against the account/project/resource breakdown and preserved consumed usage."
+      ],
+      "id": "64",
+      "blockedBy": ["63"],
+      "state": "published-and-verified",
+      "filename": "64-reconcile-one-cu-hour-ledger-across-all-workload-types.md",
+      "issueNumber": 90,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/90",
+      "nativeBlockers": [89]
+    },
+    {
+      "title": "Reserve account allowance safely across concurrent workers",
+      "deliver": "Concurrent workload starts cannot overspend or duplicate consumption of the shared account pool.",
+      "sources": [52],
+      "kind": "feature",
+      "checks": [
+        "Coordinate compute budget with hardware reservations and bounded shutdown headroom.",
+        "Reconcile unknown start/stop responses, worker crashes and repeated settlement idempotently.",
+        "Browser E2E observes admitted versus queued requests and correct remaining allowance through races."
+      ],
+      "id": "65",
+      "blockedBy": ["64"],
+      "state": "published-and-verified",
+      "filename": "65-reserve-account-allowance-safely-across-concurrent-workers.md",
+      "issueNumber": 91,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/91",
+      "nativeBlockers": [90]
+    },
+    {
+      "title": "Suspend all account compute when allowance runs out",
+      "deliver": "At zero allowance, FE/BE/DB/build compute stops and tasks/hooks pause or cancel according to policy while account management remains usable.",
+      "sources": [53],
+      "kind": "feature",
+      "checks": [
+        "Return usage quota exhausted with reset/upgrade information; reject new task submissions without accepting a run.",
+        "Preserve volumes, backups, release history and accepted queues; bound active task cancellation using declared retry safety.",
+        "Browser E2E verifies cross-project suspension, closed DB connections and continued login/usage/billing/authorized stop/delete."
+      ],
+      "id": "66",
+      "blockedBy": ["65"],
+      "state": "published-and-verified",
+      "filename": "66-suspend-all-account-compute-when-allowance-runs-out.md",
+      "issueNumber": 92,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/92",
+      "nativeBlockers": [91]
+    },
+    {
+      "title": "Resume eligible desired-running work after allowance returns",
+      "deliver": "A reset or purchase restores desired-running resources in dependency order without reviving manually stopped, expired or compatibility-held work.",
+      "sources": [54],
+      "kind": "feature",
+      "checks": [
+        "Persist independent stop/hold/retry reasons and reevaluate capacity and declared dependencies.",
+        "Skip quota-missed schedules and retain absolute deadlines and unsafe-retry review.",
+        "Browser E2E observes correct partial restoration after account funding/reset and no automatic compatibility acknowledgment."
+      ],
+      "id": "67",
+      "blockedBy": ["66"],
+      "state": "published-and-verified",
+      "filename": "67-resume-eligible-desired-running-work-after-allowance-returns.md",
+      "issueNumber": 93,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/93",
+      "nativeBlockers": [92]
+    },
+    {
+      "title": "Apply UTC resets and preserve purchased-extension terms",
+      "deliver": "The account view reports included/purchased allowance, exact reset/expiry and the carry-forward terms recorded at purchase.",
+      "sources": [55],
+      "kind": "feature",
+      "checks": [
+        "Reset included allowance monthly in UTC without carry-forward and consume it before purchased CU-hours.",
+        "Purchased carry-forward defaults off; configuration changes affect future purchases only and upgrades never reset consumed usage.",
+        "Browser E2E covers month boundaries, expired extensions, mixed grants and preservation of earlier purchase terms."
+      ],
+      "id": "68",
+      "blockedBy": ["67"],
+      "state": "published-and-verified",
+      "filename": "68-apply-utc-resets-and-preserve-purchased-extension-terms.md",
+      "issueNumber": 94,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/94",
+      "nativeBlockers": [93]
+    },
+    {
+      "title": "Review an exact INR plan or CU-extension quote",
+      "deliver": "An owner previews the current-period amount, future renewal consent and added allowance before checkout.",
+      "sources": [56],
+      "kind": "feature",
+      "checks": [
+        "Use integer paise and exact remaining UTC seconds; expire quotes after 900 seconds or at the month boundary.",
+        "Offer versioned 100/500/2000-CU-hour extension terms and entitled plan/profile choices.",
+        "Browser E2E covers quote expiry/rounding and disabled checkout without verified merchant approval and real INR price bindings."
+      ],
+      "id": "69",
+      "blockedBy": ["68"],
+      "state": "published-and-verified",
+      "filename": "69-review-an-exact-inr-plan-or-cu-extension-quote.md",
+      "issueNumber": 95,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/95",
+      "nativeBlockers": [94]
+    },
+    {
+      "title": "Capture one Razorpay payment and grant allowance once",
+      "deliver": "A verified captured Order adds the correct entitlement to the account while duplicate or forged events cannot create another grant.",
+      "sources": [57],
+      "kind": "feature",
+      "checks": [
+        "Verify raw signed callbacks/events, expected owner/amount/currency/mode, durable inbox and payment/grant deduplication.",
+        "Reconcile late/unknown/refunded/disputed outcomes rather than blindly retrying a create or trusting checkout redirects/mandate authentication.",
+        "Browser E2E covers successful payment, replay/races/failure and restored account state; real checkout activation requires P16 evidence."
+      ],
+      "id": "70",
+      "blockedBy": ["69"],
+      "state": "published-and-verified",
+      "filename": "70-capture-one-razorpay-payment-and-grant-allowance-once.md",
+      "issueNumber": 96,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/96",
+      "nativeBlockers": [95]
+    },
+    {
+      "title": "Start a prorated paid period with explicit future renewal consent",
+      "deliver": "A Free owner pays for the remaining period and separately authorizes a fixed monthly renewal beginning at the next UTC boundary.",
+      "sources": [58],
+      "kind": "feature",
+      "checks": [
+        "Grant current rights only after verified captured Order and preserve consumed usage.",
+        "Keep one intended future collector and show incomplete renewal authorization separately if setup fails after current-period payment.",
+        "Browser E2E verifies amount/period/allowance and cancellation/failure of either consent step."
+      ],
+      "id": "71",
+      "blockedBy": ["70"],
+      "state": "published-and-verified",
+      "filename": "71-start-a-prorated-paid-period-with-explicit-future-renewal-consent.md",
+      "issueNumber": 97,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/97",
+      "nativeBlockers": [96]
+    },
+    {
+      "title": "Upgrade a plan using safe replacement-mandate handoff",
+      "deliver": "A paid owner upgrades immediately without two intended renewal collectors or duplicated current-period allowance.",
+      "sources": [58],
+      "kind": "feature",
+      "checks": [
+        "Collect the incremental prorated Order and obtain fresh replacement consent for restricted card/UPI changes.",
+        "Reconcile unknown create/cancel outcomes, duplicate captured renewal/refund and old/new mandate state before retry.",
+        "Browser E2E verifies preserved usage, upgraded profiles and visible future authorization failure."
+      ],
+      "id": "72",
+      "blockedBy": ["71"],
+      "state": "published-and-verified",
+      "filename": "72-upgrade-a-plan-using-safe-replacement-mandate-handoff.md",
+      "issueNumber": 98,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/98",
+      "nativeBlockers": [97]
+    },
+    {
+      "title": "Schedule downgrade or cancellation for the next period",
+      "deliver": "An owner sees next-period downgrade/cancellation while current rights remain accurate and retained data is never shrunk automatically.",
+      "sources": [58],
+      "kind": "feature",
+      "checks": [
+        "Persist the effective UTC boundary and correct future collector cancellation/change intent.",
+        "At eligibility loss pause incompatible profiles while retaining data and consumed usage.",
+        "Browser E2E verifies effective dates, repeated requests, boundary races and explicit compatible-profile recovery."
+      ],
+      "id": "73",
+      "blockedBy": ["72"],
+      "state": "published-and-verified",
+      "filename": "73-schedule-downgrade-or-cancellation-for-the-next-period.md",
+      "issueNumber": 99,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/99",
+      "nativeBlockers": [98]
+    },
+    {
+      "title": "Reconcile 48-hour renewal-only grace without duplicate grants",
+      "deliver": "An eligible renewal can temporarily continue at prior-tier limits while the UI truthfully reports pending collection and later settlement or fallback.",
+      "sources": [59],
+      "kind": "feature",
+      "checks": [
+        "One provisional included grant shares the existing consumption ledger; verified capture confirms it once.",
+        "Enforce the UTC-boundary deadline and exclude initial purchases/upgrades/extensions/revoked or cancelled mandates/disputes/plan expansion.",
+        "Browser E2E covers delayed/retried/failed/revoked renewal, expiry and fallback minus consumed usage without invented debt."
+      ],
+      "id": "74",
+      "blockedBy": ["73"],
+      "state": "published-and-verified",
+      "filename": "74-reconcile-48-hour-renewal-only-grace-without-duplicate-grants.md",
+      "issueNumber": 100,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/100",
+      "nativeBlockers": [99]
+    },
+    {
+      "title": "Explain account usage, limits and billing state in one view",
+      "deliver": "An owner drills from account totals into project/resource usage and sees reset/expiry, hardware eligibility, queued capacity and purchase/renewal state.",
+      "sources": [60],
+      "kind": "feature",
+      "checks": [
+        "Keep project/app counts unlimited while clearly showing finite storage/transfer, active-CU and concurrency.",
+        "Present actionable suspension, quotation, incomplete-consent and recovery state without hidden fees.",
+        "Browser E2E covers ownership, reload, boundary updates and consistent errors across supported actions."
+      ],
+      "id": "75",
+      "blockedBy": ["74"],
+      "state": "published-and-verified",
+      "filename": "75-explain-account-usage-limits-and-billing-state-in-one-view.md",
+      "issueNumber": 101,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/101",
+      "nativeBlockers": [100]
+    },
+    {
+      "title": "Deliver durable owner notifications and show delivery failures",
+      "deliver": "Release/compatibility/quota/operational notices survive restarts and remain actionable in the UI even if email bounces.",
+      "sources": [61],
+      "kind": "feature",
+      "checks": [
+        "Use verified Resend sending scope, a durable outbox and signed delivery/bounce inbox.",
+        "Retain notification identity beyond the 24-hour provider idempotency window and reconcile unknown outcomes rather than blind resend.",
+        "Browser E2E verifies one logical notification, pending/failed delivery and unaffected compatibility controls; gate real email on P17."
+      ],
+      "id": "76",
+      "blockedBy": ["75"],
+      "state": "published-and-verified",
+      "filename": "76-deliver-durable-owner-notifications-and-show-delivery-failures.md",
+      "issueNumber": 102,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/102",
+      "nativeBlockers": [101]
+    },
+    {
+      "title": "Upload and download private bounded artifacts through the gateway",
+      "deliver": "An authorized owner/execution stores or retrieves a verified artifact/result/backup without public bucket access or parent credentials.",
+      "sources": [62],
+      "kind": "feature",
+      "checks": [
+        "Use separate private R2 artifact/backup scopes, authenticated headers, manifests/hashes and bounded expiring uploads/reads.",
+        "Exercise actual required S3 and multipart failure/abort behavior; keep backup encryption keys outside object storage.",
+        "Browser E2E covers permitted download/upload, foreign/expired/oversized denial and truthful provider errors; require real P10 verification."
+      ],
+      "id": "77",
+      "blockedBy": ["76"],
+      "state": "published-and-verified",
+      "filename": "77-upload-and-download-private-bounded-artifacts-through-the-gateway.md",
+      "issueNumber": 103,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/103",
+      "nativeBlockers": [102]
+    },
+    {
+      "title": "Preview and run reference-aware image cleanup",
+      "deliver": "An operator removes only unreferenced owned registry content while pinned runs, current releases and rollback records retain their images.",
+      "sources": [63],
+      "kind": "feature",
+      "checks": [
+        "Keep trusted publisher/broker and separate GC authority; nodes receive only execution-authorized digest content.",
+        "Verify ownership/reference checks and reconcile partial GC without deleting foreign or active images.",
+        "Browser E2E shows the cleanup plan/result and a negative referenced-image case using actual verified registry behavior."
+      ],
+      "id": "78",
+      "blockedBy": ["77"],
+      "state": "published-and-verified",
+      "filename": "78-preview-and-run-reference-aware-image-cleanup.md",
+      "issueNumber": 104,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/104",
+      "nativeBlockers": [103]
+    },
+    {
+      "title": "Expire retained task objects without breaking active runs",
+      "deliver": "Owners see bounded retention and expired results while active accepted work retains required payloads/checkpoints.",
+      "sources": [64],
+      "kind": "feature",
+      "checks": [
+        "Apply catalog object/log/queue/result/checkpoint/fanout bounds at their corresponding workflows.",
+        "Start terminal-data retention only after terminal state; retain idempotency metadata without recreating expired results.",
+        "Browser E2E verifies expiration, safe logs, storage-cap degradation and preserved active-run progress."
+      ],
+      "id": "79",
+      "blockedBy": ["78"],
+      "state": "published-and-verified",
+      "filename": "79-expire-retained-task-objects-without-breaking-active-runs.md",
+      "issueNumber": 105,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/105",
+      "nativeBlockers": [104]
+    },
+    {
+      "title": "Enforce storage and public-transfer exhaustion locally",
+      "deliver": "An affected resource or traffic path reports its limit while unrelated account resources remain available.",
+      "sources": [64],
+      "kind": "feature",
+      "checks": [
+        "Count exact allocated persistent capacity, stored object/backup bytes and customer public outbound transfer with plan/rate limits.",
+        "Block growth or suspend safely before corruption, preserve data and exclude private/management health traffic from the customer transfer meter.",
+        "Browser E2E verifies targeted errors/recovery, byte/rate accounting and distinction from account-wide CU suspension."
+      ],
+      "id": "80",
+      "blockedBy": ["79"],
+      "state": "published-and-verified",
+      "filename": "80-enforce-storage-and-public-transfer-exhaustion-locally.md",
+      "issueNumber": 106,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/106",
+      "nativeBlockers": [105]
+    },
+    {
+      "title": "Add another private workload node and place owned work",
+      "deliver": "An operator enrolls a second eligible node and sees work placed on verified capacity without customer task-code changes.",
+      "sources": [65],
+      "kind": "feature",
+      "checks": [
+        "Preserve private authenticated cross-node networking, ownership, reservations and scoped image/data transport.",
+        "Reject stale capability advertisements and do not combine several small hosts into one oversized PG instance.",
+        "Browser E2E verifies placement, capacity status and continued account attribution; real extra-host access is a recorded prerequisite."
+      ],
+      "id": "81",
+      "blockedBy": ["80"],
+      "state": "published-and-verified",
+      "filename": "81-add-another-private-workload-node-and-place-owned-work.md",
+      "issueNumber": 107,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/107",
+      "nativeBlockers": [106]
+    },
+    {
+      "title": "Recover from node loss or revocation without duplicate authority",
+      "deliver": "The console reports node loss/revocation and recovers only work whose old execution is conclusively terminated or fenced.",
+      "sources": [65],
+      "kind": "feature",
+      "checks": [
+        "Exercise partition, reboot, stale assignment/result and revoked node credentials across actual supported nodes.",
+        "Quarantine uncertain capacity and preserve writer/retry safety instead of speculative replacement.",
+        "Browser E2E shows recovery/blocked state, retained data and exactly one current execution authority."
+      ],
+      "id": "82",
+      "blockedBy": ["81"],
+      "state": "published-and-verified",
+      "filename": "82-recover-from-node-loss-or-revocation-without-duplicate-authority.md",
+      "issueNumber": 108,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/108",
+      "nativeBlockers": [107]
+    },
+    {
+      "title": "Enable provisioning only for an approved pool and budget",
+      "deliver": "An operator explicitly enables a bounded resource pool; otherwise workload demand waits or reports capacity failure without provisioning.",
+      "sources": [66],
+      "kind": "feature",
+      "checks": [
+        "Default provisioning off, four nodes maximum per enabled pool and zero spend until approved operator policy.",
+        "Keep service reconciliation, capacity allocation and machine provisioning separate in durable operation state.",
+        "Browser E2E verifies policy edits, denied unapproved pools/spend and concurrent maximum-node enforcement."
+      ],
+      "id": "83",
+      "blockedBy": ["82"],
+      "state": "published-and-verified",
+      "filename": "83-enable-provisioning-only-for-an-approved-pool-and-budget.md",
+      "issueNumber": 109,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/109",
+      "nativeBlockers": [108]
+    },
+    {
+      "title": "Bootstrap an approved existing host through a durable operation",
+      "deliver": "An operator adds an approved existing machine and sees one reconciled bootstrap/enrollment result after retries or lost responses.",
+      "sources": [67],
+      "kind": "feature",
+      "checks": [
+        "Verify immutable host ownership and permitted private access; use short-lived bootstrap material and validated templates.",
+        "Reconcile uncertain operation outcomes before retry and advertise capacity only after authenticated preflight.",
+        "Browser E2E shows progress, failure/cleanup and denied foreign/unapproved host requests."
+      ],
+      "id": "84",
+      "blockedBy": ["83"],
+      "state": "published-and-verified",
+      "filename": "84-bootstrap-an-approved-existing-host-through-a-durable-operation.md",
+      "issueNumber": 110,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/110",
+      "nativeBlockers": [109]
+    },
+    {
+      "title": "Provision one approved MAAS ephemeral machine",
+      "deliver": "A policy-approved request allocates, deploys and enrolls one MAAS worker while uncertain responses converge on the intended machine.",
+      "sources": [67],
+      "kind": "feature",
+      "checks": [
+        "Use verified MAAS API 2.0/private BMC access and approved pool/immutable identities.",
+        "Inject lost allocation/deploy responses, verify inventory before retry and keep long-lived credentials out of bootstrap logs.",
+        "Browser E2E follows the durable operation and failure recovery; actual provisioning stays gated on P18 authority/evidence."
+      ],
+      "id": "85",
+      "blockedBy": ["84"],
+      "state": "published-and-verified",
+      "filename": "85-provision-one-approved-maas-ephemeral-machine.md",
+      "issueNumber": 111,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/111",
+      "nativeBlockers": [110]
+    },
+    {
+      "title": "Drain and retire an ephemeral node without losing data",
+      "deliver": "An operator drains owned work, proves stop/fencing, revokes identity and verifies sanitization before releasing an approved ephemeral machine.",
+      "sources": [68],
+      "kind": "feature",
+      "checks": [
+        "Preserve or safely migrate persistent data and retain uncertain reservations until termination is proven.",
+        "Never automatically reclaim controller or persistent-database hosts or reimage the sample host without separate authority.",
+        "Browser E2E verifies drain/release progress, partial failure recovery and sanitization evidence on permitted targets."
+      ],
+      "id": "86",
+      "blockedBy": ["85"],
+      "state": "published-and-verified",
+      "filename": "86-drain-and-retire-an-ephemeral-node-without-losing-data.md",
+      "issueNumber": 112,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/112",
+      "nativeBlockers": [111]
+    },
+    {
+      "title": "Verify supported CLI and SDK actions against console state",
+      "deliver": "An owner's supported CLI/SDK publication and task actions produce the same domain outcomes, warnings and status visible in the console.",
+      "sources": [69],
+      "kind": "feature",
+      "checks": [
+        "Cover the agreed publish/apply/force and task submit/status/cancel contracts without introducing customer Effect/style requirements.",
+        "Reuse authenticated typed operations and preserve account quota, ownership, generation and compatibility semantics.",
+        "Browser E2E observes the externally initiated operations; supporting CLI/SDK protocol tests confirm parity."
+      ],
+      "id": "87",
+      "blockedBy": ["86"],
+      "state": "published-and-verified",
+      "filename": "87-verify-supported-cli-and-sdk-actions-against-console-state.md",
+      "issueNumber": 113,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/113",
+      "nativeBlockers": [112]
+    },
+    {
+      "title": "Inspect a bounded audit trail and degraded operations",
+      "deliver": "An administrator filters ownership-scoped audit records and identifies degraded runtime, quota, provisioning, backup or notification state.",
+      "sources": [70],
+      "kind": "feature",
+      "checks": [
+        "Record the required identity/secret/release/command/backup/payment/policy events without credential or customer secret output.",
+        "Retain security audit records for 365 days and expose bounded authorized search/diagnostics.",
+        "Browser E2E covers event visibility, foreign denial and an actionable degraded-state incident."
+      ],
+      "id": "88",
+      "blockedBy": ["87"],
+      "state": "published-and-verified",
+      "filename": "88-inspect-a-bounded-audit-trail-and-degraded-operations.md",
+      "issueNumber": 114,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/114",
+      "nativeBlockers": [113]
+    },
+    {
+      "title": "Restore control-plane state without resurrecting stale authority",
+      "deliver": "An operator restores platform state and sees live resources, accepted work and payment/outbox state reconciled safely.",
+      "sources": [71],
+      "kind": "feature",
+      "checks": [
+        "Fence pre-restore generations/credentials and preserve separately held root/recovery keys.",
+        "Reconcile PostgreSQL/Redis/outbox/leases, running resources and payment outcomes before resuming eligible work.",
+        "Verify the restored console and representative task/database/billing journeys against real bounded recovery fixtures."
+      ],
+      "id": "89",
+      "blockedBy": ["88"],
+      "state": "published-and-verified",
+      "filename": "89-restore-control-plane-state-without-resurrecting-stale-authority.md",
+      "issueNumber": 115,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/115",
+      "nativeBlockers": [114]
+    },
+    {
+      "title": "Migrate remaining identity and project flows to Effect",
+      "deliver": "Existing sign-in, project and repository-import journeys preserve their behavior while remaining active server workflows use scoped Effect services.",
+      "sources": [72],
+      "kind": "feature",
+      "checks": [
+        "Inventory and migrate only this flow batch using compatible expanded services/adapters; old forms remain for not-yet-migrated callers.",
+        "Browser E2E and existing auth/import workflow tests stay green, including ownership and failure paths.",
+        "Keep browser React and deterministic pure calculations ordinary TypeScript; pin/read the approved Effect guidance before changes."
+      ],
+      "id": "90",
+      "blockedBy": ["89"],
+      "state": "published-and-verified",
+      "filename": "90-migrate-remaining-identity-and-project-flows-to-effect.md",
+      "issueNumber": 116,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/116",
+      "nativeBlockers": [115]
+    },
+    {
+      "title": "Migrate remaining deployment and runtime-management flows to Effect",
+      "deliver": "Existing deployment, log and retirement console journeys preserve public contracts while remaining active server handlers use Effect.",
+      "sources": [72],
+      "kind": "feature",
+      "checks": [
+        "Use the established services/layers and typed schemas/errors; retain old forms for untouched caller batches.",
+        "Browser E2E and current API/Go/TypeScript/log/retirement contract tests stay green through adapter failures and cancellation.",
+        "Scope stream/process/connection cleanup and avoid detached background promises."
+      ],
+      "id": "91",
+      "blockedBy": ["90"],
+      "state": "published-and-verified",
+      "filename": "91-migrate-remaining-deployment-and-runtime-management-flows-to-effect.md",
+      "issueNumber": 117,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/117",
+      "nativeBlockers": [116]
+    },
+    {
+      "title": "Migrate remaining worker, task and provider workflows to Effect",
+      "deliver": "Background deployment/task/provisioning/notification/payment work preserves visible outcomes while remaining server-side effects use scoped Effect programs.",
+      "sources": [72],
+      "kind": "feature",
+      "checks": [
+        "Migrate remaining active worker/first-party SDK/CLI/provider entry paths in bounded flow batches using expanded compatible contracts.",
+        "Keep retry/deadline/cancellation/resource cleanup explicit and preserve durable operation/generation behavior.",
+        "Browser E2E plus supporting queue/worker/provider contracts verify failures/restarts; the Go manager stays behind its versioned contract."
+      ],
+      "id": "92",
+      "blockedBy": ["91"],
+      "state": "published-and-verified",
+      "filename": "92-migrate-remaining-worker-task-and-provider-workflows-to-effect.md",
+      "issueNumber": 118,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/118",
+      "nativeBlockers": [117]
+    },
+    {
+      "title": "Remove obsolete server paths after caller migration is verified",
+      "deliver": "The platform has one supported active TypeScript server implementation model with no remaining legacy callers or duplicate execution paths.",
+      "sources": [72],
+      "kind": "feature",
+      "checks": [
+        "Contract/remove the old compatibility forms only after all migration batches and call-site inventory are complete.",
+        "Verify the full UI/SDK/Go contract suite and root formatting/lint/type checks before claiming server-wide compliance.",
+        "Preserve ordinary customer JS/TS, browser React and the restricted Go implementation."
+      ],
+      "id": "93",
+      "blockedBy": ["92"],
+      "state": "published-and-verified",
+      "filename": "93-remove-obsolete-server-paths-after-caller-migration-is-verified.md",
+      "issueNumber": 119,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/119",
+      "nativeBlockers": [118]
+    },
+    {
+      "title": "Accept the complete browser and real-stack failure suite",
+      "deliver": "A release engineer demonstrates every approved service combination and critical failure journey through the console and actual supported infrastructure.",
+      "sources": [73],
+      "kind": "feature",
+      "checks": [
+        "Exercise cross-account denial, release/hold races, quota/payment/reset races, workers, PG recovery and retirement.",
+        "Require real evidence for activated providers/profiles; mocks and catalog checks do not count as hardware/security verification.",
+        "Publish reproducible results and keep public admission disabled on unresolved contract failures."
+      ],
+      "id": "94",
+      "blockedBy": ["93"],
+      "state": "published-and-verified",
+      "filename": "94-accept-the-complete-browser-and-real-stack-failure-suite.md",
+      "issueNumber": 120,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/120",
+      "nativeBlockers": [119]
+    },
+    {
+      "title": "Complete independent security and operational acceptance",
+      "deliver": "Operators have reviewed findings, approved hardware/provider evidence and tested patching, incident, backup and recovery procedures.",
+      "sources": [74],
+      "kind": "feature",
+      "checks": [
+        "Record independent assessment findings/disposition and ensure no unresolved issue defeats the supported isolation model.",
+        "Verify sender/merchant/bucket/registry/pool permissions, key custody, abuse handling and human-authorized live payment checks.",
+        "Demonstrate relevant administrator recovery/incident journeys; agents drive executable checks and report external-only approvals precisely."
+      ],
+      "id": "95",
+      "blockedBy": ["94"],
+      "state": "published-and-verified",
+      "filename": "95-complete-independent-security-and-operational-acceptance.md",
+      "issueNumber": 121,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/121",
+      "nativeBlockers": [120]
+    },
+    {
+      "title": "Onboard the first consumer and enable the full production-only release",
+      "deliver": "A newly authenticated customer completes representative FE/BE/DB/Jobs/billing/provisioning journeys with ordinary JS/TS after every release gate passes.",
+      "sources": [75],
+      "kind": "feature",
+      "checks": [
+        "Deliver the full approved first-release vision, one production environment, unlimited account project/app counts and independent hardware.",
+        "All preceding tickets and every activated provider/offered-profile/security gate have accepted evidence.",
+        "Open public self-service only after successful consumer UI acceptance; do not substitute a partial private-mode launch."
+      ],
+      "id": "96",
+      "blockedBy": ["95"],
+      "state": "published-and-verified",
+      "filename": "96-onboard-the-first-consumer-and-enable-the-full-production-only-release.md",
+      "issueNumber": 122,
+      "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/122",
+      "nativeBlockers": [121]
+    }
+  ],
+  "userApprovalReceived": true,
+  "publishedAt": "2026-11-07T11:14:45.296Z",
+  "verifiedAt": "2026-11-07T11:15:04.665Z"
+}

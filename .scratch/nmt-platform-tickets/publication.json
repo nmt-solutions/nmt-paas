@@ -1,0 +1,871 @@
+{
+  "status": "verified",
+  "userApprovalReceived": true,
+  "repository": "nmt-solutions/nmt-paas",
+  "parentIssue": 28,
+  "startedAt": "2026-11-07T11:08:19.824Z",
+  "lastMutationStartedAt": 1794050081069,
+  "issues": {
+    "10": {
+      "number": 36,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/36",
+      "existing": false,
+      "complete": true,
+      "title": "[T10] Prefactor the existing status/log UI into the E2E acceptance harness",
+      "expectedBlockers": [27],
+      "bodySha256": "c088675bfb35bf1f06ca402126c67a8b6f66f27b3006046f19f30c488a0dfc8c"
+    },
+    "11": {
+      "number": 37,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/37",
+      "existing": false,
+      "complete": true,
+      "title": "[T11] Initialize fresh NMT test state and show the cleanup result",
+      "expectedBlockers": [36],
+      "bodySha256": "220aa2063e392daf1c75aa5795e5652ec60504a6ca29e43d58ce51da06d05002"
+    },
+    "12": {
+      "number": 38,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/38",
+      "existing": false,
+      "complete": true,
+      "title": "[T12] Create one account plan and Free allowance through sign-in",
+      "expectedBlockers": [37],
+      "bodySha256": "a4399ab2ecb3b794f2f53b784fd11158d11379afa4fe40b2f6662ab2f829e5ab"
+    },
+    "13": {
+      "number": 39,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/39",
+      "existing": false,
+      "complete": true,
+      "title": "[T13] Protect management sessions and sensitive administrator actions",
+      "expectedBlockers": [38],
+      "bodySha256": "05e61fb2378f1cadfb1421db8d8070e2ffe88178a2cbd111ad8474d42d596f10"
+    },
+    "14": {
+      "number": 40,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/40",
+      "existing": false,
+      "complete": true,
+      "title": "[T14] Issue and revoke a scoped service credential from the console",
+      "expectedBlockers": [39],
+      "bodySha256": "8ba2b6019b400f5b72f94a6ef90e23bbfe3478f6865317d6e9cde8fb48ca12d4"
+    },
+    "15": {
+      "number": 41,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/41",
+      "existing": false,
+      "complete": true,
+      "title": "[T15] Deny cross-account project and deployment actions",
+      "expectedBlockers": [40],
+      "bodySha256": "598f9f8cf7b5270e4b1eb4fe75454319d6635b1e8be444de4d3a2e9f7cd39b66"
+    },
+    "16": {
+      "number": 42,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/42",
+      "existing": false,
+      "complete": true,
+      "title": "[T16] Create unlimited optional project and service definitions",
+      "expectedBlockers": [41],
+      "bodySha256": "f766dc672cacabb376fc578b6465e1a09f44a78421d321e984f0b381cd46a15c"
+    },
+    "17": {
+      "number": 43,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/43",
+      "existing": false,
+      "complete": true,
+      "title": "[T17] Choose a production service's deployed branch",
+      "expectedBlockers": [42],
+      "bodySha256": "cd5879482c15abb11a11f54a7afd9569101f7f6919164415b5f783b5831c666e"
+    },
+    "18": {
+      "number": 44,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/44",
+      "existing": false,
+      "complete": true,
+      "title": "[T18] Save independent hardware choices from the validated catalog",
+      "expectedBlockers": [43],
+      "bodySha256": "58f566ecbce70906b0d6ee6fd290cd0ef04f4fb0e722c533df14617681fa7b52"
+    },
+    "19": {
+      "number": 45,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/45",
+      "existing": false,
+      "complete": true,
+      "title": "[T19] Retry a deployment request and recover the same operation",
+      "expectedBlockers": [44],
+      "bodySha256": "6343e55e97c9d873ae66703b039955e85d4418ab11eb416902451129375a54f5"
+    },
+    "20": {
+      "number": 46,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/46",
+      "existing": false,
+      "complete": true,
+      "title": "[T20] Create and update an encrypted scoped secret",
+      "expectedBlockers": [45],
+      "bodySha256": "48567da42753af1cd5d18bd659cefbfd60c2fb07e002ccc8ebd6ccb10d95b0ea"
+    },
+    "21": {
+      "number": 47,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/47",
+      "existing": false,
+      "complete": true,
+      "title": "[T21] Classify public configuration and private secret consumers",
+      "expectedBlockers": [46],
+      "bodySha256": "4e6e8c2094e645ee5d261faea333490ba91447221fb14ce3e1fd232178ddf7a1"
+    },
+    "22": {
+      "number": 48,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/48",
+      "existing": false,
+      "complete": true,
+      "title": "[T22] Rotate secret keys and revoke affected consumers",
+      "expectedBlockers": [47],
+      "bodySha256": "abcf71200d4089a26a7422fe09e9b55f65871fc47cbb46d4ff62f4ab26fbb4a7"
+    },
+    "23": {
+      "number": 49,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/49",
+      "existing": false,
+      "complete": true,
+      "title": "[T23] Inspect and stop an owned runtime through scoped node authority",
+      "expectedBlockers": [48],
+      "bodySha256": "be60a2c0e7e08ddaa4668138b758504beb3a923b5490db4df38ef5bf38a2ea88"
+    },
+    "24": {
+      "number": 50,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/50",
+      "existing": false,
+      "complete": true,
+      "title": "[T24] Enroll a verified node and revoke its capacity advertisement",
+      "expectedBlockers": [49],
+      "bodySha256": "d9e2176a21b159e0922ab230861db4843a02c14ed6031afa747e9edd42b1ff33"
+    },
+    "25": {
+      "number": 51,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/51",
+      "existing": false,
+      "complete": true,
+      "title": "[T25] Reserve hardware or show a bounded capacity wait",
+      "expectedBlockers": [50],
+      "bodySha256": "74dea740778070da993fdb9ddc9475656af2ce39e60a97ad93a60444eb0068be"
+    },
+    "26": {
+      "number": 52,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/52",
+      "existing": false,
+      "complete": true,
+      "title": "[T26] Run an owned execution in an independent Kata VM",
+      "expectedBlockers": [51],
+      "bodySha256": "66b0ddaf9769f5805cfdf1a72b2a6e0b7653b8aa35ae6fc9a2100f67b0b29439"
+    },
+    "27": {
+      "number": 53,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/53",
+      "existing": false,
+      "complete": true,
+      "title": "[T27] Connect one private service binding and deny foreign routes",
+      "expectedBlockers": [52],
+      "bodySha256": "9c85960be613d029a05f81791fb98cc99513973ce4627231ed59a95c80d1dc72"
+    },
+    "28": {
+      "number": 54,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/54",
+      "existing": false,
+      "complete": true,
+      "title": "[T28] Attach a verified HTTPS domain and reject unsafe destinations",
+      "expectedBlockers": [53],
+      "bodySha256": "26f60029bd79276f5375603f5a8c4df3910367feeb76e3bff85b5202eef65699"
+    },
+    "29": {
+      "number": 55,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/55",
+      "existing": false,
+      "complete": true,
+      "title": "[T29] Expose recovery-required state after uncertain termination",
+      "expectedBlockers": [54],
+      "bodySha256": "527282f51f9ccb69aaf1c6a63ab2f9a9a2afa835f34ed0348aa8e1e98b00f9c5"
+    },
+    "30": {
+      "number": 56,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/56",
+      "existing": false,
+      "complete": true,
+      "title": "[T30] Build a selected commit and run its resulting image",
+      "expectedBlockers": [55],
+      "bodySha256": "48aea37578f06320428a732ebe96147dcfa9133c187a4088d296271498b396d7"
+    },
+    "31": {
+      "number": 57,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/57",
+      "existing": false,
+      "complete": true,
+      "title": "[T31] Publish images without retaining platform build credentials",
+      "expectedBlockers": [56],
+      "bodySha256": "b420086ac5ded5eb0acacbcd8c6247edb248df6a7185b2b74a71d2893ebd9c1c"
+    },
+    "32": {
+      "number": 58,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/58",
+      "existing": false,
+      "complete": true,
+      "title": "[T32] Apply releases through one warning and force flow",
+      "expectedBlockers": [57],
+      "bodySha256": "853983cf94afb4f0c3b4cb8d40cdefb3cd4139b23ddf58b595946c4844092cf7"
+    },
+    "33": {
+      "number": 59,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/59",
+      "existing": false,
+      "complete": true,
+      "title": "[T33] Automatically release deployed-branch pushes without stale promotion",
+      "expectedBlockers": [58],
+      "bodySha256": "62909b29b4203b6d42ea0631f9f8961c43a5cd0b87559d7b7f4b15ced4ac44a9"
+    },
+    "34": {
+      "number": 60,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/60",
+      "existing": false,
+      "complete": true,
+      "title": "[T34] Promote only ready releases and preserve truthful rollback state",
+      "expectedBlockers": [59],
+      "bodySha256": "0ca377440f5bbb4b5737acbc3e59ed2ef12d218845e5c115c4bac5f03c1b7ddd"
+    },
+    "35": {
+      "number": 61,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/61",
+      "existing": false,
+      "complete": true,
+      "title": "[T35] Start, stop and restart one service independently",
+      "expectedBlockers": [60],
+      "bodySha256": "e14eaeefa7a26bde939bafc71fb4729861e9d8f492a5c3e4ab8d141574118841"
+    },
+    "36": {
+      "number": 62,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/62",
+      "existing": false,
+      "complete": true,
+      "title": "[T36] Resize an app without changing its siblings",
+      "expectedBlockers": [61],
+      "bodySha256": "8febc79f39b5c99d76fe30f893bd388bd34901eae942cc525a40372fabc9b1a3"
+    },
+    "37": {
+      "number": 63,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/63",
+      "existing": false,
+      "complete": true,
+      "title": "[T37] Retire an owned service and recover partial cleanup",
+      "expectedBlockers": [62],
+      "bodySha256": "83ec973c18a249da68537ef7ddb4f4abe114f4af9dd42bd0567bd6306416ca06"
+    },
+    "38": {
+      "number": 64,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/64",
+      "existing": false,
+      "complete": true,
+      "title": "[T38] Operate frontend and backend as independent services",
+      "expectedBlockers": [63],
+      "bodySha256": "d39deea03fd26d4023fd9babcf0110b5dcdfd1ba9a50104b714fbfee47d2238e"
+    },
+    "39": {
+      "number": 65,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/65",
+      "existing": false,
+      "complete": true,
+      "title": "[T39] Provision PostgreSQL with private and explicitly enabled external access",
+      "expectedBlockers": [64],
+      "bodySha256": "f5f41cba792db47fefb36fc6b2604116093238cc2774f0a93b841d2b62a2e4a2"
+    },
+    "40": {
+      "number": 66,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/66",
+      "existing": false,
+      "complete": true,
+      "title": "[T40] Enforce usable PostgreSQL storage without consuming its system reserve",
+      "expectedBlockers": [65],
+      "bodySha256": "2b97caa8d46cf2de3ab6f6470f24fa453e1f63d5a7693b9f9921a72d94a7e662"
+    },
+    "41": {
+      "number": 67,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/67",
+      "existing": false,
+      "complete": true,
+      "title": "[T41] Suspend idle PostgreSQL and wake its stable endpoint",
+      "expectedBlockers": [66],
+      "bodySha256": "8167b9e4caef80ece0f625178060b8b6c5ee789f6ce79b10121a05c616ad2f3d"
+    },
+    "42": {
+      "number": 68,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/68",
+      "existing": false,
+      "complete": true,
+      "title": "[T42] Resize and autoscale PostgreSQL within validated profile limits",
+      "expectedBlockers": [67],
+      "bodySha256": "54e9b347891a4b8722e1ac2095a619707cb6c9a0bfb8f9df33d04c45f0d3deb8"
+    },
+    "43": {
+      "number": 69,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/69",
+      "existing": false,
+      "complete": true,
+      "title": "[T43] Create an encrypted PostgreSQL backup and bounded snapshot",
+      "expectedBlockers": [68],
+      "bodySha256": "6772a5ad09b2e6913be88331d3ff89640c7b9cc8ca1dccaaf0de87a4afd017ea"
+    },
+    "44": {
+      "number": 70,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/70",
+      "existing": false,
+      "complete": true,
+      "title": "[T44] Retain WAL and display the available point-in-time restore window",
+      "expectedBlockers": [69],
+      "bodySha256": "cbda10c79624e1c695ef4009513d53d2e272764b939845a41ab5cea648587d14"
+    },
+    "45": {
+      "number": 71,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/71",
+      "existing": false,
+      "complete": true,
+      "title": "[T45] Restore PostgreSQL to an admitted owned target",
+      "expectedBlockers": [70],
+      "bodySha256": "06ebca80eded7cc577df18bdda10cd88be3e367f84caf145533909d5eab332f5"
+    },
+    "46": {
+      "number": 72,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/72",
+      "existing": false,
+      "complete": true,
+      "title": "[T46] Upgrade a PostgreSQL engine through a controlled operation",
+      "expectedBlockers": [71],
+      "bodySha256": "3db70b817dacb4a339e2c04a1ea9879d6199ef51f110ed457d57925989457836"
+    },
+    "47": {
+      "number": 73,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/73",
+      "existing": false,
+      "complete": true,
+      "title": "[T47] Preserve PostgreSQL data during stop and quota exhaustion",
+      "expectedBlockers": [72],
+      "bodySha256": "ac36fbd8614147e97ce67234057d046bf5f9bf69069dd78bb224051779575c91"
+    },
+    "48": {
+      "number": 74,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/74",
+      "existing": false,
+      "complete": true,
+      "title": "[T48] Register ordinary JavaScript and TypeScript task modules",
+      "expectedBlockers": [73],
+      "bodySha256": "c1989427e3e2f5dd78e1d48e736de36e1b965506571bb73f4b88101dc9d2fc64"
+    },
+    "49": {
+      "number": 75,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/75",
+      "existing": false,
+      "complete": true,
+      "title": "[T49] Publish immutable job releases without moving existing runs",
+      "expectedBlockers": [74],
+      "bodySha256": "81c1330ac99c2f44622e766e5422eb88efb1358be910ba8364ed7dc9f5e127e5"
+    },
+    "50": {
+      "number": 76,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/76",
+      "existing": false,
+      "complete": true,
+      "title": "[T50] Submit one durable idempotent task run from the console",
+      "expectedBlockers": [75],
+      "bodySha256": "828bfbf1dea3223ce6a5b773100943657d93b7a14251622a9a59d77087288aa5"
+    },
+    "51": {
+      "number": 77,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/77",
+      "existing": false,
+      "complete": true,
+      "title": "[T51] Execute a queued run and display its result",
+      "expectedBlockers": [76],
+      "bodySha256": "08ae760ed1b0140351116c2b0a26163ae71867c83e78770d5293b443415550ab"
+    },
+    "52": {
+      "number": 78,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/78",
+      "existing": false,
+      "complete": true,
+      "title": "[T52] Retry only declared-safe tasks with bounded policy",
+      "expectedBlockers": [77],
+      "bodySha256": "25c92f1edb13eba01ddb5d367ebf41cf98a26875203f9de079b9f5072fbab069"
+    },
+    "53": {
+      "number": 79,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/79",
+      "existing": false,
+      "complete": true,
+      "title": "[T53] Schedule minute-resolution tasks without catch-up bursts",
+      "expectedBlockers": [78],
+      "bodySha256": "e6243eaf58130c7eb15efdc3e92fdd0e2a2aaf127916aaf7ec8ed598a8108a29"
+    },
+    "54": {
+      "number": 80,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/80",
+      "existing": false,
+      "complete": true,
+      "title": "[T54] Checkpoint a task, release hardware and resume the handler",
+      "expectedBlockers": [79],
+      "bodySha256": "1b6052e0ba5fc5588eb147d1217217d96608ef0d45b77bd2edf3a8a0bfba8fe9"
+    },
+    "55": {
+      "number": 81,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/81",
+      "existing": false,
+      "complete": true,
+      "title": "[T55] Cancel tasks and enforce absolute run deadlines",
+      "expectedBlockers": [80],
+      "bodySha256": "bfad43f69ae533d013926173463bab19604f765b251f7aef02d2654fd9a49050"
+    },
+    "56": {
+      "number": 82,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/82",
+      "existing": false,
+      "complete": true,
+      "title": "[T56] Recover mandatory task cleanup independently of customer code",
+      "expectedBlockers": [81],
+      "bodySha256": "3f95e2776cc22cf87e24f45e2514bf04791ec431779a8f649bba97cfad508a03"
+    },
+    "57": {
+      "number": 83,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/83",
+      "existing": false,
+      "complete": true,
+      "title": "[T57] Run bounded failure and cancellation hooks as separate attempts",
+      "expectedBlockers": [82],
+      "bodySha256": "488566570a4f28d2b537fb9f84696e0413f992fe4141f45061f7183bc79e908e"
+    },
+    "58": {
+      "number": 84,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/84",
+      "existing": false,
+      "complete": true,
+      "title": "[T58] Hold older task attempts after a new job release",
+      "expectedBlockers": [83],
+      "bodySha256": "c09dd7e34df43c3ef7e9bba948455d34e8cc69382b574eb83b3e04a3c36354c4"
+    },
+    "59": {
+      "number": 85,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/85",
+      "existing": false,
+      "complete": true,
+      "title": "[T59] Hold task versions when their linked backend changes",
+      "expectedBlockers": [84],
+      "bodySha256": "037b805f9ca87754a03b7006f839ccf175d360c2e7d4ed65469676e65d23d0a7"
+    },
+    "60": {
+      "number": 86,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/86",
+      "existing": false,
+      "complete": true,
+      "title": "[T60] Resume reviewed compatibility holds and flag external changes",
+      "expectedBlockers": [85],
+      "bodySha256": "c030067ada237bfd9a8b7957840e3757f4e54560f2ebfe1b45de0e77b6a7f227"
+    },
+    "61": {
+      "number": 87,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/87",
+      "existing": false,
+      "complete": true,
+      "title": "[T61] Run a task in isolated local development",
+      "expectedBlockers": [86],
+      "bodySha256": "af848913f0648c335929193c58da12949b6669073625d4a51f2a33877c6988d3"
+    },
+    "62": {
+      "number": 88,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/88",
+      "existing": false,
+      "complete": true,
+      "title": "[T62] Coordinate task execution through provider replicas",
+      "expectedBlockers": [87],
+      "bodySha256": "77d8a95f15fc8b673e5ef18daac093d6b1c0404bd58b426fb44461faee72c668"
+    },
+    "63": {
+      "number": 89,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/89",
+      "existing": false,
+      "complete": true,
+      "title": "[T63] Explore task attempts, checkpoints, results and hooks",
+      "expectedBlockers": [88],
+      "bodySha256": "bdce958dac3514448c4a133d893c6da98e60127beb0d66b08bc509a19e17a5c0"
+    },
+    "64": {
+      "number": 90,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/90",
+      "existing": false,
+      "complete": true,
+      "title": "[T64] Reconcile one CU-hour ledger across all workload types",
+      "expectedBlockers": [89],
+      "bodySha256": "ce3c9e9a959470ef5437e39cfe9b0751e78a3cb5a81545713bc6e8ebf5712ed9"
+    },
+    "65": {
+      "number": 91,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/91",
+      "existing": false,
+      "complete": true,
+      "title": "[T65] Reserve account allowance safely across concurrent workers",
+      "expectedBlockers": [90],
+      "bodySha256": "49910480a32335f0be6957f7326ada89c48d0002654750a08ab6c89d06922ded"
+    },
+    "66": {
+      "number": 92,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/92",
+      "existing": false,
+      "complete": true,
+      "title": "[T66] Suspend all account compute when allowance runs out",
+      "expectedBlockers": [91],
+      "bodySha256": "554579486d601bb6febde3b00b0f5fc06240326832bbbd6fb3318628aa6dfcb0"
+    },
+    "67": {
+      "number": 93,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/93",
+      "existing": false,
+      "complete": true,
+      "title": "[T67] Resume eligible desired-running work after allowance returns",
+      "expectedBlockers": [92],
+      "bodySha256": "1f45604747e9ea3cdb5d84cd58eb3c48104e3de70350d0b10179510e3cf39f58"
+    },
+    "68": {
+      "number": 94,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/94",
+      "existing": false,
+      "complete": true,
+      "title": "[T68] Apply UTC resets and preserve purchased-extension terms",
+      "expectedBlockers": [93],
+      "bodySha256": "6221990ddd1c05a0aa81a4a9bba064066a0ed824b497c763ebb749389aeab716"
+    },
+    "69": {
+      "number": 95,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/95",
+      "existing": false,
+      "complete": true,
+      "title": "[T69] Review an exact INR plan or CU-extension quote",
+      "expectedBlockers": [94],
+      "bodySha256": "d367c2c3e57ecb5ff98e46009c6586416d45573a25f7bda4a0521b7430c00f21"
+    },
+    "70": {
+      "number": 96,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/96",
+      "existing": false,
+      "complete": true,
+      "title": "[T70] Capture one Razorpay payment and grant allowance once",
+      "expectedBlockers": [95],
+      "bodySha256": "f11ac25623f255cd94a8dbaa409556e20c07b044411dcb6a691a2fc28f7827d0"
+    },
+    "71": {
+      "number": 97,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/97",
+      "existing": false,
+      "complete": true,
+      "title": "[T71] Start a prorated paid period with explicit future renewal consent",
+      "expectedBlockers": [96],
+      "bodySha256": "9d4bbd0463569017d40cefb280e8f6914917fdcfefddef6a6b0b49dfee9e122c"
+    },
+    "72": {
+      "number": 98,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/98",
+      "existing": false,
+      "complete": true,
+      "title": "[T72] Upgrade a plan using safe replacement-mandate handoff",
+      "expectedBlockers": [97],
+      "bodySha256": "a98f75e791526a136b3b6a8575e4198a749cb2faa0a95ed4a646f9c619c7f695"
+    },
+    "73": {
+      "number": 99,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/99",
+      "existing": false,
+      "complete": true,
+      "title": "[T73] Schedule downgrade or cancellation for the next period",
+      "expectedBlockers": [98],
+      "bodySha256": "99c6a33594f00bc5d880f5a9d28f57855e205e83ab282a42f053e2fdfee26e75"
+    },
+    "74": {
+      "number": 100,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/100",
+      "existing": false,
+      "complete": true,
+      "title": "[T74] Reconcile 48-hour renewal-only grace without duplicate grants",
+      "expectedBlockers": [99],
+      "bodySha256": "df0500fe226edaf813c567b5c3151da662767ab1b5fbcdf4148e114946c5378f"
+    },
+    "75": {
+      "number": 101,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/101",
+      "existing": false,
+      "complete": true,
+      "title": "[T75] Explain account usage, limits and billing state in one view",
+      "expectedBlockers": [100],
+      "bodySha256": "7497c1684ead88986debd0322821a41997acbfc87816d739560ebadff8c25fc2"
+    },
+    "76": {
+      "number": 102,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/102",
+      "existing": false,
+      "complete": true,
+      "title": "[T76] Deliver durable owner notifications and show delivery failures",
+      "expectedBlockers": [101],
+      "bodySha256": "60da8d49cf301c33ff388ca20fa70ddcaa51d8332ee570d27a9ddded64d3e8e4"
+    },
+    "77": {
+      "number": 103,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/103",
+      "existing": false,
+      "complete": true,
+      "title": "[T77] Upload and download private bounded artifacts through the gateway",
+      "expectedBlockers": [102],
+      "bodySha256": "e249c514baf767080f7496d361afbf8f87d4f492fce52bc4a2abc391e7a8139a"
+    },
+    "78": {
+      "number": 104,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/104",
+      "existing": false,
+      "complete": true,
+      "title": "[T78] Preview and run reference-aware image cleanup",
+      "expectedBlockers": [103],
+      "bodySha256": "ebd6f576be6615f26deabaa5d1712e576605df6eb14cb985d623d0e4514b64d6"
+    },
+    "79": {
+      "number": 105,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/105",
+      "existing": false,
+      "complete": true,
+      "title": "[T79] Expire retained task objects without breaking active runs",
+      "expectedBlockers": [104],
+      "bodySha256": "47b3fe021b9ce60fa099c7a05c8a28f4101dfa3d9d52127613cf404c1d7997c2"
+    },
+    "80": {
+      "number": 106,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/106",
+      "existing": false,
+      "complete": true,
+      "title": "[T80] Enforce storage and public-transfer exhaustion locally",
+      "expectedBlockers": [105],
+      "bodySha256": "0887eee8afaad0551cb22e104638b6c9f96508a151fe530b3bc0f2aae53b8c58"
+    },
+    "81": {
+      "number": 107,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/107",
+      "existing": false,
+      "complete": true,
+      "title": "[T81] Add another private workload node and place owned work",
+      "expectedBlockers": [106],
+      "bodySha256": "d890c86304e1a8887db022e0c45f129a6a9015f1706aeebe60fb0923d0c2532a"
+    },
+    "82": {
+      "number": 108,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/108",
+      "existing": false,
+      "complete": true,
+      "title": "[T82] Recover from node loss or revocation without duplicate authority",
+      "expectedBlockers": [107],
+      "bodySha256": "d5d2d8b845546a55629c0fd940941118cf450308780a44f05aa8575906381c14"
+    },
+    "83": {
+      "number": 109,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/109",
+      "existing": false,
+      "complete": true,
+      "title": "[T83] Enable provisioning only for an approved pool and budget",
+      "expectedBlockers": [108],
+      "bodySha256": "73a61d0271691fee4edbfb610a0479182cb89924fa568a95a6ece7c84f4a19c3"
+    },
+    "84": {
+      "number": 110,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/110",
+      "existing": false,
+      "complete": true,
+      "title": "[T84] Bootstrap an approved existing host through a durable operation",
+      "expectedBlockers": [109],
+      "bodySha256": "380f67eba66f853671f616ac4e52bef2af3e66200a2904f78b1535855ac2c3b4"
+    },
+    "85": {
+      "number": 111,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/111",
+      "existing": false,
+      "complete": true,
+      "title": "[T85] Provision one approved MAAS ephemeral machine",
+      "expectedBlockers": [110],
+      "bodySha256": "80f794124fb5b1a744d7cbb165fbe866ac0ac8b827eab1dc7ed240320fefdcdc"
+    },
+    "86": {
+      "number": 112,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/112",
+      "existing": false,
+      "complete": true,
+      "title": "[T86] Drain and retire an ephemeral node without losing data",
+      "expectedBlockers": [111],
+      "bodySha256": "2d6d3ad82cca596164dbad6a1e483954402d64579959c524701d0e5c108bb195"
+    },
+    "87": {
+      "number": 113,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/113",
+      "existing": false,
+      "complete": true,
+      "title": "[T87] Verify supported CLI and SDK actions against console state",
+      "expectedBlockers": [112],
+      "bodySha256": "d2602b42672e40c63e96124e590cbd2af5a96174e3ab263544d33cd573f78556"
+    },
+    "88": {
+      "number": 114,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/114",
+      "existing": false,
+      "complete": true,
+      "title": "[T88] Inspect a bounded audit trail and degraded operations",
+      "expectedBlockers": [113],
+      "bodySha256": "3fc3b7c7bc05b567469e17334ba0de36caa0e560e355855655a94a7889979d28"
+    },
+    "89": {
+      "number": 115,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/115",
+      "existing": false,
+      "complete": true,
+      "title": "[T89] Restore control-plane state without resurrecting stale authority",
+      "expectedBlockers": [114],
+      "bodySha256": "5efd065eb65683885f52b10cb1e6e963fec7952eaeec4b89705b1fdfff411abd"
+    },
+    "90": {
+      "number": 116,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/116",
+      "existing": false,
+      "complete": true,
+      "title": "[T90] Migrate remaining identity and project flows to Effect",
+      "expectedBlockers": [115],
+      "bodySha256": "975be6cc98a917580b2653562966fc3db430de5c41ef9c50b7496538e82a652b"
+    },
+    "91": {
+      "number": 117,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/117",
+      "existing": false,
+      "complete": true,
+      "title": "[T91] Migrate remaining deployment and runtime-management flows to Effect",
+      "expectedBlockers": [116],
+      "bodySha256": "65ab79c11fcd09f38806cb57f88ac77b05995bd6c44762b75f74f9f8c5a3a0a1"
+    },
+    "92": {
+      "number": 118,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/118",
+      "existing": false,
+      "complete": true,
+      "title": "[T92] Migrate remaining worker, task and provider workflows to Effect",
+      "expectedBlockers": [117],
+      "bodySha256": "43ef6fd28fb77fbb4b8f9b92ccc6659625401117130e7f5cd1acd17985645e99"
+    },
+    "93": {
+      "number": 119,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/119",
+      "existing": false,
+      "complete": true,
+      "title": "[T93] Remove obsolete server paths after caller migration is verified",
+      "expectedBlockers": [118],
+      "bodySha256": "b76af47933c200301c2d7a009063bfe696b3dd53218823bb173faf067609b8db"
+    },
+    "94": {
+      "number": 120,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/120",
+      "existing": false,
+      "complete": true,
+      "title": "[T94] Accept the complete browser and real-stack failure suite",
+      "expectedBlockers": [119],
+      "bodySha256": "e1b385b226ec8c20472e37d516c2255c87715315124c51c7090e8c06e5c68b23"
+    },
+    "95": {
+      "number": 121,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/121",
+      "existing": false,
+      "complete": true,
+      "title": "[T95] Complete independent security and operational acceptance",
+      "expectedBlockers": [120],
+      "bodySha256": "b8ecf4f0e4f2bccd927eb37dde2925b380de80a044f95436f7babf788e37a0f6"
+    },
+    "96": {
+      "number": 122,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/122",
+      "existing": false,
+      "complete": true,
+      "title": "[T96] Onboard the first consumer and enable the full production-only release",
+      "expectedBlockers": [121],
+      "bodySha256": "7bad4b10ceecd062102b9c68592df6162ff459946b4033dd6f9a7de5c8e6e170"
+    },
+    "01": {
+      "number": 26,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/26",
+      "existing": true
+    },
+    "02": {
+      "number": 29,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/29",
+      "existing": false,
+      "complete": true,
+      "title": "[T02] POC: inventory the host and boot the pinned Kata stack",
+      "expectedBlockers": [26],
+      "bodySha256": "707dd397ebbbc9708418eaf3f8fffa65539cca8c64397608042c5b1b4a4c0df2"
+    },
+    "03": {
+      "number": 30,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/30",
+      "existing": false,
+      "complete": true,
+      "title": "[T03] POC: prove independent limits and workload isolation",
+      "expectedBlockers": [29],
+      "bodySha256": "717be579e2fa2d8dbe7024f0e6c2c381772f4aaed88eac5184a49e3fee8d58b2"
+    },
+    "04": {
+      "number": 31,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/31",
+      "existing": false,
+      "complete": true,
+      "title": "[T04] POC: build ordinary JS/TS in a disposable VM",
+      "expectedBlockers": [30],
+      "bodySha256": "3f0760e1c8c65c1c15401555d570e5089e45eb77e4d868176e9862c818589243"
+    },
+    "05": {
+      "number": 32,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/32",
+      "existing": false,
+      "complete": true,
+      "title": "[T05] POC: validate PostgreSQL SQL, usable storage and WAL limits",
+      "expectedBlockers": [31],
+      "bodySha256": "77e0e3a0a2105856a13b199bac62f5015ebbc29a628f1376a0ec04aae0f0c9a9"
+    },
+    "06": {
+      "number": 33,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/33",
+      "existing": false,
+      "complete": true,
+      "title": "[T06] POC: recover PostgreSQL and fence old writers",
+      "expectedBlockers": [32],
+      "bodySha256": "e58fa18aad6d6a3c01e82931172b6eff2912b577f5ac1ab27df878a98bdad399"
+    },
+    "07": {
+      "number": 34,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/34",
+      "existing": false,
+      "complete": true,
+      "title": "[T07] POC: verify available identity, image, object and email integrations",
+      "expectedBlockers": [33],
+      "bodySha256": "c39ef42b3f51f2832b2580935477cd294dece955f079360b1b027a188cb08d07"
+    },
+    "08": {
+      "number": 35,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/35",
+      "existing": false,
+      "complete": true,
+      "title": "[T08] POC: verify available India billing and provisioning integrations",
+      "expectedBlockers": [34],
+      "bodySha256": "fd3256a5960bdff545d3223e66fcfe5a3fd6137bfe188d4bf9396f10121dd9e5"
+    },
+    "09": {
+      "number": 27,
+      "url": "https://github.com/nmt-solutions/nmt-paas/issues/27",
+      "existing": true,
+      "pocBlockerLinked": true,
+      "expectedBlockers": [26, 35]
+    }
+  },
+  "updatedAt": "2026-11-07T11:14:45.296Z",
+  "finishedAt": "2026-11-07T11:14:45.296Z",
+  "verifiedAt": "2026-11-07T11:15:04.665Z"
+}
