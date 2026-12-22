@@ -9,6 +9,9 @@ test("sign-in and protected routes stay unavailable with credentials until hoste
 }) => {
   test.setTimeout(120_000);
   await page.goto(origin);
+  await expect(
+    page.getByText("Sign-in unavailable", { exact: true }),
+  ).toHaveCount(1);
   await expect(page.getByRole("link", { name: "Log in" })).toHaveCount(0);
   for (const path of [
     "/api/auth/login",

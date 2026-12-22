@@ -324,12 +324,14 @@ const ImportRepository = ({
           <DropdownMenuTrigger asChild>
             <Button variant="outline" className="w-full flex justify-between">
               <span className="flex items-center gap-2">
-                <Image
-                  height={16}
-                  width={16}
-                  src={frameworkPreset?.iconUrl ?? ""}
-                  alt={frameworkPreset?.framework ?? "unknown"}
-                />
+                {frameworkPreset?.iconUrl && (
+                  <Image
+                    height={16}
+                    width={16}
+                    src={frameworkPreset.iconUrl}
+                    alt=""
+                  />
+                )}
                 <p className="mt-0.5">
                   {frameworkPreset
                     ? frameworkPreset.framework === "unknown"

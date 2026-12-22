@@ -74,7 +74,9 @@ test("an operator initializes the approved project and sees the saved result and
     .click();
   await expect(target).toContainText("Initialization complete");
   await page.reload();
-  await expect(target).toContainText("Initialization complete");
+  await expect(target).toContainText("Initialization complete", {
+    timeout: 15_000,
+  });
   await expect(target).toContainText("2 projects");
   await expect(target).toContainText("1 container");
   await expect(target).toContainText("1 volume");

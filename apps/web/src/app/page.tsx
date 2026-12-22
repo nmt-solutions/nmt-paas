@@ -62,9 +62,9 @@ export default async function Home() {
               >
                 Go to dashboard <ArrowRight />
               </Link>
-            ) : (
+            ) : activation.workos ? (
               <SignIn />
-            )}
+            ) : null}
             <Link
               href="#how-it-works"
               className={buttonVariants({ size: "lg", variant: "outline" })}

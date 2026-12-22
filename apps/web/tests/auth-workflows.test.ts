@@ -169,6 +169,7 @@ function owner(userId: string, permissions: string[] = []) {
 test("an AuthKit context without a user cannot enter protected workflows", async () => {
   const caller = appRouter.createCaller({ userInfo: { user: null } });
   const workflows = [
+    () => caller.account.plan(),
     () => caller.project.list(),
     () => caller.project.deleteProject({ projectId: 1 }),
     () => caller.app.get({ appId: 1 }),
@@ -194,6 +195,30 @@ test("an AuthKit context without a user cannot enter protected workflows", async
   ];
   for (const workflow of workflows)
     await assert.rejects(workflow(), { code: "UNAUTHORIZED" });
+});
+
+test("simultaneous account reads grant Free compute once and preserve usage", async () => {
+  const userId = "monthly-grant-owner";
+  const caller = owner(userId);
+
+  async function readInParallel(expectedUsage: number) {
+    const requests = Array.from({ length: 32 }, () => caller.account.plan());
+    const plans = await Promise.all(requests);
+    for (const plan of plans) {
+      assert.equal(plan.plan, "Free");
+      assert.equal(plan.includedCuHours, 200);
+      assert.equal(plan.usedCuHours, expectedUsage);
+    }
+  }
+
+  await readInParallel(0);
+  const usage = await fixtures.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs" = 135000000000
+     WHERE "ownerId" = $1`,
+    [userId],
+  );
+  assert.equal(usage.rowCount, 1);
+  await readInParallel(37.5);
 });
 
 test("foreign callback state cannot modify another owner's connection", async () => {

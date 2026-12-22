@@ -69,6 +69,7 @@ export const test = base.extend<object, ConsoleWorker>({
       try {
         for (const file of [
           "src",
+          "public/assets",
           "postcss.config.mjs",
           "tsconfig.json",
           "package.json",

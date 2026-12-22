@@ -48,3 +48,8 @@ temporary application copies and use the loopback WorkOS provider.
 The project case uses a separate database, synthetic GitHub responses
 inside the test process and a loopback queue acknowledgement. No build
 or workload runs. The fixtures supply no evidence for real activation.
+
+For simultaneous database access, run `npm run test:auth --workspace web`
+with `AUTH_TEST_DATABASE_URL` pointing to a disposable local PostgreSQL
+database. The suite migrates a temporary schema and checks two batches of
+32 parallel account requests, before and after recording usage.
