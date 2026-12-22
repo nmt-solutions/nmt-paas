@@ -133,10 +133,15 @@ test(
       );
     }
     Object.assign(process.env, {
+      DOTENV_CONFIG_PATH: join(directory, "absent.env"),
       DB_ENV: "development",
       DEV_DATABASE_URL: url.href,
       PROD_DATABASE_URL: url.href,
       BASE_DOMAIN: "example.test",
+      WORKOS_CLIENT_ID: "fixture",
+      WORKOS_API_KEY: "fixture",
+      WORKOS_COOKIE_PASSWORD: "fixture".repeat(8),
+      NEXT_PUBLIC_WORKOS_REDIRECT_URI: "http://localhost/callback",
       GITHUB_APP_ID: "1",
       GITHUB_APP_SLUG: "fixture",
       GITHUB_APP_PRIVATE_KEY: "fixture-private-key",

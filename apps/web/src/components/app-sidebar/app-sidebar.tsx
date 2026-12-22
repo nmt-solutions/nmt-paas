@@ -13,7 +13,7 @@ import {
 
 export type Profile = Pick<
   UserInfo["user"],
-  "email" | "firstName" | "lastName" | "profilePictureUrl"
+  "id" | "email" | "firstName" | "lastName" | "profilePictureUrl"
 > &
   Pick<UserInfo, "permissions">;
 

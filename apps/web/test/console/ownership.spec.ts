@@ -129,6 +129,47 @@ test("returning from a denied app refreshes the project list after an account ch
   }
 });
 
+test("changing accounts in another tab clears the previous project's open actions", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  const nextTab = await page.context().newPage();
+  try {
+    await nextTab.goto(origin);
+    await openConsole(page, origin);
+    await page.getByRole("link", { name: "All projects" }).click();
+    await page.getByRole("button", { name: "Manage Studio" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const prompt = page.getByRole("heading", { name: "Delete Studio?" });
+    await expect(prompt).toBeVisible();
+
+    host.identity.id = "user_other";
+    await nextTab.getByRole("link", { name: "Log in" }).first().click();
+    await expect(
+      nextTab.getByRole("link", { name: "Open console" }),
+    ).toBeVisible({ timeout: 15_000 });
+    await page.bringToFront();
+    await expect(prompt).toHaveCount(0, { timeout: 10_000 });
+    await expect(
+      page.getByRole("heading", { name: "Private project" }),
+    ).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(/Studio|catalog/);
+
+    await nextTab.getByRole("link", { name: "Open console" }).click();
+    await nextTab.getByRole("button", { name: /Console Owner/ }).click();
+    await nextTab.getByRole("menuitem", { name: "Log out" }).click();
+    await expect(
+      page.getByText("Your session ended. Log in again."),
+    ).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator("body")).not.toContainText("Private project");
+  } finally {
+    host.identity.id = "user_owner";
+    await nextTab.close();
+  }
+});
+
 test("an app link must belong to the selected project", async ({
   page,
   consoleApp: { origin, host },

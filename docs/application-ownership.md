@@ -22,7 +22,10 @@ current owner. An active app must belong to that project and have the same
 creator. A deployment must also have that owner and creator. A supplied
 project or deployment ID must match the selected app. A missing or foreign
 resource has the same unavailable state. Going back to Projects fetches a
-fresh list, including when another tab has signed in to a different account.
+fresh list. Console tabs on the same origin announce the current account ID
+or sign-out with `BroadcastChannel`. A change reloads signed-in workspaces
+to clear dialogs and caches. No session data is sent. Each server request
+checks the session independently, including in browsers without this API.
 An open app retirement report rechecks access while visible and hides the
 previous outcome if the check fails.
 

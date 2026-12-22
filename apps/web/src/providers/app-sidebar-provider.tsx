@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import type { PropsWithChildren } from "react";
+import { useEffect, type PropsWithChildren } from "react";
 import { AppSidebar, type Profile } from "@/components/app-sidebar/app-sidebar";
 import { SiteHeader } from "@/components/app-sidebar/site-header";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
@@ -13,6 +13,26 @@ export default function AppSidebarProvider({
   profile,
 }: PropsWithChildren<{ profile: Profile | null }>) {
   const activeRoute = getActiveRoute(usePathname());
+  const ownerId = profile?.id ?? null;
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+
+    // The server decides who is signed in. A change in another tab only
+    // triggers a fresh load, discarding open dialogs and cached owner data.
+    const channel = new BroadcastChannel("nmt-console-owner");
+    channel.onmessage = ({ data }) => {
+      if (
+        ownerId &&
+        data !== ownerId &&
+        getActiveRoute(window.location.pathname)?.sidebar
+      ) {
+        window.location.reload();
+      }
+    };
+    channel.postMessage(ownerId);
+    return () => channel.close();
+  }, [ownerId]);
 
   if (!profile && activeRoute?.isProtected) {
     return (
