@@ -5,6 +5,7 @@ import { UpdateInput } from "../utils/types";
 import {
   activeAppEligibility,
   activeDeploymentEligibility,
+  activeDomains,
 } from "./app-eligibility";
 
 export const getProject = async (projectId: number) => {
@@ -20,7 +21,7 @@ export const getUserProjects = async (userId: string) => {
       apps: {
         where: activeAppEligibility(userId),
         with: {
-          appDomains: true,
+          appDomains: activeDomains(userId),
           deployments: { where: activeDeploymentEligibility(userId) },
         },
       },

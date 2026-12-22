@@ -22,6 +22,9 @@ test("only verified administrators can request publication recovery for another 
     expect((await retry(11)).status()).toBe(412);
     await verifyAdmin(page, origin);
     expect((await retry(21)).status()).toBe(412);
+    // A verified administrator can act for another owner only when the
+    // deployment, app and project agree on who that owner is.
+    expect((await retry(12)).status()).toBe(404);
   } finally {
     host.permissions.clear();
   }

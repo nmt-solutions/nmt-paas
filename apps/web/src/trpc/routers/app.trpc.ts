@@ -1,10 +1,9 @@
-import { saveEnvVars } from "@/services/env-vars";
+import { encrypt } from "@/services/env-vars";
 import { getUserApp, updateApp } from "@repo/database/access-layer/apps.dal";
 import {
+  createEnvVar,
   deactivateEnvVar,
-  getEnvVarKeys,
 } from "@repo/database/access-layer/env-vars.dal";
-import { updateFrameworkConfig } from "@repo/database/access-layer/framework-config.dal";
 import { TRPCError } from "@trpc/server";
 import z from "zod";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
@@ -57,6 +56,26 @@ function runInspection<A>(
 
 const appIdInput = z.object({ appId: z.number().int().positive() });
 
+const changeApp = Effect.fn("changeApp")(function* (
+  save: () => Promise<boolean>,
+  missing = "App not found",
+) {
+  const changed = yield* Effect.tryPromise({
+    try: save,
+    catch: () =>
+      new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Unable to save changes. Reload and try again.",
+      }),
+  });
+  if (!changed) {
+    return yield* Effect.fail(
+      new TRPCError({ code: "NOT_FOUND", message: missing }),
+    );
+  }
+  return { success: true };
+});
+
 const requireApp = async (appId: number, userId: string) => {
   const app = await getUserApp(appId, userId);
   if (!app)
@@ -73,7 +92,7 @@ export const appRouter = createTRPCRouter({
   get: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(AppSelection))
     .query(({ ctx, input, signal }) =>
-      runInspection(inspectApp(input.appId, ctx.userInfo.user.id), signal),
+      runInspection(inspectApp(input, ctx.userInfo.user.id), signal),
     ),
   updateConfig: authenticatedProcedure
     .input(
@@ -88,12 +107,12 @@ export const appRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      await requireApp(input.appId, ctx.userInfo.user.id);
-      await updateApp(input.appId, ctx.userInfo.user.id, {
-        appName: input.appName,
-      });
-      await updateFrameworkConfig(input.appId, ctx.userInfo.user.id, input);
-      return { success: true };
+      const { appId, appName, ...settings } = input;
+      return Effect.runPromise(
+        changeApp(() =>
+          updateApp(appId, ctx.userInfo.user.id, { appName, settings }),
+        ),
+      );
     }),
   addEnvVar: authenticatedProcedure
     .input(
@@ -104,14 +123,18 @@ export const appRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      await saveEnvVars(
-        [{ key: input.key, value: input.value }],
-        app.projectId,
-        input.env,
-        ctx.userInfo.user.id,
+      const userId = ctx.userInfo.user.id;
+      const app = await requireApp(input.appId, userId);
+      return Effect.runPromise(
+        changeApp(() =>
+          createEnvVar(input.appId, userId, {
+            key: input.key,
+            encryptedValue: encrypt(input.value),
+            projectId: app.projectId,
+            env: input.env,
+          }),
+        ),
       );
-      return { success: true };
     }),
   deleteEnvVar: authenticatedProcedure
     .input(
@@ -121,15 +144,13 @@ export const appRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      const keys = await getEnvVarKeys(app.projectId);
-      if (!keys.some((item) => item.id === input.envVarId))
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Environment variable not found",
-        });
-      await deactivateEnvVar(input.envVarId, ctx.userInfo.user.id);
-      return { success: true };
+      return Effect.runPromise(
+        changeApp(
+          () =>
+            deactivateEnvVar(input.appId, input.envVarId, ctx.userInfo.user.id),
+          "Environment variable not found",
+        ),
+      );
     }),
   delete: authenticatedProcedure
     .input(appIdInput)
@@ -137,9 +158,9 @@ export const appRouter = createTRPCRouter({
       return retireApp(input.appId, ctx.userInfo.user.id);
     }),
   retirementStatus: authenticatedProcedure
-    .input(appIdInput)
+    .input(Schema.toStandardSchemaV1(AppSelection))
     .query(({ ctx, input }) =>
-      retirementStatus(input.appId, ctx.userInfo.user.id),
+      retirementStatus(input.appId, ctx.userInfo.user.id, input.projectId),
     ),
   redeploy: authenticatedProcedure
     .input(appIdInput.extend({ submissionId: z.uuid().optional() }))
@@ -173,6 +194,9 @@ export const appRouter = createTRPCRouter({
   getLatestSuccessDeployment: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(AppSelection))
     .query(({ ctx, input, signal }) =>
-      runInspection(latestRuntime(input.appId, ctx.userInfo.user.id), signal),
+      runInspection(
+        latestRuntime(input.appId, ctx.userInfo.user.id, input.projectId),
+        signal,
+      ),
     ),
 });

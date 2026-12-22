@@ -1,0 +1,179 @@
+import { expect } from "@playwright/test";
+import { openConsole, signIn, test } from "./fixture";
+
+test.setTimeout(120_000);
+
+test("management, logs and retirement check current scope on every request", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await openConsole(page, origin);
+  const read = (path: string, input: object) =>
+    page.request.get(`${origin}/api/trpc/${path}`, {
+      params: { input: JSON.stringify({ json: input }) },
+    });
+  const current = await read("app.getLatestSuccessDeployment", {
+    projectId: 1,
+    appId: 1,
+  });
+  expect((await current.json()).result.data.json.id).toBe(11);
+  const mismatch = await read("app.getLatestSuccessDeployment", {
+    projectId: 2,
+    appId: 1,
+  });
+  expect((await mismatch.json()).result.data.json).toBeNull();
+  for (const [path, input] of [
+    ["app.get", { appId: 2 }],
+    ["app.deploymentLogs", { projectId: 2, appId: 1, deploymentId: 11 }],
+    ["app.deploymentLogs", { appId: 1, deploymentId: 12 }],
+    ["app.deploymentLogs", { appId: 1, deploymentId: 21 }],
+    ["app.deploymentLogs", { appId: 2, deploymentId: 21 }],
+    ["deployment.publication", { deploymentId: 21 }],
+    ["deployment.dispatches", { appId: 2 }],
+    ["app.retirementStatus", { appId: 2 }],
+    ["project.retirementStatus", { projectId: 2 }],
+  ] as const) {
+    const response = await read(path, input);
+    expect(response.status(), path).toBe(404);
+    expect(await response.text()).not.toMatch(
+      /Private service|Private output|Private project/,
+    );
+  }
+  for (const [path, input] of [
+    ["app.delete", { appId: 2 }],
+    ["project.deleteProject", { projectId: 2 }],
+  ] as const) {
+    const response = await page.request.post(`${origin}/api/trpc/${path}`, {
+      headers: { Origin: origin },
+      data: { json: input },
+    });
+    expect(response.status(), path).toBe(404);
+  }
+});
+
+test("a stale app form cannot remove another owner's environment variable", async ({
+  page,
+  browser,
+  consoleApp: { origin, host, db },
+}) => {
+  await db.exec(`INSERT INTO "EnvVars" ("projectId", key, "encryptedValue", env, "createdBy")
+    VALUES (1, 'SHIPPING_REGION', 'unused', 'production', 'user_owner')`);
+  const other = await browser.newPage();
+  try {
+    await page.clock.install();
+    await signIn(page, origin);
+    const remove = page.getByRole("button", { name: "Remove SHIPPING_REGION" });
+    await expect(remove).toBeVisible({ timeout: 30_000 });
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
+    await db.exec(
+      `UPDATE "EnvVars" SET "createdBy" = 'user_other' WHERE key = 'SHIPPING_REGION'`,
+    );
+    await remove.click();
+    await page.clock.resume();
+    await expect(page.getByText("Could not remove variable")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("No variables added.")).toBeVisible();
+
+    // Restore the variable to its owner's project and verify it through their UI.
+    await db.exec(
+      `UPDATE "EnvVars" SET "projectId" = 2 WHERE key = 'SHIPPING_REGION'`,
+    );
+    host.identity.id = "user_other";
+    await openConsole(other, origin);
+    await other.getByRole("link", { name: /Private service/ }).click();
+    await expect(
+      other.getByRole("heading", { name: "Private service" }),
+    ).toBeVisible();
+    await other.reload();
+    await expect(
+      other.getByRole("button", { name: "Remove SHIPPING_REGION" }),
+    ).toBeVisible();
+    await expect(other.getByText("Private output")).toBeVisible();
+  } finally {
+    host.identity.id = "user_owner";
+    await other.close();
+    await db.exec(`DELETE FROM "EnvVars" WHERE key = 'SHIPPING_REGION'`);
+  }
+});
+
+test("returning from a denied app refreshes the project list after an account change", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  const nextTab = await page.context().newPage();
+  try {
+    await nextTab.goto(origin);
+    await signIn(page, origin);
+    await expect(page.getByText("Commit abcde123")).toBeVisible({
+      timeout: 30_000,
+    });
+    host.identity.id = "user_other";
+    await nextTab.getByRole("link", { name: "Log in" }).first().click();
+    await expect(
+      nextTab.getByRole("link", { name: "Open console" }),
+    ).toBeVisible({ timeout: 15_000 });
+    await page.bringToFront();
+    await expect(
+      page.getByRole("heading", { name: "Application unavailable" }),
+    ).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("link", { name: "Back to projects" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Private project" }),
+    ).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(
+      /Studio|catalog|abcde123/,
+    );
+  } finally {
+    host.identity.id = "user_owner";
+    await nextTab.close();
+  }
+});
+
+test("an app link must belong to the selected project", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  await signIn(page, origin);
+  await expect(page.getByText("Listening on port 8080")).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(`${origin}/projects/2/apps/1`);
+  await expect(
+    page.getByRole("heading", { name: "Application unavailable" }),
+  ).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(
+    /Private service|Build step|abcde123/,
+  );
+  await expect.poll(() => host.subscriptions.size).toBe(0);
+  await page.getByRole("link", { name: "Back to projects" }).click();
+  await expect(page.getByRole("heading", { name: "Studio" })).toBeVisible();
+});
+
+test("an open retirement report disappears when the app changes owners", async ({
+  page,
+  consoleApp: { origin, db },
+}) => {
+  await db.exec(`INSERT INTO "Apps"
+    (id, "appName", "projectId", "gitProvider", "repoId", "createdBy", "resourceStatus", retirement)
+    VALUES (9041, 'inventory', 1, 'github', 9041, 'user_owner', 'inactive',
+      '{"status":"pending","message":"Inventory cleanup pending."}')`);
+  try {
+    await openConsole(page, origin);
+    await page.goto(`${origin}/projects/1/apps/9041`);
+    await expect(
+      page.getByRole("heading", { name: "inventory retired" }),
+    ).toBeVisible({ timeout: 30_000 });
+    await db.exec(
+      `UPDATE "Apps" SET "projectId" = 2, "createdBy" = 'user_other' WHERE id = 9041`,
+    );
+    await expect(
+      page.getByRole("heading", { name: "Application unavailable" }),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("body")).not.toContainText(
+      /inventory|Retry cleanup/i,
+    );
+  } finally {
+    await db.exec(`DELETE FROM "Apps" WHERE id = 9041`);
+  }
+});

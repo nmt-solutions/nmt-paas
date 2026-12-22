@@ -7,7 +7,6 @@ import {
   getAppLatestDeployment,
   getUserApp,
 } from "@repo/database/access-layer/apps.dal";
-import { getEnvVarKeys } from "@repo/database/access-layer/env-vars.dal";
 import {
   getLogDeployment,
   readDeploymentLogs,
@@ -19,9 +18,12 @@ import {
 } from "@repo/database/access-layer/deployment-log-limits";
 
 const id = Schema.Int.check(Schema.isGreaterThan(0));
-export const AppSelection = Schema.Struct({ appId: id });
-export const HistorySelection = Schema.Struct({
+export const AppSelection = Schema.Struct({
   appId: id,
+  projectId: Schema.optional(id),
+});
+export const HistorySelection = Schema.Struct({
+  ...AppSelection.fields,
   deploymentId: id,
   limit: Schema.optional(
     id.check(Schema.isLessThanOrEqualTo(DEPLOYMENT_LOG_MAX_PAGE_SIZE)),
@@ -61,10 +63,10 @@ function read<A>(query: () => PromiseLike<A>) {
 }
 
 const databaseReads = {
-  app: (appId: number, userId: string) => read(() => getUserApp(appId, userId)),
-  keys: (projectId: number) => read(() => getEnvVarKeys(projectId)),
-  latest: (appId: number, userId: string) =>
-    read(() => getAppLatestDeployment(appId, userId)),
+  app: (appId: number, userId: string, projectId?: number) =>
+    read(() => getUserApp(appId, userId, projectId)),
+  latest: (appId: number, userId: string, projectId?: number) =>
+    read(() => getAppLatestDeployment(appId, userId, projectId)),
   selected: (selection: LogSelection) =>
     read(() => getLogDeployment(selection)),
   history: (input: typeof HistorySelection.Type, userId: string) =>
@@ -85,17 +87,17 @@ export class DeploymentReads extends Context.Service<
 }
 
 export const inspectApp = Effect.fn("inspectApp")(function* (
-  appId: number,
+  { appId, projectId }: typeof AppSelection.Type,
   userId: string,
 ) {
   const store = yield* DeploymentReads;
-  const app = yield* store.app(appId, userId);
-  if (!app) {
+  const app = yield* store.app(appId, userId, projectId);
+  if (!app?.project) {
     return yield* new InspectionNotFound({ resource: "App" });
   }
 
-  const envVars = yield* store.keys(app.projectId);
-  return { ...app, envVars };
+  const { envVars, ...project } = app.project;
+  return { ...app, project, envVars };
 });
 
 export const inspectHistory = Effect.fn("inspectHistory")(function* (
@@ -113,7 +115,8 @@ export const inspectHistory = Effect.fn("inspectHistory")(function* (
 export const latestRuntime = Effect.fn("latestRuntime")(function* (
   appId: number,
   userId: string,
+  projectId?: number,
 ) {
   const store = yield* DeploymentReads;
-  return yield* store.latest(appId, userId);
+  return yield* store.latest(appId, userId, projectId);
 });

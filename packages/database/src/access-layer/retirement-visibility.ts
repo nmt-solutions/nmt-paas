@@ -5,7 +5,7 @@ import { Apps, AppDomains, Deployments } from "../schema";
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type RetirementApp = Pick<
   typeof Apps.$inferSelect,
-  "id" | "createdBy" | "resourceStatus" | "retirement"
+  "id" | "resourceStatus" | "retirement"
 >;
 
 // Callers authorize the workflow and hold its lifecycle locks. Keep this child
@@ -27,13 +27,25 @@ export async function retireAppVisibility(
         message: "Runtime cleanup pending. Retry cleanup to recover.",
       },
     })
-    .where(and(eq(Apps.id, app.id), eq(Apps.createdBy, app.createdBy)));
+    .where(and(eq(Apps.id, app.id), eq(Apps.createdBy, userId)));
   await tx
     .update(AppDomains)
     .set({ resourceStatus: "inactive", modifiedBy: userId })
-    .where(eq(AppDomains.appId, app.id));
+    .where(
+      and(
+        eq(AppDomains.appId, app.id),
+        eq(AppDomains.userId, userId),
+        eq(AppDomains.createdBy, userId),
+      ),
+    );
   await tx
     .update(Deployments)
     .set({ resourceStatus: "inactive", modifiedBy: userId })
-    .where(eq(Deployments.appId, app.id));
+    .where(
+      and(
+        eq(Deployments.appId, app.id),
+        eq(Deployments.userId, userId),
+        eq(Deployments.createdBy, userId),
+      ),
+    );
 }

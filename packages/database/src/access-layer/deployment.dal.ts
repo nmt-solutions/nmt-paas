@@ -1,8 +1,11 @@
 import { database } from "..";
-import { eq, InferInsertModel, InferSelectModel } from "drizzle-orm";
+import { eq, InferInsertModel } from "drizzle-orm";
 import { Deployments, type DeploymentCleanup } from "../schema";
-import { UpdateInput } from "../utils/types";
-import { activeAppEligibility } from "./app-eligibility";
+import {
+  activeAppEligibility,
+  appSettings,
+  writeOwnedDeployment,
+} from "./app-eligibility";
 
 export const getDeployment = async (deploymentId: number, userId: string) => {
   return database.query.Deployments.findFirst({
@@ -15,10 +18,7 @@ export const getDeployment = async (deploymentId: number, userId: string) => {
     },
     with: {
       app: {
-        with: {
-          frameworkConfig: true,
-          appDomains: true,
-        },
+        with: appSettings(userId),
       },
     },
   });
@@ -54,18 +54,25 @@ export const createDeployment = async (
   return deployment;
 };
 
-export const updateDeployment = async (
-  params: UpdateInput<InferSelectModel<typeof Deployments>, "id">,
+export const updateDeployment = (
+  params: Pick<typeof Deployments.$inferSelect, "id" | "status">,
   updatedBy: string,
-) => {
-  return database
-    .update(Deployments)
-    .set({ ...params, modifiedBy: updatedBy, id: undefined })
-    .where(eq(Deployments.id, params.id));
-};
+) =>
+  writeOwnedDeployment(params.id, updatedBy, "status", async (tx) =>
+    tx
+      .update(Deployments)
+      .set({ status: params.status, modifiedBy: updatedBy })
+      .where(eq(Deployments.id, params.id)),
+  );
 
 export const saveDeploymentCleanup = (
   id: number,
   cleanup: DeploymentCleanup,
   updatedBy: string,
-) => updateDeployment({ id, cleanup }, updatedBy);
+) =>
+  writeOwnedDeployment(id, updatedBy, "cleanup", async (tx) =>
+    tx
+      .update(Deployments)
+      .set({ cleanup, modifiedBy: updatedBy })
+      .where(eq(Deployments.id, id)),
+  );

@@ -232,6 +232,27 @@ async function resourceFixture(userId: string) {
   };
 }
 
+test("app retirement preserves a foreign deployment and its domain", async () => {
+  const own = await resourceFixture("retiring-owner");
+  const other = await resourceFixture("remaining-owner");
+  async function linkTo(appId: number) {
+    await fixtures.query(
+      'UPDATE "Deployments" SET "appId" = $1 WHERE id = $2',
+      [appId, other.deploymentId],
+    );
+    await fixtures.query(
+      'UPDATE "AppDomains" SET "appId" = $1 WHERE "userId" = $2',
+      [appId, "remaining-owner"],
+    );
+  }
+  await linkTo(own.appId);
+  await owner("retiring-owner").app.delete({ appId: own.appId });
+  await linkTo(other.appId);
+  const saved = await owner("remaining-owner").app.get({ appId: other.appId });
+  assert.equal(saved.deployments[0]?.id, other.deploymentId);
+  assert.equal(saved.appDomains.length, 1);
+});
+
 test("retiring one app preserves its active project and deployable sibling", async () => {
   const userId = "two-app-owner";
   const caller = owner(userId);
@@ -723,6 +744,17 @@ test("project ownership cannot reveal a foreign child's outcome or grant runtime
     (await caller.project.retired())[0]!.apps.map((app) => app.id),
     [own.appId],
   );
+
+  // Restoring the fixture's parent link must expose the original active app.
+  await fixtures.query('UPDATE "Apps" SET "projectId" = $1 WHERE id = $2', [
+    foreign.projectId,
+    foreign.appId,
+  ]);
+  const saved = await owner("project-mismatched-foreign").app.get({
+    appId: foreign.appId,
+  });
+  assert.equal(saved.retirement, null);
+  assert.equal(saved.deployments[0]?.id, foreign.deploymentId);
 });
 
 test(
@@ -1817,7 +1849,10 @@ test(
               h(
                 SearchParamsContext.Provider,
                 { value: new URLSearchParams() },
-                h(AppDetails, { appId: resource.appId }),
+                h(AppDetails, {
+                  appId: resource.appId,
+                  projectId: resource.projectId,
+                }),
               ),
             ),
           ),

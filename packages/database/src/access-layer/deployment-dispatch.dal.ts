@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { database } from "..";
 import { Apps, DeploymentDispatches, Deployments, Projects } from "../schema";
+import { activeDeploymentScope, lockOwnedApp } from "./app-eligibility";
 
 export type Submission = {
   userId: string;
@@ -16,6 +17,12 @@ type Reader = Pick<typeof database, "select">;
 export class SubmissionConflict extends Error {
   constructor() {
     super("Submission identity was already used for a different request.");
+  }
+}
+
+export class AdmissionDenied extends Error {
+  constructor() {
+    super("App not found");
   }
 }
 
@@ -42,6 +49,7 @@ export async function getDeploymentSubmission(
       and(
         eq(DeploymentDispatches.userId, userId),
         eq(DeploymentDispatches.submissionId, submissionId),
+        activeDeploymentScope(userId),
       ),
     );
   return result;
@@ -62,13 +70,13 @@ export async function getAppDispatches(appId: number, userId: string) {
       Deployments,
       eq(Deployments.id, DeploymentDispatches.deploymentId),
     )
+    .innerJoin(Apps, eq(Apps.id, Deployments.appId))
+    .innerJoin(Projects, eq(Projects.id, Apps.projectId))
     .where(
       and(
         eq(DeploymentDispatches.userId, userId),
         eq(Deployments.appId, appId),
-        eq(Deployments.resourceStatus, "active"),
-        eq(Deployments.userId, userId),
-        eq(Deployments.createdBy, userId),
+        activeDeploymentScope(userId),
       ),
     )
     .orderBy(sql`${DeploymentDispatches.deploymentId} DESC`)
@@ -90,6 +98,19 @@ export async function lockDeploymentSubmission(
   );
   if (existing && existing.dispatch.requestHash !== submission.requestHash)
     throw new SubmissionConflict();
+  if (!existing) {
+    // An inaccessible deployment still reserves the original submission ID.
+    const [reserved] = await tx
+      .select({ id: DeploymentDispatches.deploymentId })
+      .from(DeploymentDispatches)
+      .where(
+        and(
+          eq(DeploymentDispatches.userId, submission.userId),
+          eq(DeploymentDispatches.submissionId, submission.submissionId),
+        ),
+      );
+    if (reserved) throw new AdmissionDenied();
+  }
   return existing;
 }
 
@@ -106,7 +127,26 @@ export async function admitDeployment(
   submission: Submission,
 ) {
   return database.transaction(async (tx) => {
+    if (
+      params.userId !== submission.userId ||
+      params.createdBy !== submission.userId
+    ) {
+      throw new AdmissionDenied();
+    }
     const existing = await lockDeploymentSubmission(tx, submission);
+    const app = await lockOwnedApp(
+      tx,
+      params.appId,
+      submission.userId,
+      "active",
+    );
+    if (
+      !app ||
+      app.repoId !== params.repoId ||
+      (existing && existing.app.id !== app.id)
+    ) {
+      throw new AdmissionDenied();
+    }
     if (existing) return existing.deployment;
     const [deployment] = await tx
       .insert(Deployments)
@@ -124,8 +164,16 @@ export async function claimPendingDispatches(deploymentId?: number) {
   const candidates = database
     .select({ deploymentId: DeploymentDispatches.deploymentId })
     .from(DeploymentDispatches)
+    .innerJoin(
+      Deployments,
+      eq(Deployments.id, DeploymentDispatches.deploymentId),
+    )
+    .innerJoin(Apps, eq(Apps.id, Deployments.appId))
+    .innerJoin(Projects, eq(Projects.id, Apps.projectId))
     .where(
       and(
+        eq(DeploymentDispatches.userId, Deployments.userId),
+        activeDeploymentScope(Deployments.userId),
         eq(DeploymentDispatches.state, "pending"),
         lte(DeploymentDispatches.nextAttemptAt, sql`now()`),
         or(
@@ -157,6 +205,19 @@ export async function finishDispatch(
   state: "pending" | "dispatched" | "rejected",
 ) {
   if (!dispatch.lease) return;
+  // Ownership may have changed while the host was acknowledging delivery.
+  const current = database
+    .select({ id: Deployments.id })
+    .from(Deployments)
+    .innerJoin(Apps, eq(Apps.id, Deployments.appId))
+    .innerJoin(Projects, eq(Projects.id, Apps.projectId))
+    .where(
+      and(
+        eq(Deployments.id, dispatch.deploymentId),
+        activeDeploymentScope(dispatch.userId),
+      ),
+    )
+    .for("share");
   await database
     .update(DeploymentDispatches)
     .set({
@@ -168,7 +229,8 @@ export async function finishDispatch(
     })
     .where(
       and(
-        eq(DeploymentDispatches.deploymentId, dispatch.deploymentId),
+        inArray(DeploymentDispatches.deploymentId, current),
+        eq(DeploymentDispatches.userId, dispatch.userId),
         eq(DeploymentDispatches.lease, dispatch.lease),
       ),
     );

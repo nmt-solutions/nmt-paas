@@ -1,10 +1,7 @@
 import env from "@/env/vars";
 import crypto from "crypto";
 
-import {
-  createEnvVars,
-  getEnvVars,
-} from "@repo/database/access-layer/env-vars.dal";
+import { getEnvVars } from "@repo/database/access-layer/env-vars.dal";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12; // Recommended for GCM
@@ -72,30 +69,12 @@ export function decrypt(payload: string): string {
   return decrypted.toString("utf8");
 }
 
-export const saveEnvVars = async (
-  envVars: { key: string; value: string }[],
-  projectId: number,
-  env: "production" | "preview",
-  userId: string,
-) => {
-  const envVarsArray = envVars.map(({ key, value }) => ({
-    key,
-    projectId,
-    encryptedValue: encrypt(value),
-    env,
-    createdBy: userId,
-  }));
-
-  const savedEnvVars = await createEnvVars(envVarsArray);
-
-  return savedEnvVars;
-};
-
 export const fetchEnvVars = async (
   projectId: number,
   env: "production" | "preview",
+  userId: string,
 ): Promise<{ key: string; value: string }[]> => {
-  const envVars = await getEnvVars(projectId, env);
+  const envVars = await getEnvVars(projectId, env, userId);
 
   return envVars.map((envVar) => ({
     key: envVar.key,

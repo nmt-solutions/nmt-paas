@@ -45,7 +45,8 @@ const deploy = async (userId: string, deploymentId: number) => {
 
   const githubUserName = env.variables.GITHUB_USER_NAME.toLowerCase();
 
-  const container = await createBuilderContainer(deploymentId);
+  const scope = { deploymentId, userId };
+  const container = await createBuilderContainer(scope);
 
   await updateDeployment(
     {
@@ -63,7 +64,11 @@ const deploy = async (userId: string, deploymentId: number) => {
 
   const cloneUrl = await getCloneUrl(userId, deployment.repoId);
 
-  await executeCommand(container, ["sh", "-c", `git clone ${cloneUrl} .`]);
+  await executeCommand(
+    container,
+    ["sh", "-c", `git clone ${cloneUrl} .`],
+    scope,
+  );
 
   await createDeploymentLogs({
     deploymentId,
@@ -71,11 +76,11 @@ const deploy = async (userId: string, deploymentId: number) => {
     createdBy: userId,
   });
 
-  await executeCommand(container, [
-    "sh",
-    "-c",
-    `git checkout ${deployment.branch}`,
-  ]);
+  await executeCommand(
+    container,
+    ["sh", "-c", `git checkout ${deployment.branch}`],
+    scope,
+  );
 
   await createDeploymentLogs({
     deploymentId,
@@ -103,7 +108,11 @@ const deploy = async (userId: string, deploymentId: number) => {
       ? "/app"
       : `/app/${frameworkConfig.rootDirectory.replace(/^\.?\//, "")}`;
 
-  await executeCommand(container, ["sh", "-c", installCommand, rootDirectory]);
+  await executeCommand(
+    container,
+    ["sh", "-c", installCommand, rootDirectory],
+    scope,
+  );
 
   await createDeploymentLogs({
     deploymentId,
@@ -122,6 +131,7 @@ const deploy = async (userId: string, deploymentId: number) => {
   const envVars = await fetchEnvVars(
     deployment.app?.projectId ?? 0,
     deployment.env,
+    userId,
   );
 
   await executeCommand(
@@ -134,6 +144,7 @@ const deploy = async (userId: string, deploymentId: number) => {
        EOF
       `,
     ],
+    scope,
     rootDirectory,
   );
 
@@ -143,7 +154,12 @@ const deploy = async (userId: string, deploymentId: number) => {
     createdBy: userId,
   });
 
-  await executeCommand(container, ["sh", "-c", buildCommand], rootDirectory);
+  await executeCommand(
+    container,
+    ["sh", "-c", buildCommand],
+    scope,
+    rootDirectory,
+  );
 
   await createDeploymentLogs({
     deploymentId,

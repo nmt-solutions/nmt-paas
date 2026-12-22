@@ -1,6 +1,7 @@
 import "server-only";
 import { createHmac, randomUUID } from "node:crypto";
 import {
+  AdmissionDenied,
   claimPendingDispatches,
   finishDispatch,
   getDeploymentSubmission,
@@ -34,11 +35,6 @@ export async function existingSubmission(submission: Submission) {
   );
   if (existing && existing.dispatch.requestHash !== submission.requestHash)
     throw admissionError(new SubmissionConflict());
-  if (
-    existing &&
-    !(await getDeployment(existing.deployment.id, submission.userId))
-  )
-    throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
   return existing;
 }
 
@@ -46,6 +42,8 @@ export function admissionError(
   error: unknown,
   message = "Unable to save deployment. Retry using the same submission identity.",
 ) {
+  if (error instanceof AdmissionDenied)
+    return new TRPCError({ code: "NOT_FOUND", message: error.message });
   return error instanceof SubmissionConflict
     ? new TRPCError({ code: "CONFLICT", message: error.message })
     : new TRPCError({ code: "INTERNAL_SERVER_ERROR", message });
@@ -58,16 +56,16 @@ export async function dispatchSubmission(submission: Submission) {
   );
   if (!accepted)
     throw new TRPCError({ code: "NOT_FOUND", message: "Submission not found" });
-  if (!(await getDeployment(accepted.deployment.id, submission.userId)))
-    throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
   await recoverPendingDispatches(accepted.deployment.id).catch(() => undefined);
   // Confirmation persistence can fail after enqueue. Read only durable state;
   // the lease will expire and the existing producer identity deduplicates retry.
   const current = await getDeploymentSubmission(
     submission.userId,
     submission.submissionId,
-  ).catch(() => undefined);
-  return submissionResult(current ?? accepted);
+  );
+  if (!current)
+    throw new TRPCError({ code: "NOT_FOUND", message: "Submission not found" });
+  return submissionResult(current);
 }
 
 export function submissionResult(

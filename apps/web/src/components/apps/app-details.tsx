@@ -50,7 +50,13 @@ import {
   DEPLOYMENT_LOG_MESSAGE_CHARACTERS,
 } from "@repo/database/access-layer/deployment-log-limits";
 
-export default function AppDetails({ appId }: { appId: number }) {
+export default function AppDetails({
+  projectId,
+  appId,
+}: {
+  projectId: number;
+  appId: number;
+}) {
   const trpc = useTRPC();
   const client = useQueryClient();
   const router = useRouter();
@@ -60,13 +66,14 @@ export default function AppDetails({ appId }: { appId: number }) {
     isLoading,
     isError,
   } = useQuery({
-    ...trpc.app.get.queryOptions({ appId }),
+    ...trpc.app.get.queryOptions({ projectId, appId }),
     refetchInterval: 2_500,
     retry: false,
     staleTime: 0,
   });
   const { data: dispatches } = useQuery({
     ...trpc.deployment.dispatches.queryOptions({ appId }),
+    enabled: Boolean(app) && !isError,
     refetchInterval: 2_500,
   });
   const submission = useDeploymentSubmission(
@@ -74,11 +81,19 @@ export default function AppDetails({ appId }: { appId: number }) {
     "Redeployment queued",
   );
   const isResolvingSubmission = submission.isResolving;
-  const { data: retirement } = useQuery({
-    ...trpc.app.retirementStatus.queryOptions({ appId }),
+  const retirementQuery = useQuery({
+    ...trpc.app.retirementStatus.queryOptions({ projectId, appId }),
     enabled: isError,
+    refetchInterval: (query) =>
+      query.state.status === "success" &&
+      query.state.data?.resourceStatus === "inactive"
+        ? 2_500
+        : false,
     retry: false,
   });
+  // A failed refresh keeps the last successful data in the query cache.
+  const retirement =
+    isError && retirementQuery.isSuccess ? retirementQuery.data : undefined;
   const [initialSelection, setInitialSelection] = useState<{
     appId: number;
     deploymentId: number;
@@ -142,7 +157,7 @@ export default function AppDetails({ appId }: { appId: number }) {
     onSuccess: (result) => {
       setDeleteOpen(false);
       client.setQueryData(
-        trpc.app.retirementStatus.queryKey({ appId }),
+        trpc.app.retirementStatus.queryKey({ projectId, appId }),
         result,
       );
       refresh();

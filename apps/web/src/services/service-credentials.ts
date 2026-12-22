@@ -216,13 +216,15 @@ function readStatus(service: Service, verifier: string) {
       return null;
     }
 
-    // The generation and lifetime must still match when we acquire the write lock.
+    // Recheck the entire scope and generation after any wait for the write lock.
     const [used] = await tx
       .update(credentials)
       .set({ lastUsedAt: sql`clock_timestamp()` })
       .where(
         and(
+          forService(service, ownerId),
           eq(credentials.id, credential.id),
+          eq(credentials.verifier, credential.verifier),
           isNull(credentials.revokedAt),
           gt(credentials.expiresAt, sql`clock_timestamp()`),
         ),
