@@ -4,3 +4,10 @@ export const activeAppEligibility = (userId: string) => ({
   resourceStatus: "active" as const,
   project: { userId, resourceStatus: "active" as const },
 });
+
+/** An eligible app alone does not authorize every linked deployment. */
+export const activeDeploymentEligibility = (userId: string) => ({
+  createdBy: userId,
+  userId,
+  resourceStatus: "active" as const,
+});

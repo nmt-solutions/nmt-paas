@@ -15,6 +15,7 @@ let getLogs: typeof import("../src/app/api/apps/[appId]/runtime-logs/route").GET
 const hostEvents = new EventEmitter();
 let mode: "live" | "eof" | "fragmented" | "error" = "live";
 let latestDeploymentId = 7;
+let databaseAvailable = true;
 const subscriptions = new Map<number, ServerResponse>();
 
 function frame(text: string | Buffer, stream = 1) {
@@ -107,6 +108,9 @@ before(async () => {
   });
   class FixturePool {
     async query() {
+      if (!databaseAvailable) {
+        throw new Error("Private driver diagnostic");
+      }
       return {
         rows: [
           {
@@ -143,6 +147,43 @@ after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   mock.restoreAll();
+});
+
+test("invalid application IDs cannot open a runtime subscription", async () => {
+  for (const appId of ["0", "-1", "1.5", "9007199254740992", "unknown"]) {
+    const response = await getLogs(
+      new Request(`http://web.test/api/apps/${appId}/runtime-logs`),
+      { params: Promise.resolve({ appId }) },
+    );
+    assert.equal(response.status, 400);
+  }
+  assert.equal(subscriptions.size, 0);
+});
+
+test("a failed ownership lookup returns a safe error and opens no subscription", async () => {
+  databaseAvailable = false;
+  try {
+    const response = await getLogs(
+      new Request("http://web.test/api/apps/1/runtime-logs"),
+      { params: Promise.resolve({ appId: "1" }) },
+    );
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), "Runtime logs unavailable");
+    assert.equal(subscriptions.size, 0);
+  } finally {
+    databaseAvailable = true;
+  }
+});
+
+test("an already disconnected browser finishes without a stream or a server error", async () => {
+  const response = await getLogs(
+    new Request("http://web.test/api/apps/1/runtime-logs", {
+      signal: AbortSignal.abort(),
+    }),
+    { params: Promise.resolve({ appId: "1" }) },
+  );
+  assert.equal(response.status, 204);
+  assert.equal(response.body, null);
 });
 
 test("canceling the browser-facing response closes the SDK's upstream HTTP subscription", async () => {

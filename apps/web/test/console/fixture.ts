@@ -1,0 +1,156 @@
+import { test as base, chromium, type Page } from "@playwright/test";
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { providers } from "./providers";
+
+async function seed(db: PGlite) {
+  const migrations = resolve("../../packages/database/database/development");
+  for (const directory of (await readdir(migrations)).sort()) {
+    await db.exec(
+      await readFile(join(migrations, directory, "migration.sql"), "utf8"),
+    );
+  }
+  await db.exec(`
+    INSERT INTO "Projects" (id, name, "userId", "createdBy")
+    VALUES (1, 'Studio', 'user_owner', 'user_owner'),
+           (2, 'Private project', 'user_other', 'user_other');
+
+    INSERT INTO "Apps" (id, "appName", "projectId", "gitProvider", "repoId", "createdBy")
+    VALUES (1, 'catalog', 1, 'github', 1, 'user_owner'),
+           (2, 'Private service', 2, 'github', 2, 'user_other');
+
+    INSERT INTO "Deployments" (id, "appId", "repoId", branch, commit, status, env, "userId", "createdBy")
+    VALUES (11, 1, 1, 'main', 'abcde123', 'success', 'production', 'user_owner', 'user_owner'),
+           (12, 1, 1, 'other', 'foreign', 'failed', 'production', 'user_other', 'user_other'),
+           (21, 2, 2, 'main', 'private', 'success', 'production', 'user_other', 'user_other');
+
+    INSERT INTO "DeploymentLogs" ("deploymentId", message, "createdBy")
+    SELECT 11, 'Build step ' || n, 'builder' FROM generate_series(1, 101) n;
+    INSERT INTO "DeploymentLogs" ("deploymentId", message, "createdBy")
+    VALUES (21, 'Private output', 'builder');
+  `);
+}
+
+interface ConsoleFixture {
+  origin: string;
+  db: PGlite;
+  host: Awaited<ReturnType<typeof providers>>;
+}
+
+export const test = base.extend<object, { consoleApp: ConsoleFixture }>({
+  consoleApp: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture names.
+    async ({}, use) => {
+      // Only copy application inputs. Next and dotenv must never load a developer's .env.
+      const dir = await mkdtemp(resolve("../../.console-e2e-"));
+      const cleanup = new AsyncDisposableStack();
+      cleanup.defer(() =>
+        rm(dir, { recursive: true, force: true, maxRetries: 4 }),
+      );
+      try {
+        for (const file of [
+          "src",
+          "postcss.config.mjs",
+          "tsconfig.json",
+          "package.json",
+        ]) {
+          await cp(file, join(dir, file), { recursive: true });
+        }
+        await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
+
+        const db = await PGlite.create(join(dir, "data"));
+        cleanup.defer(() => db.close());
+        await seed(db);
+        const postgres = new PGLiteSocketServer({
+          db,
+          host: "127.0.0.1",
+          port: 0,
+          maxConnections: 32,
+        });
+        await postgres.start();
+        cleanup.defer(() => postgres.stop());
+        const databaseURL = `postgres://postgres@${postgres.getServerConn()}/postgres`;
+
+        const host = await providers();
+        host.server.listen(0, "127.0.0.1");
+        await once(host.server, "listening");
+        cleanup.defer(async () => {
+          host.server.closeAllConnections();
+          host.server.close();
+          await once(host.server, "close");
+        });
+        const address = host.server.address();
+        if (!address || typeof address === "string")
+          throw new Error("No provider port");
+
+        const child = fork(new URL("./next-server.mjs", import.meta.url), [], {
+          cwd: dir,
+          execArgv: [],
+          // Next development request logs include the OAuth callback query string.
+          stdio: ["ignore", "ignore", "inherit", "ipc"],
+          env: {
+            NODE_ENV: "development",
+            TEMP: dir,
+            HOME: dir,
+            USERPROFILE: dir,
+            LOCALAPPDATA: dir,
+            APPDATA: dir,
+            DEV_DATABASE_URL: databaseURL,
+            PROD_DATABASE_URL: databaseURL,
+            BASE_DOMAIN: "example.invalid",
+            API_KEY: host.apiKey,
+            API_BASE_URL: `http://127.0.0.1:${address.port}`,
+            WORKOS_API_HOSTNAME: "127.0.0.1",
+            WORKOS_API_PORT: String(address.port),
+            WORKOS_API_HTTPS: "false",
+            WORKOS_CLIENT_ID: "client_console",
+            WORKOS_API_KEY: "sk_fixture",
+            WORKOS_COOKIE_PASSWORD: randomBytes(32).toString("hex"),
+            GITHUB_APP_ID: "1",
+            GITHUB_APP_SLUG: "console",
+            GITHUB_APP_PRIVATE_KEY: "unused",
+            ENV_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+          },
+        });
+        cleanup.defer(async () => {
+          if (!child.connected) return;
+          const exited = once(child, "exit");
+          const deadline = setTimeout(() => child.kill(), 5000);
+          child.disconnect();
+          await exited;
+          clearTimeout(deadline);
+        });
+        const [origin] = await Promise.race([
+          once(child, "message"),
+          once(child, "exit").then(() => {
+            throw new Error("Console server exited");
+          }),
+        ]);
+        await use({ origin, db, host });
+      } finally {
+        await cleanup.disposeAsync();
+      }
+    },
+    { scope: "worker", timeout: 120_000 },
+  ],
+});
+
+test.use({
+  channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
+});
+
+export async function signIn(page: Page, origin: string) {
+  await page.clock.install();
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in" }).first().click();
+  await page
+    .getByRole("link", { name: "Open console" })
+    .click({ timeout: 15_000 });
+  await page.getByRole("link", { name: /catalog/ }).click({ timeout: 30_000 });
+}

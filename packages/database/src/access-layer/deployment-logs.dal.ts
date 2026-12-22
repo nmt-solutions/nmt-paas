@@ -3,28 +3,37 @@ import { DeploymentLogs as DL } from "../schema";
 import { database } from "..";
 
 import { DeploymentLogs } from "../tables/deployment";
-import { activeAppEligibility } from "./app-eligibility";
+import {
+  activeAppEligibility,
+  activeDeploymentEligibility,
+} from "./app-eligibility";
 import { DEPLOYMENT_LOG_MESSAGE_CHARACTERS } from "./deployment-log-limits";
 
-export const readDeploymentLogs = async (input: {
+export type LogSelection = {
   appId: number;
   deploymentId: number;
   userId: string;
-  limit: number;
-  before?: number;
-  after?: number;
-}) => {
-  const deployment = await database.query.Deployments.findFirst({
-    columns: { id: true },
+};
+
+export const getLogDeployment = (input: LogSelection) =>
+  database.query.Deployments.findFirst({
+    columns: { id: true, status: true },
     where: {
       id: input.deploymentId,
       appId: input.appId,
-      createdBy: input.userId,
-      userId: input.userId,
-      resourceStatus: "active",
+      ...activeDeploymentEligibility(input.userId),
       app: activeAppEligibility(input.userId),
     },
   });
+
+export const readDeploymentLogs = async (
+  input: LogSelection & {
+    limit: number;
+    before?: number;
+    after?: number;
+  },
+) => {
+  const deployment = await getLogDeployment(input);
   if (!deployment) return undefined;
   const rows = await database
     .select({

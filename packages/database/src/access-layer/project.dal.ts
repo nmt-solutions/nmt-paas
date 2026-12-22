@@ -2,7 +2,10 @@ import { eq, InferInsertModel } from "drizzle-orm";
 import { database } from "..";
 import { Projects } from "../schema";
 import { UpdateInput } from "../utils/types";
-import { activeAppEligibility } from "./app-eligibility";
+import {
+  activeAppEligibility,
+  activeDeploymentEligibility,
+} from "./app-eligibility";
 
 export const getProject = async (projectId: number) => {
   return database.query.Projects.findFirst({
@@ -18,7 +21,7 @@ export const getUserProjects = async (userId: string) => {
         where: activeAppEligibility(userId),
         with: {
           appDomains: true,
-          deployments: true,
+          deployments: { where: activeDeploymentEligibility(userId) },
         },
       },
     },

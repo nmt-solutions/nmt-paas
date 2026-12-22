@@ -1,14 +1,14 @@
-import Link from "next/link";
 import { buttonVariants } from "../ui/button";
 
 const SignIn = async () => {
+  // AuthKit starts a cross-origin redirect that requires a document navigation.
   return (
-    <Link
-      href={"/api/auth/login"}
+    <a
+      href="/api/auth/login"
       className={buttonVariants({ variant: "default", size: "sm" })}
     >
       Log in
-    </Link>
+    </a>
   );
 };
 
