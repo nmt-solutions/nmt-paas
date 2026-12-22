@@ -285,5 +285,5 @@ KVM. Selecting or provisioning that target is an execution step after this plan.
 This workspace is currently Windows with Node/npm available and no installed
 Linux, Docker, or PostgreSQL command environment found. No Linux boot, SQL,
 quota, crash-recovery, or restore test has been run here. No workflow was pushed,
-machine provisioned, or database deleted. Do not use `npm run reset` for these
-checks: its host-wide Docker cleanup exceeds a disposable PG test's scope.
+machine provisioned, or database deleted. Keep cleanup restricted to the
+disposable PostgreSQL resources approved for these checks.

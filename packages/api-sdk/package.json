@@ -4,6 +4,11 @@
   "license": "ISC",
   "main": "./dist/index.js",
   "exports": {
+    "./initialization": {
+      "types": "./dist/initialization.d.ts",
+      "import": "./dist/initialization.js",
+      "default": "./dist/initialization.js"
+    },
     "./runtime-logs": {
       "types": "./dist/runtime-logs.d.ts",
       "import": "./dist/runtime-logs.js",
@@ -37,6 +42,7 @@
   "dependencies": {
     "axios": "^1.19.0",
     "dotenv": "^17.4.2",
+    "effect": "4.2.1",
     "zod": "^4.4.3"
   }
 }

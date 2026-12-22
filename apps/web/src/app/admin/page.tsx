@@ -5,8 +5,18 @@ import { HardDrive, MemoryStick, Server, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTRPC } from "@/trpc/client";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DisposableTargets } from "./disposable-targets";
 
 export default function AdminPage() {
+  return (
+    <div className="mx-auto w-full max-w-7xl space-y-6">
+      <DisposableTargets />
+      <HostHealth />
+    </div>
+  );
+}
+
+function HostHealth() {
   const trpc = useTRPC();
   const [resource, setResource] = useState<"containers" | "images" | "volumes">(
     "containers",
@@ -130,7 +140,10 @@ export default function AdminPage() {
         pending={remove.isPending}
         onConfirm={() => {
           if (!resourceToDelete) return;
-          remove.mutate({ resource, id: resourceToDelete }, { onSuccess: () => setResourceToDelete(null) });
+          remove.mutate(
+            { resource, id: resourceToDelete },
+            { onSuccess: () => setResourceToDelete(null) },
+          );
         }}
       />
     </div>
