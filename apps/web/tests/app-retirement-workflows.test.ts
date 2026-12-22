@@ -63,7 +63,6 @@ Object.assign(process.env, {
   REDIS_HOST: "127.0.0.1",
   REDIS_PORT: "1",
   REDIS_PASSWORD: "unused-fixture",
-  APP_ENV: "development",
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__retirement_test_no_dotenv__",
   WORKOS_CLIENT_ID: "client_fixture",

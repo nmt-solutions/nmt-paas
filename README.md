@@ -56,7 +56,6 @@ PostgreSQL ◀── API service (apps/api) ──▶ Redis / BullMQ
 
    | Variable                                                       | Purpose                                           |
    | -------------------------------------------------------------- | ------------------------------------------------- |
-   | `APP_ENV`                                                      | `development` or `production`                     |
    | `DB_ENV`                                                       | Selects `DEV_DATABASE_URL` or `PROD_DATABASE_URL` |
    | `DEV_DATABASE_URL` / `PROD_DATABASE_URL`                       | PostgreSQL connection strings                     |
    | `BASE_DOMAIN`                                                  | Base domain for generated application domains     |

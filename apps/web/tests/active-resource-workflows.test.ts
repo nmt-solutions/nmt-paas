@@ -34,7 +34,6 @@ await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve));
 const address = host.address();
 assert.ok(address && typeof address !== "string");
 Object.assign(process.env, {
-  APP_ENV: "development",
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__eligibility_test_no_dotenv__",
   WORKOS_CLIENT_ID: "client_fixture",

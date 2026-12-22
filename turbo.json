@@ -7,7 +7,6 @@
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"],
       "env": [
-        "APP_ENV",
         "NEXT_RUNTIME",
         "NEXT_PHASE",
         "WORKOS_CLIENT_ID",
@@ -72,33 +71,15 @@
     },
     "db-gen": {
       "cache": false,
-      "env": [
-        "APP_ENV",
-        "DB_ENV",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
-      ]
+      "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]
     },
     "db-mig": {
       "cache": false,
-      "env": [
-        "APP_ENV",
-        "DB_ENV",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
-      ]
+      "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]
     },
     "db-studio": {
       "cache": false,
-      "env": [
-        "APP_ENV",
-        "DB_ENV",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
-      ]
+      "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]
     },
     "test:retirement": {
       "dependsOn": ["^build"],

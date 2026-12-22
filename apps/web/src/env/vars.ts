@@ -2,8 +2,6 @@ import z from "zod";
 import "dotenv/config";
 
 const EnvVarsSchema = z.object({
-  APP_ENV: z.enum(["development", "production"]).default("development"),
-  DB_ENV: z.enum(["development", "production"]).default("development"),
   WORKOS_CLIENT_ID: z
     .string()
     .nonempty({ error: "WORKOS_CLIENT_ID is required." })

@@ -39,7 +39,6 @@ before(async () => {
     DEV_DATABASE_URL: url.href,
     PROD_DATABASE_URL: url.href,
     DB_ENV: "development",
-    APP_ENV: "development",
     BASE_DOMAIN: "fixture.invalid",
     API_KEY: "history-fixture-server-key",
     API_BASE_URL: "http://127.0.0.1:1",

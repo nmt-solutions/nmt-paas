@@ -24,7 +24,6 @@ assert.ok(address && typeof address !== "string");
 
 // Fixture configuration only. Never load a developer's .env in this suite.
 Object.assign(process.env, {
-  APP_ENV: "development",
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__auth_test_no_dotenv__",
   WORKOS_CLIENT_ID: "client_fixture",
