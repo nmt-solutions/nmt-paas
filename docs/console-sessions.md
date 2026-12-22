@@ -15,6 +15,9 @@
 
 The console uses the WorkOS SDK for AuthKit sign-in. Each login has a
 separate ten-minute PKCE verifier cookie keyed by the SDK's random state.
+The [session settings](../apps/web/src/config/session.json) define the login,
+session and verification lifetimes. The application uses the SDK's default
+connection. Only the temporary browser fixture points it at a local provider.
 The callback consumes that cookie and checks the signed user and active
 provider session before granting access or creating an account. The
 [account retry](account-plan.md) still works after a database failure.

@@ -8,8 +8,21 @@ test.afterEach(({ consoleApp: { host } }) => {
   host.identity.mfa = true;
   host.identity.unavailable = false;
   host.identity.hasAuthenticator = true;
+  host.identity.tokenAgeSeconds = 0;
   host.permissions.clear();
   host.containers.delete("test-container");
+});
+
+test("a signed-out owner returning from GitHub can log in before reconnecting", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await page.goto(`${origin}/connect/github`);
+  await expect(
+    page.getByRole("heading", { name: "Your session ended. Log in again." }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByText("GitHub connection failed")).toHaveCount(0);
 });
 
 test("administrator writes require the console origin and JSON, even with an active session", async ({
@@ -73,7 +86,16 @@ test("host resource deletion needs a new verification on a new session", async (
   host.permissions.add("admin");
   host.containers.add("test-container");
   await openConsole(page, origin);
+  const started = Date.now() / 1000;
   await verifyAdmin(page, origin);
+  const verification = (await page.context().cookies(origin)).find(
+    (cookie) => cookie.name === "__Host-nmt-verification",
+  );
+  expect(verification?.httpOnly).toBe(true);
+  expect(verification?.secure).toBe(true);
+  expect(verification?.sameSite).toBe("Strict");
+  expect(verification?.expires).toBeGreaterThanOrEqual(started + 299);
+  expect(verification?.expires).toBeLessThanOrEqual(Date.now() / 1000 + 301);
   await page.context().clearCookies({ name: "__Host-nmt-session" });
   await openConsole(page, origin);
   await page.getByRole("link", { name: "Admin" }).click();
@@ -88,6 +110,7 @@ test("host resource deletion needs a new verification on a new session", async (
   await expect(page.getByRole("button", { name: "Verify" })).toBeInViewport({
     ratio: 1,
   });
+  await page.screenshot({ path: test.info().outputPath("admin-verify.png") });
   host.identity.hasAuthenticator = false;
   await page.getByLabel("Authenticator code").fill("235711");
   await page.getByRole("button", { name: "Verify" }).click();
@@ -242,6 +265,20 @@ test("sign-in keeps the session in a secure cookie on the console host", async (
     "__Host-nmt-session",
   );
   expect(await page.context().cookies("http://app.localhost")).toEqual([]);
+});
+
+test("an active provider session cannot extend the one-hour console lifetime", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.tokenAgeSeconds = 3601;
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in" }).click();
+  await expect(page.getByText("Sign-in failed. Try again.")).toBeVisible();
+  expect([...host.sessions.values()].at(-1)?.status).toBe("active");
+  expect(
+    (await page.request.get(`${origin}/api/trpc/account.plan`)).status(),
+  ).toBe(401);
 });
 
 for (const reason of ["expired", "revoked"]) {

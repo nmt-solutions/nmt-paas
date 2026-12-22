@@ -5,10 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { sealData, unsealData } from "iron-session";
 import { cookies } from "next/headers";
+import settings from "@/config/session.json";
 import { identityRequest, workos } from "./console-session";
 
 export const verificationCookie = "__Host-nmt-verification";
-export const verificationSeconds = 300;
+export const verificationSeconds = settings.verificationSeconds;
 
 const proof = Schema.Struct({
   userId: Schema.NonEmptyString,

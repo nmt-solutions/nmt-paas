@@ -31,6 +31,7 @@ export async function providers() {
     mfa: true,
     unavailable: false,
     hasAuthenticator: true,
+    tokenAgeSeconds: 0,
   };
   const sessions = new Map<
     string,
@@ -58,7 +59,7 @@ export async function providers() {
     })
       .setProtectedHeader({ alg: "RS256", kid: "console" })
       .setSubject(userId)
-      .setIssuedAt()
+      .setIssuedAt(Math.floor(Date.now() / 1000) - identity.tokenAgeSeconds)
       .setExpirationTime("1h")
       .sign(privateKey);
   };

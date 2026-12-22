@@ -113,6 +113,23 @@ export const test = base.extend<object, ConsoleWorker>({
         if (!address || typeof address === "string")
           throw new Error("No provider port");
 
+        // Use the regular SDK against the local provider in this copy only.
+        const settingsPath = join(dir, "src/config/session.json");
+        const sessionSettings = JSON.parse(
+          await readFile(settingsPath, "utf8"),
+        );
+        await writeFile(
+          settingsPath,
+          JSON.stringify({
+            ...sessionSettings,
+            workosConnection: {
+              apiHostname: "127.0.0.1",
+              port: address.port,
+              https: false,
+            },
+          }),
+        );
+
         const child = fork(new URL("./next-server.mjs", import.meta.url), [], {
           cwd: dir,
           execArgv: [],
@@ -130,9 +147,6 @@ export const test = base.extend<object, ConsoleWorker>({
             BASE_DOMAIN: "example.invalid",
             API_KEY: host.apiKey,
             API_BASE_URL: `http://127.0.0.1:${address.port}`,
-            WORKOS_API_HOSTNAME: "127.0.0.1",
-            WORKOS_API_PORT: String(address.port),
-            WORKOS_API_HTTPS: "false",
             WORKOS_CLIENT_ID: "client_console",
             WORKOS_API_KEY: "sk_fixture",
             WORKOS_COOKIE_PASSWORD: randomBytes(32).toString("hex"),

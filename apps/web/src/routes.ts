@@ -62,6 +62,14 @@ export const appRoutes: Route[] = [
     sidebarPermission: "admin",
   },
   {
+    label: "Connect GitHub",
+    path: "/connect/github",
+    icon: FileBox,
+    isProtected: true,
+    sidebar: false,
+    isSidebarItem: false,
+  },
+  {
     label: "New project",
     path: "/projects/new",
     icon: FileBox,

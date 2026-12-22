@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
+import settings from "@/config/session.json";
 import {
   cookieOptions,
   identityRequest,
@@ -24,7 +25,7 @@ export const GET = async () => {
           const response = NextResponse.redirect(url);
           response.cookies.set(`__Host-nmt-login-${state}`, codeVerifier, {
             ...cookieOptions,
-            maxAge: 600,
+            maxAge: settings.loginSeconds,
           });
           return response;
         },

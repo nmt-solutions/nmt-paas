@@ -7,9 +7,10 @@ import * as Schema from "effect/Schema";
 import { decodeJwt } from "jose";
 import { cookies } from "next/headers";
 import { cache } from "react";
+import settings from "@/config/session.json";
 
 export const sessionCookie = "__Host-nmt-session";
-export const sessionLifetime = 3600;
+export const sessionLifetime = settings.sessionSeconds;
 export const cookieOptions = {
   path: "/",
   secure: true,
@@ -38,14 +39,10 @@ const tokenClaims = Schema.Struct({
 let client: WorkOS | undefined;
 
 export function workos() {
-  const apiHostname = process.env.WORKOS_API_HOSTNAME;
-  const loopback = apiHostname === "127.0.0.1" || apiHostname === "localhost";
   client ??= new WorkOS({
+    ...settings.workosConnection,
     apiKey: process.env.WORKOS_API_KEY,
     clientId: process.env.WORKOS_CLIENT_ID,
-    apiHostname,
-    port: Number(process.env.WORKOS_API_PORT) || undefined,
-    https: !loopback || process.env.WORKOS_API_HTTPS !== "false",
   });
   return client;
 }
