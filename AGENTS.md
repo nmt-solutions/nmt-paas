@@ -12,6 +12,16 @@
 - Format changed files with the repo's Prettier configuration and verify them with `prettier --check`. Scope formatting to the files being changed.
 - Before completing code changes, run `npm run lint` and `npm run check-types` from the repo root. Fix failures introduced by the changes and report any remaining failures or checks that could not run.
 
+## Platform configuration
+
+- Reserve environment variables for API keys, similar credentials and necessary connection settings.
+- Manage feature availability in application configuration or in-app settings. Do not add environment flags or use credential presence to switch features on or off.
+
+## Console UI
+
+- Follow the restrained visual style of [NMT Solutions](https://www.nmtsolutions.in/). Use clear typography, subtle surfaces and sparing color.
+- Show the current state and useful actions first. Use short, plain labels and reveal technical detail when needed.
+
 ## Agent skills
 
 ### Effect
