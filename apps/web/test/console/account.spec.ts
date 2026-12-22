@@ -7,6 +7,55 @@ test.afterEach(({ consoleApp }) => {
   consoleApp.host.identity.id = "user_owner";
 });
 
+test("the workspace keeps the project action and account navigation accessible on a phone", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await openConsole(page, origin);
+  const project = page.getByRole("link", { name: "New project", exact: true });
+  await expect(project).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /catalog/ })).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.screenshot({ path: test.info().outputPath("dashboard.png") });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(project).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: test.info().outputPath("dashboard-mobile.png"),
+  });
+  const menu = page.getByRole("button", { name: "Toggle Sidebar" });
+  await menu.click();
+  const navigation = page.getByRole("navigation", { name: "Workspace" });
+  await navigation.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(navigation).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Studio" })).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("projects-mobile.png"),
+  });
+  await menu.click();
+  await navigation.getByRole("link", { name: "Account", exact: true }).click();
+  await expect(navigation).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Free plan" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+});
+
+test("an incomplete GitHub connection leads back to the import screen", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await openConsole(page, origin);
+  await page.goto(`${origin}/connect/github`);
+  await expect(
+    page.getByRole("heading", { name: "GitHub connection failed" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Back to import" }).click();
+  await expect(
+    page.getByRole("button", { name: "Connect GitHub", exact: true }),
+  ).toBeVisible();
+});
+
 test("a Free grant does not open public workload admission", async ({
   page,
   consoleApp: { origin },

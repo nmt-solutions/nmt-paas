@@ -28,7 +28,6 @@ process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI = `${origin}/api/auth/callback`;
 
 const app = next({
   dev: true,
-  webpack: true,
   hostname,
   port,
   httpServer: server,

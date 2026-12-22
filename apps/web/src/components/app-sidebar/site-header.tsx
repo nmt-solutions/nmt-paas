@@ -1,36 +1,34 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Separator } from "@/components/ui/separator";
-import { SidebarTrigger } from "@/components/ui/sidebar";
-import { getActiveRoute } from "@/routes";
+import { Plus } from "lucide-react";
 import { ToggleTheme } from "@/components/theme/toggle-theme";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
-import { Plus } from "lucide-react";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { getActiveRoute } from "@/routes";
 
 export function SiteHeader() {
   const pathname = usePathname();
-
-  const activeRoute = getActiveRoute(pathname);
+  const route = getActiveRoute(pathname);
+  const creatingProject = pathname.startsWith("/projects/new");
 
   return (
-    <header className="flex h-(--header-height) shrink-0 items-center gap-2 border-b border-white/35 bg-background/50 backdrop-blur-xl transition-[width,height] ease-linear dark:border-white/8 group-has-data-[collapsible=icon]/sidebar-wrapper:h-(--header-height)">
-      <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
-        <SidebarTrigger className="-ml-1" />
-        <Separator orientation="vertical" className="mx-2" />
-        <h1 className="text-base font-semibold tracking-tight">
-          {activeRoute?.label}
-        </h1>
-        <div className="ml-auto flex items-center gap-2">
-          <ToggleTheme />
-          <Button size="sm" asChild>
+    <header className="glass-chrome sticky top-3 z-10 flex min-h-16 items-center gap-2 px-3 py-2 sm:top-4 sm:min-h-18 sm:gap-4 sm:px-5">
+      <SidebarTrigger className="shrink-0 text-muted-foreground" />
+      <h1 className="min-w-0 truncate border-l pl-3 text-base font-semibold sm:pl-5 sm:text-xl">
+        {route?.label}
+      </h1>
+      <div className="ml-auto flex items-center gap-2 sm:gap-3">
+        <ToggleTheme />
+        {!creatingProject && (
+          <Button asChild className="max-sm:h-10 max-sm:px-3 max-sm:text-xs">
             <Link href="/projects/new">
               <Plus />
               New project
             </Link>
           </Button>
-        </div>
+        )}
       </div>
     </header>
   );

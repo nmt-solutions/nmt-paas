@@ -7,40 +7,22 @@ import { SiteHeader } from "@/components/app-sidebar/site-header";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { getActiveRoute } from "@/routes";
 
-const AppSidebarProvider = ({ children }: PropsWithChildren) => {
-  const pathname = usePathname();
-
-  const activeRoute = getActiveRoute(pathname);
+export default function AppSidebarProvider({ children }: PropsWithChildren) {
+  const activeRoute = getActiveRoute(usePathname());
 
   if (!activeRoute?.sidebar) {
     return <>{children}</>;
   }
 
   return (
-    <SidebarProvider
-      style={
-        {
-          "--sidebar-width": "17rem",
-          "--header-height": "calc(var(--spacing) * 12)",
-        } as React.CSSProperties
-      }
-    >
-      <AppSidebar
-        variant="inset"
-        className="border-r border-white/35 bg-sidebar/60 backdrop-blur-2xl dark:border-white/8"
-      />
-      <SidebarInset>
+    <SidebarProvider>
+      <AppSidebar />
+      <SidebarInset className="min-w-0 bg-transparent p-3 sm:p-4">
         <SiteHeader />
-        <div className="flex flex-1 flex-col">
-          <div className="@container/main flex flex-1 flex-col gap-2">
-            <div className="flex flex-col gap-4 p-4 md:gap-6 md:p-8">
-              {children}
-            </div>
-          </div>
+        <div className="@container/main mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 pt-5 pb-8 sm:p-4 sm:pt-8 lg:px-7">
+          {children}
         </div>
       </SidebarInset>
     </SidebarProvider>
   );
-};
-
-export default AppSidebarProvider;
+}

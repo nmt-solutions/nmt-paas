@@ -22,8 +22,8 @@ supporting host, SDK and forwarding route tests.
 The [worker fixture](../apps/web/test/console/fixture.ts) starts a temporary
 copy of the console with the regular Next.js routes and AuthKit middleware.
 It copies source files without local environment files and supplies isolated
-connection settings and synthetic credentials. It substitutes system fonts
-for downloads. The browser clicks **Log in** and follows the provider redirect
+connection settings and synthetic credentials. It renders the same locally
+bundled fonts and icons as the console. The browser clicks **Log in** and follows the provider redirect
 and callback. The [loopback providers](../apps/web/test/console/providers.ts)
 serve a signed test token, its public key and the authenticated runtime stream.
 There is no fixture route or authentication switch in the application.

@@ -273,10 +273,7 @@ export default function AppDetails({ appId }: { appId: number }) {
     (dispatch) => dispatch.deploymentId === selectedDeployment?.id,
   );
   return (
-    <div
-      className="mx-auto w-full max-w-7xl space-y-5 pb-10 text-[#17213b] [--muted-foreground:#53607b] [--primary:#2b4cf2] dark:text-foreground dark:[--muted-foreground:#b6c0d6] dark:[--primary:#9eb0ff]"
-      style={{ fontFamily: "var(--font-geist-sans, system-ui), sans-serif" }}
-    >
+    <div className="mx-auto w-full max-w-7xl space-y-5 pb-10">
       <Link
         href="/projects"
         className="inline-flex items-center gap-2 text-sm text-muted-foreground transition hover:text-foreground"
@@ -295,7 +292,7 @@ export default function AppDetails({ appId }: { appId: number }) {
             : `Queue confirmation pending. Automatic recovery will retry; attempts: ${selectedDispatch.attempts}. You can leave this page.`}
         </div>
       )}
-      <header className="rounded-2xl border border-[#dce2f2] bg-white p-5 sm:p-6 dark:border-border dark:bg-card">
+      <header className="glass-panel p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="truncate text-sm text-muted-foreground">
@@ -512,10 +509,8 @@ export default function AppDetails({ appId }: { appId: number }) {
                 </div>
               </section>
               <section className="rounded-3xl border border-destructive/25 bg-destructive/5 p-5">
-                <h2 className="font-semibold text-destructive">Danger zone</h2>
-                <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                  Retire this application and remove its owned runtimes. The
-                  project and sibling apps stay available.
+                <p className="text-sm leading-6 text-muted-foreground">
+                  Deleting this app keeps the project and its other apps.
                 </p>
                 <Button
                   className="mt-4"
@@ -1005,9 +1000,9 @@ function LogPanel({
     <>
       <section
         aria-label={title}
-        className="min-w-0 overflow-hidden rounded-2xl border border-[#dce2f2] bg-white dark:border-border dark:bg-card"
+        className="glass-panel min-w-0 overflow-hidden"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#dce2f2] px-4 py-4 sm:px-5 dark:border-border">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-5">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <span className="text-primary">{icon}</span>
@@ -1017,7 +1012,7 @@ function LogPanel({
               {detail ?? description}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1 text-primary">
+          <div className="flex flex-wrap items-center gap-1 text-primary max-sm:[&>button]:px-2 max-sm:[&>button]:text-xs">
             {actions}
             {!isDeploymentLogs && (
               <Button
@@ -1098,12 +1093,12 @@ function LogOutput({
   const [copied, setCopied] = useState(false);
   return (
     <div
-      className={`relative bg-[#f4f6ff] dark:bg-slate-950 ${fullscreen ? "h-[calc(100%-5.75rem)]" : ""}`}
+      className={`relative bg-background ${fullscreen ? "h-[calc(100%-5.75rem)]" : ""}`}
     >
       <Button
         variant="ghost"
         size="sm"
-        className="absolute right-3 top-3 z-10 border-[#dce2f2] bg-white text-[#53607b] hover:bg-slate-100 dark:border-border dark:bg-slate-900 dark:text-slate-100"
+        className="absolute right-3 top-3 z-10 border-border bg-card text-muted-foreground hover:bg-muted"
         onClick={() => {
           navigator.clipboard
             .writeText(content)

@@ -268,14 +268,13 @@ const ImportRepository = ({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>New Project</CardTitle>
-      </CardHeader>
-      <Card className="bg-muted">
+    <Card className="mx-auto w-full max-w-3xl gap-5 p-2 sm:p-5">
+      <Card className="m-3 bg-muted shadow-none">
         <CardContent>
-          <p>Importing from {getRepoProviderName(gitProvider)}</p>
-          <div className="flex items-center gap-8">
+          <p className="mb-2 text-xs text-muted-foreground">
+            Importing from {getRepoProviderName(gitProvider)}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <Link href={data.repository.url} target="_blank">
               <div className="flex items-center gap-2">
                 <Image
@@ -306,7 +305,7 @@ const ImportRepository = ({
       </Card>
       <CardContent>
         <Label htmlFor="project-name" className="my-1 text-muted-foreground">
-          Project Name
+          Project name
         </Label>
         <Input
           id="project-name"
@@ -317,12 +316,21 @@ const ImportRepository = ({
       </CardContent>
       <Separator />
       <CardContent>
-        <Label htmlFor="project-name" className="my-1 text-muted-foreground">
-          Application Preset
+        <Label
+          id="framework-label"
+          htmlFor="framework-preset"
+          className="my-1 text-muted-foreground"
+        >
+          Framework
         </Label>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="w-full flex justify-between">
+            <Button
+              id="framework-preset"
+              aria-labelledby="framework-label framework-choice"
+              variant="outline"
+              className="w-full flex justify-between"
+            >
               <span className="flex items-center gap-2">
                 {frameworkPreset?.iconUrl && (
                   <Image
@@ -332,14 +340,14 @@ const ImportRepository = ({
                     alt=""
                   />
                 )}
-                <p className="mt-0.5">
+                <span id="framework-choice">
                   {frameworkPreset
                     ? frameworkPreset.framework === "unknown"
                       ? "Other"
                       : frameworkPreset.framework.at(0)?.toUpperCase() +
                         frameworkPreset.framework.slice(1)
                     : "Select a preset"}
-                </p>
+                </span>
               </span>
               <ChevronDown className="size-4" />
             </Button>
@@ -373,9 +381,9 @@ const ImportRepository = ({
       <Separator />
       <CardContent>
         <Label htmlFor="root-directory" className="my-1 text-muted-foreground">
-          Root Directory
+          Root directory
         </Label>
-        <div className="flex">
+        <div className="flex gap-2">
           <Input
             id="root-directory"
             disabled={!rootDirEnabled}
@@ -385,6 +393,9 @@ const ImportRepository = ({
           />
           <Button
             variant="outline"
+            aria-label={
+              rootDirEnabled ? "Reset root directory" : "Edit root directory"
+            }
             onClick={() => {
               if (rootDirEnabled) {
                 setRootDir("./");
@@ -407,15 +418,15 @@ const ImportRepository = ({
             value="build"
             className="border-b px-4 last:border-b-0"
           >
-            <AccordionTrigger>Build & Output Settings</AccordionTrigger>
+            <AccordionTrigger>Build settings</AccordionTrigger>
             <AccordionContent className="min-h-max max-h-max">
               <Label
                 htmlFor="build-command"
                 className="my-1 text-muted-foreground"
               >
-                Build Command
+                Build command
               </Label>
-              <div className="flex">
+              <div className="flex gap-2">
                 <Input
                   id="build-command"
                   disabled={!buildCommandEnabled}
@@ -425,6 +436,11 @@ const ImportRepository = ({
                 />
                 <Button
                   variant="outline"
+                  aria-label={
+                    buildCommandEnabled
+                      ? "Reset build command"
+                      : "Edit build command"
+                  }
                   onClick={() => {
                     if (buildCommandEnabled) {
                       setBuildCommand("");
@@ -442,9 +458,9 @@ const ImportRepository = ({
                 htmlFor="output-directory"
                 className="my-1 mt-4 text-muted-foreground"
               >
-                Output Directory
+                Output directory
               </Label>
-              <div className="flex">
+              <div className="flex gap-2">
                 <Input
                   id="output-directory"
                   disabled={!outputDirectoryEnabled}
@@ -455,6 +471,11 @@ const ImportRepository = ({
                 />
                 <Button
                   variant="outline"
+                  aria-label={
+                    outputDirectoryEnabled
+                      ? "Reset output directory"
+                      : "Edit output directory"
+                  }
                   onClick={() => {
                     if (outputDirectoryEnabled) {
                       setOutputDirectory("");
@@ -472,9 +493,9 @@ const ImportRepository = ({
                 htmlFor="install-command"
                 className="my-1 text-muted-foreground"
               >
-                Install Command
+                Install command
               </Label>
-              <div className="flex">
+              <div className="flex gap-2">
                 <Input
                   id="install-command"
                   disabled={!installCommandEnabled}
@@ -484,6 +505,11 @@ const ImportRepository = ({
                 />
                 <Button
                   variant="outline"
+                  aria-label={
+                    installCommandEnabled
+                      ? "Reset install command"
+                      : "Edit install command"
+                  }
                   onClick={() => {
                     if (installCommandEnabled) {
                       setInstallCommand("");
@@ -499,7 +525,7 @@ const ImportRepository = ({
             </AccordionContent>
           </AccordionItem>
           <AccordionItem value="env" className="border-b px-4 last:border-b-0">
-            <AccordionTrigger>Environment Variables</AccordionTrigger>
+            <AccordionTrigger>Environment variables</AccordionTrigger>
             <AccordionContent className="min-h-max max-h-max">
               {envVarsFields.map((ev) => (
                 <div key={ev}>

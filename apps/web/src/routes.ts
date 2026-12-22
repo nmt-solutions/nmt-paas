@@ -16,6 +16,7 @@ export type Route = {
   isProtected: boolean;
   sidebar: boolean;
   isSidebarItem: boolean;
+  sidebarPermission?: string;
 };
 
 export const appRoutes: Route[] = [
@@ -58,9 +59,10 @@ export const appRoutes: Route[] = [
     isProtected: true,
     sidebar: true,
     isSidebarItem: true,
+    sidebarPermission: "admin",
   },
   {
-    label: "New Project",
+    label: "New project",
     path: "/projects/new",
     icon: FileBox,
     isProtected: true,
@@ -68,7 +70,7 @@ export const appRoutes: Route[] = [
     isSidebarItem: false,
   },
   {
-    label: "Import Project",
+    label: "Import project",
     path: "/projects/new/import/:repoId",
     icon: FileBox,
     isProtected: true,

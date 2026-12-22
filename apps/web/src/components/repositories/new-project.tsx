@@ -23,14 +23,11 @@ const NewProject = () => {
   return (
     <Card className="w-full border-0 bg-transparent shadow-none">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
+        <CardTitle className="flex items-center gap-2 text-xl font-semibold">
           <GitBranch className="size-4 text-primary" />
-          Import GitHub repository
+          Import from GitHub
         </CardTitle>
-        <CardDescription>
-          Choose a repository from the GitHub installation connected to this
-          workspace.
-        </CardDescription>
+        <CardDescription>Choose a repository to deploy.</CardDescription>
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -44,8 +41,7 @@ const NewProject = () => {
                 <ShieldCheck className="mx-auto size-7 text-primary" />
                 <p className="mt-3 font-medium">Connect GitHub to continue</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  NMT Deploy only requests access needed to read and deploy
-                  selected repositories.
+                  Select the repositories NMT Deploy can access.
                 </p>
                 <div className="mt-5 flex justify-center">
                   <ConnectGithub />

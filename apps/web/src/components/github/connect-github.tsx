@@ -14,11 +14,13 @@ const ConnectGithub = () => {
 
   const handleConnect = () => {
     connectGithub(undefined, {
-      onError: (err) => {
-        toast({ title: "Error", description: err.message });
+      onError: () => {
+        toast({
+          title: "Couldn’t connect to GitHub",
+          description: "Please try again in a moment.",
+        });
       },
       onSuccess: (res) => {
-        toast({ title: "Connecting", description: res.message });
         if (res.redirect) {
           window.location.href = res.url;
         }
@@ -33,7 +35,7 @@ const ConnectGithub = () => {
       onClick={handleConnect}
     >
       {isPending && <Loader2 data-slot="icon" className="animate-spin" />}
-      <span>Connect Github</span>
+      <span>Connect GitHub</span>
     </Button>
   );
 };

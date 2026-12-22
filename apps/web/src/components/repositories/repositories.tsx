@@ -80,46 +80,18 @@ const RepoItem = ({
     url: string;
   };
 }) => {
-  // const trpc = useTRPC();
-
-  // const { mutate, isPending } = useMutation(
-  //   trpc.deployment.deploy.mutationOptions(),
-  // );
-
-  // const handleImport = () => {
-  //   mutate(
-  //     {
-  //       repoId: repo.id,
-  //       repo: repo.slug,
-  //       owner: repo.owner.name,
-  //       branch: repo.defaultBranch,
-  //     },
-  //     {
-  //       onError: (error) => {
-  //         toast({ title: "Error", description: error.message });
-  //       },
-  //       onSuccess: (res) => {
-  //         toast({
-  //           title: "Success",
-  //           description: res?.message ?? "Import Success",
-  //         });
-  //       },
-  //     },
-  //   );
-  // };
-
   return (
-    <Card className="mb-4">
+    <Card className="mb-3 shadow-none">
       <CardHeader>
         <CardTitle>
-          <div className="flex items-center justify-start gap-4">
+          <div className="flex items-center justify-start gap-2">
             <FrameworkIcon
               provider="github"
               owner={repo.owner.name}
               repository={repo.name}
               branch={repo.defaultBranch}
             />
-            <p className="text-lg">{repo.name}</p>
+            <p className="text-base">{repo.name}</p>
             {repo.private && (
               <Lock className="text-muted-foreground" size={14} />
             )}
@@ -174,8 +146,10 @@ const Repositories = () => {
       ) : (
         <>
           <div className="px-2">
-            <InputGroup className="my-6">
+            <InputGroup className="mb-4 h-11 rounded-lg">
               <InputGroupInput
+                aria-label="Search repositories"
+                placeholder="Search repositories"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -193,6 +167,11 @@ const Repositories = () => {
               />
             )}
           </div>
+          {!isError && !results.length && (
+            <p className="p-4 text-sm text-muted-foreground">
+              No repositories found.
+            </p>
+          )}
           <div className="max-h-96 overflow-auto p-2">
             {pageData.map((repo) => (
               <RepoItem key={repo.id} repo={repo} />

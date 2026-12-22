@@ -42,11 +42,7 @@ function HostHealth() {
   if (isLoading)
     return <p className="text-muted-foreground">Loading host health…</p>;
   if (error)
-    return (
-      <p className="text-destructive">
-        Admin access or Docker host unavailable: {error.message}
-      </p>
-    );
+    return <p className="text-destructive">Host details are unavailable.</p>;
   const host = data?.data;
   const memoryPercent = host
     ? Math.round((host.memory.used / host.memory.total) * 100)
@@ -59,13 +55,7 @@ function HostHealth() {
   }[];
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6">
-      <div>
-        <p className="text-sm font-medium text-primary">Administration</p>
-        <h1 className="mt-1 text-3xl font-semibold">Host health</h1>
-        <p className="mt-2 text-muted-foreground">
-          Live capacity and Docker resources on the deployment host.
-        </p>
-      </div>
+      <h2 className="text-xl font-semibold">Host health</h2>
       <div className="grid gap-4 md:grid-cols-3">
         <Metric
           icon={<Server />}
@@ -92,6 +82,7 @@ function HostHealth() {
             </p>
           </div>
           <select
+            aria-label="Resource type"
             className="rounded-lg border bg-background px-3 py-2 text-sm"
             value={resource}
             onChange={(event) =>

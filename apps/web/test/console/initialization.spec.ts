@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { signIn, test } from "./fixture";
+import { openConsole, test } from "./fixture";
 import {
   runtimeId,
   siblingId,
@@ -47,7 +47,7 @@ test("an operator cannot initialize an unregistered database", async ({
   consoleApp,
 }) => {
   consoleApp.host.permissions.add("admin");
-  await signIn(page, consoleApp.origin);
+  await openConsole(page, consoleApp.origin);
   await page.getByRole("link", { name: "Admin" }).click();
   await expect(page.getByText("No disposable targets registered.")).toBeVisible(
     {
@@ -63,7 +63,7 @@ test("an operator initializes the approved project and sees the saved result and
 }) => {
   await register(db);
   host.permissions.add("admin");
-  await signIn(page, origin);
+  await openConsole(page, origin);
   await page.getByRole("link", { name: "Admin" }).click();
   const target = page.getByRole("region", { name: "Project #3" });
   await expect(target).toContainText("test-host");
@@ -74,9 +74,7 @@ test("an operator initializes the approved project and sees the saved result and
     .click();
   await expect(target).toContainText("Initialization complete");
   await page.reload();
-  await expect(target).toContainText("Initialization complete", {
-    timeout: 15_000,
-  });
+  await expect(target).toContainText("Initialization complete");
   await expect(target).toContainText("2 projects");
   await expect(target).toContainText("1 container");
   await expect(target).toContainText("1 volume");
@@ -100,7 +98,7 @@ test("an operator can reconcile a lost host response from the same report on a p
   host.permissions.add("admin");
   host.containers.add(recoveryRuntime);
   host.loseReply.add(recoveryId);
-  await signIn(page, origin);
+  await openConsole(page, origin);
   await page.getByRole("link", { name: "Admin" }).click();
   const target = page.getByRole("region", { name: "Project #4" });
   await target.getByRole("button", { name: "Initialize" }).click();
@@ -144,7 +142,7 @@ test("the persistence boundary keeps stale work fenced while cleanup is uncertai
     INSERT INTO "AppDomains" ("appId", domain, env, "userId", "createdBy")
     VALUES (${app}, 'test.example.invalid', 'production', 'user_owner', 'user_owner')`;
   await db.exec(`${dispatch(51)}; ${domain(5)};`);
-  await signIn(page, origin);
+  await openConsole(page, origin);
   const initialize = () =>
     page.request.post(`${origin}/api/trpc/admin.initialize`, {
       data: { json: { targetId: fenceId } },
@@ -184,10 +182,14 @@ test("only operators can read reports or start cleanup, even with a known target
       data: { json: { targetId } },
     });
   expect((await start()).status()).toBe(401);
-  await signIn(page, origin);
+  await openConsole(page, origin);
   expect((await start()).status()).toBe(403);
   expect((await page.request.get(`${endpoint}.targets`)).status()).toBe(403);
-  await page.getByRole("link", { name: "Admin" }).click();
+  await expect(
+    page.getByRole("button", { name: /Console Owner/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Admin" })).toHaveCount(0);
+  await page.goto(`${origin}/admin`);
   await expect(page.getByText("Operator access required.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Initialize" })).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(targetId);
@@ -200,7 +202,7 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await register(db, 6, scopeId, scopeRuntime);
   host.permissions.add("admin");
   host.containers.add(scopeRuntime);
-  await signIn(page, origin);
+  await openConsole(page, origin);
   const start = (input: object) =>
     page.request.post(`${origin}/api/trpc/admin.initialize`, {
       data: { json: input },
@@ -249,7 +251,7 @@ test("copied approvals on another database or cluster cannot initialize projects
       'test-host', 8, 'user_owner', '{"apps":[],"artifacts":[]}');
   `);
   host.permissions.add("admin");
-  await signIn(page, origin);
+  await openConsole(page, origin);
   await page.getByRole("link", { name: "Admin" }).click();
   for (const project of [7, 8]) {
     const target = page.getByRole("region", { name: `Project #${project}` });

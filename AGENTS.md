@@ -19,7 +19,7 @@
 
 ## Console UI
 
-- Follow the restrained visual style of [NMT Solutions](https://www.nmtsolutions.in/). Use clear typography, subtle surfaces and sparing color.
+- Follow the restrained visual style of [NMT Solutions](https://www.nmtsolutions.in/) and [Lead Relay](https://leadrelay.nmtsolutions.in/). Use the shared console typography, colors and surfaces in `apps/web/src/app/globals.css`.
 - Show the current state and useful actions first. Use short, plain labels and reveal technical detail when needed.
 
 ## Agent skills

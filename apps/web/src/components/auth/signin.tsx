@@ -1,7 +1,8 @@
+import { ArrowUpRight } from "lucide-react";
 import { buttonVariants } from "../ui/button";
 import activation from "@/config/activation.json";
 
-const SignIn = async () => {
+export default function SignIn() {
   if (!activation.workos) {
     return (
       <span className="text-sm text-muted-foreground">Sign-in unavailable</span>
@@ -10,13 +11,8 @@ const SignIn = async () => {
 
   // AuthKit starts a cross-origin redirect that requires a document navigation.
   return (
-    <a
-      href="/api/auth/login"
-      className={buttonVariants({ variant: "default", size: "sm" })}
-    >
-      Log in
+    <a href="/api/auth/login" className={buttonVariants()}>
+      Log in <ArrowUpRight className="size-4" />
     </a>
   );
-};
-
-export default SignIn;
+}

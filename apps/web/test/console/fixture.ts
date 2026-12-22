@@ -178,7 +178,6 @@ export async function openConsole(page: Page, origin: string) {
 }
 
 export async function signIn(page: Page, origin: string) {
-  await page.clock.install();
   await openConsole(page, origin);
   await page.getByRole("link", { name: /catalog/ }).click({ timeout: 30_000 });
 }

@@ -51,9 +51,7 @@ function TargetRow({ target }: { target: Target }) {
           <h3 className="font-semibold">
             {label} · {target.databaseName}
           </h3>
-          <p className="text-[#53607b] dark:text-muted-foreground">
-            Host {target.hostId}
-          </p>
+          <p className="text-muted-foreground">Host {target.hostId}</p>
         </div>
         {!completedAt && (
           <Button
@@ -71,10 +69,7 @@ function TargetRow({ target }: { target: Target }) {
           </Button>
         )}
       </div>
-      <p
-        role="status"
-        className="font-medium text-[#4e1a70] dark:text-foreground"
-      >
+      <p role="status" className="font-medium text-foreground">
         {completedAt
           ? "Initialization complete"
           : report
@@ -102,10 +97,10 @@ function TargetRow({ target }: { target: Target }) {
         </p>
       )}
       <details>
-        <summary className="cursor-pointer text-[#2b4cf2] dark:text-foreground">
+        <summary className="cursor-pointer text-primary">
           Target details
         </summary>
-        <div className="mt-2 space-y-1 rounded-md bg-[#f4f6ff] p-3 font-mono text-xs dark:bg-muted">
+        <div className="mt-2 space-y-1 rounded-md bg-muted p-3 font-mono text-xs">
           <p>Target {target.targetId}</p>
           {!report && <p>Required daemon label {target.label}</p>}
           {target.apps.map((app) => (
@@ -160,7 +155,7 @@ export function DisposableTargets() {
     return <p role="alert">Operator access required.</p>;
   }
   return (
-    <section className="space-y-4 rounded-xl border border-[#dce2f2] bg-white p-5 text-[#17213b] dark:border-border dark:bg-card dark:text-foreground">
+    <section className="glass-panel space-y-4 p-5 sm:p-6">
       <h2 className="text-xl font-semibold">Disposable targets</h2>
       {targets.isPending && <p>Checking targets…</p>}
       {targets.isError && <p role="alert">Target status is unavailable.</p>}

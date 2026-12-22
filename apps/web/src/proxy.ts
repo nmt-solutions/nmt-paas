@@ -26,16 +26,22 @@ const authenticate = authkitProxy({
 });
 
 const proxy: NextMiddleware = (request, event) => {
+  const { pathname } = request.nextUrl;
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  if (isRead && pathname === "/favicon.ico") {
+    return NextResponse.rewrite(new URL("/assets/nmt-logo.svg", request.url));
+  }
+
+  if (isRead && pathname === "/assets/nmt-logo.svg") {
+    return NextResponse.next();
+  }
+
   // P15 (#34) also gates automatic AuthKit redirects and session refreshes.
   if (activation.workos) {
     return authenticate(request, event);
   }
 
-  const { pathname } = request.nextUrl;
-  if (
-    (pathname === "/" || pathname === "/favicon.ico") &&
-    (request.method === "GET" || request.method === "HEAD")
-  ) {
+  if (isRead && pathname === "/") {
     return NextResponse.next();
   }
 

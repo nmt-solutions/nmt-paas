@@ -89,6 +89,7 @@ test("revoking project access closes a live subscription even when the browser s
   page,
   consoleApp,
 }) => {
+  await page.clock.install();
   await signIn(page, consoleApp.origin);
   await expect(page.getByText("Listening on port 8080")).toBeVisible({
     timeout: 30_000,

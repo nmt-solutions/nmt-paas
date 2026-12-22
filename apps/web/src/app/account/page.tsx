@@ -42,25 +42,25 @@ export default function AccountPage() {
   return (
     <section
       aria-labelledby="plan"
-      className="w-full max-w-xl rounded-2xl border border-[#dce2f2] bg-white p-5 text-[#17213b] [font-family:var(--font-geist-sans,system-ui),sans-serif] sm:p-7 dark:border-white/15 dark:bg-card dark:text-foreground"
+      className="glass-panel w-full max-w-2xl p-6 sm:p-8"
     >
       <h2 id="plan" className="text-xl font-semibold">
         {data.plan} plan
       </h2>
-      <p className="mt-1 text-sm text-[#53607b] dark:text-muted-foreground">
+      <p className="mt-1 text-sm text-muted-foreground">
         Shared across all projects
       </p>
-      <p className="mt-6 text-lg font-medium tabular-nums">
+      <p className="mt-7 font-brand text-xl font-medium tracking-tight tabular-nums sm:text-2xl">
         {hours.format(data.usedCuHours)} of {hours.format(data.includedCuHours)}{" "}
         CU-hours used
       </p>
       <progress
         aria-label="Compute usage"
-        className="mt-3 block h-2 w-full appearance-none overflow-hidden rounded-full bg-[#e6ebf9] accent-[#2b4cf2] dark:bg-white/15 [&::-moz-progress-bar]:bg-[#2b4cf2] [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-[#2b4cf2]"
+        className="mt-3 block h-2 w-full appearance-none overflow-hidden rounded-full bg-accent accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-primary"
         value={data.usedCuHours}
         max={data.includedCuHours}
       />
-      <p className="mt-5 text-sm text-[#53607b] dark:text-muted-foreground">
+      <p className="mt-5 text-sm text-muted-foreground">
         Resets{" "}
         <time dateTime={data.resetsAt}>
           {resetDate.format(new Date(data.resetsAt))} UTC

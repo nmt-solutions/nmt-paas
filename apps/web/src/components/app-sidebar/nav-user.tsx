@@ -3,9 +3,7 @@
 import { useAuth } from "@workos-inc/authkit-nextjs/components";
 import Link from "next/link";
 import {
-  BellIcon,
   CircleUserRoundIcon,
-  CreditCardIcon,
   EllipsisVerticalIcon,
   LogOutIcon,
 } from "lucide-react";
@@ -27,14 +25,15 @@ import {
 } from "@/components/ui/sidebar";
 
 export function NavUser() {
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const { user, signOut } = useAuth();
 
   if (!user) {
     return null;
   }
 
-  const name = `${user.firstName ?? ""} ${user.lastName}`;
+  const name =
+    [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
 
   return (
     <SidebarMenu>
@@ -43,12 +42,15 @@ export function NavUser() {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="h-14 rounded-lg data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
               <Avatar className="h-8 w-8 rounded-lg grayscale">
-                <AvatarImage src={user.profilePictureUrl ?? ""} alt={name} />
+                <AvatarImage
+                  src={user.profilePictureUrl ?? undefined}
+                  alt={name}
+                />
                 <AvatarFallback className="rounded-lg">
-                  {name.at(0) ? name.at(0) : user.email.at(0)}
+                  {name.at(0)}
                 </AvatarFallback>
               </Avatar>
               <div className="grid flex-1 text-left text-sm leading-tight">
@@ -69,9 +71,12 @@ export function NavUser() {
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
                 <Avatar className="h-8 w-8 rounded-lg">
-                  <AvatarImage src={user.profilePictureUrl ?? ""} alt={name} />
+                  <AvatarImage
+                    src={user.profilePictureUrl ?? undefined}
+                    alt={name}
+                  />
                   <AvatarFallback className="rounded-lg">
-                    {name.at(0) ? name.at(0) : user.email.at(0)}
+                    {name.at(0)}
                   </AvatarFallback>
                 </Avatar>
                 <div className="grid flex-1 text-left text-sm leading-tight">
@@ -85,18 +90,10 @@ export function NavUser() {
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuItem asChild>
-                <Link href="/account">
+                <Link href="/account" onClick={() => setOpenMobile(false)}>
                   <CircleUserRoundIcon />
                   Account
                 </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem>
-                <CreditCardIcon />
-                Billing
-              </DropdownMenuItem>
-              <DropdownMenuItem>
-                <BellIcon />
-                Notifications
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />

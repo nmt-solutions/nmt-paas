@@ -40,12 +40,18 @@ test("creating a second project and signing back in preserve the owner's monthly
   await page
     .getByPlaceholder("my-project")
     .fill("Second project", { timeout: 15_000 });
-  const presetIcon = page.getByRole("button", { name: /Vite/ }).locator("img");
+  const presetIcon = page
+    .getByRole("button", { name: "Framework Vite", exact: true })
+    .locator("img");
   await expect
     .poll(() =>
       presetIcon.evaluate((icon: HTMLImageElement) => icon.naturalWidth),
     )
     .toBeGreaterThan(0);
+  await page.screenshot({
+    path: test.info().outputPath("import.png"),
+    fullPage: true,
+  });
   await page.getByRole("button", { name: "Deploy", exact: true }).click();
   await expect(page.getByRole("heading", { name: "storefront" })).toBeVisible({
     timeout: 20_000,
