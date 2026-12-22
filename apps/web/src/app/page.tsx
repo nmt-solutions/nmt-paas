@@ -1,4 +1,4 @@
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { consoleSession } from "@/services/console-session";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -34,7 +34,7 @@ const steps = [
 ];
 
 export default async function Home() {
-  const isLoggedIn = activation.workos && Boolean((await withAuth()).user);
+  const isLoggedIn = activation.workos && Boolean(await consoleSession());
 
   return (
     <>

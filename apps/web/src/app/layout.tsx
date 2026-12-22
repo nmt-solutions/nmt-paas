@@ -1,4 +1,4 @@
-import { AuthKitProvider } from "@workos-inc/authkit-nextjs/components";
+import { consoleSession } from "@/services/console-session";
 import type { Metadata } from "next";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/space-grotesk";
@@ -18,11 +18,22 @@ export const metadata: Metadata = {
   icons: { icon: "/assets/nmt-logo.svg" },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const session = activation.workos ? await consoleSession() : null;
+  const user = session?.user;
+  const profile = user
+    ? {
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        profilePictureUrl: user.profilePictureUrl,
+        permissions: session.permissions,
+      }
+    : null;
   return (
     <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <body className="min-h-full flex flex-col">
@@ -35,9 +46,9 @@ export default function RootLayout({
           >
             <TooltipProvider>
               {activation.workos ? (
-                <AuthKitProvider>
-                  <AppSidebarProvider>{children}</AppSidebarProvider>
-                </AuthKitProvider>
+                <AppSidebarProvider profile={profile}>
+                  {children}
+                </AppSidebarProvider>
               ) : (
                 children
               )}

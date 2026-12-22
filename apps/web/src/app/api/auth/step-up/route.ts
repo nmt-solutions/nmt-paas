@@ -1,0 +1,54 @@
+import * as Effect from "effect/Effect";
+import { NextResponse } from "next/server";
+import {
+  consoleSession,
+  cookieOptions,
+  identityRequest,
+} from "@/services/console-session";
+import {
+  verificationCookie,
+  verificationSeconds,
+  verifyAdministrator,
+} from "@/services/admin-verification";
+
+export async function POST(request: Request) {
+  const session = await consoleSession();
+  if (!session) return new NextResponse("Log in again.", { status: 401 });
+  if (!session.permissions?.includes("admin")) {
+    return new NextResponse("Operator access required.", { status: 403 });
+  }
+  const verification = Effect.gen(function* () {
+    const input = yield* identityRequest(() => request.json());
+    const proof = yield* verifyAdministrator(session, input);
+    const response = new NextResponse(null, { status: 204 });
+    response.cookies.set(verificationCookie, proof, {
+      ...cookieOptions,
+      sameSite: "strict",
+      maxAge: verificationSeconds,
+    });
+    return response;
+  });
+  return Effect.runPromise(
+    verification.pipe(
+      Effect.match({
+        onSuccess: (response) => response,
+        onFailure: (error) => {
+          if (error._tag === "AuthenticatorRequired") {
+            return new NextResponse(
+              "Set up an authenticator app in WorkOS, then try again.",
+              { status: 412 },
+            );
+          }
+          if (error._tag === "SignInFailed") {
+            return new NextResponse("Verification unavailable. Try again.", {
+              status: 503,
+            });
+          }
+          return new NextResponse("Check the code and try again.", {
+            status: 403,
+          });
+        },
+      }),
+    ),
+  );
+}

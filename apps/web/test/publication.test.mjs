@@ -283,9 +283,10 @@ test(
     mock.module("server-only", { namedExports: {} });
     const { deploymentRouter } =
       await import("../src/trpc/routers/deployment.trpcs.ts");
-    const caller = (id, permissions = []) =>
+    const caller = (id, permissions = [], verified = false) =>
       deploymentRouter.createCaller({
         userInfo: { user: id ? { id } : null, permissions },
+        verified,
       });
     const owner = caller(userId);
     await createDeployment({
@@ -374,7 +375,7 @@ test(
       await import("../../worker/src/workers/deployment.worker.ts?publication-restart"));
     await worker.waitUntilReady();
     denyPublication = false;
-    const administrator = caller("administrator", ["admin"]);
+    const administrator = caller("administrator", ["admin"], true);
     assert.equal(
       (await administrator.publication({ deploymentId })).publication.status,
       "failed",

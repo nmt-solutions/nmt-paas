@@ -19,7 +19,8 @@
 A target covers one disposable project in one PostgreSQL database on one
 private deployment host. The migration creates an empty registry. There is
 no default target, environment override or registration API. The console
-uses the WorkOS `admin` permission for both inspection and mutation.
+requires the WorkOS `admin` permission and MFA for inspection and mutation.
+Initialization and recovery also require [fresh verification](console-sessions.md).
 
 1. Inventory the disposable test project and its owner independently. Confirm
    the database name and PostgreSQL system identifier with
@@ -42,7 +43,8 @@ uses the WorkOS `admin` permission for both inspection and mutation.
    ordered artifact triples. A matching project name, container name,
    domain, prefix or API key cannot establish this approval.
 4. Select **Initialize**, review the project and host, then choose
-   **Remove test data**. The action is irreversible. Reload Admin to inspect
+   **Remove test data**. Enter an authenticator code when prompted.
+   The action is irreversible. Reload Admin to inspect
    the saved operator, timestamps, affected identities and retained counts.
 
 This synthetic project has one runtime and one deployment.

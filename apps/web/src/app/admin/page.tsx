@@ -5,6 +5,7 @@ import { HardDrive, MemoryStick, Server, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTRPC } from "@/trpc/client";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { VerifyIdentity } from "@/components/auth/verify-identity";
 import { DisposableTargets } from "./disposable-targets";
 
 export default function AdminPage() {
@@ -29,7 +30,9 @@ function HostHealth() {
   const remove = useMutation({
     ...trpc.admin.deleteResource.mutationOptions(),
     onSuccess: () => inventory.refetch(),
+    onSettled: () => setResourceToDelete(null),
   });
+  const selection = remove.variables;
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -122,6 +125,18 @@ function HostHealth() {
           )}
         </div>
       </div>
+      {selection && remove.error?.data?.code === "PRECONDITION_REQUIRED" ? (
+        <VerifyIdentity
+          onCancel={remove.reset}
+          onVerified={() => remove.mutate(selection)}
+        />
+      ) : (
+        remove.isError && (
+          <p role="alert">
+            Could not remove the resource. Reload and try again.
+          </p>
+        )
+      )}
       <ConfirmDialog
         open={Boolean(resourceToDelete)}
         onOpenChange={(open) => !open && setResourceToDelete(null)}
@@ -131,10 +146,7 @@ function HostHealth() {
         pending={remove.isPending}
         onConfirm={() => {
           if (!resourceToDelete) return;
-          remove.mutate(
-            { resource, id: resourceToDelete },
-            { onSuccess: () => setResourceToDelete(null) },
-          );
+          remove.mutate({ resource, id: resourceToDelete });
         }}
       />
     </div>

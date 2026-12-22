@@ -67,6 +67,7 @@ test("a Free grant does not open public workload admission", async ({
     "deployment.retryPublication",
   ]) {
     const response = await page.request.post(`${origin}/api/trpc/${path}`, {
+      headers: { Origin: origin },
       data: { json: { appId: 1, deploymentId: 11 } },
     });
     expect(response.status()).toBe(403);

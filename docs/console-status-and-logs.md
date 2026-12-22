@@ -20,7 +20,7 @@ Playwright browser is absent. The phone and desktop captures appear under
 supporting host, SDK and forwarding route tests.
 
 The [worker fixture](../apps/web/test/console/fixture.ts) starts a temporary
-copy of the console with the regular Next.js routes and AuthKit middleware.
+copy of the console with the regular Next.js routes and WorkOS SDK.
 It copies source files without local environment files and supplies isolated
 connection settings and synthetic credentials. It renders the same locally
 bundled fonts and icons as the console. The browser clicks **Log in** and follows the provider redirect
@@ -41,9 +41,9 @@ closes sockets and the database, and removes the temporary directory.
 ## Threat boundary
 
 - **Browser to console.** Only an authenticated owner may read app status,
-  selected deployment history and current runtime output. AuthKit supplies the
-  user for each request. Its session cookie follows the existing AuthKit
-  lifetime. URL identifiers and cursors grant no authority. Missing sessions
+  selected deployment history and current runtime output. Each request checks
+  the [console session](console-sessions.md) against WorkOS.
+  URL identifiers and cursors grant no authority. Missing sessions
   are unauthorized and inaccessible resources appear missing. An unavailable
   explicit selection never falls back to another deployment.
 - **Console to database.** The server holds the existing pool credentials.
@@ -57,10 +57,9 @@ closes sockets and the database, and removes the temporary directory.
   rotation. Only the selected successful deployment ID crosses this boundary.
   The response owns the subscription and a check of that same deployment
   every 2.5 seconds. Revocation takes effect on the next check, subject to
-  database latency. Loss of eligibility, a failed check, a failed handshake
-  after 15 seconds or a disconnected browser closes the subscription. Session
-  authentication runs again on a new request. This check covers changes to
-  resource ownership and active state, not midstream identity-provider logout.
+  database and identity provider latency. Loss of eligibility, an expired or
+  revoked session, a failed check, a failed handshake after 15 seconds or a
+  disconnected browser closes the subscription.
 - **Host to browser.** The console forwards [typed events](runtime-log-protocol-and-reconnect.md)
   through a bounded queue. Unexpected provider diagnostics become a generic
   error. Workload log text is untrusted and may itself contain sensitive data.

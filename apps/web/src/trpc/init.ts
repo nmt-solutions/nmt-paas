@@ -1,5 +1,7 @@
 import { initTRPC, TRPCError } from "@trpc/server";
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { consoleSession } from "@/services/console-session";
+import { hasVerification } from "@/services/admin-verification";
+import * as Effect from "effect/Effect";
 import superjson from "superjson";
 
 /**
@@ -9,7 +11,13 @@ import superjson from "superjson";
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const createTRPCContext = async (_opts: { headers: Headers }) => {
-  const userInfo = await withAuth();
+  const userInfo = (await consoleSession()) ?? { user: null };
+  if (userInfo.user && userInfo.permissions?.includes("admin")) {
+    return {
+      userInfo,
+      verified: await Effect.runPromise(hasVerification(userInfo)),
+    };
+  }
   return { userInfo };
 };
 
@@ -37,7 +45,10 @@ export const authenticatedProcedure = t.procedure.use(async (opts) => {
   } = opts;
 
   if (!userInfo?.user) {
-    throw new TRPCError({ code: "UNAUTHORIZED" });
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "Your session ended. Log in again.",
+    });
   }
 
   return opts.next({
@@ -46,19 +57,23 @@ export const authenticatedProcedure = t.procedure.use(async (opts) => {
   });
 });
 
-export const authorizedProdcedure = (permission: string) =>
-  authenticatedProcedure.use(async (opts) => {
-    const {
-      ctx: { userInfo },
-    } = opts;
+export const adminProcedure = authenticatedProcedure.use(async (opts) => {
+  if (!opts.ctx.userInfo.permissions?.includes("admin")) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Operator access required.",
+    });
+  }
+  if (opts.type === "mutation" && !opts.ctx.verified) {
+    throw verificationRequired();
+  }
 
-    if (!userInfo) {
-      throw new TRPCError({ code: "UNAUTHORIZED" });
-    }
+  return opts.next(opts);
+});
 
-    if (!userInfo.permissions?.includes(permission)) {
-      throw new TRPCError({ code: "FORBIDDEN" });
-    }
-
-    return opts.next(opts);
+export function verificationRequired() {
+  return new TRPCError({
+    code: "PRECONDITION_REQUIRED",
+    message: "Verify your identity to continue.",
   });
+}

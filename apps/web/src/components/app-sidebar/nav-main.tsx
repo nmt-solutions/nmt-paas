@@ -1,6 +1,5 @@
 "use client";
 
-import { useAuth } from "@workos-inc/authkit-nextjs/components";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -13,9 +12,8 @@ import { appRoutes } from "@/routes";
 
 const navItems = appRoutes.filter((route) => route.isSidebarItem);
 
-export function NavMain() {
+export function NavMain({ permissions }: { permissions?: string[] }) {
   const pathname = usePathname();
-  const { permissions } = useAuth();
   const { setOpenMobile } = useSidebar();
   const visibleItems = navItems.filter(
     (item) =>

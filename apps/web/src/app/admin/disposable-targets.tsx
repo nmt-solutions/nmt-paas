@@ -7,6 +7,7 @@ import { useTRPC } from "@/trpc/client";
 import type { AppRouter } from "@/trpc/routers/_app";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { VerifyIdentity } from "@/components/auth/verify-identity";
 
 type Target = inferRouterOutputs<AppRouter>["admin"]["targets"][number];
 
@@ -20,8 +21,9 @@ function TargetRow({ target }: { target: Target }) {
   const [confirm, setConfirm] = useState(false);
   const action = useMutation({
     ...trpc.admin.initialize.mutationOptions(),
-    onSettled: async () => {
+    onSettled: async (_, error) => {
       setConfirm(false);
+      if (error?.data?.code === "PRECONDITION_REQUIRED") return;
       await Promise.all([
         client.invalidateQueries(trpc.admin.targets.queryFilter()),
         client.invalidateQueries(trpc.project.pathFilter()),
@@ -76,10 +78,17 @@ function TargetRow({ target }: { target: Target }) {
             ? "Recovery required"
             : "Registered for initialization"}
       </p>
-      {action.isError && (
-        <p role="alert">
-          Could not verify the result. Check the target and reload.
-        </p>
+      {action.error?.data?.code === "PRECONDITION_REQUIRED" ? (
+        <VerifyIdentity
+          onCancel={action.reset}
+          onVerified={() => action.mutate({ targetId: target.targetId })}
+        />
+      ) : (
+        action.isError && (
+          <p role="alert">
+            Could not verify the result. Check the target and reload.
+          </p>
+        )
       )}
       {report && !completedAt && (
         <p>

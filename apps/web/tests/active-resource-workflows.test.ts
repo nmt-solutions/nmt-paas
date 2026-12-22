@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
+import { mockSession } from "./fixtures/session";
 import { Client } from "pg";
 import {
   consumeRuntimeLogStream,
@@ -54,13 +55,7 @@ Object.assign(process.env, {
 });
 
 let authenticatedUser: string | null = "eligibility-owner";
-mock.module("@workos-inc/authkit-nextjs", {
-  namedExports: {
-    withAuth: async () => ({
-      user: authenticatedUser ? { id: authenticatedUser } : null,
-    }),
-  },
-});
+mockSession(() => authenticatedUser);
 const { appRouter } = await import("../src/trpc/routers/_app");
 const githubRequests: string[] = [];
 let beforeCommitResponse: (() => Promise<void>) | undefined;

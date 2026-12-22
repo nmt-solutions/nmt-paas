@@ -141,7 +141,7 @@ after(async () => {
   );
 });
 
-function owner(userId: string, permissions: string[] = []) {
+function owner(userId: string, permissions: string[] = [], verified = false) {
   const userInfo: UserInfo = {
     user: {
       object: "user",
@@ -162,7 +162,7 @@ function owner(userId: string, permissions: string[] = []) {
     accessToken: "fixture-authkit-token",
     permissions,
   };
-  return appRouter.createCaller({ userInfo });
+  return appRouter.createCaller({ userInfo, verified });
 }
 
 test("an AuthKit context without a user cannot enter protected workflows", async () => {
@@ -460,7 +460,7 @@ test("app and project requests preserve a foreign owner's resources", async () =
   assert.equal((await alice.project.list())[0]?.name, "Private project");
 });
 
-test("host administration requires the separate admin permission", async () => {
+test("host administration requires admin permission and a fresh verification for deletion", async () => {
   const ordinary = owner("ordinary-owner");
   const requestsBefore = hostRequests.length;
   await assert.rejects(ordinary.admin.host(), { code: "FORBIDDEN" });
@@ -478,7 +478,15 @@ test("host administration requires the separate admin permission", async () => {
   const admin = owner("administrator", ["admin"]);
   assert.equal((await admin.admin.host()).data.health, "fixture-ok");
   await admin.admin.resources({ resource: "volumes" });
-  await admin.admin.deleteResource({
+  await assert.rejects(
+    admin.admin.deleteResource({
+      resource: "containers",
+      id: "fixture-container",
+    }),
+    { code: "PRECONDITION_REQUIRED" },
+  );
+  const verified = owner("administrator", ["admin"], true);
+  await verified.admin.deleteResource({
     resource: "containers",
     id: "fixture-container",
   });

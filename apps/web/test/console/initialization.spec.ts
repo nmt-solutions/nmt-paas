@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openConsole, test } from "./fixture";
+import { openConsole, test, verifyAdmin } from "./fixture";
 import {
   runtimeId,
   siblingId,
@@ -72,6 +72,19 @@ test("an operator initializes the approved project and sees the saved result and
     .getByRole("dialog")
     .getByRole("button", { name: "Remove test data" })
     .click();
+  const code = page.getByLabel("Authenticator code");
+  await expect(code).toBeVisible();
+  expect(host.containers.has(runtimeId)).toBe(true);
+  await code.fill("000000");
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page.getByText("Check the code and try again.")).toBeVisible();
+  expect(host.containers.has(runtimeId)).toBe(true);
+  await page.reload();
+  await expect(target).toContainText("Registered for initialization");
+  await target.getByRole("button", { name: "Initialize" }).click();
+  await page.getByRole("button", { name: "Remove test data" }).click();
+  await code.fill("235711");
+  await page.getByRole("button", { name: "Verify" }).click();
   await expect(target).toContainText("Initialization complete");
   await page.reload();
   await expect(target).toContainText("Initialization complete");
@@ -106,6 +119,8 @@ test("an operator can reconcile a lost host response from the same report on a p
     .getByRole("dialog")
     .getByRole("button", { name: "Remove test data" })
     .click();
+  await page.getByLabel("Authenticator code").fill("235711");
+  await page.getByRole("button", { name: "Verify" }).click();
   await expect(target).toContainText("Recovery required");
   expect(host.containers.has(recoveryRuntime)).toBe(false);
   await page.setViewportSize({ width: 375, height: 812 });
@@ -143,8 +158,10 @@ test("the persistence boundary keeps stale work fenced while cleanup is uncertai
     VALUES (${app}, 'test.example.invalid', 'production', 'user_owner', 'user_owner')`;
   await db.exec(`${dispatch(51)}; ${domain(5)};`);
   await openConsole(page, origin);
+  await verifyAdmin(page, origin);
   const initialize = () =>
     page.request.post(`${origin}/api/trpc/admin.initialize`, {
+      headers: { Origin: origin },
       data: { json: { targetId: fenceId } },
     });
   expect((await initialize()).status()).toBe(200);
@@ -179,6 +196,7 @@ test("only operators can read reports or start cleanup, even with a known target
   const endpoint = `${origin}/api/trpc/admin`;
   const start = () =>
     page.request.post(`${endpoint}.initialize`, {
+      headers: { Origin: origin },
       data: { json: { targetId } },
     });
   expect((await start()).status()).toBe(401);
@@ -203,8 +221,10 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   host.permissions.add("admin");
   host.containers.add(scopeRuntime);
   await openConsole(page, origin);
+  await verifyAdmin(page, origin);
   const start = (input: object) =>
     page.request.post(`${origin}/api/trpc/admin.initialize`, {
+      headers: { Origin: origin },
       data: { json: input },
     });
   const selected = { targetId: scopeId };
@@ -260,9 +280,11 @@ test("copied approvals on another database or cluster cannot initialize projects
       target.getByRole("button", { name: "Initialize" }),
     ).toHaveCount(0);
   }
+  await verifyAdmin(page, origin);
   const response = await page.request.post(
     `${origin}/api/trpc/admin.initialize`,
     {
+      headers: { Origin: origin },
       data: { json: { targetId: "6f5d2d69-f41a-4303-b51d-38377e8c2d4b" } },
     },
   );
