@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import toast from "../toast/toast";
 import { PublicationPanel } from "./publication-panel";
+import { ServiceAccess } from "./service-access";
 import { deploymentStatusLabel } from "@/utils/deployment-status";
 import { useDeploymentSubmission } from "@/utils/use-deployment-submission";
 import { CleanupStatus } from "./cleanup-status";
@@ -366,7 +367,7 @@ export default function AppDetails({ appId }: { appId: number }) {
       <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-6">
         <TabsList
           variant="line"
-          className="w-full justify-start border-b border-border/70"
+          className="w-full justify-start border-b border-border/70 max-sm:[&>button]:px-1"
         >
           <TabsTrigger value="overview" className="px-4 text-sm">
             Overview
@@ -377,7 +378,19 @@ export default function AppDetails({ appId }: { appId: number }) {
               {deployments.length}
             </span>
           </TabsTrigger>
+          <TabsTrigger value="access" className="px-4 text-sm">
+            Access
+          </TabsTrigger>
         </TabsList>
+        <TabsContent value="access" className="mt-0">
+          <ServiceAccess
+            key={appId}
+            projectId={app.projectId}
+            projectName={app.project?.name ?? "Project"}
+            serviceId={appId}
+            serviceName={app.appName}
+          />
+        </TabsContent>
         <TabsContent
           value="overview"
           forceMount
