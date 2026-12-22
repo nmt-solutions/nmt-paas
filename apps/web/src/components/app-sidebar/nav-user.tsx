@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@workos-inc/authkit-nextjs/components";
+import type { Profile } from "./app-sidebar";
 import Link from "next/link";
 import {
   CircleUserRoundIcon,
@@ -24,13 +24,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 
-export function NavUser() {
+export function NavUser({ user }: { user: Profile }) {
   const { isMobile, setOpenMobile } = useSidebar();
-  const { user, signOut } = useAuth();
-
-  if (!user) {
-    return null;
-  }
 
   const name =
     [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
@@ -97,10 +92,13 @@ export function NavUser() {
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => signOut()}>
-              <LogOutIcon />
-              Log out
-            </DropdownMenuItem>
+            <form method="post" action="/api/auth/logout">
+              <DropdownMenuItem asChild>
+                <button className="w-full" type="submit">
+                  <LogOutIcon /> Log out
+                </button>
+              </DropdownMenuItem>
+            </form>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>

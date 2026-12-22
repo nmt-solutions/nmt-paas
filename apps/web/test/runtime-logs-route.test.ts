@@ -4,6 +4,7 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import { EventEmitter, once } from "node:events";
 import pg from "pg";
 import express from "express";
+import { mockSession } from "../tests/fixtures/session";
 import {
   consumeRuntimeLogStream,
   type RuntimeLogEvent,
@@ -103,9 +104,7 @@ before(async () => {
   });
   // Only external auth and the PostgreSQL driver are fixtures. The route, DAL,
   // SDK, both HTTP hops, Express handler and Dockerode are the production code.
-  mock.module("@workos-inc/authkit-nextjs", {
-    namedExports: { withAuth: async () => ({ user: { id: "fixture-owner" } }) },
-  });
+  mockSession(() => "fixture-owner");
   class FixturePool {
     async query() {
       if (!databaseAvailable) {

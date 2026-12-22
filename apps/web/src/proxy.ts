@@ -1,31 +1,55 @@
-import { authkitProxy } from "@workos-inc/authkit-nextjs";
-import { NextResponse, type NextMiddleware } from "next/server";
+import {
+  NextResponse,
+  type NextMiddleware,
+  type NextRequest,
+} from "next/server";
 import activation from "./config/activation.json";
-import { appRoutes } from "./routes";
 
-const unauthenticatedPaths = appRoutes
-  .filter((route) => !route.isProtected)
-  .map((route) => route.path.toString())
-  .concat([
-    "/",
-    "/api/auth/callback",
-    "/api/auth/login",
-    "/api/trpc/:path*",
-    // Explicitly exclude these API endpoints from middleware/auth enforcement:
-    "/api/webhooks/:path*",
-    // Exclude all CRON JOB Paths
-    "/api/v1/crons/:path*",
-  ]);
+function acceptsRequest(request: NextRequest) {
+  // The registered callback is the only authority for the console origin.
+  // Never derive it from a browser-supplied or forwarded host.
+  const callback = process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI;
+  const hosted = process.env.BASE_DOMAIN?.toLowerCase().replace(/\.$/, "");
+  if (!callback || !URL.canParse(callback) || !hosted) return false;
+  const consoleUrl = new URL(callback);
+  const hostname = consoleUrl.hostname.replace(/\.$/, "");
+  if (
+    consoleUrl.pathname !== "/api/auth/callback" ||
+    (consoleUrl.protocol !== "https:" && consoleUrl.hostname !== "localhost") ||
+    hostname === hosted ||
+    hostname.endsWith(`.${hosted}`) ||
+    request.headers.get("host") !== consoleUrl.host ||
+    request.nextUrl.protocol !== consoleUrl.protocol
+  ) {
+    return false;
+  }
 
-const authenticate = authkitProxy({
-  middlewareAuth: {
-    enabled: true,
-    unauthenticatedPaths,
-  },
-  redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI ?? undefined,
-});
+  const reading = request.method === "GET" || request.method === "HEAD";
+  const origin = request.headers.get("origin");
+  if (
+    request.method === "OPTIONS" ||
+    (origin !== null && origin !== consoleUrl.origin)
+  ) {
+    return false;
+  }
+  // Allow document navigation and the provider's PKCE callback. All writes
+  // require an explicit matching Origin, even if fetch metadata is absent.
+  const path = request.nextUrl.pathname;
+  if (reading && (!path.startsWith("/api/") || path === consoleUrl.pathname)) {
+    return true;
+  }
+  if (!reading && path !== "/api/auth/logout") {
+    const type = request.headers.get("content-type")?.split(";", 1)[0];
+    if (type?.trim().toLowerCase() !== "application/json") return false;
+  }
+  const site = request.headers.get("sec-fetch-site");
+  return (
+    (reading || origin === consoleUrl.origin) &&
+    (!site || site === "same-origin")
+  );
+}
 
-const proxy: NextMiddleware = (request, event) => {
+const proxy: NextMiddleware = (request) => {
   const { pathname } = request.nextUrl;
   const isRead = request.method === "GET" || request.method === "HEAD";
   if (isRead && pathname === "/favicon.ico") {
@@ -36,9 +60,19 @@ const proxy: NextMiddleware = (request, event) => {
     return NextResponse.next();
   }
 
-  // P15 (#34) also gates automatic AuthKit redirects and session refreshes.
   if (activation.workos) {
-    return authenticate(request, event);
+    if (!acceptsRequest(request)) {
+      return new NextResponse("Open the console and try again.", {
+        status: 403,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+    const response = NextResponse.next();
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Referrer-Policy", "same-origin");
+    response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+    response.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    return response;
   }
 
   if (isRead && pathname === "/") {
@@ -54,11 +88,5 @@ const proxy: NextMiddleware = (request, event) => {
 export default proxy;
 
 export const config = {
-  matcher: [
-    // Apply middleware to all frontend routes except Next internals and image assets
-    "/((?!_next/static|_next/image|.*\\.png$).*)",
-
-    // Match all API routes simply; specific excluded API routes are listed above in unauthenticatedPaths
-    "/api/:path*",
-  ],
+  matcher: ["/((?!_next/static|_next/image).*)"],
 };

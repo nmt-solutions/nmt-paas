@@ -1,0 +1,75 @@
+# Console sessions
+
+## Acceptance boundaries
+
+- The [browser harness](console-status-and-logs.md) checks cookie scope, sign-in,
+  loss of access, cross-origin requests and administrator verification against
+  the rendered console and disposable resources. This cannot verify hosted
+  WorkOS or ingress.
+- HTTP requests exercise authorization without the UI, including direct
+  mutations and stream closure. The loopback WorkOS adapter supplies session
+  state and authentication challenges, including failures. These checks cannot
+  establish production provider behavior.
+
+## Sign-in and expiry
+
+The console uses the WorkOS SDK for AuthKit sign-in. Each login has a
+separate ten-minute PKCE verifier cookie keyed by the SDK's random state.
+The callback consumes that cookie and checks the signed user and active
+provider session before granting access or creating an account. The
+[account retry](account-plan.md) still works after a database failure.
+
+The console sets Secure, HttpOnly, host-only `__Host-` cookies at path
+`/`. Login and session cookies use SameSite=Lax so the browser can
+complete the provider redirect. Only display fields and permissions go to
+the sidebar. The access and refresh tokens stay in the SDK's sealed session.
+
+The earliest of token expiry, provider session expiry and one hour from
+token issuance ends access. There is no silent renewal. Each request checks
+the signed identity against the provider's latest 100 sessions for that
+user. A missing, revoked, impersonated or unconfirmed session denies access.
+The live log monitor repeats this check every 2.5 seconds alongside deployment
+ownership. Each provider operation has a five-second deadline.
+
+**Log out** asks WorkOS to revoke the session and clears both the session
+and verification cookies. If the provider cannot confirm revocation the
+console reports local logout and directs the user to check WorkOS sessions.
+
+## Management origin
+
+The origin of `NEXT_PUBLIC_WORKOS_REDIRECT_URI` must serve the console
+exclusively and use HTTPS outside localhost. Its hostname must be outside
+the generated application namespace in `BASE_DOMAIN`. Keep hosted content
+and custom domains off that host, including other ports. Ingress must
+preserve the original host and scheme and reject untrusted forwarding
+headers. Keep callback queries, cookies and verification bodies out of
+ingress logs.
+
+All writes require the exact console Origin. Only the logout form can
+submit a non-JSON write. The console rejects cross-origin API fetches and
+CORS preflight, and prevents framing. The OAuth callback accepts a browser
+navigation with matching state and verifier.
+
+## Administrator verification
+
+An administrator must have both the signed `admin` permission and a signed
+`amr` array containing `mfa`. A missing assertion denies administrator
+sign-in. Ordinary owners can still use their own account without this role.
+
+Initializing a disposable target, retrying cleanup, deleting a host
+resource or recovering another owner's publication requires a fresh
+authenticator code. Without verification the mutation stops with HTTP 428
+before any resource change. The console asks WorkOS to challenge the
+administrator's enrolled TOTP factor and verifies the response against that
+challenge and factor. A sealed SameSite=Strict cookie records the verified
+user and session for five minutes. A new session needs a new verification.
+
+## Verification and activation
+
+Run `npm run test:console` and `npm run test:runtime-logs` at the root.
+The loopback fixtures supply signed synthetic claims and a disposable
+provider. [P15](https://github.com/nmt-solutions/nmt-paas/issues/34)
+still needs to verify hosted sign-in, the signed MFA assertion, factor
+enrollment and verification, provider rate limits, revocation and ingress.
+[Hosted WorkOS and public workloads](../apps/web/src/config/activation.json)
+remain disabled.

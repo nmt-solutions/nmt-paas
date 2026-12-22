@@ -1,5 +1,10 @@
 import { createServer, type ServerResponse } from "node:http";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { json as readJson } from "node:stream/consumers";
 import { SignJWT } from "jose";
 
@@ -21,17 +26,46 @@ export async function providers() {
     modulusLength: 2048,
   });
   const permissions = new Set<string>();
-  const identity = { id: "user_owner" };
-  const issueToken = (userId: string) =>
-    new SignJWT({ sid: "session_console", permissions: [...permissions] })
+  const identity = {
+    id: "user_owner",
+    mfa: true,
+    unavailable: false,
+    hasAuthenticator: true,
+  };
+  const sessions = new Map<
+    string,
+    {
+      id: string;
+      user_id: string;
+      status: string;
+      expires_at: string;
+      ended_at: string | null;
+    }
+  >();
+  const issueToken = (userId: string) => {
+    const sid = randomUUID();
+    sessions.set(sid, {
+      id: sid,
+      user_id: userId,
+      status: "active",
+      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      ended_at: null,
+    });
+    return new SignJWT({
+      sid,
+      permissions: [...permissions],
+      amr: identity.mfa ? ["pwd", "mfa"] : ["pwd"],
+    })
       .setProtectedHeader({ alg: "RS256", kid: "console" })
       .setSubject(userId)
       .setIssuedAt()
       .setExpirationTime("1h")
       .sign(privateKey);
+  };
 
   const apiKey = randomBytes(32).toString("hex");
-  const codes = new Map<string, string>();
+  const codes = new Map<string, { userId: string; challenge: string }>();
+  const challenges = new Map<string, string>();
   const subscriptions = new Set<ServerResponse>();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
@@ -39,6 +73,12 @@ export async function providers() {
       response.setHeader("Content-Type", "application/json");
       response.end(JSON.stringify(value));
     };
+
+    if (url.pathname === "/hosted") {
+      response.writeHead(200, { "Content-Type": "text/html" });
+      response.end('<form method="post"><button>Submit</button></form>');
+      return;
+    }
 
     if (url.pathname === "/user_management/authorize") {
       if (request.headers["sec-fetch-dest"] !== "document") {
@@ -50,16 +90,19 @@ export async function providers() {
         url,
       );
       const state = url.searchParams.get("state");
+      const challenge = url.searchParams.get("code_challenge");
       if (
         callback.hostname !== "localhost" ||
         callback.pathname !== "/api/auth/callback" ||
+        url.searchParams.get("code_challenge_method") !== "S256" ||
+        !challenge ||
         !state
       ) {
         response.writeHead(400).end();
         return;
       }
       const code = randomBytes(16).toString("hex");
-      codes.set(code, identity.id);
+      codes.set(code, { userId: identity.id, challenge });
       callback.searchParams.set("state", state);
       callback.searchParams.set("code", code);
       response.writeHead(302, { Location: callback.href }).end();
@@ -75,18 +118,24 @@ export async function providers() {
         !body ||
         typeof body !== "object" ||
         !("code" in body) ||
-        typeof body.code !== "string"
+        typeof body.code !== "string" ||
+        !("code_verifier" in body) ||
+        typeof body.code_verifier !== "string"
       ) {
         response.writeHead(400).end();
         return;
       }
 
-      const userId = codes.get(body.code);
-      if (!userId) {
+      const login = codes.get(body.code);
+      const challenge = createHash("sha256")
+        .update(body.code_verifier)
+        .digest("base64url");
+      if (!login || login.challenge !== challenge) {
         response.writeHead(400).end();
         return;
       }
       codes.delete(body.code);
+      const { userId } = login;
       json({
         user: {
           object: "user",
@@ -109,6 +158,82 @@ export async function providers() {
       return;
     }
 
+    const factors = /^\/user_management\/users\/([^/]+)\/auth_factors$/.exec(
+      url.pathname,
+    );
+    if (factors && request.headers.authorization === "Bearer sk_fixture") {
+      json({
+        object: "list",
+        data: identity.hasAuthenticator
+          ? [
+              {
+                id: "fixture-factor",
+                type: "totp",
+                user_id: factors[1],
+                totp: { issuer: "Fixture", user: factors[1] },
+              },
+            ]
+          : [],
+        list_metadata: { before: null, after: null },
+      });
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      request.headers.authorization === "Bearer sk_fixture"
+    ) {
+      if (url.pathname === "/auth/factors/fixture-factor/challenge") {
+        const id = randomUUID();
+        challenges.set(id, "fixture-factor");
+        json({ id, authentication_factor_id: "fixture-factor" });
+        return;
+      }
+      const verify = /^\/auth\/challenges\/([^/]+)\/verify$/.exec(url.pathname);
+      const id = verify?.[1];
+      if (id && challenges.delete(id)) {
+        const body = (await readJson(request)) as { code: string };
+        json({
+          valid: body.code === "235711",
+          challenge: { id, authentication_factor_id: "fixture-factor" },
+        });
+        return;
+      }
+    }
+
+    const userSessions = /^\/user_management\/users\/([^/]+)\/sessions$/.exec(
+      url.pathname,
+    );
+    if (
+      url.pathname === "/user_management/sessions/revoke" &&
+      request.method === "POST" &&
+      request.headers.authorization === "Bearer sk_fixture"
+    ) {
+      const body = (await readJson(request)) as { session_id: string };
+      const session = sessions.get(body.session_id);
+      if (!session) {
+        response.writeHead(404).end();
+        return;
+      }
+      session.status = "revoked";
+      response.writeHead(204).end();
+      return;
+    }
+    if (userSessions && request.headers.authorization === "Bearer sk_fixture") {
+      if (identity.unavailable) {
+        response.statusCode = 503;
+        json({ message: "private-provider-diagnostic" });
+        return;
+      }
+      json({
+        object: "list",
+        data: [...sessions.values()].filter(
+          (s) => s.user_id === userSessions[1],
+        ),
+        list_metadata: { before: null, after: null },
+      });
+      return;
+    }
+
     if (
       url.pathname === "/deployments/queue" &&
       request.method === "POST" &&
@@ -116,6 +241,34 @@ export async function providers() {
     ) {
       json({ status: "success", statusCode: 200, data: true });
       return;
+    }
+
+    if (request.headers.authorization === `Bearer ${apiKey}`) {
+      if (url.pathname === "/admin/host") {
+        json({
+          data: {
+            docker: {
+              containers: containers.size,
+              runningContainers: containers.size,
+              images: 0,
+              volumes: volumes.size,
+            },
+            memory: { used: 10, total: 100 },
+          },
+        });
+        return;
+      }
+      if (url.pathname === "/admin/docker/containers") {
+        json({ data: [...containers].map((Id) => ({ Id })) });
+        return;
+      }
+      if (
+        request.method === "DELETE" &&
+        url.pathname === "/admin/docker/containers/test-container"
+      ) {
+        json({ data: containers.delete("test-container") });
+        return;
+      }
     }
 
     if (
@@ -181,6 +334,7 @@ export async function providers() {
   return {
     server,
     identity,
+    sessions,
     apiKey,
     subscriptions,
     permissions,

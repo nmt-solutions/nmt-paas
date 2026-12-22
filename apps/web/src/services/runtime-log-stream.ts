@@ -50,6 +50,7 @@ export class RuntimeLogProvider extends Context.Service<
 
 export const runtimeLogStream = Effect.fn("runtimeLogStream")(function* (
   selection: LogSelection,
+  checkAccess: Effect.Effect<void, unknown>,
 ) {
   const { deploymentId } = selection;
   const provider = yield* RuntimeLogProvider;
@@ -59,6 +60,7 @@ export const runtimeLogStream = Effect.fn("runtimeLogStream")(function* (
   const monitor = Effect.gen(function* () {
     while (true) {
       yield* Effect.sleep("2500 millis");
+      yield* checkAccess;
       const deployment = yield* store.selected(selection);
       if (deployment?.status !== "success") {
         return yield* new InspectionNotFound({ resource: "Deployment" });

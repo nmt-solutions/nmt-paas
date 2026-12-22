@@ -181,3 +181,12 @@ export async function signIn(page: Page, origin: string) {
   await openConsole(page, origin);
   await page.getByRole("link", { name: /catalog/ }).click({ timeout: 30_000 });
 }
+
+export async function verifyAdmin(page: Page, origin: string) {
+  const response = await page.request.post(`${origin}/api/auth/step-up`, {
+    headers: { Origin: origin },
+    data: { code: "235711" },
+  });
+  if (response.status() !== 204)
+    throw new Error("Administrator verification failed");
+}

@@ -1,5 +1,9 @@
 import z from "zod";
-import { authenticatedProcedure, createTRPCRouter } from "../init";
+import {
+  authenticatedProcedure,
+  createTRPCRouter,
+  verificationRequired,
+} from "../init";
 import {
   getAppByRepoId,
   getUserApp,
@@ -32,13 +36,16 @@ const publicationInput = z.object({
 const requirePublication = async (
   deploymentId: number,
   userId: string,
-  administrator: boolean,
+  access: "owner" | "administrator" | "verification-needed",
 ) => {
   const record = await getPublicationDeployment(
     deploymentId,
     userId,
-    administrator,
+    access === "administrator",
   );
+  if (!record && access === "verification-needed") {
+    throw verificationRequired();
+  }
   if (!record)
     throw new TRPCError({ code: "NOT_FOUND", message: "Deployment not found" });
   return record;
@@ -51,7 +58,7 @@ export const deploymentRouter = createTRPCRouter({
       const record = await requirePublication(
         input.deploymentId,
         ctx.userInfo.user.id,
-        ctx.userInfo.permissions?.includes("admin") ?? false,
+        ctx.userInfo.permissions?.includes("admin") ? "administrator" : "owner",
       );
       return {
         deploymentId: record.deploymentId,
@@ -62,10 +69,16 @@ export const deploymentRouter = createTRPCRouter({
   retryPublication: authenticatedProcedure
     .input(publicationInput)
     .mutation(async ({ ctx, input }) => {
+      // An administrator can still retry their own deployment as an owner.
+      const isAdmin = ctx.userInfo.permissions?.includes("admin");
       const record = await requirePublication(
         input.deploymentId,
         ctx.userInfo.user.id,
-        ctx.userInfo.permissions?.includes("admin") ?? false,
+        !isAdmin
+          ? "owner"
+          : ctx.verified
+            ? "administrator"
+            : "verification-needed",
       );
       if (!record.publication || record.status !== "success")
         throw new TRPCError({

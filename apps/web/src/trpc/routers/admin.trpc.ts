@@ -10,7 +10,7 @@ import {
 } from "@/services/initialization";
 import { TargetStore } from "@/services/initialization-store";
 import cpApiClient from "@/services/cp-api-client";
-import { authorizedProdcedure, createTRPCRouter } from "../init";
+import { adminProcedure, createTRPCRouter } from "../init";
 
 const resource = z.enum(["containers", "images", "volumes"]);
 
@@ -34,10 +34,8 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
-  targets: authorizedProdcedure("admin").query(({ signal }) =>
-    run(listTargets(), signal),
-  ),
-  initialize: authorizedProdcedure("admin")
+  targets: adminProcedure.query(({ signal }) => run(listTargets(), signal)),
+  initialize: adminProcedure
     .input(
       Schema.toStandardSchemaV1(TargetSelection, {
         parseOptions: { onExcessProperty: "error" },
@@ -46,11 +44,11 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ input, ctx, signal }) =>
       run(initialize(input.targetId, ctx.userInfo.user.id), signal),
     ),
-  host: authorizedProdcedure("admin").query(() => cpApiClient.getAdminHost()),
-  resources: authorizedProdcedure("admin")
+  host: adminProcedure.query(() => cpApiClient.getAdminHost()),
+  resources: adminProcedure
     .input(z.object({ resource }))
     .query(({ input }) => cpApiClient.getDockerResources(input.resource)),
-  deleteResource: authorizedProdcedure("admin")
+  deleteResource: adminProcedure
     .input(z.object({ resource, id: z.string().min(1) }))
     .mutation(({ input }) =>
       cpApiClient.deleteDockerResource(input.resource, input.id),

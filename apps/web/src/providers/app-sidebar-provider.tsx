@@ -2,21 +2,38 @@
 
 import { usePathname } from "next/navigation";
 import type { PropsWithChildren } from "react";
-import { AppSidebar } from "@/components/app-sidebar/app-sidebar";
+import { AppSidebar, type Profile } from "@/components/app-sidebar/app-sidebar";
 import { SiteHeader } from "@/components/app-sidebar/site-header";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { getActiveRoute } from "@/routes";
+import SignIn from "@/components/auth/signin";
 
-export default function AppSidebarProvider({ children }: PropsWithChildren) {
+export default function AppSidebarProvider({
+  children,
+  profile,
+}: PropsWithChildren<{ profile: Profile | null }>) {
   const activeRoute = getActiveRoute(usePathname());
 
-  if (!activeRoute?.sidebar) {
+  if (!profile && activeRoute?.isProtected) {
+    return (
+      <main className="mx-auto grid min-h-screen w-full max-w-md content-center p-5">
+        <div className="glass-panel space-y-5 p-6">
+          <h1 className="text-xl font-semibold">
+            Your session ended. Log in again.
+          </h1>
+          <SignIn />
+        </div>
+      </main>
+    );
+  }
+
+  if (!activeRoute?.sidebar || !profile) {
     return <>{children}</>;
   }
 
   return (
     <SidebarProvider>
-      <AppSidebar />
+      <AppSidebar profile={profile} />
       <SidebarInset className="min-w-0 bg-transparent p-3 sm:p-4">
         <SiteHeader />
         <div className="@container/main mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 pt-5 pb-8 sm:p-4 sm:pt-8 lg:px-7">

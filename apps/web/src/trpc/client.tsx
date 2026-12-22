@@ -53,6 +53,14 @@ export function TRPCReactProvider(
         httpBatchLink({
           transformer: superjson,
           url: getUrl(),
+          async fetch(url, options) {
+            const response = await fetch(url, options);
+            if (response.status === 401 && typeof window !== "undefined") {
+              // Clear cached owner data without replaying a callback URL.
+              window.location.replace("/sign-in/expired");
+            }
+            return response;
+          },
         }),
       ],
     }),

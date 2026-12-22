@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { checkSession, consoleSession } from "@/services/console-session";
 import { encodeRuntimeLogEvent } from "@repo/api-sdk/runtime-logs";
 import {
   DeploymentReads,
@@ -37,11 +37,12 @@ export async function GET(
 ) {
   const { appId } = await params;
   const response = Effect.gen(function* () {
-    const { user } = yield* Effect.tryPromise({
-      try: () => withAuth(),
+    const session = yield* Effect.tryPromise({
+      try: consoleSession,
       catch: () => new InspectionUnavailable(),
     });
-    if (!user) return new Response("Unauthorized", { status: 401 });
+    if (!session) return new Response("Log in again.", { status: 401 });
+    const { user } = session;
 
     const id = yield* Schema.decodeUnknownEffect(appIdSchema)(appId);
     const deployment = yield* latestRuntime(id, user.id);
@@ -49,11 +50,14 @@ export async function GET(
       return yield* new InspectionNotFound({ resource: "Deployment" });
     }
 
-    const events = yield* runtimeLogStream({
-      appId: id,
-      deploymentId: deployment.id,
-      userId: user.id,
-    });
+    const events = yield* runtimeLogStream(
+      {
+        appId: id,
+        deploymentId: deployment.id,
+        userId: user.id,
+      },
+      checkSession(session),
+    );
     const stream = events.pipe(
       Stream.map((event) => encoder.encode(encodeRuntimeLogEvent(event))),
       Stream.toReadableStreamWith(Context.empty(), { signal: request.signal }),
