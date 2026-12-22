@@ -68,7 +68,10 @@ An identity or ownership mismatch, unverified host or busy worker prevents
 initialization. The console rechecks database identity and membership under
 the project and app lifecycle locks. A single transaction removes scoped
 dispatches, publications, logs, deployments, domains, framework settings,
-apps, encrypted bindings and the project, and records the cleanup intent.
+service credentials, apps, encrypted bindings and the project, and records
+the cleanup intent. The credential count includes both service credentials
+and encrypted bindings. Any service credential that disagrees with the
+approved owner, project or app membership stops cleanup.
 It never resets a sequence. The saved report permanently fences retired
 project, app, deployment and owner/submission IDs. Old BullMQ deliveries
 cannot resolve eligible records. Former domains stay reserved until cleanup

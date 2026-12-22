@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
+import * as Effect from "effect/Effect";
 import { Client } from "pg";
 
 assert.ok(
@@ -218,6 +219,58 @@ test("simultaneous account reads grant Free compute once and preserve usage", as
   );
   assert.equal(usage.rowCount, 1);
   await readInParallel(37.5);
+});
+
+test("concurrent requests issue and rotate a service credential only once per generation", async () => {
+  const { ClientCredentials, manageCredential } =
+    await import("../src/services/service-credentials");
+  const ownerId = "service-credential-owner";
+  const {
+    rows: [scope],
+  } = await fixtures.query<{
+    projectId: number;
+    serviceId: number;
+  }>(
+    `WITH project AS (
+       INSERT INTO "Projects" (name, "userId", "createdBy")
+       VALUES ('Client access', $1, $1) RETURNING id
+     )
+     INSERT INTO "Apps" ("appName", "projectId", "gitProvider", "repoId", "createdBy")
+     SELECT 'Reports', id, 'github', 54321, $1 FROM project
+     RETURNING "projectId"::int, id AS "serviceId"`,
+    [ownerId],
+  );
+  assert.ok(scope);
+
+  const manage = (command: Parameters<typeof manageCredential>[2]) =>
+    Effect.runPromise(
+      manageCredential(scope, ownerId, command).pipe(
+        Effect.provide(ClientCredentials.layer),
+      ),
+    );
+
+  async function race(
+    command: { action: "issue" } | { action: "rotate"; id: string },
+  ) {
+    const requests = Array.from({ length: 10 }, () => manage(command));
+    const results = await Promise.all(requests);
+    const conflicts = results.filter((result) => result.status === 409);
+    assert.equal(conflicts.length, requests.length - 1);
+    const winner = results.find((result) => result.status === 200);
+    assert.ok(winner?.credential);
+    return winner.credential.id;
+  }
+
+  const first = await race({ action: "issue" });
+  const replacement = await race({ action: "rotate", id: first });
+  assert.notEqual(first, replacement);
+  const stale = await manage({ action: "revoke", id: first });
+  assert.equal(stale.status, 409);
+
+  const current = await manage({ action: "read" });
+  assert.ok(current.status === 200 && current.credential);
+  assert.equal(current.credential.id, replacement);
+  assert.equal(current.credential.revokedAt, null);
 });
 
 test("foreign callback state cannot modify another owner's connection", async () => {

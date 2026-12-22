@@ -35,6 +35,9 @@ async function register(
     VALUES (${deployment}, ${id}, 3, 'main', 'obsolete', 'success', 'production', 'user_owner', 'user_owner');
     INSERT INTO "EnvVars" ("projectId", key, "encryptedValue", env, "createdBy")
     VALUES (${id}, 'SECRET', 'credential-canary', 'production', 'user_owner');
+    INSERT INTO "ServiceClientCredentials"
+      ("projectId", "serviceId", "ownerId", environment, operation, verifier, "expiresAt")
+    VALUES (${id}, ${id}, 'user_owner', 'production', 'status', repeat('a', 64), now() + interval '1 day');
     INSERT INTO "DisposableTargets" (id, "databaseName", "clusterId", "hostId", "projectId", "ownerId", inventory)
     SELECT '${target}', current_database(), system_identifier::text, 'test-host', ${id}, 'user_owner',
       '{"apps":[{"id":${id},"deployments":[${deployment}]}],"artifacts":[{"kind":"runtime","id":"${runtime}","deploymentId":${deployment}}]}'
@@ -91,6 +94,8 @@ test("an operator initializes the approved project and sees the saved result and
   await expect(target).toContainText("2 projects");
   await expect(target).toContainText("1 container");
   await expect(target).toContainText("1 volume");
+  await target.getByText("Target details").click();
+  await expect(target.getByText(/Removed 2 credentials/)).toBeVisible();
   await expect(target).not.toContainText("credential-canary");
   expect([...host.containers]).toEqual([siblingId]);
   expect([...host.volumes]).toEqual(["finance-db"]);
@@ -243,6 +248,14 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   expect(host.containers.has(scopeRuntime)).toBe(true);
   await db.exec(
     `UPDATE "EnvVars" SET "createdBy" = 'user_owner' WHERE "projectId" = 6`,
+  );
+  await db.exec(
+    `UPDATE "ServiceClientCredentials" SET "ownerId" = 'user_other' WHERE "projectId" = 6`,
+  );
+  expect((await start(selected)).status()).toBe(412);
+  expect(host.containers.has(scopeRuntime)).toBe(true);
+  await db.exec(
+    `UPDATE "ServiceClientCredentials" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
   );
   await expect(
     db.exec(

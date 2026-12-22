@@ -11,6 +11,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   sql,
 } from "@repo/database/drizzle-orm";
 import {
@@ -24,6 +25,7 @@ import {
   EnvVars,
   FrameworkConfig,
   Projects,
+  ServiceClientCredentials,
   TargetInitializations as operations,
 } from "@repo/database/schema";
 import { HostReport, HostScope } from "@repo/api-sdk/models/initialization";
@@ -207,6 +209,28 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
     .where(inArray(FrameworkConfig.appId, appIds))
     .returning({ creator: FrameworkConfig.createdBy });
   requireMatch(frameworks.every((item) => item.creator === ownerId));
+  // Both foreign keys cascade. Check every binding before deleting either parent.
+  const clients = await tx
+    .delete(ServiceClientCredentials)
+    .where(
+      or(
+        eq(ServiceClientCredentials.projectId, projectId),
+        inArray(ServiceClientCredentials.serviceId, appIds),
+      ),
+    )
+    .returning({
+      owner: ServiceClientCredentials.ownerId,
+      projectId: ServiceClientCredentials.projectId,
+      serviceId: ServiceClientCredentials.serviceId,
+    });
+  requireMatch(
+    clients.every(
+      (client) =>
+        client.owner === ownerId &&
+        client.projectId === projectId &&
+        appIds.includes(client.serviceId),
+    ),
+  );
   await tx.delete(Apps).where(inArray(Apps.id, appIds));
   const secrets = await tx
     .delete(EnvVars)
@@ -221,7 +245,7 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
     retainedProjects: retained!.total,
     domains: domains.map((item) => item.name),
     submissions: dispatches.map((item) => item.id),
-    credentials: secrets.length,
+    credentials: secrets.length + clients.length,
     logs: logs.rowCount ?? 0,
     publications: publications.rowCount ?? 0,
   } satisfies Report;

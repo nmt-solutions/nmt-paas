@@ -12,6 +12,9 @@
 - The disposable PostgreSQL adapter provides expired and retired fixtures
   and checks the storage contract. PGlite does not prove multi-host locking
   behavior or the security of production backups.
+- With `AUTH_TEST_DATABASE_URL` pointing to a disposable local PostgreSQL
+  database, run `npm run test:auth --workspace web` to verify that concurrent
+  requests can issue or rotate a given credential only once.
 
 ## Owner workflow
 
@@ -45,7 +48,9 @@ manage the credential. The console origin and JSON checks apply to all
 changes. Service client authority is independent of the owner's browser
 session. It grants no execution, worker, provider or administrator access.
 Both routes require an active app and project with matching ownership.
-Deleting either resource removes its client credential.
+Retiring either resource blocks access immediately. Deleting it removes the
+stored verifier. [Disposable target cleanup](disposable-targets.md) checks
+each credential's owner, project and app before removing it.
 
 The issuer draws 32 random bytes. PostgreSQL stores a SHA-256 verifier of
 the entire secret, never the recoverable value. The database clock sets
