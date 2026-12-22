@@ -6,6 +6,8 @@ import deploymentsRouter from "./deployments.router.js";
 import adminRouter from "./admin.router.js";
 import logsRouter from "./logs.router.js";
 import appsRouter from "./apps.router.js";
+import { docker } from "../../docker/docker.js";
+import { initializationRouter } from "./initialization.router.js";
 
 const v1Router = Router();
 
@@ -38,5 +40,6 @@ v1Router.use("/deployments", deploymentsRouter);
 v1Router.use("/admin", adminRouter);
 v1Router.use("/logs", logsRouter);
 v1Router.use("/apps", appsRouter);
+v1Router.use("/initialization", initializationRouter(docker));
 
 export default v1Router;
