@@ -1,4 +1,5 @@
 import {
+  CircleUserRound,
   FileBox,
   Grid2x2,
   Home,
@@ -38,6 +39,14 @@ export const appRoutes: Route[] = [
     label: "Projects",
     path: "/projects",
     icon: Grid2x2,
+    isProtected: true,
+    sidebar: true,
+    isSidebarItem: true,
+  },
+  {
+    label: "Account",
+    path: "/account",
+    icon: CircleUserRound,
     isProtected: true,
     sidebar: true,
     isSidebarItem: true,

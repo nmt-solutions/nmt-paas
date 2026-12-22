@@ -4,9 +4,16 @@ import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import {
+  cp,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { providers } from "./providers";
 
 async function seed(db: PGlite) {
@@ -43,10 +50,16 @@ interface ConsoleFixture {
   host: Awaited<ReturnType<typeof providers>>;
 }
 
-export const test = base.extend<object, { consoleApp: ConsoleFixture }>({
+type ConsoleWorker = {
+  consoleApp: ConsoleFixture;
+  integrations: "pending" | "identity" | "import";
+};
+
+export const test = base.extend<object, ConsoleWorker>({
+  channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
+  integrations: ["identity", { scope: "worker", option: true }],
   consoleApp: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture names.
-    async ({}, use) => {
+    async ({ integrations }, use) => {
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
       const dir = await mkdtemp(resolve("../../.console-e2e-"));
       const cleanup = new AsyncDisposableStack();
@@ -63,6 +76,16 @@ export const test = base.extend<object, { consoleApp: ConsoleFixture }>({
           await cp(file, join(dir, file), { recursive: true });
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
+        if (integrations !== "pending") {
+          // Only the temporary copy can use the loopback identity provider.
+          await writeFile(
+            join(dir, "src/config/activation.json"),
+            JSON.stringify({
+              workos: true,
+              publicWorkloads: integrations === "import",
+            }),
+          );
+        }
 
         const db = await PGlite.create(join(dir, "data"));
         cleanup.defer(() => db.close());
@@ -114,7 +137,11 @@ export const test = base.extend<object, { consoleApp: ConsoleFixture }>({
             WORKOS_COOKIE_PASSWORD: randomBytes(32).toString("hex"),
             GITHUB_APP_ID: "1",
             GITHUB_APP_SLUG: "console",
-            GITHUB_APP_PRIVATE_KEY: "unused",
+            GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", {
+              modulusLength: 2048,
+              privateKeyEncoding: { type: "pkcs8", format: "pem" },
+              publicKeyEncoding: { type: "spki", format: "pem" },
+            }).privateKey,
             ENV_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
           },
         });
@@ -141,16 +168,16 @@ export const test = base.extend<object, { consoleApp: ConsoleFixture }>({
   ],
 });
 
-test.use({
-  channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
-});
-
-export async function signIn(page: Page, origin: string) {
-  await page.clock.install();
+export async function openConsole(page: Page, origin: string) {
   await page.goto(origin);
   await page.getByRole("link", { name: "Log in" }).first().click();
   await page
     .getByRole("link", { name: "Open console" })
     .click({ timeout: 15_000 });
+}
+
+export async function signIn(page: Page, origin: string) {
+  await page.clock.install();
+  await openConsole(page, origin);
   await page.getByRole("link", { name: /catalog/ }).click({ timeout: 30_000 });
 }

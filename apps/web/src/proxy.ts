@@ -1,4 +1,6 @@
 import { authkitProxy } from "@workos-inc/authkit-nextjs";
+import { NextResponse, type NextMiddleware } from "next/server";
+import activation from "./config/activation.json";
 import { appRoutes } from "./routes";
 
 const unauthenticatedPaths = appRoutes
@@ -15,7 +17,7 @@ const unauthenticatedPaths = appRoutes
     "/api/v1/crons/:path*",
   ]);
 
-export default authkitProxy({
+const authenticate = authkitProxy({
   middlewareAuth: {
     enabled: true,
     unauthenticatedPaths,
@@ -23,18 +25,27 @@ export default authkitProxy({
   redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI ?? undefined,
 });
 
-// export const config = {
-//   matcher: [
-//     // Apply middleware to all frontend routes except Next internals and image assets
-//     "/((?!_next/static|_next/image|.*\\.png$).*)",
+const proxy: NextMiddleware = (request, event) => {
+  // P15 (#34) also gates automatic AuthKit redirects and session refreshes.
+  if (activation.workos) {
+    return authenticate(request, event);
+  }
 
-//     // Apply middleware to all /api routes except these explicitly excluded routes:
-//     //  - /api/webhooks/workos/user-created
-//     //  - /api/auth/callback
-//     //  - /api/auth/login
-//     "/api/(?!webhooks/workos/although-duo-gogh/user-created$|auth/callback$|auth/login$).*",
-//   ],
-// };
+  const { pathname } = request.nextUrl;
+  if (
+    (pathname === "/" || pathname === "/favicon.ico") &&
+    (request.method === "GET" || request.method === "HEAD")
+  ) {
+    return NextResponse.next();
+  }
+
+  return new NextResponse("Sign-in is unavailable.", {
+    status: 503,
+    headers: { "Cache-Control": "no-store" },
+  });
+};
+
+export default proxy;
 
 export const config = {
   matcher: [

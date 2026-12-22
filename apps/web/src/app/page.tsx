@@ -1,6 +1,7 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import Link from "next/link";
 import SignIn from "@/components/auth/signin";
+import activation from "@/config/activation.json";
 import { ToggleTheme } from "@/components/theme/toggle-theme";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -14,9 +15,7 @@ import {
 } from "lucide-react";
 
 export default async function Home() {
-  const { user } = await withAuth();
-
-  const isLoggedIn = Boolean(user);
+  const isLoggedIn = activation.workos && Boolean((await withAuth()).user);
 
   return (
     <main className="landing-shell min-h-screen overflow-hidden px-5 py-5 md:px-8">
