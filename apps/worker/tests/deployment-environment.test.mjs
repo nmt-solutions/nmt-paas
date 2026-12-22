@@ -123,6 +123,13 @@ test(
       {
         projectId: project.id,
         env: "production",
+        key: "OTHER_OWNER",
+        encryptedValue: savedValue("outside-scope"),
+        createdBy: "other-owner",
+      },
+      {
+        projectId: project.id,
+        env: "production",
         key: "INACTIVE_ONLY",
         encryptedValue: savedValue("fixture-inactive-value"),
         resourceStatus: "inactive",

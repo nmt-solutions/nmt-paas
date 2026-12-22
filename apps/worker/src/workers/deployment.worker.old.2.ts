@@ -109,7 +109,8 @@ const deploy = async (userId: string, deploymentId: number) => {
 
   const imageName = `ghcr.io/${githubUserName}/${deploymentId}:${deploymentId}`;
 
-  const builderContainer = await createBuilderContainer(deploymentId);
+  const scope = { deploymentId, userId };
+  const builderContainer = await createBuilderContainer(scope);
 
   let imageCreated = false;
   let deploymentContainerStarted = false;
@@ -133,11 +134,11 @@ const deploy = async (userId: string, deploymentId: number) => {
 
     const cloneUrl = await getCloneUrl(userId, deployment.repoId);
 
-    await executeCommand(builderContainer, [
-      "sh",
-      "-c",
-      `git clone ${cloneUrl} .`,
-    ]);
+    await executeCommand(
+      builderContainer,
+      ["sh", "-c", `git clone ${cloneUrl} .`],
+      scope,
+    );
 
     await createDeploymentLogs({
       deploymentId,
@@ -145,11 +146,11 @@ const deploy = async (userId: string, deploymentId: number) => {
       createdBy: userId,
     });
 
-    await executeCommand(builderContainer, [
-      "sh",
-      "-c",
-      `git checkout --detach ${deployment.commit}`,
-    ]);
+    await executeCommand(
+      builderContainer,
+      ["sh", "-c", `git checkout --detach ${deployment.commit}`],
+      scope,
+    );
 
     await createDeploymentLogs({
       deploymentId,
@@ -182,6 +183,7 @@ const deploy = async (userId: string, deploymentId: number) => {
     await executeCommand(
       builderContainer,
       ["sh", "-c", installCommand],
+      scope,
       rootDirectory,
     );
 
@@ -204,11 +206,13 @@ const deploy = async (userId: string, deploymentId: number) => {
     const envVars = await fetchEnvVars(
       deployment.app?.projectId ?? 0,
       deployment.env,
+      userId,
     );
 
     await executeCommand(
       builderContainer,
       ["sh", "-c", `cat > .env << 'EOF'\n${envVars}\nEOF`],
+      scope,
       rootDirectory,
     );
 
@@ -223,6 +227,7 @@ const deploy = async (userId: string, deploymentId: number) => {
     await executeCommand(
       builderContainer,
       ["sh", "-c", buildCommand],
+      scope,
       rootDirectory,
     );
 

@@ -8,8 +8,12 @@ import {
 } from "@repo/database/access-layer/app-retirement.dal";
 import cpApiClient from "./cp-api-client";
 
-export async function retirementStatus(appId: number, userId: string) {
-  const app = await getOwnedAppRetirement(appId, userId);
+export async function retirementStatus(
+  appId: number,
+  userId: string,
+  projectId?: number,
+) {
+  const app = await getOwnedAppRetirement(appId, userId, projectId);
   if (!app)
     throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
   return app;

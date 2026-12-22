@@ -48,8 +48,9 @@ export function decrypt(payload: string): string {
 export const fetchEnvVars = async (
   projectId: number,
   env: "production" | "preview",
+  userId: string,
 ): Promise<{ key: string; value: string }[]> => {
-  const envVars = await getEnvVars(projectId, env);
+  const envVars = await getEnvVars(projectId, env, userId);
 
   return envVars.map((envVar) => {
     const value = decrypt(envVar.encryptedValue);

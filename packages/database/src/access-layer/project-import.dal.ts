@@ -8,6 +8,7 @@ import {
 } from "../schema";
 import { createAppDomains } from "./app-domains.dal";
 import {
+  AdmissionDenied,
   lockDeploymentSubmission,
   recordDeploymentDispatch,
   type Submission,
@@ -35,6 +36,7 @@ export const createProjectImport = (params: {
   submission: Submission;
 }) =>
   database.transaction(async (tx) => {
+    if (params.submission.userId !== params.userId) throw new AdmissionDenied();
     const existing = await lockDeploymentSubmission(tx, params.submission);
     if (existing) return existing;
     const { userId, repoId } = params;

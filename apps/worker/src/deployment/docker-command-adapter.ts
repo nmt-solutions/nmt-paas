@@ -3,7 +3,10 @@ import {
   DiagnosticOutput,
   safeDiagnosticError,
 } from "../services/diagnostics.js";
-import type { DeploymentExecutionDependencies } from "./execute-deployment.js";
+import type {
+  DeploymentExecutionDependencies,
+  DeploymentScope,
+} from "./execute-deployment.js";
 
 /** Production Docker commands with only Docker and log storage as dependencies. */
 export const createDockerCommandAdapter = ({
@@ -14,9 +17,10 @@ export const createDockerCommandAdapter = ({
   "getDocker" | "createDeploymentLogs"
 >) => {
   async function createBuilderContainer(
-    deploymentId: number,
+    scope: DeploymentScope,
     onAcquired: (container: Docker.Container) => void = () => {},
   ): Promise<Docker.Container> {
+    const { deploymentId } = scope;
     try {
       // Create container from base image
 
@@ -54,6 +58,7 @@ export const createDockerCommandAdapter = ({
       await executeCommand(
         container,
         ["sh", "-c", "apk add --no-cache git docker-cli bash"],
+        scope,
         undefined,
         "Prepare builder",
       );
@@ -67,6 +72,7 @@ export const createDockerCommandAdapter = ({
   async function executeCommand(
     container: Docker.Container,
     command: string[],
+    scope: DeploymentScope,
     workingDir?: string,
     stage = "Container command",
     environment?: string[],
@@ -86,9 +92,10 @@ export const createDockerCommandAdapter = ({
         Tty: true,
       });
 
-      const details = await container.inspect();
-      const containerName = details.Name;
-      const deploymentId = Number(containerName.replace("/builder-", ""));
+      // A builder name describes provenance. The admitted operation selects
+      // the log destination, which persistence rechecks on each write.
+      const { deploymentId, userId } = scope;
+      const containerName = `/builder-${deploymentId}`;
 
       const output = new DiagnosticOutput();
       const saveOutput = async (message: string) => {
@@ -98,6 +105,7 @@ export const createDockerCommandAdapter = ({
           deploymentId,
           message,
           createdBy: containerName,
+          ownerId: userId,
         });
       };
       for await (const chunk of stream) {
@@ -114,6 +122,7 @@ export const createDockerCommandAdapter = ({
           deploymentId,
           message,
           createdBy: containerName,
+          ownerId: userId,
         });
         throw new Error(message);
       }

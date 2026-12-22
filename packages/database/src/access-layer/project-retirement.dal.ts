@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { Client } from "pg";
 import { database } from "..";
 import env from "../env/vars";
-import { Projects } from "../schema";
+import { Apps, Projects } from "../schema";
 import { retireAppVisibility } from "./retirement-visibility";
 
 const retirementSelection = {
@@ -46,23 +46,38 @@ export async function deactivateOwnedProject(
   try {
     await connection.query("SELECT pg_advisory_lock(2222, $1)", [projectId]);
     const { rows: lockedApps } = await connection.query<{ id: number }>(
-      'SELECT a.id FROM "Apps" a JOIN "Projects" p ON p.id = a."projectId" WHERE p.id = $1 AND p."userId" = $2 AND p."createdBy" = $2 ORDER BY a.id',
+      `SELECT a.id FROM "Apps" a JOIN "Projects" p ON p.id = a."projectId"
+       WHERE p.id = $1 AND p."userId" = $2 AND p."createdBy" = $2
+         AND a."createdBy" = $2 ORDER BY a.id`,
       [projectId, userId],
     );
     for (const app of lockedApps)
       await connection.query("SELECT pg_advisory_lock(2121, $1)", [app.id]);
 
     return await database.transaction(async (tx) => {
-      const project = await tx.query.Projects.findFirst({
-        where: { id: projectId, userId, createdBy: userId },
-        with: { apps: { orderBy: { id: "asc" } } },
-      });
+      const [project] = await tx
+        .select()
+        .from(Projects)
+        .where(
+          and(
+            eq(Projects.id, projectId),
+            eq(Projects.userId, userId),
+            eq(Projects.createdBy, userId),
+          ),
+        )
+        .for("update");
       if (!project) return undefined;
+      const apps = await tx
+        .select()
+        .from(Apps)
+        .where(and(eq(Apps.projectId, projectId), eq(Apps.createdBy, userId)))
+        .orderBy(Apps.id)
+        .for("update");
       // No current workflow adds apps to an existing project. If that changes,
       // refuse an unlocked child rather than racing its execution.
       if (
-        project.apps.length !== lockedApps.length ||
-        project.apps.some((app, index) => app.id !== lockedApps[index]?.id)
+        apps.length !== lockedApps.length ||
+        apps.some((app, index) => app.id !== lockedApps[index]?.id)
       )
         throw new Error("Project membership changed; retry retirement");
       if (project.resourceStatus === "active")
@@ -70,10 +85,10 @@ export async function deactivateOwnedProject(
           .update(Projects)
           .set({ resourceStatus: "inactive", modifiedBy: userId })
           .where(and(eq(Projects.id, projectId), eq(Projects.userId, userId)));
-      for (const app of project.apps) {
+      for (const app of apps) {
         await retireAppVisibility(tx, app, userId);
       }
-      return project.apps.map((app) => app.id);
+      return apps.map((app) => app.id);
     });
   } finally {
     // Release every acquired project/app lock even on failed commit or wait.

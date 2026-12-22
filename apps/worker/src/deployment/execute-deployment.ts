@@ -20,6 +20,11 @@ export type DeploymentRequest = {
   operation?: "publish" | "cleanup";
 };
 
+export type DeploymentScope = Pick<
+  DeploymentRequest,
+  "deploymentId" | "userId"
+>;
+
 class DeploymentNotFoundError extends Error {
   constructor() {
     super("Deployment not found");
@@ -110,17 +115,20 @@ export type DeploymentExecutionDependencies = {
     deploymentId: number;
     message: string;
     createdBy: string;
+    ownerId?: string;
+    cleanup?: boolean;
   }) => Promise<unknown>;
   getDocker: () => Promise<Docker>;
   getCleanupDocker?: () => Promise<Docker>;
   // Register acquisition synchronously, before starting or preparing the builder.
   createBuilderContainer: (
-    deploymentId: number,
+    scope: DeploymentScope,
     onAcquired: (container: Docker.Container) => void,
   ) => Promise<Docker.Container>;
   executeCommand: (
     container: Docker.Container,
     command: string[],
+    scope: DeploymentScope,
     workingDirectory?: string,
     stage?: string,
     environment?: string[],
@@ -129,6 +137,7 @@ export type DeploymentExecutionDependencies = {
   fetchEnvVars: (
     projectId: number,
     env: "production" | "preview",
+    userId: string,
   ) => Promise<{ key: string; value: string }[]>;
   registry: { username: string; password: string };
 };
@@ -584,6 +593,7 @@ export const createDeploymentExecutor = ({
     await createDeploymentLogs({
       deploymentId,
       createdBy: userId,
+      cleanup: true,
       message:
         cleanup.status === "complete"
           ? "Cleanup complete. Runtime-start outcome unchanged."
@@ -621,6 +631,7 @@ export const createDeploymentExecutor = ({
     }
 
     const appName = deployment.app?.appName ?? "application";
+    const scope = { deploymentId, userId };
 
     const appPort = frameworkConfig.port;
     const installCommand = frameworkConfig.installCommand;
@@ -647,6 +658,7 @@ export const createDeploymentExecutor = ({
         const envVars = await fetchEnvVars(
           deployment.app!.projectId,
           deployment.env,
+          userId,
         );
         registerDiagnosticSecrets(...envVars.map(({ value }) => value));
         environment = envVars.map(({ key, value }) => `${key}=${value}`);
@@ -787,13 +799,10 @@ export const createDeploymentExecutor = ({
           await builderContainer.remove({ force: true });
           builderContainer = undefined;
         }
-        builderContainer = await createBuilderContainer(
-          deploymentId,
-          (container) => {
-            // Own the handle before builder start or preparation can fail.
-            builderContainer = container;
-          },
-        );
+        builderContainer = await createBuilderContainer(scope, (container) => {
+          // Own the handle before builder start or preparation can fail.
+          builderContainer = container;
+        });
 
         /*
          * Clone.
@@ -826,6 +835,7 @@ export const createDeploymentExecutor = ({
         await executeCommand(
           builderContainer,
           ["sh", "-c", `git clone ${cloneUrl} .`],
+          scope,
           undefined,
           "Clone repository",
         );
@@ -842,6 +852,7 @@ export const createDeploymentExecutor = ({
         await executeCommand(
           builderContainer,
           ["sh", "-c", `git checkout --detach ${deployment.commit}`],
+          scope,
           undefined,
           "Checkout commit",
         );
@@ -883,6 +894,7 @@ export const createDeploymentExecutor = ({
         await executeCommand(
           builderContainer,
           ["sh", "-c", installCommand],
+          scope,
           rootDirectory,
           "Install dependencies",
           environment,
@@ -916,6 +928,7 @@ export const createDeploymentExecutor = ({
         await executeCommand(
           builderContainer,
           ["sh", "-c", buildCommand],
+          scope,
           rootDirectory,
           "Build application",
           environment,
@@ -933,6 +946,7 @@ export const createDeploymentExecutor = ({
         await executeCommand(
           builderContainer,
           ["rm", "-rf", "--", "/app/.git"],
+          scope,
           "/app",
           "Remove build credentials",
         );
