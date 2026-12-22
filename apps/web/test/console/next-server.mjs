@@ -2,6 +2,20 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import process from "node:process";
 import next from "next";
+import { github } from "./github.fixture.mjs";
+
+// Octokit uses the public GitHub origin. Resolve it entirely inside this process.
+const localFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.hostname === "api.github.com") {
+    return github(url);
+  }
+  if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
+    throw new Error("The console fixture only permits loopback requests.");
+  }
+  return localFetch(input, init);
+};
 
 const hostname = "127.0.0.1";
 const server = createServer();

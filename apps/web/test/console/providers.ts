@@ -21,16 +21,17 @@ export async function providers() {
     modulusLength: 2048,
   });
   const permissions = new Set<string>();
-  const issueToken = () =>
+  const identity = { id: "user_owner" };
+  const issueToken = (userId: string) =>
     new SignJWT({ sid: "session_console", permissions: [...permissions] })
       .setProtectedHeader({ alg: "RS256", kid: "console" })
-      .setSubject("user_owner")
+      .setSubject(userId)
       .setIssuedAt()
       .setExpirationTime("1h")
       .sign(privateKey);
 
   const apiKey = randomBytes(32).toString("hex");
-  const codes = new Set<string>();
+  const codes = new Map<string, string>();
   const subscriptions = new Set<ServerResponse>();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
@@ -58,7 +59,7 @@ export async function providers() {
         return;
       }
       const code = randomBytes(16).toString("hex");
-      codes.add(code);
+      codes.set(code, identity.id);
       callback.searchParams.set("state", state);
       callback.searchParams.set("code", code);
       response.writeHead(302, { Location: callback.href }).end();
@@ -74,23 +75,28 @@ export async function providers() {
         !body ||
         typeof body !== "object" ||
         !("code" in body) ||
-        typeof body.code !== "string" ||
-        !codes.delete(body.code)
+        typeof body.code !== "string"
       ) {
         response.writeHead(400).end();
         return;
       }
 
+      const userId = codes.get(body.code);
+      if (!userId) {
+        response.writeHead(400).end();
+        return;
+      }
+      codes.delete(body.code);
       json({
         user: {
           object: "user",
-          id: "user_owner",
+          id: userId,
           email: "owner@example.invalid",
           email_verified: true,
           first_name: "Console",
           last_name: "Owner",
         },
-        access_token: await issueToken(),
+        access_token: await issueToken(userId),
         refresh_token: "console-refresh",
       });
       return;
@@ -100,6 +106,15 @@ export async function providers() {
       json({
         keys: [{ ...publicKey.export({ format: "jwk" }), kid: "console" }],
       });
+      return;
+    }
+
+    if (
+      url.pathname === "/deployments/queue" &&
+      request.method === "POST" &&
+      request.headers.authorization === `Bearer ${apiKey}`
+    ) {
+      json({ status: "success", statusCode: 200, data: true });
       return;
     }
 
@@ -165,6 +180,7 @@ export async function providers() {
   });
   return {
     server,
+    identity,
     apiKey,
     subscriptions,
     permissions,

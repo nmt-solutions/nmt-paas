@@ -1,0 +1,193 @@
+import { expect } from "@playwright/test";
+import { openConsole, test } from "./fixture";
+
+test.setTimeout(120_000);
+
+test.afterEach(({ consoleApp }) => {
+  consoleApp.host.identity.id = "user_owner";
+});
+
+test("a Free grant does not open public workload admission", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await openConsole(page, origin);
+  for (const path of [
+    "deployment.deploy",
+    "app.redeploy",
+    "deployment.retryPublication",
+  ]) {
+    const response = await page.request.post(`${origin}/api/trpc/${path}`, {
+      data: { json: { appId: 1, deploymentId: 11 } },
+    });
+    expect(response.status()).toBe(403);
+  }
+});
+
+test("an owner sees one Free plan with a shared allowance and a UTC reset", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await openConsole(page, origin);
+  const account = page.getByRole("link", { name: "Account", exact: true });
+  await expect(account).toBeVisible({ timeout: 15_000 });
+  await account.click();
+  await expect(page.getByRole("heading", { name: "Free plan" })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
+  await expect(page.getByText("Shared across all projects")).toBeVisible();
+  const reset = page.locator("time");
+  await expect(reset).toHaveText(/1 \w+ \d{4} at 00:00 UTC/);
+  const nextMonth = new Date();
+  nextMonth.setUTCDate(1);
+  nextMonth.setUTCHours(0, 0, 0, 0);
+  nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+  await expect(reset).toHaveAttribute("datetime", nextMonth.toISOString());
+  await page.screenshot({ path: test.info().outputPath("account.png") });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(reset).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await page.screenshot({ path: test.info().outputPath("account-mobile.png") });
+});
+
+test("concurrent sign-in callbacks persist one initial grant before opening Account", async ({
+  page,
+  browser,
+  consoleApp: { origin, db, host },
+}) => {
+  host.identity.id = "user_concurrent";
+  const otherSession = await browser.newPage();
+  try {
+    const callback = page.waitForRequest("**/api/auth/callback?*");
+    await Promise.all([
+      openConsole(page, origin),
+      openConsole(otherSession, origin),
+    ]);
+    const replay = await page.request.get((await callback).url(), {
+      maxRedirects: 0,
+    });
+    expect(replay.status()).toBe(400);
+    const result = await db.query(`
+      SELECT a.plan, g."catalogVersion", g."includedMilliCuMs"::text, g."usedMilliCuMs"::text
+      FROM "UserAccounts" a LEFT JOIN "MonthlyComputeGrants" g USING ("ownerId")
+      WHERE a."ownerId" = 'user_concurrent'
+    `);
+    expect(result.rows).toEqual([
+      {
+        plan: "Free",
+        catalogVersion: "2026-11-07.3",
+        includedMilliCuMs: "720000000000",
+        usedMilliCuMs: "0",
+      },
+    ]);
+  } finally {
+    await otherSession.close();
+  }
+});
+
+test("the signed-in owner alone can read their plan and usage", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  const url = `${origin}/api/trpc/account.plan`;
+  expect((await page.request.get(url)).status()).toBe(401);
+  host.identity.id = "user_first";
+  await openConsole(page, origin);
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs" = 45000000000
+    WHERE "ownerId" = 'user_first'
+  `);
+  await page.goto(`${origin}/account`);
+  await expect(page.getByText("12.5 of 200 CU-hours used")).toBeVisible({
+    timeout: 15_000,
+  });
+
+  // The provider uses the same email for both owners.
+  await page.context().clearCookies();
+  host.identity.id = "user_second";
+  await openConsole(page, origin);
+  const denied = await page.request.get(url, {
+    params: { input: JSON.stringify({ json: { ownerId: "user_first" } }) },
+  });
+  expect(denied.status()).toBe(400);
+  expect(await denied.text()).not.toContain("12.5");
+  await page.goto(`${origin}/account?ownerId=user_first`);
+  await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("12.5");
+});
+
+test("a failed initial grant rolls back the account and the owner can retry", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  host.identity.id = "user_retry";
+  await db.exec(`
+    ALTER TABLE "MonthlyComputeGrants" ADD CONSTRAINT "grant_failure_canary"
+    CHECK ("ownerId" <> 'user_retry')
+  `);
+  try {
+    await page.goto(origin);
+    await page.getByRole("link", { name: "Log in" }).first().click();
+    await expect(
+      page.getByText("Account details are unavailable."),
+    ).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.locator("body")).not.toContainText(
+      /grant_failure_canary|200 CU-hours/,
+    );
+    const accounts = await db.query(
+      `SELECT * FROM "UserAccounts" WHERE "ownerId" = 'user_retry'`,
+    );
+    expect(accounts.rows).toEqual([]);
+  } finally {
+    await db.exec(
+      'ALTER TABLE "MonthlyComputeGrants" DROP CONSTRAINT "grant_failure_canary"',
+    );
+  }
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
+});
+
+test("concurrent reads renew once in UTC without carrying over the previous month's unused compute", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  host.identity.id = "user_renewal";
+  await openConsole(page, origin);
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants"
+    SET "monthStart" = "monthStart" - interval '1 month', "usedMilliCuMs" = 180000000000
+    WHERE "ownerId" = 'user_renewal'
+  `);
+  const endpoint = `${origin}/api/trpc/account.plan`;
+  const responses = await Promise.all([
+    page.request.get(endpoint),
+    page.request.get(endpoint),
+  ]);
+  for (const response of responses) {
+    expect(response.status()).toBe(200);
+    expect((await response.json()).result.data.json).toMatchObject({
+      plan: "Free",
+      includedCuHours: 200,
+      usedCuHours: 0,
+    });
+  }
+  const periods = await db.query(`
+    SELECT "monthStart" = date_trunc('month', now() AT TIME ZONE 'UTC')::date AS current,
+           "includedMilliCuMs"::text, "usedMilliCuMs"::text
+    FROM "MonthlyComputeGrants"
+    WHERE "ownerId" = 'user_renewal' ORDER BY "monthStart"
+  `);
+  expect(periods.rows).toEqual([
+    {
+      current: false,
+      includedMilliCuMs: "720000000000",
+      usedMilliCuMs: "180000000000",
+    },
+    { current: true, includedMilliCuMs: "720000000000", usedMilliCuMs: "0" },
+  ]);
+});

@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import AppSidebarProvider from "@/providers/app-sidebar-provider";
 import { TRPCReactProvider } from "@/trpc/client";
 import { Toaster } from "@/components/ui/sonner";
+import activation from "@/config/activation.json";
 
 const oxanium = Oxanium({ subsets: ["latin"], variable: "--font-sans" });
 
@@ -53,9 +54,13 @@ export default function RootLayout({
             disableTransitionOnChange
           >
             <TooltipProvider>
-              <AuthKitProvider>
-                <AppSidebarProvider>{children}</AppSidebarProvider>
-              </AuthKitProvider>
+              {activation.workos ? (
+                <AuthKitProvider>
+                  <AppSidebarProvider>{children}</AppSidebarProvider>
+                </AuthKitProvider>
+              ) : (
+                children
+              )}
             </TooltipProvider>
             <Toaster />
           </ThemeProvider>
