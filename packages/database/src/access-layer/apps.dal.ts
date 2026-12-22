@@ -1,7 +1,10 @@
 import { eq, InferInsertModel, InferSelectModel } from "drizzle-orm";
 import { database } from "..";
 import { Apps } from "../schema";
-import { activeAppEligibility } from "./app-eligibility";
+import {
+  activeAppEligibility,
+  activeDeploymentEligibility,
+} from "./app-eligibility";
 
 export const getActiveApp = (appId: number, userId: string) =>
   database.query.Apps.findFirst({
@@ -40,6 +43,7 @@ export const getUserApp = async (appId: number, userId: string) =>
       appDomains: true,
       frameworkConfig: true,
       deployments: {
+        where: activeDeploymentEligibility(userId),
         orderBy: { createdAt: "desc" },
       },
     },
@@ -49,9 +53,7 @@ export const getAppLatestDeployment = async (appId: number, userId: string) => {
   return database.query.Deployments.findFirst({
     where: {
       appId: appId,
-      createdBy: userId,
-      userId,
-      resourceStatus: "active",
+      ...activeDeploymentEligibility(userId),
       app: activeAppEligibility(userId),
       status: "success",
     },

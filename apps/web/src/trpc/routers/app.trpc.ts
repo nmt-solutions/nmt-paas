@@ -1,9 +1,5 @@
 import { saveEnvVars } from "@/services/env-vars";
-import {
-  getAppLatestDeployment,
-  getUserApp,
-  updateApp,
-} from "@repo/database/access-layer/apps.dal";
+import { getUserApp, updateApp } from "@repo/database/access-layer/apps.dal";
 import {
   deactivateEnvVar,
   getEnvVarKeys,
@@ -19,11 +15,45 @@ import {
   dispatchSubmission,
   existingSubmission,
 } from "@/services/deployment-dispatch";
-import { readDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import {
-  DEPLOYMENT_LOG_MAX_PAGE_SIZE,
-  DEPLOYMENT_LOG_PAGE_SIZE,
-} from "@repo/database/access-layer/deployment-log-limits";
+  AppSelection,
+  DeploymentReads,
+  HistorySelection,
+  inspectApp,
+  inspectHistory,
+  latestRuntime,
+  type InspectionNotFound,
+  type InspectionUnavailable,
+} from "@/services/deployment-inspection";
+
+function runInspection<A>(
+  program: Effect.Effect<
+    A,
+    InspectionNotFound | InspectionUnavailable,
+    DeploymentReads
+  >,
+  signal?: AbortSignal,
+) {
+  return Effect.runPromise(
+    program.pipe(
+      Effect.provide(DeploymentReads.layer),
+      Effect.mapError((error) =>
+        error._tag === "InspectionNotFound"
+          ? new TRPCError({
+              code: "NOT_FOUND",
+              message: `${error.resource} not found`,
+            })
+          : new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Deployment details are unavailable.",
+            }),
+      ),
+    ),
+    { signal },
+  );
+}
 
 const appIdInput = z.object({ appId: z.number().int().positive() });
 
@@ -36,44 +66,15 @@ const requireApp = async (appId: number, userId: string) => {
 
 export const appRouter = createTRPCRouter({
   deploymentLogs: authenticatedProcedure
-    .input(
-      appIdInput
-        .extend({
-          deploymentId: z.number().int().positive(),
-          limit: z
-            .number()
-            .int()
-            .min(1)
-            .max(DEPLOYMENT_LOG_MAX_PAGE_SIZE)
-            .default(DEPLOYMENT_LOG_PAGE_SIZE),
-          before: z.number().int().positive().optional(),
-          after: z.number().int().nonnegative().optional(),
-        })
-        .refine(
-          (input) => input.before === undefined || input.after === undefined,
-          {
-            message: "Choose either before or after",
-          },
-        ),
-    )
-    .query(async ({ ctx, input }) => {
-      const page = await readDeploymentLogs({
-        ...input,
-        userId: ctx.userInfo.user.id,
-      });
-      if (!page)
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Deployment not found",
-        });
-      return page;
-    }),
+    .input(Schema.toStandardSchemaV1(HistorySelection))
+    .query(({ ctx, input, signal }) =>
+      runInspection(inspectHistory(input, ctx.userInfo.user.id), signal),
+    ),
   get: authenticatedProcedure
-    .input(appIdInput)
-    .query(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      return { ...app, envVars: await getEnvVarKeys(app.projectId) };
-    }),
+    .input(Schema.toStandardSchemaV1(AppSelection))
+    .query(({ ctx, input, signal }) =>
+      runInspection(inspectApp(input.appId, ctx.userInfo.user.id), signal),
+    ),
   updateConfig: authenticatedProcedure
     .input(
       appIdInput.extend({
@@ -170,11 +171,8 @@ export const appRouter = createTRPCRouter({
       return dispatchSubmission(submission);
     }),
   getLatestSuccessDeployment: authenticatedProcedure
-    .input(appIdInput)
-    .query(async ({ ctx, input }) => {
-      const appId = input.appId;
-      const userId = ctx.userInfo.user.id;
-
-      return getAppLatestDeployment(appId, userId);
-    }),
+    .input(Schema.toStandardSchemaV1(AppSelection))
+    .query(({ ctx, input, signal }) =>
+      runInspection(latestRuntime(input.appId, ctx.userInfo.user.id), signal),
+    ),
 });

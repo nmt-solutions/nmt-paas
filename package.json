@@ -8,6 +8,7 @@
     "lint": "turbo run lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "check-types": "turbo run check-types",
+    "test:console": "npm run build --workspace @repo/api-sdk && npm run build --workspace @repo/database && npm run test:console --workspace web",
     "test:runtime-logs": "npm run build --workspace @repo/api-sdk && npm run build --workspace @repo/database && npm run test:runtime-logs --workspaces --if-present",
     "test:queue": "turbo run build --filter=api... && node --test tests/queue-compatibility.test.mjs",
     "db-gen": "turbo run db-gen",
@@ -18,6 +19,7 @@
     "test:setup-diagnostics": "node --test scripts/tests/docker-diagnostics.test.mjs"
   },
   "devDependencies": {
+    "effect": "4.2.1",
     "prettier": "^3.7.4",
     "turbo": "^2.9.14",
     "typescript": "5.9.2"

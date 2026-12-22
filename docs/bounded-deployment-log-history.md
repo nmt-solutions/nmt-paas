@@ -62,6 +62,8 @@ logs; reconnect can repeat Docker's recent tail.
 
 ## Verification and operations
 
+Run `npm run test:console` for the [Chromium acceptance journey](console-status-and-logs.md).
+
 Run `npm run build --workspace @repo/database` and
 `npm run build --workspace @repo/api-sdk`, then set `DATABASE_TEST_URL` to a
 disposable loopback PostgreSQL server and run

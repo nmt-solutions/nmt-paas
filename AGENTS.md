@@ -14,6 +14,12 @@
 
 ## Agent skills
 
+### Effect
+
+Before writing Effect code, read `node_modules/effect/AGENTS.md` completely.
+Follow the relevant links and consult the pinned source in
+`node_modules/effect/src` for APIs the guide does not cover.
+
 ### Issue tracker
 
 Track issues and specs in GitHub Issues for `nmt-solutions/nmt-paas`.
