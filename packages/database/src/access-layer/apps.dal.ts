@@ -1,4 +1,4 @@
-import { and, eq, InferInsertModel } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { database } from "..";
 import { Apps, FrameworkConfig } from "../schema";
 import {
@@ -30,12 +30,6 @@ export const hasUserAppForRepo = async (repoId: number, userId: string) =>
       where: { repoId, createdBy: userId },
     }),
   );
-
-export const createApp = async (params: InferInsertModel<typeof Apps>) => {
-  const [app] = await database.insert(Apps).values(params).returning();
-
-  return app;
-};
 
 export const getUserApp = async (
   appId: number,

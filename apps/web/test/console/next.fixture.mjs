@@ -1,6 +1,6 @@
-import config from "../apps/web/next.config.ts";
+import config from "../../apps/web/next.config.ts";
 
-// Next loads this only in the disposable copy at the root of the workspace.
+// Next loads this only in the disposable copy under the workspace root.
 export default {
   ...config,
   devIndicators: false,

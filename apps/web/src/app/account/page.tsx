@@ -47,8 +47,12 @@ export default function AccountPage() {
       values: [
         `${limits.maxActiveCu} CU active`,
         `${limits.maxSteadyLongLivedCu} CU for apps and databases`,
-        `${limits.maxConcurrentBuilds} build at a time`,
-        `${limits.maxConcurrentTasksAndHooks} task or hook at a time`,
+        limits.maxConcurrentBuilds === 1
+          ? "1 build at a time"
+          : `${limits.maxConcurrentBuilds} builds at a time`,
+        limits.maxConcurrentTasksAndHooks === 1
+          ? "1 task or hook at a time"
+          : `${limits.maxConcurrentTasksAndHooks} tasks or hooks at a time`,
       ],
     },
     {
@@ -64,6 +68,7 @@ export default function AccountPage() {
       title: "Transfer",
       values: [
         `${limits.monthlyPublicEgressBytes / gigabyte} GB outbound per month`,
+        `${limits.maxPublicEgressMbpsPerInstance} Mbps outbound per instance`,
       ],
     },
     {

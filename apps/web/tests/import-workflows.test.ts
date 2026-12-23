@@ -579,3 +579,56 @@ test("unauthenticated imports and blank project names create no setup", async ()
   assert.deepEqual(await caller.project.list(), []);
   assert.equal(queued.length, queuedBefore);
 });
+
+test("simultaneous imports, additions and new projects share the final hourly service slot", async () => {
+  const caller = await owner("last-slot");
+  const sync = { name: "Sync", kind: "job" } as const;
+  const existing = await caller.project.create({
+    name: "Existing",
+    services: Array.from({ length: 9 }, () => sync),
+  });
+  const results = await Promise.allSettled([
+    caller.project.addServices({ projectId: existing.id, services: [sync] }),
+    caller.project.create({ name: "More", services: [sync] }),
+    caller.deployment.deploy(importInput),
+  ]);
+  assert.equal(
+    results.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  for (const result of results) {
+    if (result.status === "rejected") {
+      assert.equal(result.reason.code, "TOO_MANY_REQUESTS");
+    }
+  }
+  const projects = await caller.project.list();
+  const total = projects.flatMap((project) => [
+    ...project.services,
+    ...project.apps,
+  ]);
+  assert.equal(total.length, 10);
+  assert.ok(
+    projects.every((project) => project.apps.length || project.services.length),
+  );
+});
+
+test("an imported app counts once even if the submission is replayed at the hourly limit", async () => {
+  const caller = await owner("app-creation-limit");
+  const request = {
+    ...importInput,
+    submissionId: "79fd06d1-3cf6-4293-ad90-f5fde58c2044",
+  };
+  const first = await caller.deployment.deploy(request);
+  const job = { kind: "job", name: "Sync" } as const;
+  const add = (count: number) =>
+    caller.project.addServices({
+      projectId: first.projectId,
+      services: Array.from({ length: count }, () => job),
+    });
+  await assert.rejects(add(10), { code: "TOO_MANY_REQUESTS" });
+  await add(9);
+  const retry = await caller.deployment.deploy(request);
+  assert.equal(retry.deploymentId, first.deploymentId);
+  await assert.rejects(add(1), { code: "TOO_MANY_REQUESTS" });
+  assert.equal((await caller.project.list())[0]?.services.length, 9);
+});

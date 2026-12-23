@@ -219,7 +219,17 @@ const ImportRepository = ({
         },
       },
       {
-        onError: submission.unconfirmed,
+        onError: (failure) => {
+          if (failure.data?.code === "TOO_MANY_REQUESTS") {
+            toast({
+              title: "Service limit reached",
+              description: failure.message,
+              variant: "warning",
+            });
+            return;
+          }
+          submission.unconfirmed();
+        },
         onSuccess: showSubmission,
       },
     );

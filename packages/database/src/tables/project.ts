@@ -46,6 +46,15 @@ export type ServiceSource = {
   startCommand: string;
 };
 
+export type ServiceHardware = {
+  catalogVersion: string;
+  profileId: string;
+  cpuMillicores: number;
+  memoryBytes: number;
+  milliCu: number;
+  storageBytes: number;
+};
+
 export const ProjectServices = pgTable(
   "ProjectServices",
   {
@@ -56,6 +65,8 @@ export const ProjectServices = pgTable(
     kind: ServiceKind().notNull(),
     name: text().notNull(),
     source: jsonb().$type<ServiceSource>(),
+    hardware: jsonb().$type<ServiceHardware>(),
+    hookHardware: jsonb().$type<ServiceHardware>(),
     createdAt: timestampDefault("createdAt"),
     createdBy: text().notNull(),
   },
@@ -65,6 +76,14 @@ export const ProjectServices = pgTable(
       sql`${service.kind} <> 'database' OR ${service.source} IS NULL`,
     ),
     index("project_services_by_owner").on(service.projectId, service.createdBy),
+    index("project_services_creation_rate").on(
+      service.createdBy,
+      service.createdAt,
+    ),
+    check(
+      "only_job_services_have_hooks",
+      sql`${service.kind} = 'job' OR ${service.hookHardware} IS NULL`,
+    ),
     uniqueIndex("project_singleton_service")
       .on(service.projectId, service.kind)
       .where(sql`${service.kind} <> 'job'`),
