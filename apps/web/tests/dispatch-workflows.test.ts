@@ -90,9 +90,12 @@ const transactions: number[] = [];
 const host = createServer(async (request, response) => {
   assert.equal(request.headers.authorization, "Bearer dispatch-host-fixture");
   const { rows } = await fixtures.query<{ count: number }>(
-    // A different request can be waiting in the session-lock statement. That
-    // autocommit wait is not the HTTP caller holding an admission transaction.
-    "SELECT count(*)::integer AS count FROM pg_stat_activity WHERE application_name = $1 AND xact_start IS NOT NULL AND pid <> pg_backend_pid() AND query NOT LIKE 'SELECT pg_advisory_lock(2121,%'",
+    // A caller awaiting this HTTP response with an open transaction is idle
+    // in that transaction. Concurrent dispatchers also run autocommit queries
+    // and wait for session locks, both of which have an active xact_start.
+    `SELECT count(*)::integer AS count FROM pg_stat_activity
+     WHERE application_name = $1 AND pid <> pg_backend_pid()
+       AND state LIKE 'idle in transaction%'`,
     [
       new URL(process.env.IMPORT_TEST_DATABASE_URL!).searchParams.get(
         "application_name",
@@ -295,6 +298,16 @@ const input = {
     port: 3000,
   },
 };
+
+// Advance only the fixture's retry clock. Leave the real dispatcher, leases
+// and lifecycle locks in charge of whether the handoff can proceed.
+async function makeDue(...deploymentIds: number[]) {
+  await fixtures.query(
+    'UPDATE "DeploymentDispatches" SET "nextAttemptAt" = now() WHERE "deploymentId" = ANY($1)',
+    [deploymentIds],
+  );
+}
+
 async function startRecovery() {
   const child = launch(
     process.execPath,
@@ -372,6 +385,74 @@ test(
       );
     } finally {
       for (const recovery of recoveries) await stop(recovery);
+    }
+  },
+);
+
+test(
+  "a restart between admission and handoff dispatches only the latest committed generation",
+  { timeout: 30_000 },
+  async () => {
+    const caller = await owner("commit-owner");
+    hostMode = "unavailable";
+    const first = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const submissionId = randomUUID();
+    const admission = launch(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "tests/dispatch-admission-process.ts",
+        String(first.appId),
+        submissionId,
+      ],
+      process.env,
+      fileURLToPath(new URL("../", import.meta.url)),
+    );
+    await Promise.race([
+      once(admission, "message"),
+      once(admission, "exit").then(() =>
+        assert.fail(`Admission exited: ${output}`),
+      ),
+    ]);
+    await stop(admission);
+    const saved = await caller.deployment.submission({ submissionId });
+    assert.ok(saved);
+    assert.equal(saved.generation, 2);
+    assert.equal(saved.attempts, 0);
+    assert.equal(saved.dispatchState, "pending");
+    // Make the superseded handoff due as well, even on fast machines.
+    await makeDue(first.deploymentId);
+    hostMode = "available";
+    const recovery = await startRecovery();
+    try {
+      await until(
+        async () =>
+          (await caller.deployment.submission({ submissionId }))?.outcome ===
+          "accepted",
+        "Committed generation did not recover",
+      );
+      await until(
+        async () =>
+          received.some(
+            ({ deploymentId }) => deploymentId === saved.deploymentId,
+          ),
+        "Replacement job was not received",
+      );
+      assert.deepEqual(
+        received.filter(({ userId }) => userId === "commit-owner"),
+        [{ userId: "commit-owner", deploymentId: saved.deploymentId }],
+      );
+      const earlier = await caller.deployment.submission({
+        submissionId: first.submissionId,
+      });
+      assert.equal(earlier?.outcome, "superseded");
+      assert.equal(earlier?.attempts, 1);
+    } finally {
+      await stop(recovery);
     }
   },
 );
@@ -618,7 +699,7 @@ test(
       submissionId: randomUUID(),
     });
     assert.equal(pending.outcome, "uncertain");
-    await delay(5_100);
+    await makeDue(pending.deploymentId);
     const blocker = new Client({
       connectionString: process.env.IMPORT_TEST_DATABASE_URL,
     });
@@ -713,7 +794,7 @@ test(
       first.projectId,
       second.appId,
     ]);
-    await delay(5_100);
+    await makeDue(first.deploymentId, second.deploymentId);
     const projectBlocker = new Client({
       connectionString: process.env.IMPORT_TEST_DATABASE_URL,
     });

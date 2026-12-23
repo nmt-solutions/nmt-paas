@@ -1,4 +1,14 @@
-import { pgTable, serial, text, bigint, jsonb } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import {
+  pgTable,
+  serial,
+  text,
+  bigint,
+  jsonb,
+  integer,
+  uniqueIndex,
+  boolean,
+} from "drizzle-orm/pg-core";
 import { DeploymentStatus, AppEnv } from "../enums";
 import { ResourceStatus, timestampDefault } from "../common";
 import { Apps } from "./apps";
@@ -18,24 +28,35 @@ export type DeploymentCleanup = {
   artifacts: DeploymentCleanupArtifact[];
 };
 
-export const Deployments = pgTable("Deployments", {
-  id: serial("id").primaryKey(),
-  appId: bigint({ mode: "number" })
-    .notNull()
-    .references(() => Apps.id),
-  repoId: bigint({ mode: "number" }).notNull(),
-  branch: text("branch").notNull(),
-  commit: text("commit").notNull(),
-  status: DeploymentStatus("status").notNull().default("queued"),
-  cleanup: jsonb("cleanup").$type<DeploymentCleanup>(),
-  env: AppEnv("env").notNull(),
-  userId: text("userId").notNull(),
-  resourceStatus: ResourceStatus(),
-  createdAt: timestampDefault("createdAt"),
-  createdBy: text("createdBy").notNull(),
-  modifiedAt: timestampDefault("modifiedAt", { frequent: true }),
-  modifiedBy: text("modifiedBy"),
-});
+export const Deployments = pgTable(
+  "Deployments",
+  {
+    id: serial("id").primaryKey(),
+    appId: bigint({ mode: "number" })
+      .notNull()
+      .references(() => Apps.id),
+    repoId: bigint({ mode: "number" }).notNull(),
+    branch: text("branch").notNull(),
+    commit: text("commit").notNull(),
+    generation: integer().notNull().default(0),
+    status: DeploymentStatus("status").notNull().default("queued"),
+    // Start can succeed before confirmation and replacement cleanup finish.
+    executionComplete: boolean().notNull().default(false),
+    cleanup: jsonb("cleanup").$type<DeploymentCleanup>(),
+    env: AppEnv("env").notNull(),
+    userId: text("userId").notNull(),
+    resourceStatus: ResourceStatus(),
+    createdAt: timestampDefault("createdAt"),
+    createdBy: text("createdBy").notNull(),
+    modifiedAt: timestampDefault("modifiedAt", { frequent: true }),
+    modifiedBy: text("modifiedBy"),
+  },
+  (deployment) => [
+    uniqueIndex("Deployments_app_generation")
+      .on(deployment.appId, deployment.generation)
+      .where(sql`${deployment.generation} > 0`),
+  ],
+);
 
 export const DeploymentLogs = pgTable("DeploymentLogs", {
   id: serial("id").primaryKey(),

@@ -402,6 +402,7 @@ export async function deploymentFixture({
   const deployment = {
     id: deploymentId,
     userId,
+    canExecute: true,
     cleanup: null as DeploymentCleanup | null,
     appId: 7,
     repoId: 123,
@@ -445,6 +446,7 @@ export async function deploymentFixture({
       const next = structuredClone(deployment);
       next.id = id;
       next.appId = appId;
+      next.status = "queued";
       next.cleanup = null;
       if (appId !== 7) next.app.appDomains[0]!.domain = `app-${appId}.invalid`;
       deployments.set(id, next);

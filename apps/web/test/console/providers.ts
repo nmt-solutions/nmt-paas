@@ -19,6 +19,10 @@ export const runtimeId = "a".repeat(64);
 export const siblingId = "b".repeat(64);
 
 export async function providers() {
+  const queue = {
+    mode: "available" as "available" | "offline" | "refused",
+    deployments: new Set<number>(),
+  };
   const containers = new Set([runtimeId, siblingId]);
   const volumes = new Set(["finance-db"]);
   const loseReply = new Set<string>();
@@ -240,6 +244,13 @@ export async function providers() {
       request.method === "POST" &&
       request.headers.authorization === `Bearer ${apiKey}`
     ) {
+      const input = (await readJson(request)) as { deploymentId: number };
+      if (queue.mode !== "available") {
+        response.statusCode = queue.mode === "offline" ? 503 : 409;
+        json({ status: "error", statusCode: response.statusCode, data: null });
+        return;
+      }
+      queue.deployments.add(input.deploymentId);
       json({ status: "success", statusCode: 200, data: true });
       return;
     }
@@ -334,6 +345,7 @@ export async function providers() {
   });
   return {
     server,
+    queue,
     identity,
     sessions,
     apiKey,

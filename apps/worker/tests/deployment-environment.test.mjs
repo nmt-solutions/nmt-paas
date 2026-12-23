@@ -272,7 +272,11 @@ test(
     assert.match(recoveryLogs, /"runtimeValue":"\[REDACTED\]"/);
     assert.ok(!recoveryLogs.includes(values.APP_SECRET));
     assert.equal(fixture.images.get("ghcr.io/fixture/42:42"), image);
+
+    // Reuse the image to model a crash between commit and the first start.
+    // A delivery after a recorded start cannot recreate a removed runtime.
     await container.remove({ force: true });
+    deployment.status = "starting";
     await createDeploymentExecutor(recoveryDependencies)({
       userId,
       deploymentId,

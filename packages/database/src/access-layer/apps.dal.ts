@@ -56,6 +56,12 @@ export const getUserApp = async (
       ...appSettings(userId),
       deployments: {
         where: activeDeploymentEligibility(userId),
+        with: {
+          dispatch: {
+            where: { userId },
+            columns: { submissionId: true, state: true, attempts: true },
+          },
+        },
         orderBy: { createdAt: "desc" },
       },
     },

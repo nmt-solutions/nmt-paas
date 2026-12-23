@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { database } from "..";
 import { Apps, DeploymentDispatches, Deployments, Projects } from "../schema";
 import { activeDeploymentScope, lockOwnedApp } from "./app-eligibility";
+import { withAppLifecycleLock } from "./app-retirement.dal";
 
 export type Submission = {
   userId: string;
@@ -60,6 +61,9 @@ export async function getAppDispatches(appId: number, userId: string) {
     .select({
       deploymentId: DeploymentDispatches.deploymentId,
       submissionId: DeploymentDispatches.submissionId,
+      generation: Deployments.generation,
+      desiredGeneration: Apps.desiredGeneration,
+      status: Deployments.status,
       state: DeploymentDispatches.state,
       attempts: DeploymentDispatches.attempts,
       nextAttemptAt: DeploymentDispatches.nextAttemptAt,
@@ -126,36 +130,47 @@ export async function admitDeployment(
   params: typeof Deployments.$inferInsert,
   submission: Submission,
 ) {
-  return database.transaction(async (tx) => {
-    if (
-      params.userId !== submission.userId ||
-      params.createdBy !== submission.userId
-    ) {
-      throw new AdmissionDenied();
-    }
-    const existing = await lockDeploymentSubmission(tx, submission);
-    const app = await lockOwnedApp(
-      tx,
-      params.appId,
-      submission.userId,
-      "active",
-    );
-    if (
-      !app ||
-      app.repoId !== params.repoId ||
-      (existing && existing.app.id !== app.id)
-    ) {
-      throw new AdmissionDenied();
-    }
-    if (existing) return existing.deployment;
-    const [deployment] = await tx
-      .insert(Deployments)
-      .values(params)
-      .returning();
-    if (!deployment) throw new Error("Deployment creation failed");
-    await recordDeploymentDispatch(tx, submission, deployment.id);
-    return deployment;
-  });
+  // Wait outside the pool and transaction. Execution may still be retiring
+  // the previous runtime, and needs its own database writes to finish.
+  return withAppLifecycleLock(params.appId, () =>
+    database.transaction(async (tx) => {
+      if (
+        params.userId !== submission.userId ||
+        params.createdBy !== submission.userId
+      ) {
+        throw new AdmissionDenied();
+      }
+      const existing = await lockDeploymentSubmission(tx, submission);
+      const app = await lockOwnedApp(
+        tx,
+        params.appId,
+        submission.userId,
+        "active",
+      );
+      if (
+        !app ||
+        app.repoId !== params.repoId ||
+        (existing && existing.app.id !== app.id)
+      ) {
+        throw new AdmissionDenied();
+      }
+      if (existing) return existing.deployment;
+      const [target] = await tx
+        .update(Apps)
+        .set({ desiredGeneration: sql`${Apps.desiredGeneration} + 1` })
+        .where(eq(Apps.id, app.id))
+        .returning({ generation: Apps.desiredGeneration });
+      if (!target) throw new AdmissionDenied();
+
+      const [deployment] = await tx
+        .insert(Deployments)
+        .values({ ...params, generation: target.generation })
+        .returning();
+      if (!deployment) throw new Error("Deployment creation failed");
+      await recordDeploymentDispatch(tx, submission, deployment.id);
+      return deployment;
+    }),
+  );
 }
 
 export async function claimPendingDispatches(deploymentId?: number) {
@@ -174,6 +189,7 @@ export async function claimPendingDispatches(deploymentId?: number) {
       and(
         eq(DeploymentDispatches.userId, Deployments.userId),
         activeDeploymentScope(Deployments.userId),
+        eq(Deployments.generation, Apps.desiredGeneration),
         eq(DeploymentDispatches.state, "pending"),
         lte(DeploymentDispatches.nextAttemptAt, sql`now()`),
         or(
@@ -214,6 +230,7 @@ export async function finishDispatch(
     .where(
       and(
         eq(Deployments.id, dispatch.deploymentId),
+        eq(Deployments.generation, Apps.desiredGeneration),
         activeDeploymentScope(dispatch.userId),
       ),
     )

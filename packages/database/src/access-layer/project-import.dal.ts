@@ -60,6 +60,7 @@ export const createProjectImport = (params: {
       .values({
         repoId,
         projectId: project.id,
+        desiredGeneration: 1,
         appName: params.appName,
         gitProvider: "github",
         createdBy: userId,
@@ -109,6 +110,7 @@ export const createProjectImport = (params: {
         createdBy: userId,
         branch: params.branch,
         commit: params.commit,
+        generation: app.desiredGeneration,
         env: "production",
       })
       .returning();

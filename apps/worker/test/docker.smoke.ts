@@ -61,6 +61,7 @@ test(
     });
 
     const deployment = {
+      canExecute: true,
       cleanup: null as DeploymentCleanup | null,
       appId: deploymentId,
       repoId: 1,
@@ -170,6 +171,7 @@ test(
         }),
     );
     const deployment = {
+      canExecute: true,
       cleanup: null as DeploymentCleanup | null,
       appId: deploymentId,
       repoId: 1,
@@ -303,6 +305,7 @@ test(
     });
     acquired.push(runtime);
     const deployment = {
+      canExecute: true,
       cleanup: null as DeploymentCleanup | null,
       appId,
       repoId: 1,

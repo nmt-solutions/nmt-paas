@@ -62,6 +62,7 @@ export function github(url, headers) {
         return json({ repositories: [repository, tools], total_count: 2 });
       }
       return json({ repositories: [repository], total_count: 1 });
+    case "/repositories/4567":
     case "/repos/studio/storefront":
       return json(repository);
     case "/repos/studio/storefront/contents":
