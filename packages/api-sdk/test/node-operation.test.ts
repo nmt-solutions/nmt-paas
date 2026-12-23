@@ -170,6 +170,10 @@ test("execution receipts require the right node, scope, independent identities a
     workload: "task-attempt" as const,
     executionId: crypto.randomUUID(),
     volumeId: crypto.randomUUID(),
+    generation: 2,
+    sequence: 1,
+    leaseIssuedAt: 1,
+    leaseExpiresAt: 300001,
     issuedAt: 1,
     expiresAt: 120001,
     cpuMillicores: 500,
@@ -213,8 +217,23 @@ test("execution receipts require the right node, scope, independent identities a
   assert.equal(await start(), null);
   reply = approved.execute(command);
   assert.equal((await start())?.state, "running");
+  for (const change of [
+    { generation: 1 },
+    { sequence: 2 },
+    { leaseIssuedAt: 30001, leaseExpiresAt: 330001 },
+  ]) {
+    reply = approved.execute({ ...command, ...change });
+    assert.equal(await start(), null);
+  }
+  const oversized = { ...command, leaseExpiresAt: 300002 };
+  reply = approved.execute(oversized);
+  assert.equal(
+    await Effect.runPromise(requestExecution(oversized, approved.publicKey)),
+    null,
+  );
   const stop = {
     ...command,
+    sequence: 2,
     action: "stop" as const,
     operationId: crypto.randomUUID(),
   };

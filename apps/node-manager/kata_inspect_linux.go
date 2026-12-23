@@ -84,7 +84,7 @@ func guestProof(path string, cmd executionCommand) (observation, error) {
 	}
 	timestamp, err := strconv.ParseInt(fields[4], 10, 64)
 	now := time.Now().UnixMilli()
-	if err != nil || timestamp < cmd.IssuedAt || timestamp > now+1000 || timestamp < now-2000 || now >= cmd.ExpiresAt {
+	if err != nil || timestamp < cmd.IssuedAt || timestamp > now+1000 || timestamp < now-2000 || now >= cmd.deadline() {
 		return observation{}, errUnconfirmed
 	}
 	pub, _ := hex.DecodeString(fields[5])

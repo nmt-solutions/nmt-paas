@@ -39,7 +39,7 @@ export async function providers() {
   const node = express();
   const workload = testNode();
   const rogue = testNode();
-  const tunnel = { misdirected: false };
+  const tunnel = { misdirected: false, partitioned: false };
   node.use(
     "/node/preflight",
     nodeAuth(verificationKey),
@@ -52,7 +52,27 @@ export async function providers() {
     "/node/executions",
     nodeAuth(verificationKey),
     (req: express.Request, res: express.Response) => {
+      if (tunnel.partitioned) {
+        res.destroy();
+        return;
+      }
       const reply = workload.execute(req.body);
+      if (req.body.action === "start") {
+        // The synthetic VM has its own watchdog. A partition blocks every
+        // management command, including the coordinator's deadline stop.
+        const guest = workload.vms.get(req.body.executionId);
+        if (guest) {
+          const end = Math.min(guest.expiresAt, guest.leaseExpiresAt);
+          setTimeout(
+            () => {
+              if (workload.vms.get(guest.executionId) === guest) {
+                workload.vms.delete(guest.executionId);
+              }
+            },
+            Math.max(0, end - Date.now()),
+          ).unref();
+        }
+      }
       const lost = workload.failure === "lost-" + req.body.action;
       workload.failure = null;
       if (lost) {

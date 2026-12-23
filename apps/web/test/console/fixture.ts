@@ -66,6 +66,7 @@ type ConsoleWorker = {
     | "secrets"
     | "kvm"
     | "execution"
+    | "recovery"
     | "bindings"
     | "domains"
     | "capacity";
@@ -105,6 +106,7 @@ export const test = base.extend<object, ConsoleWorker>({
                 integrations === "import" ||
                 integrations === "capacity" ||
                 integrations === "execution" ||
+                integrations === "recovery" ||
                 integrations === "bindings" ||
                 integrations === "domains" ||
                 integrations === "kvm",
@@ -115,7 +117,8 @@ export const test = base.extend<object, ConsoleWorker>({
         if (
           integrations === "hardware" ||
           integrations === "capacity" ||
-          integrations === "execution"
+          integrations === "execution" ||
+          integrations === "recovery"
         ) {
           const { fixtureEvidence } = await import("../hardware-evidence");
           const review = fixtureEvidence();

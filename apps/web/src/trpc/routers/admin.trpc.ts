@@ -12,6 +12,11 @@ import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
 import {
+  executionIncidents,
+  RecoverySelection,
+  recoverExecution,
+} from "@/services/bounded-executions";
+import {
   listNodes,
   manageNode,
   NodeSelection,
@@ -37,6 +42,28 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  executionIncidents: adminProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(executionIncidents(ctx.userInfo.user.id), { signal }),
+  ),
+  recoverExecution: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(RecoverySelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        recoverExecution(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "Reload and check the current execution.",
+              }),
+          ),
+        ),
+      ),
+    ),
   manageNode: adminProcedure
     .input(
       Schema.toStandardSchemaV1(NodeSelection, {

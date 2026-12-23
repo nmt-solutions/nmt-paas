@@ -56,6 +56,7 @@ func main() {
 		panic(err)
 	}
 	router := nodeManager(cfg, dockerHTTPClient())
+	go superviseExecutions()
 	if err := router.Run("127.0.0.1:" + cfg.port); err != nil {
 		panic(err)
 	}

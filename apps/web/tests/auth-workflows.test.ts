@@ -719,6 +719,37 @@ test(
   },
 );
 
+async function quarantineBackend(target: {
+  ownerId: string;
+  projectId: number;
+  environmentId: string;
+  serviceId: string;
+}) {
+  const requestId = crypto.randomUUID();
+  await fixtures.query(
+    `WITH node AS (
+       INSERT INTO "WorkloadNodes" ("ownerId",name,"hostId","publicKey","bundleDigest")
+       VALUES ('recovery-operator','Fixture',$1,$2,repeat('3',64)) RETURNING id)
+     INSERT INTO "ResourceStarts"
+       ("ownerId","requestId","projectId","environmentId","serviceId",workload,
+        hardware,state,deadline,plan,"nodeId","nodeRevision",allocation)
+     SELECT $3,$4,$5,$6,$7,'backend','{}','recovery',now(),'Free',node.id,1,'{}' FROM node`,
+    [
+      testNode().publicKey,
+      testNode().publicKey,
+      target.ownerId,
+      requestId,
+      target.projectId,
+      target.environmentId,
+      target.serviceId,
+    ],
+  );
+  return () =>
+    fixtures.query('DELETE FROM "ResourceStarts" WHERE "requestId"=$1', [
+      requestId,
+    ]);
+}
+
 test("domain ownership, the immediate proxy and a current ready attachment are all required for HTTPS", async (t) => {
   const ownerId = "ingress_user";
   const caller = owner(ownerId);
@@ -828,6 +859,9 @@ test("domain ownership, the immediate proxy and a current ready attachment are a
   assert.equal(headers.host, domain);
   assert.equal(headers.cookie, undefined);
   assert.equal(headers["x-forwarded-for"], undefined);
+  const removeHold = await quarantineBackend(target);
+  assert.equal((await visit()).status, 404);
+  await removeHold();
   for (const extra of [
     { host: "console.customer.test" },
     { "x-forwarded-host": "console.customer.test" },
@@ -1006,6 +1040,32 @@ test("a denied connection cannot appear verified after the policy store recovers
   assert.equal((await read()).targets[0]?.verifiedAt, null);
   assert.equal((await network.send("10.231.0.7")).result, "Inventory");
   assert.ok((await read()).targets[0]?.verifiedAt);
+});
+
+test("uncertain termination closes private streams and blocks new connections", async () => {
+  const { caller, scope, grant, target } =
+    await privateProject("private-recovery");
+  await caller.project.changeBinding(grant);
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    { publicWorkloads: true },
+    scope,
+    target,
+  );
+  const { client, result } = await network.send("10.231.0.7");
+  assert.equal(result, "Inventory");
+  try {
+    const removeHold = await quarantineBackend({
+      ...scope,
+      serviceId: target.id,
+    });
+    await once(client, "close", { signal: AbortSignal.timeout(3000) });
+    assert.equal((await network.send("fd4e:4d54:1::7")).result, "denied");
+    assert.deepEqual(network.accepted, ["stock"]);
+    await removeHold();
+  } finally {
+    client.destroy();
+  }
 });
 
 test("private grants cannot outlive infrastructure authority", async () => {

@@ -4,7 +4,14 @@ import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  sql,
+} from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
   ResourceStarts as starts,
@@ -12,13 +19,13 @@ import {
   type Execution,
 } from "@repo/database/schema";
 import {
-  requestExecution,
+  requestExecutionProof,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { lockAccountPlan } from "./account";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { fresh } from "./node-enrollment";
-import { planTerms } from "./platform-catalog";
+import { catalog, planTerms } from "./platform-catalog";
 import {
   DefinitionUnavailable,
   lockProject,
@@ -32,13 +39,108 @@ export const ExecutionRequest = Schema.Struct({
   action: Schema.Literals(["start", "inspect", "stop"]),
 });
 type Input = typeof ExecutionRequest.Type;
+type Operation = Omit<Input, "action"> & {
+  action: ExecutionCommand["action"];
+  expectedSequence?: number;
+  recovery?: Recovery & { operatorId: string };
+};
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
+const limits = catalog.executionDefaults;
+const leaseMs = limits.executionLeaseSeconds * 1000;
+const heartbeatMs = limits.heartbeatSeconds * 1000;
+const renewalMs = limits.leaseRenewalSeconds * 1000;
+const confirmationMs = limits.hardKillConfirmationTimeoutSeconds * 1000;
+const nowMs =
+  sql<number>`floor(extract(epoch from clock_timestamp())*1000)::bigint`.mapWith(
+    Number,
+  );
+
+export const RecoverySelection = Schema.Struct({
+  executionId: Schema.String.check(Schema.isUUID()),
+  generation: Schema.Int.check(Schema.isGreaterThan(0)),
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+type Recovery = typeof RecoverySelection.Type;
+
+function incidentReason(run: Execution, now: number) {
+  if (run.pending && now < run.operationAt + confirmationMs) return null;
+  if (run.stopRequested) return "Stop unconfirmed";
+  if (now >= Math.min(run.expiresAt, run.leaseExpiresAt))
+    return "Time limit reached";
+  if (!run.heartbeatAt) return "Start unconfirmed";
+  if (run.state === "unknown" || now >= run.heartbeatAt + renewalMs)
+    return "Heartbeat lost";
+  return null;
+}
+
+function operatorHolds(operatorId: string) {
+  return database
+    .select({
+      request: starts,
+      name: nodes.name,
+      revoked: nodes.revokedAt,
+      now: nowMs,
+    })
+    .from(starts)
+    .innerJoin(
+      nodes,
+      and(eq(nodes.id, starts.nodeId), eq(nodes.ownerId, operatorId)),
+    );
+}
+
+export const executionIncidents = Effect.fn("executionIncidents")(function* (
+  operatorId: string,
+) {
+  const rows = yield* Effect.tryPromise({
+    try: () => {
+      const open = operatorHolds(operatorId).where(
+        and(eq(starts.state, "recovery"), isNotNull(starts.execution)),
+      );
+      const latest = operatorHolds(operatorId)
+        .where(
+          and(
+            eq(starts.state, "released"),
+            sql`${starts.execution}->>'recoveryOperator' = ${operatorId}`,
+            sql`${starts.execution}->>'confirmedAt' is not null`,
+          ),
+        )
+        .orderBy(desc(sql`(${starts.execution}->>'confirmedAt')::bigint`))
+        .limit(1);
+      return open.unionAll(latest);
+    },
+    catch: () => new DefinitionUnavailable(),
+  });
+  const incidents = [];
+  for (const { request, name, revoked, now } of rows) {
+    const run = request.execution!;
+    const confirmedAt =
+      request.state === "released" ? run.confirmedAt : undefined;
+    const reason = confirmedAt
+      ? "Stop confirmed"
+      : revoked
+        ? "Node revoked"
+        : incidentReason(run, now);
+    if (!reason) continue;
+    incidents.push({
+      node: name,
+      executionId: run.executionId,
+      generation: run.generation,
+      sequence: run.sequence,
+      heartbeatAt: run.heartbeatAt,
+      expiresAt: run.expiresAt,
+      reason,
+      confirmedAt,
+      recoverable: !confirmedAt && !revoked && !!run.generation,
+    });
+  }
+  return incidents;
+});
 
 async function authorize(
   tx: Transaction,
   ownerId: string,
-  input: Input,
+  input: Operation,
   build: boolean,
 ) {
   await tx.execute(sql`set local lock_timeout = '5s'`);
@@ -70,12 +172,41 @@ async function authorize(
   return { account, service, key, request };
 }
 
+// Start and renewal both need the exact original capacity and enough
+// remaining allowance for the entire bounded check alongside other holds.
+async function verifyBudget(
+  tx: Transaction,
+  request: Start,
+  evidence: unknown,
+  required: number,
+) {
+  const capacity = await assessCapacity(tx, request, evidence);
+  if (
+    typeof capacity === "string" ||
+    !capacity.storageVerified ||
+    capacity.node.id !== request.nodeId ||
+    !isDeepStrictEqual(capacity.allocation, request.allocation)
+  ) {
+    throw new SizeUnavailable();
+  }
+  const held = capacity.heldByOwner.reduce(
+    (sum, item) => sum + budget(item),
+    0,
+  );
+  if (held + required > capacity.remaining) throw new SizeUnavailable();
+
+  return and(
+    eq(utcMonth, capacity.month),
+    sql`exists(select 1 from ${nodes} where ${nodes.id}=${capacity.node.id} and ${fresh})`,
+  );
+}
+
 // Commit the quarantine and the exact operation before any grant leaves management.
 // A crashed caller can inspect or stop this identity, never issue another start.
 async function claim(
   tx: Transaction,
   ownerId: string,
-  input: Input,
+  input: Operation,
   build: boolean,
   evidence: unknown,
 ) {
@@ -95,6 +226,7 @@ async function claim(
     throw new ProjectUnavailable();
   const terms = planTerms(request.plan);
   const operationId = randomUUID();
+  let action = input.action;
   let execution: Execution;
   let guard;
   if (input.action === "start") {
@@ -111,14 +243,6 @@ async function claim(
           (item) => isDeepStrictEqual(item, saved),
         );
     if (!isDeepStrictEqual(eligible, hardware)) throw new SizeUnavailable();
-    const capacity = await assessCapacity(tx, request, evidence);
-    if (
-      typeof capacity === "string" ||
-      !capacity.storageVerified ||
-      capacity.node.id !== nodeId ||
-      !isDeepStrictEqual(capacity.allocation, allocation)
-    )
-      throw new SizeUnavailable();
 
     // These checks run only a trusted diagnostic, never customer code. Bound
     // the entire session including boot, and hold its maximum compute budget.
@@ -127,22 +251,37 @@ async function claim(
         120,
         workload === "customer-hook-attempt" ? terms.maxHookSeconds : 120,
       ) * 1000;
-    const held = capacity.heldByOwner.reduce(
-      (sum, item) => sum + budget(item),
-      0,
+    const available = await verifyBudget(
+      tx,
+      request,
+      evidence,
+      hardware.milliCu * duration,
     );
-    if (held + hardware.milliCu * duration > capacity.remaining)
-      throw new SizeUnavailable();
+
+    // The service row serializes generations, even across coordinator restarts.
     const [clock] = await tx
       .select({
-        now: sql<number>`floor(extract(epoch from clock_timestamp())*1000)::bigint`.mapWith(
-          Number,
-        ),
+        generation:
+          sql<number>`coalesce(max((${starts.execution}->>'generation')::bigint), 0) + 1`.mapWith(
+            Number,
+          ),
+        now: nowMs,
       })
       .from(starts)
-      .where(key);
+      .where(
+        and(
+          eq(starts.serviceId, request.serviceId),
+          eq(starts.workload, workload),
+        ),
+      );
     if (!clock) throw new DefinitionUnavailable();
     execution = {
+      generation: clock.generation,
+      sequence: 1,
+      operationAt: clock.now,
+      pending: true,
+      leaseIssuedAt: clock.now,
+      leaseExpiresAt: clock.now + leaseMs,
       operationId,
       executionId: randomUUID(),
       volumeId: randomUUID(),
@@ -151,14 +290,74 @@ async function claim(
       state: "unknown",
     };
     guard = and(
-      eq(utcMonth, capacity.month),
+      available,
       sql`to_timestamp(${execution.expiresAt}::double precision/1000) < (date_trunc('month',clock_timestamp() at time zone 'UTC') + interval '1 month') at time zone 'UTC'`,
-      sql`exists(select 1 from ${nodes} where ${nodes.id}=${nodeId} and ${fresh})`,
     );
   } else {
-    if (request.state !== "recovery" || !request.execution)
+    const previous = request.execution;
+    if (
+      request.state !== "recovery" ||
+      !previous ||
+      !previous.generation ||
+      (input.expectedSequence !== undefined &&
+        previous.sequence !== input.expectedSequence)
+    )
       throw new ProjectUnavailable();
-    execution = { ...request.execution, operationId, state: "unknown" };
+    const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
+    if (!clock) throw new DefinitionUnavailable();
+    const now = clock.now;
+    const recovery = input.recovery;
+    if (
+      recovery &&
+      (recovery.executionId !== previous.executionId ||
+        recovery.generation !== previous.generation ||
+        recovery.sequence !== previous.sequence ||
+        !incidentReason(previous, now))
+    )
+      throw new ProjectUnavailable();
+    execution = {
+      ...previous,
+      sequence: previous.sequence + 1,
+      operationId,
+      operationAt: now,
+      pending: true,
+      state: "unknown",
+    };
+    if (action === "stop") {
+      execution.stopRequested = true;
+      if (recovery) execution.recoveryOperator = recovery.operatorId;
+      if (input.expectedSequence !== undefined) execution.automaticStopAt = now;
+    }
+    if (action === "heartbeat") {
+      const last = previous.heartbeatAt;
+      const deadline = Math.min(previous.leaseExpiresAt, previous.expiresAt);
+      const renew = now >= previous.leaseIssuedAt + renewalMs;
+      if (
+        !last ||
+        previous.pending ||
+        previous.state !== "running" ||
+        previous.stopRequested ||
+        now < last ||
+        (!renew && now < last + heartbeatMs) ||
+        now >= last + renewalMs ||
+        now >= deadline
+      )
+        throw new ProjectUnavailable();
+      execution.state = "running";
+      if (renew) {
+        // The full diagnostic budget was reserved before start. Renewal
+        // never buys extra runtime or extends the immutable check deadline.
+        if (account.plan !== request.plan) throw new SizeUnavailable();
+        guard = await verifyBudget(tx, request, evidence, budget(request));
+        action = "renew";
+        execution.leaseIssuedAt = now;
+        execution.leaseExpiresAt = now + leaseMs;
+      }
+      guard = and(
+        guard,
+        sql`${nowMs} < ${Math.min(last + renewalMs, deadline)}::bigint`,
+      );
+    }
   }
   const [node] = await tx
     .select()
@@ -166,6 +365,8 @@ async function claim(
     .where(and(eq(nodes.id, nodeId), isNull(nodes.revokedAt)))
     .for("update");
   if (!node?.enrolledAt) throw new ProjectUnavailable();
+  if (input.recovery && node.ownerId !== input.recovery.operatorId)
+    throw new ProjectUnavailable();
   const [claimed] = await tx
     .update(starts)
     .set({ state: "recovery", execution, nodeRevision: node.revision })
@@ -174,7 +375,7 @@ async function claim(
   if (!claimed) throw new SizeUnavailable();
   const command: ExecutionCommand = {
     operationId,
-    action: input.action,
+    action,
     ownerId,
     projectId: request.projectId,
     serviceId: request.serviceId,
@@ -187,6 +388,10 @@ async function claim(
     bundleDigest: node.bundleDigest,
     executionId: execution.executionId,
     volumeId: execution.volumeId,
+    generation: execution.generation,
+    sequence: execution.sequence,
+    leaseIssuedAt: execution.leaseIssuedAt,
+    leaseExpiresAt: execution.leaseExpiresAt,
     issuedAt: execution.issuedAt,
     expiresAt: execution.expiresAt,
     cpuMillicores: hardware.cpuMillicores,
@@ -220,21 +425,34 @@ function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
 
 const execute = Effect.fn("execute")(function* (
   ownerId: string,
-  input: Input,
+  input: Operation,
   build: boolean,
 ) {
   const evidence = yield* RuntimeEvidence;
   const { command, publicKey } = yield* transaction((tx) =>
     claim(tx, ownerId, input, build, evidence),
   );
-  const result = yield* requestExecution(command, publicKey);
-  if (!result) return;
+  const proof = yield* requestExecutionProof(command, publicKey).pipe(
+    Effect.timeoutOrElse({
+      duration: confirmationMs,
+      orElse: () => Effect.succeed(null),
+    }),
+  );
+  const result = proof?.observation;
   yield* transaction(async (tx) => {
     const { request, key } = await authorize(tx, ownerId, input, build);
     const run = request.execution;
     if (
       request.state !== "recovery" ||
-      run?.operationId !== command.operationId
+      request.nodeId !== command.nodeId ||
+      !run?.pending ||
+      run.operationId !== command.operationId ||
+      run.generation !== command.generation ||
+      run.sequence !== command.sequence ||
+      run.executionId !== command.executionId ||
+      run.volumeId !== command.volumeId ||
+      run.leaseIssuedAt !== command.leaseIssuedAt ||
+      run.leaseExpiresAt !== command.leaseExpiresAt
     )
       return;
     const [node] = await tx
@@ -249,16 +467,38 @@ const execute = Effect.fn("execute")(function* (
       )
       .for("update");
     if (!node) return;
-    if (result.state === "running") {
-      if (
-        run.bootId &&
-        (run.bootId !== result.bootId ||
-          run.credentialId !== result.credentialId)
-      )
-        return;
+    const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
+    if (!clock) throw new DefinitionUnavailable();
+    const now = clock.now;
+    const late =
+      now < run.operationAt || now >= run.operationAt + confirmationMs;
+    const differentGuest =
+      result?.state === "running" &&
+      run.bootId &&
+      (run.bootId !== result.bootId ||
+        run.credentialId !== result.credentialId);
+    const expired = now >= Math.min(run.expiresAt, run.leaseExpiresAt);
+    if (
+      !proof ||
+      !result ||
+      late ||
+      differentGuest ||
+      (result.state === "running" && (run.stopRequested || expired))
+    ) {
       await tx
         .update(starts)
-        .set({ execution: { ...run, ...result } })
+        .set({
+          execution: { ...run, pending: false, state: "unknown" },
+        })
+        .where(key);
+      return;
+    }
+    if (result.state === "running") {
+      await tx
+        .update(starts)
+        .set({
+          execution: { ...run, ...result, pending: false, heartbeatAt: now },
+        })
         .where(
           and(
             key,
@@ -269,7 +509,16 @@ const execute = Effect.fn("execute")(function* (
     }
     await tx
       .update(starts)
-      .set({ state: "released", execution: { ...run, state: result.state } })
+      .set({
+        state: "released",
+        execution: {
+          ...run,
+          pending: false,
+          state: result.state,
+          confirmedAt: now,
+          cleanupReceipt: proof.receipt,
+        },
+      })
       .where(key);
   });
 });
@@ -278,39 +527,89 @@ export function checkExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, false);
 }
 
+// An operator chooses a specific incident. Only the server resolves the
+// customer identity and service. Claim checks the selection again under lock.
+export const recoverExecution = Effect.fn("recoverExecution")(function* (
+  operatorId: string,
+  selection: Recovery,
+) {
+  const [row] = yield* Effect.tryPromise({
+    try: () =>
+      operatorHolds(operatorId).where(
+        and(
+          eq(starts.state, "recovery"),
+          sql`${starts.execution}->>'executionId' = ${selection.executionId}`,
+        ),
+      ),
+    catch: () => new DefinitionUnavailable(),
+  });
+  if (!row) return yield* new ProjectUnavailable();
+  const { request } = row;
+  yield* execute(
+    request.ownerId,
+    {
+      action: "stop",
+      projectId: request.projectId,
+      serviceId: request.serviceId,
+      requestId: request.requestId,
+      hook: request.workload === "customer-hook-attempt",
+      recovery: { ...selection, operatorId },
+    },
+    request.workload === "build",
+  );
+});
+
 // Builds remain coordinator-only, with their separately approved build profile.
 export function checkBuildExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, true);
 }
 
-export const stopExpiredChecks = Effect.fn("stopExpiredChecks")(function* () {
-  const expired = yield* Effect.tryPromise({
-    try: () =>
-      database
-        .select()
-        .from(starts)
-        .where(
-          and(
-            eq(starts.state, "recovery"),
-            sql`(${starts.execution}->>'expiresAt')::bigint<=extract(epoch from clock_timestamp())*1000`,
+// Re-read the work list on every pass. Only a matching sequence can claim
+// work, so a delayed sweep cannot supersede a stop or another coordinator.
+export const reconcileExecutions = Effect.fn("reconcileExecutions")(
+  function* () {
+    const expired = sql<boolean>`least((${starts.execution}->>'expiresAt')::bigint,
+    (${starts.execution}->>'leaseExpiresAt')::bigint) <= ${nowMs}`;
+    const heartbeatAge = sql`${nowMs} - (${starts.execution}->>'heartbeatAt')::bigint`;
+    const leaseAge = sql`${nowMs} - (${starts.execution}->>'leaseIssuedAt')::bigint`;
+    const due = yield* Effect.tryPromise({
+      try: () =>
+        database
+          .select({ start: starts, expired })
+          .from(starts)
+          .innerJoin(nodes, eq(nodes.id, starts.nodeId))
+          .where(
+            and(
+              eq(starts.state, "recovery"),
+              isNull(nodes.revokedAt),
+              sql`${starts.execution}->>'generation' is not null
+              and ${starts.execution}->>'automaticStopAt' is null
+              and (${expired} or (
+                ${starts.execution}->>'state'='running'
+                and ${starts.execution}->>'pending'='false'
+                and ${heartbeatAge} between 0 and ${renewalMs - 1}::bigint
+                and (${heartbeatAge} >= ${heartbeatMs}::bigint or ${leaseAge} >= ${renewalMs}::bigint)
+              ))`,
+            ),
           ),
-        ),
-    catch: () => new DefinitionUnavailable(),
-  });
-  yield* Effect.forEach(
-    expired,
-    (item) =>
-      execute(
-        item.ownerId,
-        {
-          action: "stop",
-          requestId: item.requestId,
-          projectId: item.projectId,
-          serviceId: item.serviceId,
-          hook: item.workload === "customer-hook-attempt",
-        },
-        item.workload === "build",
-      ).pipe(Effect.ignore),
-    { concurrency: 4, discard: true },
-  );
-});
+      catch: () => new DefinitionUnavailable(),
+    });
+    yield* Effect.forEach(
+      due,
+      ({ start: item, expired }) =>
+        execute(
+          item.ownerId,
+          {
+            action: expired ? "stop" : "heartbeat",
+            expectedSequence: item.execution!.sequence,
+            requestId: item.requestId,
+            projectId: item.projectId,
+            serviceId: item.serviceId,
+            hook: item.workload === "customer-hook-attempt",
+          },
+          item.workload === "build",
+        ).pipe(Effect.ignore),
+      { concurrency: 4, discard: true },
+    );
+  },
+);

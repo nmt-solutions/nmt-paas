@@ -147,7 +147,7 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 	}
 	// Start a fresh, private containerd inside the hard cgroup BEFORE it can
 	// fork a shim. Moving an already booted QEMU leaves earlier charges behind.
-	remaining := cmd.ExpiresAt - time.Now().UnixMilli() - 2000
+	remaining := cmd.deadline() - time.Now().UnixMilli() - 2000
 	if remaining < 1000 || !cmd.valid(time.Now().UnixMilli()) {
 		return errUnconfirmed
 	}
@@ -232,7 +232,7 @@ func checkSpec(fs string, cmd executionCommand) map[string]any {
 			"user": obj{"uid": 1000, "gid": 1000}, "noNewPrivileges": true, "cwd": "/",
 			"args": []string{
 				"/check", cmd.ExecutionID, cmd.VolumeID, decimal(cmd.CPU * 100),
-				decimal(memory), decimal(cmd.Pids), decimal(cmd.Files), decimal(cmd.Storage), decimal(cmd.ExpiresAt),
+				decimal(memory), decimal(cmd.Pids), decimal(cmd.Files), decimal(cmd.Storage), decimal(cmd.deadline()),
 			},
 			"env":          []string{"GOMAXPROCS=2"},
 			"capabilities": obj{"bounding": []string{}, "effective": []string{}, "permitted": []string{}, "inheritable": []string{}, "ambient": []string{}},

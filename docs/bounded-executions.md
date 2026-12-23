@@ -45,15 +45,16 @@ competing holds. Require P07 for the diagnostic's separate filesystem and
 P05 for builds in addition to P02/P03. Reserve enough unspent milli-CU-ms
 for the entire check alongside other issued holds. Decline checks spanning
 the next UTC month. No diagnostic usage is booked or new grant issued by
-the execution itself. Production metering and renewable leases remain separate.
+the execution itself. [Lease renewal](execution-recovery.md) cannot extend
+this diagnostic limit. Production metering remains separate.
 
 Before sending a start, commit independent execution, volume and operation
 UUIDs in the same row as the capacity hold. No transaction spans node I/O.
 A later operation supersedes earlier responses. Ordinary cancellation,
 resize, duplicate starts, retirement and initialization cannot free the
 issued hold. After a lost reply the owner can inspect or stop the same
-identity. While admission is enabled, the console also retries expired
-checks every five seconds. Revocation, loss of management or a missing
+identity. While admission is enabled, the console requests cleanup at
+expiry. Unconfirmed cleanup requires recovery. Revocation, loss of management or a missing
 receipt leaves the reservation held. Preserve the ledger and node journal
 for independent recovery if the node is revoked. Never unblock a hold by
 changing the row or replaying a start.

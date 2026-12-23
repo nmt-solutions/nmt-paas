@@ -87,6 +87,11 @@ function routeFor(
         JOIN "ProjectServices" s ON s.id=d."serviceId" AND s."projectId"=p.id
           AND s."createdBy"=d."ownerId" AND s.kind IN ('frontend','backend')
         WHERE n.domain=$1 AND d.attempt IS NULL AND d.failure IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM "ResourceStarts" r
+            WHERE r."serviceId"=s.id AND r.workload=s.kind::text
+              AND r.state='recovery'
+          )
           AND n."verifiedAt" <= statement_timestamp()
           AND n."verifiedAt" > statement_timestamp() - $2 * interval '1 hour'
       `,

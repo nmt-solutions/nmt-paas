@@ -29,6 +29,18 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  generation: number;
+  sequence: number;
+  leaseIssuedAt: number;
+  leaseExpiresAt: number;
+  heartbeatAt?: number;
+  operationAt: number;
+  pending: boolean;
+  stopRequested?: boolean;
+  automaticStopAt?: number;
+  recoveryOperator?: string;
+  confirmedAt?: number;
+  cleanupReceipt?: { report: string; signature: string };
   executionId: string;
   volumeId: string;
   operationId: string;

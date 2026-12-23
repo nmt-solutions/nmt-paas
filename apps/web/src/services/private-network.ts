@@ -59,6 +59,11 @@ const authority = `
     WHERE p.id = b."projectId" AND p."userId" = b."ownerId"
       AND p."productionEnvironmentId" = b."environmentId" AND p."resourceStatus" = 'active'
       AND s.id = b."sourceId" AND s.kind IN ('frontend','backend','job')
+      AND NOT EXISTS (
+        SELECT 1 FROM "ResourceStarts" r
+        WHERE r."serviceId" IN (b."sourceId", b."targetId")
+          AND r.state='recovery' AND r.workload NOT IN ('build','maintenance')
+      )
       AND t.id = b."targetId" AND (
         (t.kind = 'backend' AND b.port = 8080) OR
         (t.kind = 'database' AND b.port = 5432)

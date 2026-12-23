@@ -335,7 +335,7 @@ function StartControls({
             <p role="status">
               {execution.state === "running"
                 ? "VM running · Check only"
-                : "Unconfirmed · Hardware held"}
+                : "Recovery required · Hardware held"}
             </p>
             <div className="flex gap-2">
               <Button
@@ -453,6 +453,18 @@ function StartControls({
           <dl className="mt-2 grid gap-1">
             <dt>Execution</dt>
             <dd className="break-all font-mono">{execution.executionId}</dd>
+            {execution.generation && (
+              <>
+                <dt>Generation</dt>
+                <dd>{execution.generation}</dd>
+              </>
+            )}
+            {execution.heartbeatAt && (
+              <>
+                <dt>Last heartbeat</dt>
+                <dd>{new Date(execution.heartbeatAt).toLocaleString()}</dd>
+              </>
+            )}
             {execution.bootId && (
               <>
                 <dt>Guest boot</dt>
