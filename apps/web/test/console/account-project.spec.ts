@@ -34,6 +34,7 @@ test("creating a second project and signing back in preserve the owner's monthly
   const reset = await page.locator("time").innerText();
 
   await page.getByRole("link", { name: "New project" }).first().click();
+  await page.getByRole("tab", { name: "Import from GitHub" }).click();
   await page
     .getByRole("link", { name: "Import", exact: true })
     .click({ timeout: 20_000 });

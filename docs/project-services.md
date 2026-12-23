@@ -25,8 +25,10 @@ Project and service names are single lines of up to 80 characters.
 
 The console shows **Not running** for these definitions. Creating them
 does not issue credentials, allocate hardware, queue deployments, charge
-fees or add compute. **Import from GitHub** keeps its existing, separately
-gated deployment workflow. Existing imported apps keep their identities
+fees or add compute. The **Import from GitHub** tab loads repositories only
+when opened. Switching back to **Choose services** keeps the current draft.
+Connecting GitHub leaves the page and returns to the import tab. Deployments
+still require separate admission. Existing imported apps keep their identities
 and are not reclassified into service types.
 
 **Shared limits** opens [Account](account-plan.md). The Free plan has no

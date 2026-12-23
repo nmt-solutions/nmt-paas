@@ -8,6 +8,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useRef } from "react";
 
+const importPage = "/projects/new?source=github";
+
 const ConnectGithub = ({
   searchParams,
 }: {
@@ -40,7 +42,7 @@ const ConnectGithub = ({
     submittedCallback.current = callback;
     mutate(
       { installationId, state, code },
-      { onSuccess: () => router.replace("/dashboard") },
+      { onSuccess: () => router.replace(importPage) },
     );
   }, [installationId, state, code, mutate, router]);
 
@@ -57,7 +59,7 @@ const ConnectGithub = ({
               Return to the import screen and reconnect GitHub.
             </p>
             <Button className="mt-5" asChild>
-              <Link href="/projects/new" replace>
+              <Link href={importPage} replace>
                 Back to import
               </Link>
             </Button>
