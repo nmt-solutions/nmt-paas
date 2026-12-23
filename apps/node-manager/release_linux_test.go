@@ -225,8 +225,9 @@ func TestRestartRequiresExactRetainedVolumeAndFreshExecution(t *testing.T) {
 		ArchiveLimit: 1000000000, UnpackedLimit: 2000000000, Image: "sha256:" + strings.Repeat("c", 64),
 	}
 	vm := disposableVM{active: map[string]string{}}
+	now := cmd.IssuedAt
 	run := func(c executionCommand) (observation, error) {
-		return manageAt(context.Background(), root, vm, c, c.IssuedAt)
+		return manageAt(context.Background(), root, vm, c, now)
 	}
 	if _, err := run(cmd); err != nil {
 		t.Fatal(err)
@@ -238,19 +239,38 @@ func TestRestartRequiresExactRetainedVolumeAndFreshExecution(t *testing.T) {
 	next.ExecutionID = "c77aec51-b5bb-4189-8efa-65e26f128c41"
 	next.RequestID = "b77aec51-b5bb-4189-8efa-65e26f128c41"
 	next.Generation++
+	next.Memory = 1000000000
+	next.HostMemory = 2073741824
+	next.CPU = 1000
+	next.HostCPU = 1250
 	if _, err := run(next); err == nil {
 		t.Fatal("accepted second writer")
 	}
+	now += 42000
 	for i := 0; i < 2; i++ {
 		proof, err := run(stop)
 		if err != nil || !proof.Cleaned || proof.RetainedVolumeID != cmd.VolumeID {
 			t.Fatal("missing retained volume proof", err)
 		}
+		if proof.RunningMs == nil || *proof.RunningMs != 42000 {
+			t.Fatal("repeated stop changed elapsed time")
+		}
+		now += 1000
 	}
+	next.IssuedAt = now
+	next.LeaseIssuedAt = now
+	next.LeaseExpiresAt = now + 180000
 	if _, err := run(next); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run(stop); err == nil || vm.active[next.ExecutionID] != cmd.VolumeID {
 		t.Fatal("stale stop disturbed the new guest")
+	}
+	now += 7000
+	next.Sequence++
+	next.Action = "stop"
+	proof, err := run(next)
+	if err != nil || proof.RunningMs == nil || *proof.RunningMs != 7000 {
+		t.Fatal("resized guest inherited idle or earlier time", err)
 	}
 }

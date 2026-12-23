@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq } from "@repo/database/drizzle-orm";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   MonthlyComputeGrants as grants,
   UserAccounts as accounts,
@@ -68,6 +68,27 @@ export async function lockGrant(
     throw new AccountUnavailable();
   }
   return grant;
+}
+
+// A production guest's hard deadline is inside its original UTC grant.
+// Charge that grant even if cleanup is confirmed in a later month. The
+// caller holds the account and releases this execution in the same commit.
+export async function recordAppUsage(
+  tx: Transaction,
+  ownerId: string,
+  issuedAt: number,
+  milliCu: number,
+  runningMs: number,
+) {
+  const usage = milliCu * runningMs;
+  if (!usage) return;
+  const period = sql`date_trunc('month', to_timestamp(${issuedAt}::double precision / 1000) at time zone 'UTC')::date`;
+  const [updated] = await tx
+    .update(grants)
+    .set({ usedMilliCuMs: sql`${grants.usedMilliCuMs} + ${usage}::bigint` })
+    .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, period)))
+    .returning({ owner: grants.ownerId });
+  if (!updated) throw new AccountUnavailable();
 }
 
 function currentGrant(ownerId: string, monthStart: string) {

@@ -12,7 +12,12 @@ import {
 import { ProjectId } from "./project-definitions";
 
 const uuid = Schema.String.check(Schema.isUUID());
-export const ServiceCommand = Schema.Struct({
+export class ResizeUnavailable extends Schema.TaggedError<ResizeUnavailable>()(
+  "ResizeUnavailable",
+  { reason: Schema.Literals(["host", "account", "allowance"]) },
+) {}
+
+const serviceTarget = {
   projectId: ProjectId,
   serviceId: uuid,
   requestId: uuid,
@@ -20,8 +25,20 @@ export const ServiceCommand = Schema.Struct({
   generation: Schema.Int.check(Schema.isGreaterThan(0)),
   version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   operationId: uuid,
-  action: Schema.Literals(["start", "stop", "restart"]),
-});
+};
+
+export const ServiceCommand = Schema.Union([
+  Schema.Struct({
+    ...serviceTarget,
+    action: Schema.Literals(["start", "stop", "restart"]),
+  }),
+  Schema.Struct({
+    ...serviceTarget,
+    action: Schema.Literal("resize"),
+    catalogVersion: Schema.NonEmptyString,
+    profileId: Schema.NonEmptyString,
+  }),
+]);
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Service = typeof ProjectServices.$inferSelect;
@@ -171,6 +188,15 @@ export async function serviceState(
   const canStart =
     stopped && apps.length === 0 && lastStop.retainedVolumeId === run.volumeId;
   const canRestart = single && running;
+  const pendingResize =
+    operation?.action === "resize" &&
+    operation.targetRequestId === guest.requestId &&
+    !!current;
+  const cancelResize =
+    pendingResize &&
+    single &&
+    target.requestId === guest.requestId &&
+    !!observedGuest?.stopRequested;
   // Automatic pushes only read desired state. Offering or authorizing
   // a new guest also requires the original release's current access.
   const issue =
@@ -187,6 +213,13 @@ export async function serviceState(
     },
     operationId: operation?.operationId,
     action: operation?.action,
+    hardware: guest.hardware,
+    pendingSize: pendingResize ? operation.resizeHardware : null,
+    cancelResize,
+    resizeFailed:
+      stopped &&
+      operation?.action === "resize" &&
+      operation.targetRequestId === guest.requestId,
     retryStop: !!observedGuest?.stopRequested && !!current,
     desired:
       operation?.action === "stop" &&
@@ -200,7 +233,7 @@ export async function serviceState(
     confirmedAt: lastStop.confirmedAt,
     resumeIssue: issue,
     canStart: canStart && !!access && !issue,
-    canStop: single && !observedGuest?.stopRequested,
+    canStop: cancelResize || (single && !observedGuest?.stopRequested),
     canRestart: canRestart && !!access && !issue,
   };
 }

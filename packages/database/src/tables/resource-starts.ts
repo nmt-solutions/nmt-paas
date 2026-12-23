@@ -30,6 +30,9 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  // A resize stops this writer before starting its successor. The hold
+  // covers both sizes without changing the limits signed for this guest.
+  resizeHold?: { milliCu: number; allocation: PhysicalReservation };
   readyBy?: number;
   production?:
     | "checking"
@@ -62,6 +65,7 @@ export type Execution = {
   automaticStopAt?: number;
   recoveryOperator?: string;
   confirmedAt?: number;
+  runningMs?: number;
   retainedVolumeId?: string;
   cleanupReceipt?: { report: string; signature: string };
   executionId: string;
@@ -76,6 +80,7 @@ export type Execution = {
 
 export type SourceRelease = {
   resume?: {
+    resize?: boolean;
     operationId: string;
     requestId: string;
     generation: number;
@@ -265,7 +270,8 @@ export const ServiceOperations = pgTable(
     version: integer().notNull(),
     targetRequestId: uuid().notNull(),
     generation: integer().notNull(),
-    action: text({ enum: ["start", "stop", "restart"] }).notNull(),
+    action: text({ enum: ["start", "stop", "restart", "resize"] }).notNull(),
+    resizeHardware: jsonb().$type<ServiceHardware>(),
     createdAt: timestamp({ withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -279,7 +285,8 @@ export const ServiceOperations = pgTable(
     uniqueIndex("service_operation_version").on(item.serviceId, item.version),
     check(
       "service_operation_action",
-      sql`${item.action} in ('start','stop','restart')`,
+      sql`(${item.action} in ('start','stop','restart') and ${item.resizeHardware} is null)
+        or (${item.action} = 'resize' and ${item.resizeHardware} is not null)`,
     ),
     check(
       "service_operation_generation",

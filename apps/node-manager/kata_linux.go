@@ -328,6 +328,13 @@ func (k kataAdapter) stop(ctx context.Context, cmd executionCommand) error {
 	if !waitUntil(ctx, 3*time.Second, func() bool { return unitAbsent(ctx, cmd) }) {
 		return errUnconfirmed
 	}
+	// Disk detach and any later recovery can outlive the guest. Keep that
+	// time out of compute usage without authorizing a new attachment yet.
+	if cmd.isService() {
+		if err := recordServiceTime(dir+".ended", max(time.Now().UnixMilli(), cmd.IssuedAt)); err != nil {
+			return errUnconfirmed
+		}
+	}
 	fs := dir + "/fs"
 	if cmd.Release != nil {
 		if _, err := installedBroker().call(ctx, "detach", cmd); err != nil {

@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
+import type { ServiceHardware } from "@repo/database/schema";
+import { selectStyle, sizeLabel } from "./hardware-settings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +23,66 @@ const actions = {
   previous: ["Check previous version", "Remove previous version"],
 };
 
+function ResizeApp({
+  target,
+  hardware,
+  pending,
+  submit,
+}: {
+  target: { projectId: number; serviceId: string };
+  hardware: ServiceHardware;
+  pending: boolean;
+  submit: (size: ServiceHardware) => void;
+}) {
+  const trpc = useTRPC();
+  const [profile, setProfile] = useState("");
+  const sizes = useQuery(
+    trpc.project.hardware.queryOptions(target, { retry: false, gcTime: 0 }),
+  );
+  const choices = sizes.data?.choices.filter(
+    (size) =>
+      size.storageBytes === hardware.storageBytes &&
+      size.profileId !== hardware.profileId,
+  );
+  const selected = choices?.find((size) => size.profileId === profile);
+  if (sizes.isError) return <p role="alert">Sizes unavailable.</p>;
+  if (!choices) return <p>Checking sizes…</p>;
+  if (!choices.length)
+    return <p>No other size is available for this plan and volume.</p>;
+  return (
+    <div className="grid min-w-0 gap-2">
+      <label className="grid min-w-0 gap-1">
+        New size
+        <select
+          className={selectStyle}
+          value={selected?.profileId ?? ""}
+          onChange={(event) => setProfile(event.target.value)}
+          disabled={pending}
+        >
+          <option disabled value="">
+            Choose size
+          </option>
+          {choices.map((size) => (
+            <option key={size.profileId} value={size.profileId}>
+              {sizeLabel(size)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="text-muted-foreground">
+        This app stops briefly. Its data stays in place.
+      </p>
+      <Button
+        className="justify-self-start"
+        disabled={!selected || pending}
+        onClick={() => selected && submit(selected)}
+      >
+        Resize app
+      </Button>
+    </div>
+  );
+}
+
 export function ReleaseSettings({
   projectId,
   service,
@@ -31,6 +93,8 @@ export function ReleaseSettings({
   const [open, setOpen] = useState(false);
   const [requestId, setRequestId] = useState("");
   const [reviewed, setReviewed] = useState("");
+  const [resizing, setResizing] = useState("");
+  const cache = useQueryClient();
   const trpc = useTRPC();
   const target = { projectId, serviceId: service.id };
   const status = useQuery(
@@ -66,7 +130,12 @@ export function ReleaseSettings({
   const data = status.isError ? null : status.data;
   const lifecycle = useMutation(
     trpc.project.controlService.mutationOptions({
-      onSettled: async () => {
+      onSettled: async (_, error, command) => {
+        if (command.action === "resize" && error) {
+          await cache.invalidateQueries(
+            trpc.project.hardware.queryFilter(target),
+          );
+        }
         await status.refetch();
       },
     }),
@@ -117,6 +186,20 @@ export function ReleaseSettings({
     </p>
   );
   const settled = data?.lifecycle?.desired === data?.lifecycle?.observed;
+  const runningTarget =
+    data?.lifecycle?.canRestart && data.enabled && !data.busy
+      ? data.lifecycle.target
+      : null;
+  const showSizes = runningTarget && resizing === runningTarget.requestId;
+  let commandError = "Couldn’t confirm the request. Check the current status.";
+  if (lifecycle.isError && lifecycle.variables.action === "resize") {
+    if (lifecycle.error.data?.code === "BAD_REQUEST") {
+      commandError = "This size is no longer available.";
+    } else if (lifecycle.error.data?.code === "CONFLICT") {
+      commandError = lifecycle.error.message;
+    }
+  }
+
   const needsReview = !!data?.proposal.warnings.length;
   const warnings = data?.proposal.warnings.filter(
     (warning) => warning !== data.lifecycle?.resumeIssue,
@@ -146,6 +229,7 @@ export function ReleaseSettings({
         if (value) setRequestId(crypto.randomUUID());
         setReviewed("");
         request.reset();
+        setResizing("");
         control.reset();
         lifecycle.reset();
       }}
@@ -174,9 +258,26 @@ export function ReleaseSettings({
             {data.lifecycle && (
               <div className="grid min-w-0 gap-2">
                 {!settled && stateSummary}
+                <span className="text-muted-foreground">
+                  {sizeLabel(data.lifecycle.hardware)}
+                </span>
+                {data.lifecycle.pendingSize && (
+                  <p>
+                    Resize pending · {sizeLabel(data.lifecycle.pendingSize)}
+                  </p>
+                )}
                 {data.lifecycle.resumeIssue && (
                   <p>{data.lifecycle.resumeIssue}</p>
                 )}
+                {data.lifecycle.resizeFailed &&
+                  data.lifecycle.canStart &&
+                  data.enabled &&
+                  !data.busy && (
+                    <p>
+                      Start service to use the previous size. Your data is
+                      retained.
+                    </p>
+                  )}
                 <div className="flex flex-wrap gap-2">
                   {data.lifecycle.canStart && data.enabled && !data.busy && (
                     <Button
@@ -192,25 +293,55 @@ export function ReleaseSettings({
                       disabled={lifecycle.isPending}
                       onClick={() => changeService("stop")}
                     >
-                      Stop service
+                      {data.lifecycle.cancelResize
+                        ? "Cancel resize"
+                        : "Stop service"}
                     </Button>
                   )}
-                  {data.lifecycle.canRestart && data.enabled && !data.busy && (
-                    <Button
-                      variant="outline"
-                      disabled={lifecycle.isPending}
-                      onClick={() => changeService("restart")}
-                    >
-                      Restart service
-                    </Button>
+                  {runningTarget && (
+                    <>
+                      <Button
+                        variant="outline"
+                        disabled={lifecycle.isPending}
+                        onClick={() => changeService("restart")}
+                      >
+                        Restart service
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={lifecycle.isPending}
+                        aria-expanded={!!showSizes}
+                        onClick={() => {
+                          lifecycle.reset();
+                          setResizing(showSizes ? "" : runningTarget.requestId);
+                        }}
+                      >
+                        Resize
+                      </Button>
+                    </>
                   )}
                 </div>
+                {showSizes && (
+                  <ResizeApp
+                    target={target}
+                    hardware={data.lifecycle.hardware}
+                    pending={lifecycle.isPending}
+                    submit={(size) =>
+                      lifecycle.mutate({
+                        ...target,
+                        ...runningTarget,
+                        action: "resize",
+                        profileId: size.profileId,
+                        catalogVersion: size.catalogVersion,
+                        operationId: crypto.randomUUID(),
+                      })
+                    }
+                  />
+                )}
                 {lifecycle.isError &&
                   lifecycle.variables.operationId !==
                     data.lifecycle.operationId && (
-                    <p role="alert">
-                      Couldn’t confirm the request. Check the current status.
-                    </p>
+                    <p role="alert">{commandError}</p>
                   )}
                 <details className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
                   <summary className="cursor-pointer">Service details</summary>
@@ -251,9 +382,9 @@ export function ReleaseSettings({
                 {data.provenance.message}
               </p>
             )}
-            {data.stopped && data.status !== "Service stopped" && (
-              <p>Service stopped</p>
-            )}
+            {data.stopped &&
+              !data.lifecycle?.resizeFailed &&
+              data.status !== "Service stopped" && <p>Service stopped</p>}
             {data.checkService && (
               <p role="alert">
                 {data.lifecycle?.retryStop &&

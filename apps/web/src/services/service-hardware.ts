@@ -59,6 +59,18 @@ export class StartInProgress extends Schema.TaggedError<StartInProgress>()(
 
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
+// While a resize waits for capacity, the service still records the last
+// working size. Retry and dispatch must check the pending selection instead.
+// Dispatch also verifies the owner's operation before issuing a grant.
+export function selectedHardware(
+  service: typeof services.$inferSelect,
+  request: typeof starts.$inferSelect | undefined,
+  hook?: boolean,
+) {
+  if (request?.release?.resume?.resize) return request.hardware;
+  return hook ? service.hookHardware : service.hardware;
+}
+
 export async function persistentBytes(
   tx: Transaction,
   ownerId: string,

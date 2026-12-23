@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -56,23 +57,62 @@ func durableFile(path string, data []byte) error {
 	return parent.Sync()
 }
 
+// The service lock serializes the first observation and every recheck.
+// Persist both boundaries so a repeated stop cannot bill time spent offline.
+func recordServiceTime(path string, now int64) error {
+	err := durableFile(path, []byte(strconv.FormatInt(now, 10)))
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	return err
+}
+
+func serviceTime(path string) (int64, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(string(raw), 10, 64)
+}
+
 // Only report this after both the sandbox and the broker attachment
 // have been checked, including when repeating an earlier receipt.
-func cleanupObservation(cmd executionCommand, state string) observation {
+func cleanupObservation(cmd executionCommand, id, state string) (observation, error) {
 	result := observation{State: state, Cleaned: true}
 	if cmd.isService() {
+		end, err := serviceTime(id + ".ended")
+		if err != nil {
+			return observation{}, errUnconfirmed
+		}
+		var elapsed int64
+		start, err := serviceTime(id + ".running")
+		if err == nil {
+			if start < cmd.IssuedAt || start > end || start > cmd.deadline() {
+				return observation{}, errUnconfirmed
+			}
+			elapsed = min(cmd.deadline(), end) - start
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return observation{}, errUnconfirmed
+		}
+		// A stop that won the race with start has no running interval.
+		result.RunningMs = &elapsed
 		result.RetainedVolumeID = cmd.VolumeID
 	}
-	return result
+	return result, nil
 }
 
 // Retain the original scope even after cleanup. In particular, a stop racing
 // an undelivered start creates a tombstone before returning a receipt.
 func manageExecution(ctx context.Context, base string, vm sandbox, cmd executionCommand) (observation, error) {
-	return manageAt(ctx, base, vm, cmd, time.Now().UnixMilli())
+	return manageWithClock(ctx, base, vm, cmd, func() int64 { return time.Now().UnixMilli() })
 }
 
 func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand, now int64) (observation, error) {
+	return manageWithClock(ctx, base, vm, cmd, func() int64 { return now })
+}
+
+func manageWithClock(ctx context.Context, base string, vm sandbox, cmd executionCommand, clock func() int64) (observation, error) {
+	now := clock()
 	if !cmd.valid(now) {
 		return observation{}, errUnconfirmed
 	}
@@ -139,7 +179,10 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 		if (state != "stopped" && state != "failed") || !vm.absent(ctx, cmd) {
 			return observation{}, errUnconfirmed
 		}
-		result := cleanupObservation(cmd, state)
+		result, err := cleanupObservation(cmd, id, state)
+		if err != nil {
+			return observation{}, err
+		}
 		if state == "stopped" && cmd.Release != nil && cmd.Workload == "build" && cmd.Action != "stop" {
 			raw, err := os.ReadFile(id + ".publication")
 			if err == nil {
@@ -174,11 +217,19 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 		if cmd.Action != "stop" && now < cmd.deadline() {
 			if first {
 				err = vm.start(ctx, cmd)
+				if err == nil && cmd.isService() {
+					err = recordServiceTime(id+".running", max(clock(), cmd.IssuedAt))
+				}
 			}
 			if err == nil {
 				var current observation
 				current, err = vm.inspect(ctx, cmd)
 				if err == nil && current.State == "running" && current.Publication == nil {
+					if cmd.isService() && !first {
+						if err = recordServiceTime(id+".running", max(clock(), cmd.IssuedAt)); err != nil {
+							return observation{}, errUnconfirmed
+						}
+					}
 					return current, nil
 				}
 				if err == nil && current.State == "stopped" && current.Publication != nil && current.Publication.valid(cmd) {
@@ -207,10 +258,18 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 			return observation{}, errUnconfirmed
 		}
 	}
+	if cmd.isService() {
+		if err = recordServiceTime(id+".ended", max(clock(), cmd.IssuedAt)); err != nil {
+			return observation{}, errUnconfirmed
+		}
+	}
 	if err = durableFile(id+".done", []byte(state)); err != nil {
 		return observation{}, err
 	}
-	result := cleanupObservation(cmd, state)
+	result, err := cleanupObservation(cmd, id, state)
+	if err != nil {
+		return observation{}, err
+	}
 	result.Publication = published
 	return result, nil
 }

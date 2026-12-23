@@ -10,7 +10,10 @@ import {
   ExecutionRequest,
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
-import { ServiceCommand } from "@/services/service-lifecycle";
+import {
+  ResizeUnavailable,
+  ServiceCommand,
+} from "@/services/service-lifecycle";
 import {
   ReleaseTarget,
   releasesEnabled,
@@ -83,6 +86,7 @@ function definitionError(
     | CreationLimit
     | DefinitionUnavailable
     | SizeUnavailable
+    | ResizeUnavailable
     | StartInProgress
     | StorageLimit
     | ReviewChanged
@@ -130,6 +134,16 @@ function definitionError(
       code: "CONFLICT",
       message: `This would exceed your account’s ${error.limitBytes / 1_000_000_000} GB persistent data limit. Your settings are unchanged.`,
     });
+  }
+  if (error._tag === "ResizeUnavailable") {
+    const reasons = {
+      host: "Not enough host capacity. Try again later.",
+      account:
+        "Not enough account capacity. Stop another service or choose a smaller size.",
+      allowance:
+        "Not enough compute allowance. Check your account or wait for the next reset.",
+    };
+    return new TRPCError({ code: "CONFLICT", message: reasons[error.reason] });
   }
   if (error._tag === "SizeUnavailable") {
     return new TRPCError({

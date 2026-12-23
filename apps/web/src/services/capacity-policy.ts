@@ -14,6 +14,9 @@ type Inventory = typeof NodeOccupancy.$inferSelect;
 
 const defaults = catalog.admissionDefaults;
 const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const readResizeCu = Schema.decodeUnknownSync(
+  Schema.Int.check(Schema.isGreaterThan(0)),
+);
 const readAllocation = Schema.decodeUnknownSync(
   Schema.Struct({
     cpuMillicores: amount,
@@ -31,6 +34,25 @@ function margin(value: number, floor = 0) {
     floor,
     Math.ceil((value * (100 + defaults.measuredOverheadSafetyPercent)) / 100),
   );
+}
+
+// The writer and successor never run together. Hold enough of each resource
+// for either one, including a possibly larger measured sandbox overhead.
+export function resizeAllocation(
+  current: PhysicalReservation,
+  next: PhysicalReservation,
+) {
+  const held = readAllocation(current);
+  return {
+    cpuMillicores: Math.max(held.cpuMillicores, next.cpuMillicores),
+    memoryBytes: Math.max(held.memoryBytes, next.memoryBytes),
+    dataBytes: Math.max(held.dataBytes, next.dataBytes),
+    scratchBytes: Math.max(held.scratchBytes, next.scratchBytes),
+    imageBytes: Math.max(held.imageBytes, next.imageBytes),
+    cacheBytes: Math.max(held.cacheBytes, next.cacheBytes),
+    filesystemBytes: Math.max(held.filesystemBytes, next.filesystemBytes),
+    protectedBytes: Math.max(held.protectedBytes, next.protectedBytes),
+  };
 }
 
 function totals(items: PhysicalReservation[]) {
@@ -72,7 +94,11 @@ export function accountFits(held: Start[], request: Start) {
       maintenance++;
       continue;
     }
-    active += item.hardware.milliCu;
+    const resize = item.execution?.resizeHold;
+    const milliCu = resize
+      ? Math.max(item.hardware.milliCu, readResizeCu(resize.milliCu))
+      : item.hardware.milliCu;
+    active += milliCu;
     switch (item.workload) {
       case "build":
         builds++;
@@ -89,7 +115,7 @@ export function accountFits(held: Start[], request: Start) {
         // larger of the two sizes still occupies one steady service.
         const previous = apps.get(item.serviceId) ?? 0;
         if (previous) overlaps++;
-        const size = Math.max(previous, item.hardware.milliCu);
+        const size = Math.max(previous, milliCu);
         steady += size - previous;
         apps.set(item.serviceId, size);
         break;
