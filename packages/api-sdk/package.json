@@ -44,7 +44,7 @@
     "build": "tsc -b",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
-    "test:node": "node --import tsx --test test/node-operation.test.ts",
+    "test:node": "node --import tsx --test test/node-operation.test.ts test/release.test.ts",
     "test:runtime-logs": "node --import tsx --test test/runtime-logs.test.ts"
   },
   "devDependencies": {

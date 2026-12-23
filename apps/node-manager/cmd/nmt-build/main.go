@@ -1,0 +1,135 @@
+// nmt-build runs only inside a reviewed, disposable build guest. All paths
+// are fixed in its root image. No provider settings or host sockets enter it.
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"time"
+)
+
+const scratch = "/scratch"
+const endpoint = "unix:///scratch/runtime/buildkitd.sock"
+
+var invalid = errors.New("build unavailable")
+
+// Do not write the overflow byte. A failed solve, short write or full quota
+// must never leave an artifact eligible for publication.
+func export(path string, input io.Reader, limit int64) error {
+	if limit <= 0 {
+		return invalid
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	complete := false
+	defer func() {
+		file.Close()
+		if !complete {
+			os.Remove(path)
+		}
+	}()
+	n, err := io.Copy(file, io.LimitReader(input, limit))
+	if err != nil || n == 0 {
+		return invalid
+	}
+	var extra [1]byte
+	if n, err := io.ReadFull(input, extra[:]); n != 0 || err != io.EOF {
+		return invalid
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	complete = true
+	return nil
+}
+
+func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/"+bin, args...)
+	cmd.Dir = scratch
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/scratch/home", "TMPDIR=/scratch/tmp", "XDG_RUNTIME_DIR=/scratch/runtime"}
+	return cmd
+}
+
+func solve(ctx context.Context, limit int64) error {
+	for _, dir := range []string{"home", "tmp", "runtime"} {
+		if err := os.Mkdir(filepath.Join(scratch, dir), 0700); err != nil {
+			return err
+		}
+	}
+	worker := command(ctx, "rootlesskit", "--net=none", "/usr/bin/buildkitd",
+		"--root=/scratch/cache", "--addr="+endpoint, "--oci-worker-snapshotter=native",
+		"--oci-worker-no-process-sandbox=false", "--containerd-worker=false")
+	if err := worker.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		worker.Process.Kill()
+		worker.Wait()
+	}()
+	for {
+		if command(ctx, "buildctl", "--addr", endpoint, "debug", "workers").Run() == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return invalid
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	build := command(ctx, "buildctl", "--addr", endpoint, "build",
+		"--frontend", "dockerfile.v0", "--local", "context=/context", "--local", "dockerfile=/context",
+		"--output", "type=oci,oci-mediatypes=true")
+	stream, err := build.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = build.Start(); err != nil {
+		return err
+	}
+	const pending = "/scratch/export.partial"
+	if err = export(pending, stream, limit); err != nil {
+		build.Process.Kill()
+		build.Wait()
+		return err
+	}
+	defer os.Remove(pending)
+	if build.Wait() != nil || ctx.Err() != nil {
+		return invalid
+	}
+	return os.Rename(pending, "/scratch/export.oci")
+}
+
+func main() {
+	if len(os.Args) != 3 || os.Geteuid() != 1000 || os.Getegid() != 1000 {
+		os.Exit(1)
+	}
+	deadline, err := strconv.ParseInt(os.Args[1], 10, 64)
+	if err != nil {
+		os.Exit(1)
+	}
+	limit, err := strconv.ParseInt(os.Args[2], 10, 64)
+	if err != nil || limit <= 0 || limit > 8000000000 {
+		os.Exit(1)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.UnixMilli(deadline))
+	err = solve(ctx, limit)
+	if err == nil {
+		// Keep the guest alive until the trusted collector has sealed the
+		// output and the manager stops this exact VM, or the hard cap fires.
+		<-ctx.Done()
+	}
+	cancel()
+	if err != nil {
+		os.Exit(1)
+	}
+}

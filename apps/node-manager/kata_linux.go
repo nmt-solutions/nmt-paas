@@ -29,6 +29,7 @@ const (
 type kataAdapter struct{ base string }
 
 type executionApproval struct {
+	Broker   string            `json:"releaseBrokerDigest,omitempty"`
 	Bundle   string            `json:"bundleDigest"`
 	Probe    string            `json:"probeDigest"`
 	CTR      string            `json:"ctrDigest"`
@@ -40,6 +41,16 @@ type executionApproval struct {
 var errNotIssued = errors.New("no execution authority issued")
 
 func (review executionApproval) permits(cmd executionCommand) bool {
+	if cmd.Release != nil {
+		if !digestPattern.MatchString(review.Broker) {
+			return false
+		}
+		for _, gate := range []string{"P04", "P05", "P06", "P13", "P14", "P15"} {
+			if !slices.Contains(review.Passed, gate) {
+				return false
+			}
+		}
+	}
 	if review.Bundle != cmd.BundleDigest || !slices.Contains(review.Profiles, cmd.executionLimits) {
 		return false
 	}
@@ -107,6 +118,11 @@ func (k kataAdapter) absent(ctx context.Context, cmd executionCommand) bool {
 			return false
 		}
 	}
+	if cmd.Release != nil {
+		if _, err := installedBroker().call(ctx, "absent", cmd); err != nil {
+			return false
+		}
+	}
 	return unitAbsent(ctx, cmd) && loopDetached(dir+"/disk")
 }
 
@@ -142,7 +158,11 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 	if !dedicatedVolume(fs, cmd) {
 		return errUnconfirmed
 	}
-	if err := prepareCheck(fs, cmd); err != nil {
+	if cmd.Release != nil {
+		if err := prepareRelease(ctx, fs, cmd); err != nil {
+			return err
+		}
+	} else if err := prepareCheck(fs, cmd); err != nil {
 		return err
 	}
 	// Start a fresh, private containerd inside the hard cgroup BEFORE it can
@@ -289,6 +309,11 @@ func (k kataAdapter) stop(ctx context.Context, cmd executionCommand) error {
 		return errUnconfirmed
 	}
 	fs := dir + "/fs"
+	if cmd.Release != nil {
+		if _, err := installedBroker().call(ctx, "detach", cmd); err != nil {
+			return err
+		}
+	}
 	if dedicatedVolume(fs, cmd) {
 		if err := local(ctx, "/usr/bin/umount", fs); err != nil {
 			return err

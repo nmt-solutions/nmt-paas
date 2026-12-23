@@ -5,6 +5,7 @@ import type { providers } from "./providers";
 export async function seed(
   db: PGlite,
   host: Awaited<ReturnType<typeof providers>>,
+  cpuMillicores = 3000,
 ) {
   host.identity.id = "user_capacity";
   const scope = {
@@ -15,7 +16,7 @@ export async function seed(
     challenge: randomUUID(),
   };
   // Three physical cores leave room for one 750m sandbox in the Free pool.
-  host.workload.evidence.cpuMillicores = 3000;
+  host.workload.evidence.cpuMillicores = cpuMillicores;
   await db.query(
     `INSERT INTO "WorkloadNodes"
       (id, "hostId", "ownerId", name, "publicKey", "bundleDigest", revision, action,

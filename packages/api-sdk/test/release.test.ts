@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
+import { text } from "node:stream/consumers";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { Effect } from "effect";
+import { testNode } from "../../../tests/preflight-fixture";
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
+import {
+  prepareBuildContext,
+  requestExecutionProof,
+} from "../src/node-execution";
+
+test("only the trusted publisher can bind a bounded image to this cleaned build", async (t) => {
+  const node = testNode();
+  const publisher = generateKeyPairSync("ed25519");
+  const pin = publisher.publicKey
+    .export({ type: "spki", format: "der" })
+    .subarray(-32)
+    .toString("hex");
+  const requestId = randomUUID();
+  const command = {
+    action: "heartbeat" as const,
+    operationId: randomUUID(),
+    nodeId: randomUUID(),
+    operatorId: "operator",
+    hostId: "1".repeat(64),
+    bundleDigest: "3".repeat(64),
+    ownerId: "user",
+    projectId: 1,
+    serviceId: randomUUID(),
+    environmentId: randomUUID(),
+    requestId,
+    workload: "build" as const,
+    executionId: randomUUID(),
+    volumeId: randomUUID(),
+    generation: 1,
+    sequence: 2,
+    leaseIssuedAt: 1,
+    leaseExpiresAt: 300001,
+    issuedAt: 1,
+    expiresAt: 600001,
+    cpuMillicores: 1000,
+    memoryBytes: 2000000000,
+    storageBytes: 2000000000,
+    hostCpuMillicores: 1250,
+    hostMemoryBytes: 3073741824,
+    filesystemBytes: 67108864,
+    maxPids: 128,
+    maxOpenFiles: 1024,
+    logRate: 100000,
+    logBytes: 10000000,
+    release: {
+      id: requestId,
+      repoId: 123,
+      commit: "a".repeat(40),
+      sourceDigest: "4".repeat(64),
+      archiveLimit: 1000000000,
+      unpackedLimit: 2000000000,
+    },
+  };
+  const image = "sha256:" + "5".repeat(64);
+  function published(bytes = 1000, unpacked = 2000) {
+    const payload = JSON.stringify([
+      "nmt-publication-v1",
+      command.ownerId,
+      1,
+      command.environmentId,
+      command.serviceId,
+      requestId,
+      123,
+      command.release.commit,
+      command.release.sourceDigest,
+      command.executionId,
+      1,
+      image,
+      bytes,
+      unpacked,
+    ]);
+    return {
+      image,
+      bytes,
+      unpacked,
+      signature: sign(
+        null,
+        Buffer.from(payload),
+        publisher.privateKey,
+      ).toString("base64url"),
+    };
+  }
+  const completed = {
+    state: "stopped",
+    cleaned: true,
+    publication: published(),
+  };
+  let reply = node.attest(command, completed);
+  const server = createServer((req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(reply));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: "http://127.0.0.1:" + address.port + "/api/v1",
+  });
+  const read = (key = pin) =>
+    Effect.runPromise(requestExecutionProof(command, node.publicKey, key));
+  assert.deepEqual((await read())?.observation, completed);
+  assert.equal(await read(node.publicKey), null);
+  for (const publication of [
+    published(1000000001),
+    published(1000, 2000000001),
+    { ...published(), image: "latest" },
+    { ...published(), image: "sha256:" + "9".repeat(64) },
+  ]) {
+    reply = node.attest(command, { ...completed, publication });
+    assert.equal(await read(), null);
+  }
+  const other = { ...command, executionId: randomUUID() };
+  reply = node.attest(other, completed);
+  assert.equal(
+    await Effect.runPromise(requestExecutionProof(other, node.publicKey, pin)),
+    null,
+  );
+});
+
+test("a source handoff uses separate broker authority and rejects a changed context", async (t) => {
+  const management = generateKeyPairSync("ed25519");
+  const publisher = generateKeyPairSync("ed25519");
+  const pin = publisher.publicKey
+    .export({ type: "spki", format: "der" })
+    .subarray(-32)
+    .toString("hex");
+  let stale = false;
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    const [challenge, proof] = req.headers.authorization!.slice(4).split(".");
+    const body = await text(req);
+    if (
+      !verify(
+        null,
+        Buffer.from(
+          "nmt-v1\n" + challenge + "\nPOST\n/releases/context\n" + body,
+        ),
+        management.publicKey,
+        Buffer.from(proof!, "base64url"),
+      )
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    const message =
+      "nmt-build-context-v1\n" +
+      (stale ? body.replace("a".repeat(40), "b".repeat(40)) : body);
+    res.writeHead(200, { "Content-Type": "application/json" }).end(
+      JSON.stringify({
+        signature: sign(
+          null,
+          Buffer.from(message),
+          publisher.privateKey,
+        ).toString("base64url"),
+      }),
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: "http://127.0.0.1:1",
+    RELEASE_BROKER_URL: "http://127.0.0.1:" + address.port,
+    RELEASE_BROKER_SIGNING_KEY: management.privateKey
+      .export({ type: "pkcs8", format: "der" })
+      .toString("base64"),
+  });
+  const stage = () =>
+    Effect.runPromise(
+      prepareBuildContext(
+        {
+          ownerId: "owner",
+          projectId: 1,
+          environmentId: randomUUID(),
+          serviceId: randomUUID(),
+          installationId: 456,
+          rootDirectory: ".",
+          installCommand: "",
+          buildCommand: "",
+          startCommand: "",
+          release: {
+            id: randomUUID(),
+            repoId: 123,
+            commit: "a".repeat(40),
+            sourceDigest: "d".repeat(64),
+            archiveLimit: 1000000000,
+            unpackedLimit: 2000000000,
+          },
+        },
+        pin,
+      ),
+    );
+  assert.equal(await stage(), true);
+  stale = true;
+  assert.equal(await stage(), false);
+  stale = false;
+  Object.assign(process.env, { RELEASE_BROKER_SIGNING_KEY: signingKey });
+  assert.equal(await stage(), false);
+  const reused = management.privateKey
+    .export({ type: "pkcs8", format: "der" })
+    .toString("base64");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: reused,
+    RELEASE_BROKER_SIGNING_KEY: reused + "\n",
+  });
+  assert.equal(await stage(), false);
+});

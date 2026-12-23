@@ -125,7 +125,20 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 		if (state != "stopped" && state != "failed") || !vm.absent(ctx, cmd) {
 			return observation{}, errUnconfirmed
 		}
-		return observation{State: state, Cleaned: true}, nil
+		result := observation{State: state, Cleaned: true}
+		if state == "stopped" && cmd.Release != nil && cmd.Workload == "build" && cmd.Action != "stop" {
+			raw, err := os.ReadFile(id + ".publication")
+			if err == nil {
+				var published publication
+				if !strictJSON(bytes.NewReader(raw), &published) || !published.valid(cmd) {
+					return observation{}, errUnconfirmed
+				}
+				result.Publication = &published
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return observation{}, err
+			}
+		}
+		return result, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return observation{}, err
 	}
@@ -142,6 +155,7 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 		return observation{}, err
 	}
 	state := "stopped"
+	var published *publication
 	if original.Action == "start" {
 		if cmd.Action != "stop" && now < cmd.deadline() {
 			if first {
@@ -150,12 +164,17 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 			if err == nil {
 				var current observation
 				current, err = vm.inspect(ctx, cmd)
-				if err == nil {
+				if err == nil && current.State == "running" && current.Publication == nil {
 					return current, nil
+				}
+				if err == nil && current.State == "stopped" && current.Publication != nil && current.Publication.valid(cmd) {
+					published = current.Publication
 				}
 			}
 			// A failed health or limit check is never reported as running.
-			state = "failed"
+			if published == nil {
+				state = "failed"
+			}
 		}
 		if !first || !errors.Is(err, errNotIssued) {
 			if err = vm.stop(ctx, cmd); err != nil {
@@ -168,8 +187,14 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 	if !vm.absent(ctx, cmd) {
 		return observation{}, errUnconfirmed
 	}
+	if published != nil {
+		data, err := json.Marshal(published)
+		if err != nil || durableFile(id+".publication", data) != nil {
+			return observation{}, errUnconfirmed
+		}
+	}
 	if err = durableFile(id+".done", []byte(state)); err != nil {
 		return observation{}, err
 	}
-	return observation{State: state, Cleaned: true}, nil
+	return observation{State: state, Cleaned: true, Publication: published}, nil
 }

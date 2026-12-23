@@ -67,6 +67,7 @@ type ConsoleWorker = {
     | "kvm"
     | "execution"
     | "recovery"
+    | "release"
     | "bindings"
     | "domains"
     | "capacity";
@@ -107,6 +108,7 @@ export const test = base.extend<object, ConsoleWorker>({
                 integrations === "capacity" ||
                 integrations === "execution" ||
                 integrations === "recovery" ||
+                integrations === "release" ||
                 integrations === "bindings" ||
                 integrations === "domains" ||
                 integrations === "kvm",
@@ -118,10 +120,23 @@ export const test = base.extend<object, ConsoleWorker>({
           integrations === "hardware" ||
           integrations === "capacity" ||
           integrations === "execution" ||
+          integrations === "release" ||
           integrations === "recovery"
         ) {
           const { fixtureEvidence } = await import("../hardware-evidence");
           const review = fixtureEvidence();
+          if (integrations === "release") {
+            const free = review.profiles[0]!;
+            review.profiles.push({
+              ...free,
+              workload: "build",
+              profileId: "build-free",
+              passed: [...free.passed, "P04", "P05", "P06"],
+              cpuMillicores: 1000,
+              memoryBytes: 2000000000,
+              storageBytes: 2000000000,
+            });
+          }
           if (integrations === "execution") {
             const free = review.profiles.find(
               (profile) => profile.workload === "task-attempt",
@@ -206,6 +221,27 @@ export const test = base.extend<object, ConsoleWorker>({
         const address = host.server.address();
         if (!address || typeof address === "string")
           throw new Error("No provider port");
+        if (integrations === "release") {
+          host.releases.url = "http://127.0.0.1:" + address.port + "/result";
+          await writeFile(
+            join(dir, "src/config/releases.json"),
+            JSON.stringify({
+              enabled: true,
+              publisherPublicKey: host.releases.publicKey,
+              passed: [
+                "P02",
+                "P03",
+                "P04",
+                "P05",
+                "P06",
+                "P07",
+                "P13",
+                "P14",
+                "P15",
+              ],
+            }),
+          );
+        }
 
         // Use the regular SDK against the local provider in this copy only.
         const settingsPath = join(dir, "src/config/session.json");
@@ -239,6 +275,10 @@ export const test = base.extend<object, ConsoleWorker>({
             DEV_DATABASE_URL: databaseURL,
             PROD_DATABASE_URL: databaseURL,
             BASE_DOMAIN: "example.invalid",
+            ...(integrations === "release" && {
+              RELEASE_BROKER_URL: `http://127.0.0.1:${address.port}`,
+              RELEASE_BROKER_SIGNING_KEY: host.releases.signingKey,
+            }),
             NODE_SIGNING_KEY:
               integrations === "kvm"
                 ? process.env.NODE_SIGNING_KEY

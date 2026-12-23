@@ -171,6 +171,10 @@ function HardwareForm({
       </p>
       {current.isError ? (
         <p role="alert">Start status unavailable.</p>
+      ) : start?.isRelease && (active || start.state === "recovery") ? (
+        <p role="status">
+          Hardware held for a release. Open Release for details.
+        </p>
       ) : start?.state === "recovery" && !start.execution ? (
         <p role="status">Recovery required · Hardware held</p>
       ) : (
@@ -184,7 +188,7 @@ function HardwareForm({
             }
             target={target}
             selection={selection}
-            start={current.data}
+            start={current.data?.isRelease ? null : current.data}
             refresh={async () => {
               await current.refetch();
             }}

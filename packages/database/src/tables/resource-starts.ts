@@ -29,6 +29,13 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";
+  publication?: {
+    image: string;
+    bytes: number;
+    unpacked: number;
+    signature: string;
+  };
   generation: number;
   sequence: number;
   leaseIssuedAt: number;
@@ -49,6 +56,18 @@ export type Execution = {
   state: "unknown" | "running" | "stopped" | "failed";
   bootId?: string;
   credentialId?: string;
+};
+
+export type SourceRelease = {
+  id: string;
+  buildOnly: boolean;
+  repoId: number;
+  commit: string;
+  sourceDigest: string;
+  installationId: number;
+  archiveLimit: number;
+  unpackedLimit: number;
+  image?: string;
 };
 
 export const ResourceStarts = pgTable(
@@ -87,7 +106,7 @@ export const ResourceStarts = pgTable(
         "recovery",
       ],
     }).notNull(),
-    reason: text({ enum: ["account", "host", "allowance", "size"] }),
+    reason: text({ enum: ["account", "host", "allowance", "size", "source"] }),
     createdAt: timestamp({ withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -95,6 +114,7 @@ export const ResourceStarts = pgTable(
     plan: text().notNull(),
     nodeId: uuid().references(() => WorkloadNodes.id),
     execution: jsonb().$type<Execution>(),
+    release: jsonb().$type<SourceRelease>(),
     nodeRevision: integer(),
     allocation: jsonb().$type<PhysicalReservation>(),
   },

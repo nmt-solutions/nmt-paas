@@ -56,6 +56,9 @@ export function testNode() {
             state: this.failure === "limits" ? "failed" : "stopped",
             cleaned: true,
           };
+      return this.attest(scope, observation);
+    },
+    attest(scope: unknown, observation: unknown) {
       const report = JSON.stringify({ scope, observation });
       const signature = sign(
         null,

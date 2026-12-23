@@ -73,6 +73,8 @@
       "passThroughEnv": [
         "NODE_SIGNING_KEY",
         "API_BASE_URL",
+        "RELEASE_BROKER_SIGNING_KEY",
+        "RELEASE_BROKER_URL",
         "SERVICE_SECRET_KEY",
         "SECRET_AUTHORITY_DATABASE_URL"
       ]

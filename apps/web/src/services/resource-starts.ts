@@ -62,7 +62,7 @@ const expiredWait = and(
 
 // Keep the last signed observation for reconciliation. Once the operator
 // withdraws a node, we can no longer inspect it or issue a stop to it.
-const checkStatus = {
+export const checkStatus = {
   expiredCheck: sql<boolean>`least(
     (${starts.execution}->>'expiresAt')::bigint,
     (${starts.execution}->>'leaseExpiresAt')::bigint,
@@ -76,7 +76,7 @@ const checkStatus = {
 };
 
 function status(
-  { requestId, state, reason, deadline, execution }: Start,
+  { requestId, state, reason, deadline, execution, release }: Start,
   checkState?: { expiredCheck: boolean; unavailable: boolean },
 ) {
   const check = execution && {
@@ -93,7 +93,14 @@ function status(
     expiresAt: execution.expiresAt,
     bootId: execution.bootId,
   };
-  return { requestId, state, reason, deadline, execution: check };
+  return {
+    requestId,
+    state,
+    reason,
+    deadline,
+    execution: check,
+    isRelease: !!release,
+  };
 }
 
 export const startStatus = Effect.fn("startStatus")(function* (
@@ -264,7 +271,11 @@ export async function assessCapacity(
   };
 }
 
-async function reserve(tx: Transaction, request: Start, evidence: unknown) {
+export async function reserve(
+  tx: Transaction,
+  request: Start,
+  evidence: unknown,
+) {
   const result = await assessCapacity(tx, request, evidence);
   if (typeof result === "string") {
     const state =
@@ -347,6 +358,8 @@ const changeStart = Effect.fn("changeStart")(function* (
           .where(key)
           .for("update");
         const existing = current?.start;
+        if (existing?.release && action !== "retry")
+          throw new ProjectUnavailable();
         if (
           existing &&
           (existing.projectId !== project.id ||
