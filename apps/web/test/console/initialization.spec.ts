@@ -14,6 +14,7 @@ import {
 import type { PGlite } from "@electric-sql/pglite";
 
 test.setTimeout(120_000);
+test.use({ integrations: "secrets" });
 
 test.afterEach(({ consoleApp }) => {
   consoleApp.host.permissions.clear();
@@ -220,7 +221,7 @@ test("only operators can read reports or start cleanup, even with a known target
 
 test("an operator cannot broaden or retarget an approval, and conflicting ownership rolls back", async ({
   page,
-  consoleApp: { host, db, origin },
+  consoleApp: { host, db, origin, custody },
 }) => {
   await register(db, 6, scopeId, scopeRuntime);
   host.permissions.add("admin");
@@ -281,6 +282,26 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await db.exec(
     `UPDATE "ServiceSecrets" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
   );
+  const {
+    rows: [secret],
+  } = await db.query<{ id: string; serviceId: string; environmentId: string }>(
+    `SELECT id, "serviceId", "environmentId" FROM "ServiceSecrets" WHERE "projectId" = 6`,
+  );
+  await custody!.query(
+    `
+    INSERT INTO "SecretAuthority" (id, "ownerId", "projectId", "serviceId", "environmentId", name, version, "keyVersion", "operationId", ciphertext)
+    VALUES ($1, 'user_owner', 6, $2, $3, 'TOKEN', 2, 1, gen_random_uuid(), 'fixture')
+  `,
+    [secret!.id, secret!.serviceId, secret!.environmentId],
+  );
+  const removed = async () => {
+    const { rows } = await custody!.query(
+      `SELECT id FROM "SecretAuthority"
+      WHERE id = $1 AND "revokedAt" IS NOT NULL AND ciphertext IS NULL`,
+      [secret!.id],
+    );
+    return rows.length === 1;
+  };
   await db.exec(`
     WITH frontend AS (
       INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
@@ -295,6 +316,7 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await db.exec(
     `UPDATE "FrontendConfiguration" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
   );
+  expect(await removed()).toBe(false);
   await expect(
     db.exec(
       `UPDATE "DisposableTargets" SET "hostId" = 'replacement' WHERE "projectId" = 6`,
@@ -309,6 +331,7 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   const target = page.getByRole("region", { name: "Project #6" });
   await target.getByText("Target details").click();
   await expect(target).toContainText("Removed 3 credentials");
+  expect(await removed()).toBe(true);
   expect(host.containers.has(scopeRuntime)).toBe(false);
 });
 

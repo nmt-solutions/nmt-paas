@@ -51,12 +51,84 @@ export function SecretSettings({
 }
 
 type Item = SecretList["items"][number];
+type Confirmation = { action: "rotate" | "revoke" | "recover"; item: Item };
+
+const recoveryLabels = {
+  saved: "Backed up",
+  required: "Recovery required",
+  unavailable: "Backup unavailable",
+  recovered: "Recovered",
+  revoked: "Revoked",
+};
 const accessLabels = {
   none: "No access",
   build: "Build only",
   runtime: "Server runtime",
   job: "Job tasks",
 };
+
+function confirmationCopy({ action, item }: Confirmation) {
+  if (action === "recover") {
+    const consumer = accessLabels[item.backup?.consumer ?? "none"];
+    return {
+      title: `Recover ${item.name}?`,
+      description: `Restore the latest encrypted backup. Saved access will be ${consumer}.`,
+      button: `Recover version ${item.backup?.version}`,
+    };
+  }
+  if (action === "rotate") {
+    return {
+      title: `Rotate the key for ${item.name}?`,
+      description:
+        "The value and saved access stay the same. The old version stops working.",
+      button: "Confirm rotation",
+    };
+  }
+  const impact = item.consumer
+    ? accessLabels[item.consumer] + " will lose access. "
+    : "";
+  return {
+    title: `Revoke ${item.name}?`,
+    description:
+      impact +
+      "This cannot be undone. Revoke the credential at its issuer too.",
+    button: "Confirm revocation",
+  };
+}
+
+function ConfirmSecretChange({
+  change,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  change: Confirmation;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const copy = confirmationCopy(change);
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <p className="font-medium wrap-anywhere">{copy.title}</p>
+      <p className="text-muted-foreground">
+        {copy.description} No running workloads use this secret.
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" disabled={pending} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          variant={change.action === "revoke" ? "destructive" : "default"}
+          disabled={pending}
+          onClick={onConfirm}
+        >
+          {copy.button}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 // Native inputs silently drop line breaks and truncate long pastes.
 function validatePaste(event: ClipboardEvent<HTMLInputElement>) {
@@ -93,6 +165,7 @@ function SecretForm({ url }: { url: string }) {
   const [verified, setVerified] = useState<Item>();
   const [editing, setEditing] = useState<Item>();
   const [binding, setBinding] = useState(false);
+  const [confirmation, setConfirmation] = useState<Confirmation>();
   const pastedValue = useRef<string | null>(null);
   const [multiline, setMultiline] = useState(false);
   const { data, isError, refetch } = useQuery({
@@ -125,6 +198,7 @@ function SecretForm({ url }: { url: string }) {
 
   function edit(item?: Item, access = false) {
     clearPaste();
+    setConfirmation(undefined);
     setEditing(item);
     setBinding(access);
     setError("");
@@ -139,6 +213,11 @@ function SecretForm({ url }: { url: string }) {
     // form and discard it on submit, cancellation or a change of secret.
     pastedValue.current = value;
     setMultiline(true);
+  }
+
+  function confirm(action: Confirmation["action"], item: Item) {
+    edit();
+    setConfirmation({ action, item });
   }
 
   async function submit(
@@ -167,7 +246,11 @@ function SecretForm({ url }: { url: string }) {
             : "That name is already in use.",
         );
       } else {
-        setError("Could not save this value.");
+        setError(
+          confirmation
+            ? "Could not confirm this change. Review the current version and try again."
+            : "Could not save this value.",
+        );
       }
     } catch {
       setError(
@@ -177,6 +260,7 @@ function SecretForm({ url }: { url: string }) {
       );
     } finally {
       if (!check) {
+        setConfirmation(undefined);
         setEditing(undefined);
         setBinding(false);
       }
@@ -246,167 +330,233 @@ function SecretForm({ url }: { url: string }) {
               {data.items.map((item) => (
                 <li
                   key={item.id}
-                  className="flex flex-wrap items-center gap-2 py-2"
+                  className="flex flex-wrap items-center gap-1 py-2"
                 >
-                  <div className="min-w-0 basis-full sm:flex-1">
+                  <div className="mb-1 min-w-0 basis-full">
                     <p className="font-medium wrap-anywhere">{item.name}</p>
                     <p className="text-xs text-muted-foreground">
                       Version {item.version}
+                      {item.keyVersion && " · Key " + item.keyVersion} ·{" "}
+                      {recoveryLabels[item.recovery]}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {accessLabels[item.consumer ?? "none"]}
                     </p>
-                    {verified?.id === item.id &&
+                    {(item.recovery === "saved" ||
+                      item.recovery === "recovered") &&
+                      verified?.id === item.id &&
                       verified.version === item.version && (
                         <p role="status" className="text-xs text-success">
                           Version {item.version} verified
                         </p>
                       )}
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={pending}
-                    aria-label={`Check ${item.name}`}
-                    onClick={() =>
-                      submit(
-                        JSON.stringify({
-                          action: item.consumer ? "check" : "verify",
-                          consumer: item.consumer ?? undefined,
-                          id: item.id,
-                          version: item.version,
-                          environmentId: data.environmentId,
-                        }),
-                        item,
-                      )
-                    }
-                  >
-                    Check
-                  </Button>
-                  {options.length > 0 && (
+                  {item.backup && (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="outline"
                       disabled={pending}
-                      aria-label={`Access for ${item.name}`}
-                      onClick={() => edit(item, true)}
+                      aria-label={`Recover ${item.name}`}
+                      onClick={() => confirm("recover", item)}
                     >
-                      Access
+                      Recover
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={pending}
-                    aria-label={`Update ${item.name}`}
-                    onClick={() => edit(item)}
-                  >
-                    Update
-                  </Button>
+                  {(item.recovery === "saved" ||
+                    item.recovery === "recovered") && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending}
+                        aria-label={`Check ${item.name}`}
+                        onClick={() =>
+                          submit(
+                            JSON.stringify({
+                              action: item.consumer ? "check" : "verify",
+                              consumer: item.consumer ?? undefined,
+                              id: item.id,
+                              version: item.version,
+                              environmentId: data.environmentId,
+                            }),
+                            item,
+                          )
+                        }
+                      >
+                        Check
+                      </Button>
+                      {options.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending}
+                          aria-label={`Access for ${item.name}`}
+                          onClick={() => edit(item, true)}
+                        >
+                          Access
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={pending}
+                        aria-label={`Update ${item.name}`}
+                        onClick={() => edit(item)}
+                      >
+                        Update
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending}
+                        aria-label={`Rotate key for ${item.name}`}
+                        onClick={() => confirm("rotate", item)}
+                      >
+                        Rotate key
+                      </Button>
+                    </>
+                  )}
+                  {!item.revokedAt &&
+                    item.recovery !== "unavailable" &&
+                    (!item.backup || item.backup.version === item.version) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending}
+                        aria-label={`Revoke ${item.name}`}
+                        onClick={() => confirm("revoke", item)}
+                      >
+                        Revoke
+                      </Button>
+                    )}
                 </li>
               ))}
             </ul>
           )}
-          <form
-            key={binding ? "access-" + editing?.id : (editing?.id ?? "create")}
-            method="post"
-            autoComplete="off"
-            className="grid gap-3 border-t pt-4"
-            onSubmit={save}
-          >
-            {editing ? (
-              <p className="font-medium wrap-anywhere">
-                {binding ? "Access for" : "Update"} {editing.name}
+          {confirmation ? (
+            <ConfirmSecretChange
+              change={confirmation}
+              pending={pending}
+              onCancel={() => edit()}
+              onConfirm={() => {
+                const { action, item } = confirmation;
+                const body = JSON.stringify({
+                  action,
+                  id: item.id,
+                  version: item.version,
+                  backupVersion:
+                    action === "recover" ? item.backup?.version : undefined,
+                  environmentId: data.environmentId,
+                });
+                void submit(body, undefined, true);
+              }}
+            />
+          ) : (
+            <form
+              key={
+                binding ? "access-" + editing?.id : (editing?.id ?? "create")
+              }
+              method="post"
+              autoComplete="off"
+              className="grid gap-3 border-t pt-4"
+              onSubmit={save}
+            >
+              {editing ? (
+                <p className="font-medium wrap-anywhere">
+                  {binding ? "Access for" : "Update"} {editing.name}
+                </p>
+              ) : (
+                <label className="grid min-w-0 gap-1">
+                  Secret name
+                  <Input
+                    name="name"
+                    required
+                    disabled={pending}
+                    pattern="[A-Za-z_][A-Za-z0-9_]*"
+                    maxLength={128}
+                    onPaste={validatePaste}
+                    onInput={clearValidation}
+                    placeholder="API_TOKEN"
+                    spellCheck={false}
+                  />
+                </label>
+              )}
+              {options.length > 0 && (binding || !editing) && (
+                <label className="grid min-w-0 gap-1">
+                  Used by
+                  <select
+                    name="consumer"
+                    disabled={pending}
+                    defaultValue={editing?.consumer ?? "none"}
+                    className="h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm"
+                  >
+                    <option value="none">No access</option>
+                    {options.map((key) => (
+                      <option key={key} value={key}>
+                        {accessLabels[key]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {binding ? (
+                <p className="text-muted-foreground">
+                  Saving access creates a new version with the same private
+                  value.
+                </p>
+              ) : multiline ? (
+                <div className="flex items-center justify-between gap-2">
+                  <p role="status">Multiline value pasted</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={clearPaste}
+                  >
+                    Clear
+                  </Button>
+                </div>
+              ) : (
+                <label className="grid min-w-0 gap-1">
+                  Secret value
+                  <Input
+                    name="value"
+                    required
+                    disabled={pending}
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={16_384}
+                    onPaste={paste}
+                    onInput={clearValidation}
+                  />
+                </label>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Access is limited to this service. NMT credentials stay
+                separate.
               </p>
-            ) : (
-              <label className="grid min-w-0 gap-1">
-                Secret name
-                <Input
-                  name="name"
-                  required
-                  disabled={pending}
-                  pattern="[A-Za-z_][A-Za-z0-9_]*"
-                  maxLength={128}
-                  onPaste={validatePaste}
-                  onInput={clearValidation}
-                  placeholder="API_TOKEN"
-                  spellCheck={false}
-                />
-              </label>
-            )}
-            {options.length > 0 && (binding || !editing) && (
-              <label className="grid min-w-0 gap-1">
-                Used by
-                <select
-                  name="consumer"
-                  disabled={pending}
-                  defaultValue={editing?.consumer ?? "none"}
-                  className="h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm"
-                >
-                  <option value="none">No access</option>
-                  {options.map((key) => (
-                    <option key={key} value={key}>
-                      {accessLabels[key]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {binding ? (
-              <p className="text-muted-foreground">
-                Saving access creates a new version with the same private value.
-              </p>
-            ) : multiline ? (
-              <div className="flex items-center justify-between gap-2">
-                <p role="status">Multiline value pasted</p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={clearPaste}
-                >
-                  Clear
+              <div className="flex flex-wrap justify-end gap-2">
+                {editing && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => edit()}
+                  >
+                    Cancel
+                  </Button>
+                )}
+                <Button type="submit" disabled={pending}>
+                  {binding
+                    ? "Save access"
+                    : editing
+                      ? "Save new version"
+                      : "Save secret"}
                 </Button>
               </div>
-            ) : (
-              <label className="grid min-w-0 gap-1">
-                Secret value
-                <Input
-                  name="value"
-                  required
-                  disabled={pending}
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={16_384}
-                  onPaste={paste}
-                  onInput={clearValidation}
-                />
-              </label>
-            )}
-            <p className="text-xs text-muted-foreground">
-              Access is limited to this service. NMT credentials stay separate.
-            </p>
-            <div className="flex flex-wrap justify-end gap-2">
-              {editing && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => edit()}
-                >
-                  Cancel
-                </Button>
-              )}
-              <Button type="submit" disabled={pending}>
-                {binding
-                  ? "Save access"
-                  : editing
-                    ? "Save new version"
-                    : "Save secret"}
-              </Button>
-            </div>
-          </form>
+            </form>
+          )}
         </>
       )}
       {error && (

@@ -47,12 +47,13 @@ async function seed(db: PGlite) {
 interface ConsoleFixture {
   origin: string;
   db: PGlite;
+  custody?: PGlite;
   host: Awaited<ReturnType<typeof providers>>;
 }
 
 type ConsoleWorker = {
   consoleApp: ConsoleFixture;
-  integrations: "pending" | "identity" | "import" | "hardware";
+  integrations: "pending" | "identity" | "import" | "hardware" | "secrets";
 };
 
 export const test = base.extend<object, ConsoleWorker>({
@@ -110,6 +111,26 @@ export const test = base.extend<object, ConsoleWorker>({
         await postgres.start();
         cleanup.defer(() => postgres.stop());
         const databaseURL = `postgres://postgres@${postgres.getServerConn()}/postgres`;
+        let custodyURL: string | undefined;
+        let custody: PGlite | undefined;
+        if (integrations === "secrets") {
+          custody = await PGlite.create(join(root, "custody"));
+          cleanup.defer(() => custody!.close());
+          await custody.exec(
+            await readFile(
+              "../../packages/database/database/secret-custody.sql",
+              "utf8",
+            ),
+          );
+          const server = new PGLiteSocketServer({
+            db: custody,
+            host: "127.0.0.1",
+            port: 0,
+          });
+          await server.start();
+          cleanup.defer(() => server.stop());
+          custodyURL = `postgres://postgres@${server.getServerConn()}/postgres`;
+        }
 
         const host = await providers();
         host.server.listen(0, "127.0.0.1");
@@ -170,6 +191,8 @@ export const test = base.extend<object, ConsoleWorker>({
               publicKeyEncoding: { type: "spki", format: "pem" },
             }).privateKey,
             ENV_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+            SERVICE_SECRET_KEY: randomBytes(32).toString("hex"),
+            SECRET_AUTHORITY_DATABASE_URL: custodyURL,
           },
         });
         cleanup.defer(async () => {
@@ -186,7 +209,7 @@ export const test = base.extend<object, ConsoleWorker>({
             throw new Error("Console server exited");
           }),
         ]);
-        await use({ origin, db, host });
+        await use({ origin, db, host, custody });
       } finally {
         await cleanup.disposeAsync();
       }
