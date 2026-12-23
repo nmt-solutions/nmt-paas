@@ -108,6 +108,16 @@ export async function postgresFixture(
   };
   return {
     sourceId,
+    async recovery(action: "retain" | "warn" | "suspend" | "release") {
+      if (!cluster || !writer) throw new Error("Expected a running fixture");
+      const id = randomUUID();
+      const response = once(manager, "message");
+      manager.send({ id, action });
+      const [reply] = await response;
+      if (reply.id !== id || !reply.status)
+        throw new Error("Recovery check failed");
+      return reply.status as { wal: number; rows: number[] };
+    },
     async setConsumerNetwork(network: "127.0.0.0/24" | "127.0.0.1/32") {
       if (!cluster || writer) throw new Error("Expected a stopped fixture");
       await writeAccessRules(cluster, network);
@@ -170,7 +180,13 @@ export async function postgresFixture(
           "-l",
           join(volume, "log"),
           "-o",
-          `-h 127.0.0.1,::1 -p ${port} -c ssl=on -c unix_socket_directories= -c log_min_error_statement=panic`,
+          [
+            `-h 127.0.0.1,::1 -p ${port} -c ssl=on -c unix_socket_directories= -c log_min_error_statement=panic`,
+            "-c min_wal_size=80MB -c max_wal_size=256MB -c temp_file_limit=64MB",
+            "-c shared_buffers=128MB -c work_mem=1MB -c max_parallel_workers_per_gather=0",
+            "-c maintenance_work_mem=32MB -c autovacuum_work_mem=32MB -c autovacuum_max_workers=1",
+            "-c max_connections=32 -c superuser_reserved_connections=3 -c reserved_connections=5",
+          ].join(" "),
           "-w",
           "start",
         ]);
@@ -180,6 +196,7 @@ export async function postgresFixture(
         const response = once(manager, "message");
         manager.send({
           scope,
+          data,
           id,
           sourceId,
           port,
@@ -201,6 +218,12 @@ export async function postgresFixture(
         credentialId: guest.credentialId,
         image,
         stage: "ready",
+        // Synthetic node evidence only. SQL here runs on a shared Windows
+        // filesystem without an ext4 project quota.
+        postgresQuota: {
+          projectBytes: 1_001_390_080,
+          volumeBytes: 3_150_004_224,
+        },
       });
     },
     async denied(channel: keyof typeof ports, password: string, tls = true) {

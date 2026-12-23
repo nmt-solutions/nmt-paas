@@ -14,6 +14,16 @@ type Target = {
 };
 
 type Policy = {
+  storage: {
+    limit: number;
+    reserve: number;
+    usage?: {
+      dataBytes: number;
+      protectedBytes: number;
+      observedAt: number;
+      pressure: "normal" | "warning" | "suspended";
+    };
+  };
   version: number;
   addresses: string[];
   externalHost: string | null;
@@ -36,19 +46,63 @@ async function request(
   return response.json();
 }
 
-function ExternalAccess({ target }: { target: Target }) {
+function Storage({ limit, reserve, usage }: Policy["storage"]) {
+  if (!usage)
+    return <p role="alert">Data usage unavailable. Connections paused.</p>;
+  const full = usage.dataBytes >= limit;
+  const percent = Math.floor((usage.dataBytes * 100) / limit);
+  const dataPercent = percent === 0 && usage.dataBytes > 0 ? "<1" : percent;
+  const reservePercent = Math.floor((usage.protectedBytes * 100) / reserve);
+  return (
+    <>
+      {usage.pressure === "suspended" ? (
+        <p role="alert">
+          Connections paused to protect recovery space. Data retained.
+        </p>
+      ) : usage.pressure === "warning" ? (
+        <p role="alert">Recovery space is running low. Reduce writes.</p>
+      ) : null}
+      {full && (
+        <p role="alert">Data full. Free space before adding more data.</p>
+      )}
+      <details className="min-w-0 border-t pt-2">
+        <summary className="cursor-pointer font-medium">
+          Data usage · {dataPercent}%
+        </summary>
+        <dl className="mt-2 grid gap-1 text-xs text-muted-foreground">
+          <dt>Tables, indexes and TOAST</dt>
+          <dd>
+            {usage.dataBytes.toLocaleString("en-US")} of{" "}
+            {limit.toLocaleString("en-US")} bytes
+          </dd>
+          <dt>System and recovery reserve · {reservePercent}%</dt>
+          <dd>
+            {usage.protectedBytes.toLocaleString("en-US")} of{" "}
+            {reserve.toLocaleString("en-US")} bytes
+          </dd>
+        </dl>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Measured {new Date(usage.observedAt).toLocaleTimeString()}
+        </p>
+      </details>
+    </>
+  );
+}
+
+function DatabaseStatus({ target }: { target: Target }) {
   const { data, refetch, isError } = useQuery<Policy>({
     queryKey: ["postgresAccess", target],
     queryFn: () => request(target, { action: "read" }),
     gcTime: 0,
     retry: false,
-    refetchInterval: 5000,
+    refetchInterval: 2500,
   });
   const [draft, setDraft] = useState<{ addresses: string; version: number }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  if (isError) return <p role="alert">External access status unavailable.</p>;
-  if (!data) return <p>Checking external access…</p>;
+  if (isError)
+    return <p role="alert">Storage and access status unavailable.</p>;
+  if (!data) return <p>Checking storage and access…</p>;
   const policy = data;
   const enabled = policy.addresses.length > 0;
   async function change(enable: boolean) {
@@ -82,69 +136,74 @@ function ExternalAccess({ target }: { target: Target }) {
     }
   }
   return (
-    <details className="min-w-0 border-t pt-2">
-      <summary className="cursor-pointer font-medium">
-        {enabled ? "External access on" : "External access off"}
-      </summary>
-      <div className="mt-3 grid gap-2">
-        {enabled && (
-          <>
-            <code className="break-all text-xs">
-              {policy.externalHost}:5432
-            </code>
-            <p className="break-all text-xs">{policy.addresses.join(", ")}</p>
-          </>
-        )}
-        <p className="text-xs text-muted-foreground">
-          TLS required. Separate individual addresses with commas. Access ends
-          when the database stops.
-        </p>
-        {policy.externalHost && (
-          <label className="grid gap-1">
-            Allowed IP addresses
-            <Input
-              value={draft?.addresses ?? policy.addresses.join(", ")}
-              onChange={(event) =>
-                setDraft({
-                  addresses: event.target.value,
-                  version: draft?.version ?? policy.version,
-                })
-              }
-              disabled={busy}
-              autoComplete="off"
-            />
-          </label>
-        )}
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2">
+    <>
+      <Storage {...policy.storage} />
+      <details className="min-w-0 border-t pt-2">
+        <summary className="cursor-pointer font-medium">
+          {enabled ? "External access on" : "External access off"}
+        </summary>
+        <div className="mt-3 grid gap-2">
           {enabled && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => void change(false)}
-            >
-              Disable external access
-            </Button>
+            <>
+              <code className="break-all text-xs">
+                {policy.externalHost}:5432
+              </code>
+              <p className="break-all text-xs">{policy.addresses.join(", ")}</p>
+            </>
           )}
+          <p className="text-xs text-muted-foreground">
+            TLS required. Separate individual addresses with commas. Access ends
+            when the database stops.
+          </p>
           {policy.externalHost && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void change(true)}
-            >
-              {enabled ? "Update addresses" : "Enable external access"}
-            </Button>
+            <label className="grid gap-1">
+              Allowed IP addresses
+              <Input
+                value={draft?.addresses ?? policy.addresses.join(", ")}
+                onChange={(event) =>
+                  setDraft({
+                    addresses: event.target.value,
+                    version: draft?.version ?? policy.version,
+                  })
+                }
+                disabled={busy}
+                autoComplete="off"
+              />
+            </label>
           )}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {enabled && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => void change(false)}
+              >
+                Disable external access
+              </Button>
+            )}
+            {policy.externalHost &&
+              policy.storage.usage &&
+              policy.storage.usage.pressure !== "suspended" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void change(true)}
+                >
+                  {enabled ? "Update addresses" : "Enable external access"}
+                </Button>
+              )}
+          </div>
         </div>
-      </div>
-    </details>
+      </details>
+    </>
   );
 }
 
@@ -192,7 +251,7 @@ export function PostgresSettings({ target }: { target: Target }) {
           onFocus={(event) => event.target.select()}
         />
       )}
-      <ExternalAccess target={target} />
+      <DatabaseStatus target={target} />
       {failed && (
         <p role="alert">Password unavailable. Check the database status.</p>
       )}

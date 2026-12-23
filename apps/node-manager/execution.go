@@ -61,16 +61,35 @@ type executionCommand struct {
 	executionLimits
 }
 
+type postgresQuota struct {
+	ProjectBytes int64 `json:"projectBytes"`
+	VolumeBytes  int64 `json:"volumeBytes"`
+}
+
+func (q *postgresQuota) covers(cmd executionCommand) bool {
+	if cmd.Postgres == nil {
+		return q == nil
+	}
+	// A final partial PostgreSQL page and project metadata must fit in
+	// the filesystem overhead, outside the protected recovery budget.
+	pages := (cmd.Storage + 8191) / 8192
+	return q != nil && q.ProjectBytes >= pages*8192 &&
+		q.ProjectBytes%4096 == 0 && q.VolumeBytes%4096 == 0 &&
+		q.VolumeBytes <= cmd.Storage+cmd.Postgres.Protected+cmd.Filesystem/2 &&
+		q.VolumeBytes >= q.ProjectBytes && q.VolumeBytes-q.ProjectBytes >= cmd.Postgres.Protected
+}
+
 type observation struct {
-	RunningMs        *int64       `json:"runningMs,omitempty"`
-	RetainedVolumeID string       `json:"retainedVolumeId,omitempty"`
-	Stage            string       `json:"stage,omitempty"`
-	Image            string       `json:"image,omitempty"`
-	Publication      *publication `json:"publication,omitempty"`
-	State            string       `json:"state"`
-	BootID           string       `json:"bootId,omitempty"`
-	CredentialID     string       `json:"credentialId,omitempty"`
-	Cleaned          bool         `json:"cleaned,omitempty"`
+	PostgresQuota    *postgresQuota `json:"postgresQuota,omitempty"`
+	RunningMs        *int64         `json:"runningMs,omitempty"`
+	RetainedVolumeID string         `json:"retainedVolumeId,omitempty"`
+	Stage            string         `json:"stage,omitempty"`
+	Image            string         `json:"image,omitempty"`
+	Publication      *publication   `json:"publication,omitempty"`
+	State            string         `json:"state"`
+	BootID           string         `json:"bootId,omitempty"`
+	CredentialID     string         `json:"credentialId,omitempty"`
+	Cleaned          bool           `json:"cleaned,omitempty"`
 }
 
 const serviceStopGrace = 30 * time.Second
@@ -173,7 +192,7 @@ func executionHandler(
 		ctx, cancel := context.WithTimeout(context.Background(), cmd.commandTimeout())
 		defer cancel()
 		result, err := execute(ctx, cmd)
-		if err != nil {
+		if err != nil || (result.State == "running" && !result.PostgresQuota.covers(cmd)) {
 			c.Status(503)
 			return
 		}

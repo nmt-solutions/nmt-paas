@@ -233,16 +233,38 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 			return errUnconfirmed
 		}
 		if cmd.Postgres != nil {
+			quota, err := inspectPostgresQuota(fs+"/data", cmd, true)
+			if err != nil {
+				return err
+			}
+			// Let the filesystem return a quota error before a single file
+			// can hit RLIMIT_FSIZE and signal a PostgreSQL backend.
+			for _, limit := range process["rlimits"].([]obj) {
+				if limit["type"] == "RLIMIT_FSIZE" {
+					limit["soft"] = quota.VolumeBytes
+					limit["hard"] = quota.VolumeBytes
+				}
+			}
 			// The broker prepares the owned cluster and private TLS material
 			// inside the volume. Never invoke the image's default init script.
-			process["args"] = []string{
+			args := []string{
 				"/usr/lib/postgresql/18/bin/postgres", "-D", "/data/pgdata",
 				"-c", "ssl=on", "-c", "password_encryption=scram-sha-256",
 				"-c", "unix_socket_directories=", "-c", "port=5432",
 				"-c", "fsync=on", "-c", "full_page_writes=on", "-c", "synchronous_commit=on",
+				"-c", "wal_level=replica", "-c", "min_wal_size=80MB", "-c", "max_wal_size=256MB",
+				"-c", "temp_file_limit=64MB", "-c", "max_parallel_workers_per_gather=0",
 				"-c", "log_statement=none", "-c", "log_min_error_statement=panic",
 				"-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0",
 			}
+			if cmd.CPU == 250 {
+				args = append(args,
+					"-c", "shared_buffers=128MB", "-c", "work_mem=1MB",
+					"-c", "maintenance_work_mem=32MB", "-c", "autovacuum_work_mem=32MB",
+					"-c", "autovacuum_max_workers=1", "-c", "max_connections=32",
+					"-c", "superuser_reserved_connections=3", "-c", "reserved_connections=5")
+			}
+			process["args"] = args
 			process["env"] = []string{}
 		} else {
 			process["env"] = []string{"PORT=" + decimal(cmd.Release.Port)}

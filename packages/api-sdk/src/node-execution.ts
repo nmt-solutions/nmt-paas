@@ -194,6 +194,9 @@ const Observation = Schema.Union([
       ]),
     ),
     image: Schema.optionalKey(digest),
+    postgresQuota: Schema.optionalKey(
+      Schema.Struct({ projectBytes: positive, volumeBytes: positive }),
+    ),
   }),
   Schema.Struct({
     state: Schema.Literals(["failed", "stopped"]),
@@ -318,6 +321,24 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     }
     if (result.state === "running") {
       if (result.image !== serviceImage) return null;
+      const quota = result.postgresQuota;
+      if (scope.postgres) {
+        const pages = Math.ceil(scope.storageBytes / 8192);
+        // The other half of the filesystem allowance backs execution scratch.
+        const volumeBudget =
+          scope.storageBytes +
+          scope.postgres.protectedBytes +
+          Math.floor(scope.filesystemBytes / 2);
+        if (
+          !quota ||
+          quota.projectBytes < pages * 8192 ||
+          quota.projectBytes % 4096 !== 0 ||
+          quota.volumeBytes % 4096 !== 0 ||
+          quota.volumeBytes > volumeBudget ||
+          quota.volumeBytes - quota.projectBytes < scope.postgres.protectedBytes
+        )
+          return null;
+      } else if (quota) return null;
       if (serviceImage) {
         if (result.stage !== "starting" && result.stage !== "ready")
           return null;

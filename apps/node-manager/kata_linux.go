@@ -172,9 +172,10 @@ func allocate(path string, size int64) error {
 }
 
 func (cmd executionCommand) scratchBytes() int64 {
-	// The broker mounts a separately reserved durable database volume.
+	// A database has two filesystems. Keep half of the measured overhead
+	// for the durable volume, including its metadata and final partial page.
 	if cmd.Postgres != nil {
-		return cmd.Filesystem
+		return cmd.Filesystem / 2
 	}
 	return cmd.Storage + cmd.Filesystem
 }

@@ -183,9 +183,25 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   const readDatabase = () =>
     Effect.runPromise(requestExecutionProof(postgres, node.publicKey));
   reply = node.attest(postgres, ready);
-  assert.deepEqual((await readDatabase())?.observation, ready);
-  reply = node.attest(postgres, {
+  assert.equal(await readDatabase(), null);
+  const database = {
     ...ready,
+    postgresQuota: { projectBytes: 1_001_390_080, volumeBytes: 3_150_004_224 },
+  };
+  reply = node.attest(postgres, database);
+  assert.deepEqual((await readDatabase())?.observation, database);
+  for (const postgresQuota of [
+    { projectBytes: 999_972_864, volumeBytes: 3_150_004_224 },
+    { projectBytes: 1_001_390_080, volumeBytes: 3_147_483_648 },
+    // This leaves too little of the filesystem budget for execution scratch.
+    { projectBytes: 1_001_390_080, volumeBytes: 3_200_000_000 },
+    { projectBytes: 1_100_000_000, volumeBytes: 4_000_000_000 },
+  ]) {
+    reply = node.attest(postgres, { ...ready, postgresQuota });
+    assert.equal(await readDatabase(), null);
+  }
+  reply = node.attest(postgres, {
+    ...database,
     image: "sha256:" + "8".repeat(64),
   });
   assert.equal(await readDatabase(), null);

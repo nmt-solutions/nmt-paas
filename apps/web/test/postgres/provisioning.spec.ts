@@ -120,7 +120,17 @@ test("an owner provisions a private database without an application and keeps da
   expect((await again.query("SELECT * FROM ledger")).rows).toEqual([
     { id: 65 },
   ]);
+  const retained = await again.query(
+    "SELECT pg_total_relation_size('ledger') AS bytes",
+  );
   await again.end();
+  await dialog.getByText(/Data usage/).click();
+  await expect(
+    dialog.getByText(
+      `${Number(retained.rows[0].bytes).toLocaleString("en-US")} of 1,000,000,000 bytes`,
+    ),
+  ).toBeVisible();
+  await dialog.getByText(/Data usage/).click();
   await expect(dialog.getByText("External access off")).toBeVisible();
   expect(await postgres.denied("external", secret)).toBe(true);
   await page.setViewportSize({ width: 375, height: 812 });
@@ -200,6 +210,7 @@ test("an owner provisions a private database without an application and keeps da
     ).toBeVisible();
     await expect(other.getByRole("region", { name: "Ledger" })).toHaveCount(0);
     for (const data of [
+      { ...scope, action: "read" },
       { ...scope, action: "password" },
       { ...scope, action: "enable", version: 3, addresses: ["127.0.0.1"] },
     ]) {

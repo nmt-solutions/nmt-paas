@@ -108,6 +108,15 @@ func (k kataAdapter) inspect(ctx context.Context, cmd executionCommand) (observa
 		if err != nil || !runningSandbox(cmd) {
 			return observation{}, errUnconfirmed
 		}
+		if cmd.Postgres != nil {
+			// Measure on the host. Never accept the broker's declared size
+			// as evidence that the active writer has a hard quota.
+			quota, err := inspectPostgresQuota(fs+"/data", cmd, false)
+			if err != nil {
+				return observation{}, errUnconfirmed
+			}
+			reply.Guest.PostgresQuota = quota
+		}
 		if cmd.Action == "renew" && reply.Guest.State == "running" && !renewUnit(ctx, cmd) {
 			return observation{}, errUnconfirmed
 		}
