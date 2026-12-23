@@ -164,6 +164,7 @@ export function hardwareChoices(
       if (
         reports.length === 1 &&
         report?.status === "VALIDATED" &&
+        (kind !== "database" || report.measurements) &&
         report.cpuMillicores === size.cpuMillicores &&
         report.memoryBytes === size.memoryBytes &&
         required.every((id) => report.passed.includes(id))
@@ -177,4 +178,54 @@ export function hardwareChoices(
     }
   }
   return choices;
+}
+
+// A verified endpoint alone says nothing about the steps between it and
+// the current writer. Every guest must fit the same retained volume and host.
+export function postgresSizes(
+  plan: string,
+  current: ServiceHardware,
+  evidence: unknown,
+) {
+  const terms = planTerms(plan);
+  const profiles = Option.getOrUndefined(decodeEvidence(evidence))?.profiles;
+  const measurements = (size: ServiceHardware) =>
+    profiles?.find(
+      (entry) =>
+        entry.workload === "database" &&
+        entry.profileId === size.profileId &&
+        entry.storageBytes === current.storageBytes,
+    )?.measurements;
+  const host = measurements(current);
+  if (!host) return [];
+  const sizes = hardwareChoices(terms, "database", evidence).filter((size) => {
+    const sample = measurements(size);
+    return (
+      size.storageBytes === current.storageBytes &&
+      sample?.hostId === host.hostId &&
+      sample.bundleDigest === host.bundleDigest
+    );
+  });
+  if (!sizes.some((size) => isDeepStrictEqual(size, current))) return [];
+
+  const pg = catalog.postgresqlCatalog;
+  const ceiling = Math.min(
+    terms.postgresql.maxAutoscalingCu,
+    pg.maximumAutoscalingCu,
+  );
+  return sizes.map((hardware) => {
+    const cu = hardware.milliCu / 1000;
+    const maxima: number[] = [];
+    for (const next of pg.fixedCuSizes) {
+      if (next <= cu) continue;
+      if (
+        next > ceiling ||
+        next - cu > pg.maximumAutoscalingSpreadCu ||
+        !sizes.some((size) => size.milliCu === next * 1000)
+      )
+        break;
+      maxima.push(next);
+    }
+    return { hardware, cu, maxima };
+  });
 }

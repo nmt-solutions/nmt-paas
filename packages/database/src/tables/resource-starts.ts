@@ -29,6 +29,8 @@ export type PhysicalReservation = {
   protectedBytes: number;
 };
 
+export type PostgresRange = { min: number; max: number };
+
 export type Execution = {
   postgres?: {
     version: "18.6";
@@ -39,6 +41,7 @@ export type Execution = {
   postgresGrant?: string;
   postgresReady?: boolean;
   postgresStopReason?:
+    | "resize"
     | "idle"
     | "manual"
     | "administrative"
@@ -47,7 +50,14 @@ export type Execution = {
     | "quota"
     | "pressure";
   postgresWakeFrom?: string;
+  postgresResize?: { hardware: ServiceHardware; range?: PostgresRange };
+  postgresSizeVersion?: number;
+  postgresRange?: PostgresRange;
+  postgresLoad?: "up" | "down";
+  postgresIdleElapsed?: number;
+  postgresReplacing?: boolean;
   postgresIdle?: {
+    preferredSeconds?: number | null;
     version: number;
     seconds: number | null;
     minimum: number;

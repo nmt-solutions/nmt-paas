@@ -6,8 +6,60 @@ import {
   planTerms,
   postgresIdlePolicy,
 } from "../src/services/platform-catalog";
-import { hardwareChoices } from "../src/services/hardware-profiles";
+import {
+  hardwareChoices,
+  postgresSizes,
+} from "../src/services/hardware-profiles";
 import { fixtureEvidence } from "../test/hardware-evidence";
+
+test("PostgreSQL offers only measured fixed sizes and uninterrupted autoscaling ranges on this volume", () => {
+  const evidence = fixtureEvidence();
+  const base = evidence.profiles.find((item) => item.profileId === "pg-0.25")!;
+  const [current] = hardwareChoices(planTerms("Free"), "database", evidence);
+  const sizes = [
+    0.25,
+    0.5,
+    0.75,
+    ...Array.from({ length: 57 }, (_, i) => i + 1),
+  ];
+  evidence.profiles = sizes.map((cu) => ({
+    ...structuredClone(base),
+    profileId: "pg-" + cu,
+    cpuMillicores: 1000 * cu,
+    memoryBytes: 4_000_000_000 * cu,
+  }));
+  const choices = (plan: string) => postgresSizes(plan, current!, evidence);
+  const fixed = (plan: string) => choices(plan).map((size) => size.cu);
+  const maxima = (min: number) =>
+    choices("Pro").find((size) => size.cu === min)?.maxima;
+  assert.deepEqual(fixed("Free"), [0.25, 0.5, 1, 2]);
+  assert.deepEqual(
+    fixed("Starter"),
+    [0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+  );
+  assert.deepEqual(
+    fixed("Pro").slice(18),
+    [
+      18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52,
+      54, 56,
+    ],
+  );
+  assert.deepEqual(maxima(8), [9, 10, 11, 12, 13, 14, 15, 16]);
+  assert.deepEqual(maxima(0.25), [0.5, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(maxima(16), []);
+  assert.deepEqual(maxima(18), []);
+  evidence.profiles.find((p) => p.profileId === "pg-2")!.measurements.hostId =
+    "5".repeat(64);
+  evidence.profiles.find((p) => p.profileId === "pg-11")!.status = "UNTESTED";
+  Reflect.deleteProperty(
+    evidence.profiles.find((p) => p.profileId === "pg-16")!,
+    "measurements",
+  );
+  assert.deepEqual(maxima(0.25), [0.5, 1]);
+  assert.deepEqual(maxima(8), [9, 10]);
+  assert.deepEqual(maxima(14), [15]);
+  assert.deepEqual(fixed("Free"), [0.25, 0.5, 1]);
+});
 
 test("database idle time follows the current plan and fixed size", () => {
   assert.deepEqual(postgresIdlePolicy("Free", 250, null), {
@@ -74,6 +126,8 @@ test("hardware requires matching measurements for the runtime, workload, volume 
   ]);
   assert.deepEqual(hardwareChoices(free, "backend", evidence), []);
   assert.equal(hardwareChoices(free, "frontend", evidence).length, 1);
+  const missingMeasurements = structuredClone(report);
+  Reflect.deleteProperty(missingMeasurements, "measurements");
 
   for (const change of [
     { catalogVersion: "old" },
@@ -88,6 +142,7 @@ test("hardware requires matching measurements for the runtime, workload, volume 
       },
     },
     { profiles: [report, { ...report, status: "FAILED" }] },
+    { profiles: [missingMeasurements] },
     ...[
       { workload: "backend" },
       { status: "UNTESTED" },

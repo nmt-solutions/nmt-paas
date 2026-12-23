@@ -20,7 +20,9 @@ import {
 } from "@repo/api-sdk/node-execution";
 import { confirmedIdleStop, PostgresAdmission } from "./postgres-admission";
 import { PostgresActivity } from "./postgres-activity";
-import { suspendIdlePostgres } from "./bounded-executions";
+import { resizePostgres, suspendIdlePostgres } from "./bounded-executions";
+import { postgresSizes } from "./hardware-profiles";
+import { RuntimeEvidence } from "./service-hardware";
 import { catalog, postgresIdlePolicy } from "./platform-catalog";
 import {
   installStorageGuard,
@@ -252,6 +254,17 @@ const version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PostgresCommand = Schema.Union([
   Schema.Struct({
     ...PostgresTarget.fields,
+    action: Schema.Literal("resize"),
+    version,
+    choice: Schema.Union([
+      Schema.Struct({ cu: Schema.Number }),
+      Schema.Struct({
+        range: Schema.Struct({ min: Schema.Number, max: Schema.Number }),
+      }),
+    ]),
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
     action: Schema.Literal("idle"),
     version,
     seconds: Schema.NullOr(Schema.Int),
@@ -282,6 +295,20 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
 ) {
   const approval = yield* PostgresAdmission;
   if (!approval) return yield* denied();
+  const evidence = yield* RuntimeEvidence;
+  if (input.action === "resize") {
+    yield* resizePostgres(target, input.version, input.choice).pipe(
+      Effect.mapError((error) => {
+        if (error._tag === "ResizeUnavailable")
+          return new SecretError({ status: 409 });
+        if (error._tag === "SizeUnavailable")
+          return new SecretError({ status: 400 });
+        return denied();
+      }),
+      Effect.uninterruptible,
+    );
+    return { accepted: true };
+  }
   const custody = yield* SecretCustody;
   let change: { version: number; addresses: string[] } | undefined;
   if (input.action === "enable") {
@@ -343,6 +370,15 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
         return {
           sleeping,
           idle,
+          compute: {
+            cu: hardware.milliCu / 1000,
+            version: run.postgresSizeVersion ?? 0,
+            range: run.postgresRange,
+            waiting: !!run.postgresLoad,
+            sizes: postgresSizes(plan, hardware, evidence).map(
+              ({ cu, maxima }) => ({ cu, maxima }),
+            ),
+          },
           ...policy,
           storage: {
             limit: hardware.storageBytes,
@@ -548,7 +584,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
     const probe = yield* connect(() =>
       open("consumer", Redacted.value(consumer).toString()),
     );
-    yield* Effect.tryPromise({
+    const priorSeconds = yield* Effect.tryPromise({
       try: async () => {
         const result = await probe.query(
           `SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user
@@ -563,7 +599,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
           [consumerAddress],
         );
         if (result.rowCount !== 1) throw denied();
-        await database.transaction(async (tx) => {
+        return database.transaction(async (tx) => {
           const { key, run } = await writer(tx, command, approval.image, grant);
           await tx
             .update(starts)
@@ -575,11 +611,12 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
               },
             })
             .where(key);
+          return run.postgresIdleElapsed;
         });
       },
       catch: failure,
     });
-    return { monitor, grant, image: approval.image };
+    return { monitor, grant, image: approval.image, priorSeconds };
   },
   Effect.scoped,
   Effect.provide(SecretRoot.layer),
@@ -595,7 +632,7 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
   volume: PostgresVolume = mountedPostgresVolume(command),
 ) {
   const lifetime = yield* Effect.scope;
-  const { monitor, grant, image } = yield* authorizePostgres(
+  const { monitor, grant, image, priorSeconds } = yield* authorizePostgres(
     command,
     open,
     volume,
@@ -604,20 +641,32 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
   const refresh = Effect.tryPromise({
     try: async () => {
       const storage = await measureStorage(monitor, command, volume);
-      const elapsed = await activity.idleSeconds(monitor);
+      const elapsed = await activity.idleSeconds(monitor, priorSeconds);
       return database.transaction(async (tx) => {
         const { key, run, hardware, plan } = await writer(tx, command, image, {
           watch: grant,
         });
-        await tx
-          .update(starts)
-          .set({ execution: { ...run, postgresStorage: storage } })
-          .where(key);
         const { seconds } = postgresIdlePolicy(
           plan,
           hardware.milliCu,
           run.postgresIdle?.seconds,
         );
+        const load = activity.load(
+          run,
+          hardware.milliCu / 1000,
+          storage.pressure === "normal" && (!seconds || elapsed < seconds),
+        );
+        await tx
+          .update(starts)
+          .set({
+            execution: {
+              ...run,
+              postgresStorage: storage,
+              postgresLoad: load,
+              postgresIdleElapsed: load === "down" ? elapsed : undefined,
+            },
+          })
+          .where(key);
         if (storage.pressure === "normal" && seconds && elapsed >= seconds)
           return run.postgresIdle?.version ?? 0;
       });

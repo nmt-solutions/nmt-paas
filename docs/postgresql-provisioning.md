@@ -103,5 +103,5 @@ broker mounts, quota enforcement, guest isolation, network attachments,
 external certificates and real host evidence still need acceptance on the
 approved machine. No live endpoint is configured here. See
 [PostgreSQL storage](postgresql-storage.md) for the broker contract,
-quota checks and pressure tests. Automatic scaling and backup workflows
-belong to subsequent stories.
+quota checks and pressure tests. See [PostgreSQL resizing](postgresql-resizing.md)
+for fixed and automatic size changes. Backup workflows belong to subsequent stories.
