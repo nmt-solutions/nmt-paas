@@ -1,7 +1,8 @@
 # NMT PaaS
 
-NMT PaaS manages projects containing independently requested application,
-database, and background-job services.
+NMT Deploy is the self-service platform as a service (PaaS) that NMT Solutions
+is building and will operate. Customers manage projects containing independently
+requested application, database, and background-job services.
 
 ## Language
 
