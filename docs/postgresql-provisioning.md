@@ -67,9 +67,12 @@ its prerequisites on the separate approved Linux host.
 - The private broker invokes `initializePostgres` with the original start
   command and certificate-verifying TLS clients for the dedicated cluster.
   Use a one-time bootstrap credential only on first initialization. Limit
-  `pg_hba.conf` to SCRAM over TLS on database `postgres` with a single
-  management source address for `postgres` and a separate consumer attachment
-  for `nmt_consumer`. Readiness requires SQL and signed guest observations.
+  `pg_hba.conf` to two allow rules for SCRAM over TLS on database `postgres`.
+  Give `postgres` and `nmt_consumer` distinct single source addresses
+  (IPv4 /32 or IPv6 /128). Both must match the observed SQL connections.
+  A wider rule blocks readiness even after a restart. Stop the database,
+  correct the rules and retry with the retained volume. Readiness also
+  requires signed guest observations.
   Keep the management connection, private keys and bootstrap material out of
   guest application configuration, logs, command arguments and customer APIs.
 - Run `postgresGateway` outside the guest. Bind an authenticated owner or

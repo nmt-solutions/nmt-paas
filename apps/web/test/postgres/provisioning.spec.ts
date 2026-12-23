@@ -94,6 +94,23 @@ test("an owner provisions a private database without an application and keeps da
   await expect(dialog.getByText(/Database stopped/)).toBeVisible();
   await stopped;
   expect(await postgres.denied("private", secret)).toBe(true);
+
+  // A restored cluster must authorize only its single consumer attachment.
+  // Keep both test listeners on loopback, including the misconfigured case.
+  await postgres.setConsumerNetwork("127.0.0.0/24");
+  await click("Request start");
+  await click("Start database");
+  await expect(dialog.getByText(/Recovery required/)).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    dialog.getByRole("button", { name: "Show password" }),
+  ).toHaveCount(0);
+  expect(await postgres.denied("private", secret)).toBe(true);
+  await click("Stop database");
+  await expect(dialog.getByText(/Database stopped/)).toBeVisible();
+  await postgres.setConsumerNetwork("127.0.0.1/32");
+
   await click("Request start");
   await click("Start database");
   await expect(dialog.getByText("PostgreSQL 18.6 running")).toBeVisible({

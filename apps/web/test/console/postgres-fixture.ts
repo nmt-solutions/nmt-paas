@@ -10,6 +10,17 @@ import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
 import { domainTLS } from "./domain-tls";
 
+function writeAccessRules(
+  data: string,
+  network: "127.0.0.0/24" | "127.0.0.1/32",
+) {
+  return writeFile(
+    join(data, "pg_hba.conf"),
+    "hostssl postgres postgres ::1/128 scram-sha-256\n" +
+      `hostssl postgres nmt_consumer ${network} scram-sha-256\n`,
+  );
+}
+
 async function freePort() {
   const server = createServer();
   server.listen(0, "127.0.0.1");
@@ -97,6 +108,10 @@ export async function postgresFixture(
   };
   return {
     sourceId,
+    async setConsumerNetwork(network: "127.0.0.0/24" | "127.0.0.1/32") {
+      if (!cluster || writer) throw new Error("Expected a stopped fixture");
+      await writeAccessRules(cluster, network);
+    },
     async close() {
       if (manager.connected) {
         const exited = once(manager, "exit");
@@ -142,11 +157,7 @@ export async function postgresFixture(
           );
           await writeFile(join(data, "server.key"), key, { mode: 0o600 });
           await writeFile(join(data, "server.crt"), cert);
-          await writeFile(
-            join(data, "pg_hba.conf"),
-            "hostssl postgres postgres ::1/128 scram-sha-256\n" +
-              "hostssl postgres nmt_consumer 127.0.0.1/32 scram-sha-256\n",
-          );
+          await writeAccessRules(data, "127.0.0.1/32");
         } else if (
           data !== cluster ||
           !(await readFile(join(data, "PG_VERSION"), "utf8")).startsWith("18")

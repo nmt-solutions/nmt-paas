@@ -313,6 +313,33 @@ async function prepare(
   await client.query("COMMIT");
 }
 
+// A successful login alone cannot prove that a wider network is excluded.
+// Count every rule except explicit denials, including unparseable entries.
+async function verifyAttachments(client: Client) {
+  const { rows } = await client.query<{ address: string }>(`
+    WITH rules AS (
+      SELECT address, user_name,
+        error IS NULL AND type = 'hostssl' AND auth_method = 'scram-sha-256'
+        AND database = ARRAY['postgres']
+        AND netmask IN ('255.255.255.255', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+          AS single_host
+      FROM pg_catalog.pg_hba_file_rules
+      WHERE error IS NOT NULL OR auth_method IS DISTINCT FROM 'reject'
+    )
+    SELECT address FROM rules
+    WHERE single_host AND user_name = ARRAY['nmt_consumer']
+      AND address <> host(inet_client_addr())
+      AND (SELECT count(*) FROM rules) = 2
+      AND EXISTS (
+        SELECT FROM rules
+        WHERE single_host AND user_name = ARRAY['postgres']
+          AND address = host(inet_client_addr())
+      )`);
+  const address = rows[0]?.address;
+  if (!address || !addressKey(address)) throw denied();
+  return address;
+}
+
 // The broker supplies dedicated TLS connections, never customer URLs. It
 // must prove both logins against this volume before the guest can serve.
 export const initializePostgres = Effect.fn("initializePostgres")(
@@ -337,7 +364,7 @@ export const initializePostgres = Effect.fn("initializePostgres")(
         ? open("bootstrap")
         : open("admin", Redacted.value(admin).toString()),
     );
-    yield* Effect.tryPromise({
+    const consumerAddress = yield* Effect.tryPromise({
       try: async () => {
         const { rows } =
           await client.query(`SELECT current_user='postgres' AND current_database()='postgres'
@@ -345,14 +372,9 @@ export const initializePostgres = Effect.fn("initializePostgres")(
         AND current_setting('fsync')='on' AND current_setting('full_page_writes')='on'
         AND current_setting('synchronous_commit')='on'
         AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())
-        AND NOT EXISTS (SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL
-          OR (auth_method <> 'reject' AND (type <> 'hostssl' OR auth_method <> 'scram-sha-256'
-          OR database <> ARRAY['postgres'] OR user_name NOT IN (ARRAY['postgres'], ARRAY['nmt_consumer'])
-          OR (user_name = ARRAY['postgres'] AND
-            (address IS DISTINCT FROM host(inet_client_addr()) OR
-             netmask NOT IN ('255.255.255.255','ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'))))))
         AS verified`);
         if (!rows[0]?.verified) throw denied();
+        const address = await verifyAttachments(client);
         if (command.postgres?.initialize) {
           await prepare(
             client,
@@ -366,6 +388,7 @@ export const initializePostgres = Effect.fn("initializePostgres")(
           [command.volumeId],
         );
         if (marker.rowCount !== 1) throw denied();
+        return address;
       },
       catch: failure,
     });
@@ -390,13 +413,16 @@ export const initializePostgres = Effect.fn("initializePostgres")(
     );
     yield* Effect.tryPromise({
       try: async () => {
-        const result =
-          await probe.query(`SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user
+        const result = await probe.query(
+          `SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user
+        AND host(inet_client_addr())=$1
         AND rolname='nmt_consumer' AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
         AND rolconnlimit=24 AND has_schema_privilege('app','CREATE')
         AND NOT has_schema_privilege('nmt_control','USAGE')
         AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=pg_roles.oid)
-        AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`);
+        AND (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`,
+          [consumerAddress],
+        );
         if (result.rowCount !== 1) throw denied();
         await database.transaction(async (tx) => {
           const { key, run } = await writer(tx, command, approval.image, grant);
