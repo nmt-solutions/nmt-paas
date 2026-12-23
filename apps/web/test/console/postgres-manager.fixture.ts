@@ -6,7 +6,12 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
 import * as Effect from "effect/Effect";
-import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
+import {
+  buildGrant,
+  type ExecutionCommand,
+} from "@repo/api-sdk/node-execution";
+import { spawn } from "node:child_process";
+import { toolEnvironment } from "../../src/services/postgres-physical";
 
 if (!/[\\/]\.console-e2e-[^\\/]+[\\/]web$/.test(process.cwd()))
   throw new Error("Expected disposable console");
@@ -50,6 +55,64 @@ type Attachment = Parameters<typeof network.postgresGateway>[0];
 let current: ReturnType<Attachment["current"]>;
 let ports: Record<string, number> | undefined;
 const endpoint = new AbortController();
+let recoverRows:
+  | ((backupId: string, password: string, port: number) => Promise<number[]>)
+  | undefined;
+
+// Only this disposable test process may start a second, isolated reader.
+// The recovered settings and credentials never replace the live writer.
+async function readRecovered(
+  data: string,
+  port: number,
+  password: string,
+  ca: string,
+  serviceId: string,
+) {
+  async function control(...args: string[]) {
+    const processHandle = spawn("pg_ctl", ["-D", data, "-w", ...args], {
+      windowsHide: true,
+      timeout: 20_000,
+      stdio: "ignore",
+      env: {
+        ...toolEnvironment(process.env),
+        TEMP: data,
+        HOME: data,
+      },
+    });
+    const [code] = await once(processHandle, "exit");
+    if (code !== 0) throw new Error("Disposable recovery failed");
+  }
+  const client = new Client({
+    host: "127.0.0.1",
+    port,
+    ssl: { ca, servername: serviceId + ".postgres.internal" },
+    database: "postgres",
+    user: "nmt_consumer",
+    password,
+    connectionTimeoutMillis: 3000,
+  });
+  try {
+    // Keep the open log outside PGDATA so recovery can fsync every file.
+    await control(
+      "-l",
+      resolve(data, "..", "reader.log"),
+      "-o",
+      `-h 127.0.0.1 -p ${port} -c ssl=on -c unix_socket_directories= -c default_transaction_read_only=on`,
+      "start",
+    );
+    await client.connect();
+    const result = await client.query<{ id: number }>(
+      "SELECT id FROM app.records ORDER BY id",
+    );
+    return result.rows.map((row) => row.id);
+  } finally {
+    try {
+      await client.end();
+    } finally {
+      await control("-m", "fast", "stop");
+    }
+  }
+}
 
 // Fixed management operations over the fixture's IPC channel only. Never
 // disclose administration material to a browser or arbitrary SQL client.
@@ -143,6 +206,8 @@ process.on(
     scope,
     ports: previous,
     action,
+    backupId,
+    password,
     seconds,
     data,
     port,
@@ -154,6 +219,8 @@ process.on(
     scope: ExecutionCommand;
     ports?: Record<string, number>;
     action?: string;
+    backupId?: string;
+    password?: string;
     seconds?: number;
     data: string;
     port: number;
@@ -175,6 +242,13 @@ process.on(
       process.send!({ id });
       return;
     }
+    if (backupId && password) {
+      const rows = await recoverRows?.(backupId, password, port).catch(
+        () => null,
+      );
+      process.send!({ id, rows });
+      return;
+    }
     if (action && maintenance) {
       const status = await recovery(maintenance, action).catch(() => null);
       process.send!({ id, status });
@@ -187,6 +261,12 @@ process.on(
     let ready = false;
     const program = Effect.gen(function* () {
       const activity = new PostgresActivity(() => performance.now() + offset);
+      const connection = {
+        scratch: resolve(".."),
+        address: "::1",
+        port,
+        caFile: resolve(data, "server.crt"),
+      };
       const monitor = yield* db.initializePostgres(
         scope,
         (role, password) => {
@@ -204,8 +284,28 @@ process.on(
         },
         activity,
         { volumeId: scope.volumeId, usedBytes: () => clusterBytes(data) },
+        connection,
       );
       yield* Effect.tryPromise(async () => {
+        recoverRows = async (backupId, password, recoveryPort) => {
+          const {
+            inspectPostgresBackup,
+          }: typeof import("../../src/services/postgres-backup-broker") =
+            await import(services("postgres-backup-broker"));
+          return inspectPostgresBackup(
+            {
+              source: scope,
+              image: scope.postgres!.image,
+              grant: buildGrant(scope),
+              monitor: maintenance!,
+              connection,
+            },
+            backupId,
+            signal,
+            (path) =>
+              readRecovered(path, recoveryPort, password, ca, scope.serviceId),
+          );
+        };
         current = {
           activity,
           target: scope,

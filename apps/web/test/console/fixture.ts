@@ -69,6 +69,7 @@ type ConsoleWorker = {
     | "postgresStorage"
     | "postgresIdle"
     | "postgresResize"
+    | "postgresBackup"
     | "pending"
     | "identity"
     | "import"
@@ -100,7 +101,8 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "postgres" ||
         suite === "postgresStorage" ||
         suite === "postgresIdle" ||
-        suite === "postgresResize";
+        suite === "postgresResize" ||
+        suite === "postgresBackup";
       const integrations = postgresSuite
         ? "capacity"
         : suite === "apply" ||
@@ -327,7 +329,12 @@ export const test = base.extend<object, ConsoleWorker>({
         const serviceKey = randomBytes(32).toString("hex");
         if (integrations === "release" || postgresSuite) {
           const connect = postgresSuite
-            ? host.setupPostgres
+            ? (directory: string, config: Record<string, string>) =>
+                host.setupPostgres(
+                  directory,
+                  config,
+                  suite === "postgresBackup",
+                )
             : host.releases.connect.bind(host.releases);
           cleanup.defer(
             await connect(dir, {

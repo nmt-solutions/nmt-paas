@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { backupView } from "@/services/postgres-backups";
 
 type Target = {
   projectId: number;
@@ -14,6 +15,7 @@ type Target = {
 };
 
 type Policy = {
+  backups?: Awaited<ReturnType<typeof backupView>>;
   sleeping: boolean;
   compute: {
     cu: number;
@@ -338,6 +340,126 @@ function ComputeSettings({
   );
 }
 
+function Backups({
+  target,
+  data,
+  refresh,
+}: {
+  target: Target;
+  data: NonNullable<Policy["backups"]>;
+  refresh: () => Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pending = data.points.some((point) =>
+    ["queued", "writing", "checking"].includes(point.state),
+  );
+  let status = data.points.length ? "Verified" : "Waiting";
+  if (pending) status = "In progress";
+  if (data.failure) status = "Needs attention";
+
+  async function submit(command: object) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await request(target, command);
+    } catch {
+      setFailed(true);
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="min-w-0 border-t pt-2">
+      <summary className="cursor-pointer font-medium">
+        Backups · {status}
+      </summary>
+      <div className="mt-2 grid min-w-0 gap-2">
+        {data.failure && (
+          <p role="alert">
+            {data.failure === "space"
+              ? "Backup space full. New backups may fail."
+              : "Archive check failed. Only verified backups are available."}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {data.snapshots} of {data.slots} snapshots
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || !data.canSnapshot}
+            onClick={() =>
+              void submit({
+                action: "snapshot",
+                submissionId: crypto.randomUUID(),
+              })
+            }
+          >
+            Create snapshot
+          </Button>
+        </div>
+        {failed && (
+          <p role="alert">Check the latest backup status and try again.</p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Encrypted backups every{" "}
+          {data.intervalHours === 1 ? "hour" : data.intervalHours + " hours"}{" "}
+          while running. Kept for {data.days} days or longer for recovery.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          Account backup storage · {data.bytes.toLocaleString("en-US")} of{" "}
+          {data.limit.toLocaleString("en-US")} bytes
+        </p>
+        <ul className="grid max-h-52 gap-2 overflow-auto">
+          {data.points.map((point) => (
+            <li key={point.id} className="border-t pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span>
+                  {point.kind === "manual" ? "Snapshot" : "Automatic"} ·{" "}
+                  {point.state === "verified"
+                    ? "Verified"
+                    : point.state === "unavailable"
+                      ? "Unavailable"
+                      : point.state === "checking"
+                        ? "Checking"
+                        : "Creating"}
+                </span>
+                {point.verifiedAt && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || !data.canCheck}
+                    onClick={() =>
+                      void submit({ action: "verify", backupId: point.id })
+                    }
+                  >
+                    Check backup
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {new Date(point.createdAt).toLocaleString()} ·{" "}
+                {point.bytes.toLocaleString("en-US")} bytes
+              </p>
+              {point.state === "verified" && point.verifiedAt && (
+                <p className="text-xs text-muted-foreground">
+                  Checked {new Date(point.verifiedAt).toLocaleString()} · Keep
+                  through {new Date(point.expiresAt).toLocaleDateString()}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
 function DatabaseStatus({ target, refresh }: DatabaseProps) {
   const { data, refetch, isError } = useQuery<Policy>({
     queryKey: ["postgresAccess", target],
@@ -405,6 +527,9 @@ function DatabaseStatus({ target, refresh }: DatabaseProps) {
             refresh={refetch}
           />
         </>
+      )}
+      {policy.backups && (
+        <Backups target={target} data={policy.backups} refresh={refetch} />
       )}
       <details className="min-w-0 border-t pt-2">
         <summary className="cursor-pointer font-medium">
