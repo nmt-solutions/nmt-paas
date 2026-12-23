@@ -169,6 +169,28 @@ function ownedService(ownerId: string, input: typeof HardwareTarget.Type) {
   );
 }
 
+// A saved CPU and memory change cannot provision a different disk. The
+// last serving guest owns the retained volume, even after a failed resize.
+function retainedAppBytes(
+  ownerId: string,
+  input: typeof HardwareTarget.Type,
+  environmentId: string | typeof Projects.productionEnvironmentId,
+) {
+  return sql<number | null>`(
+    select (app.hardware->>'storageBytes')::bigint
+    from ${starts} app
+    where app."ownerId" = ${ownerId} and app."projectId" = ${input.projectId}
+      and app."environmentId" = ${environmentId}
+      and app."serviceId" = ${input.serviceId}
+      and app.workload in ('frontend','backend')
+      and app.state = 'released'
+      and app.execution->>'production' = 'serving'
+      and app.execution->>'retainedVolumeId' is not null
+    order by (app.execution->>'generation')::bigint desc
+    limit 1
+  )`.mapWith(Number);
+}
+
 export const serviceHardware = Effect.fn("serviceHardware")(function* (
   ownerId: string,
   input: typeof HardwareTarget.Type,
@@ -179,6 +201,11 @@ export const serviceHardware = Effect.fn("serviceHardware")(function* (
         .select({
           kind: services.kind,
           selection: input.hook ? services.hookHardware : services.hardware,
+          retainedBytes: retainedAppBytes(
+            ownerId,
+            input,
+            Projects.productionEnvironmentId,
+          ),
           plan: UserAccounts.plan,
         })
         .from(services)
@@ -201,7 +228,11 @@ export const serviceHardware = Effect.fn("serviceHardware")(function* (
   const evidence = yield* RuntimeEvidence;
   return {
     selection: service.selection,
-    choices: hardwareChoices(terms, service.kind, evidence, input.hook),
+    choices: hardwareChoices(terms, service.kind, evidence, input.hook).filter(
+      (item) =>
+        service.retainedBytes === null ||
+        item.storageBytes === service.retainedBytes,
+    ),
   };
 });
 
@@ -213,11 +244,18 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        await lockProject(tx, ownerId, input.projectId);
+        const project = await lockProject(tx, ownerId, input.projectId);
         const { terms } = await lockAccountPlan(tx, ownerId);
         const scope = ownedService(ownerId, input);
         const [service] = await tx
-          .select({ kind: services.kind })
+          .select({
+            kind: services.kind,
+            retainedBytes: retainedAppBytes(
+              ownerId,
+              input,
+              project.environmentId,
+            ),
+          })
           .from(services)
           .where(scope)
           .for("update");
@@ -242,7 +280,11 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
             choice.profileId === input.profileId &&
             choice.storageBytes === input.storageBytes,
         );
-        if (!hardware) {
+        if (
+          !hardware ||
+          (service.retainedBytes !== null &&
+            hardware.storageBytes !== service.retainedBytes)
+        ) {
           throw new SizeUnavailable();
         }
 

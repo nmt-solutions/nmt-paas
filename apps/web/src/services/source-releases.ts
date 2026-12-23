@@ -793,7 +793,10 @@ export async function validateRelease(
       prior.release?.id !== release.id ||
       prior.release.image !== image ||
       prior.release.slot !== slot ||
-      !isDeepStrictEqual(prior.hardware, service.hardware) ||
+      !isDeepStrictEqual(
+        operation.action === "start" ? request.hardware : prior.hardware,
+        service.hardware,
+      ) ||
       !isDeepStrictEqual(
         operation.resizeHardware ?? prior.hardware,
         request.hardware,

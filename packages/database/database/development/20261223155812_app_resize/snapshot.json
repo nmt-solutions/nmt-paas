@@ -5128,7 +5128,7 @@
       "table": "ResourceStarts"
     },
     {
-      "value": "(\"action\" in ('start','stop','restart') and \"resizeHardware\" is null)\n        or (\"action\" = 'resize' and \"resizeHardware\" is not null)",
+      "value": "\"action\" = 'start'\n        or (\"action\" in ('stop','restart') and \"resizeHardware\" is null)\n        or (\"action\" = 'resize' and \"resizeHardware\" is not null)",
       "name": "service_operation_action",
       "entityType": "checks",
       "schema": "public",

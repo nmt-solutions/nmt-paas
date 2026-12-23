@@ -309,9 +309,11 @@ async function resumeService(
   service: typeof ProjectServices.$inferSelect,
   operationId: string,
   evidence: unknown,
+  action: "start" | "restart" | "resize",
   resizeHardware?: ServiceHardware,
 ) {
   const { execution, release, nodeId, workload } = request;
+  const hardware = resizeHardware ?? request.hardware;
   if (
     !release ||
     !execution?.cleanupReceipt ||
@@ -320,8 +322,9 @@ async function resumeService(
     execution.retainedVolumeId !== execution.volumeId ||
     request.state !== "released" ||
     execution.production !== "serving" ||
+    hardware.storageBytes !== request.hardware.storageBytes ||
     !isDeepStrictEqual(
-      request.hardware,
+      action === "start" ? hardware : request.hardware,
       runtimeChoice(service, request.plan, evidence),
     )
   )
@@ -330,11 +333,11 @@ async function resumeService(
     tx,
     request,
     workload,
-    resizeHardware ?? request.hardware,
+    hardware,
     {
       ...release,
       resume: {
-        ...(resizeHardware && { resize: true }),
+        ...(action === "resize" && { resize: true }),
         operationId,
         requestId: request.requestId,
         generation: execution.generation,
@@ -377,6 +380,10 @@ async function acceptServiceCommand(
       prior.targetRequestId !== requestId ||
       prior.generation !== generation ||
       prior.action !== action ||
+      (command.action === "start" &&
+        (prior.resizeHardware?.profileId !== command.startSize?.profileId ||
+          prior.resizeHardware?.catalogVersion !==
+            command.startSize?.catalogVersion)) ||
       (command.action === "resize" &&
         (prior.resizeHardware?.profileId !== command.profileId ||
           prior.resizeHardware.catalogVersion !== command.catalogVersion)) ||
@@ -402,7 +409,9 @@ async function acceptServiceCommand(
     !current ||
     current.target.requestId !== requestId ||
     current.target.version !== version ||
-    (action === "start" && !current.canStart) ||
+    (command.action === "start" &&
+      (!current.canStart ||
+        !isDeepStrictEqual(command.startSize, current.target.startSize))) ||
     (action === "stop" && !current.canStop) ||
     ((action === "restart" || action === "resize") && !current.canRestart)
   )
@@ -410,10 +419,19 @@ async function acceptServiceCommand(
   let resizeHardware;
   if (action !== "stop") {
     await requireIdle(tx, service.id, "build");
-    if (action === "start") {
-      await resumeService(tx, request, service, operationId, evidence);
+    if (!(await verifiedAppImage(tx, request))) throw new ReviewChanged();
+    if (command.action === "start") {
+      if (command.startSize) resizeHardware = current.hardware;
+      await resumeService(
+        tx,
+        request,
+        service,
+        operationId,
+        evidence,
+        "start",
+        resizeHardware,
+      );
     } else if (command.action === "resize") {
-      if (!(await verifiedAppImage(tx, request))) throw new ReviewChanged();
       resizeHardware = hardwareChoices(
         account.terms,
         service.kind,
@@ -992,6 +1010,7 @@ const execute = Effect.fn("execute")(function* (
           service,
           restart.operationId,
           evidence,
+          restart.action,
           restart.resizeHardware ?? undefined,
         );
       }

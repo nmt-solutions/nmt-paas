@@ -28,6 +28,13 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const status = dialog.getByRole("status");
+  const submit = async (command: object) =>
+    (
+      await page.request.post(origin + "/api/trpc/project.controlService", {
+        headers: { Origin: origin },
+        data: { json: command },
+      })
+    ).status();
   async function deploy(name: string) {
     await refreshCapacity();
     await button("Hardware for " + name).click();
@@ -106,6 +113,18 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   await expect(dialog.getByRole("alert")).toContainText(
     "Review the current release",
   );
+  expect(
+    await submit({
+      projectId: 501,
+      serviceId: store.serviceId,
+      requestId: store.requestId,
+      releaseId: store.release!.id,
+      generation: store.generation,
+      version: 0,
+      operationId: randomUUID(),
+      action: "restart",
+    }),
+  ).toBe(409);
   expect(guest("frontend")).toEqual(store);
   expect(await (await page.request.get(url + "&data")).text()).toBe(marker);
   await db.query(
@@ -148,13 +167,6 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   expect(host.workload.vms.size).toBe(2);
   const elapsed = host.workload.durations.get(store.executionId)!;
   expect(elapsed).toBeGreaterThan(0);
-  const submit = async (command: object) =>
-    (
-      await page.request.post(origin + "/api/trpc/project.controlService", {
-        headers: { Origin: origin },
-        data: { json: command },
-      })
-    ).status();
   expect(await Promise.all([submit(input), submit(input)])).toEqual([200, 200]);
   expect(await submit({ ...input, profileId: "free-256" })).toBe(404);
   expect(await submit({ ...input, operationId: randomUUID() })).toBe(409);
@@ -326,4 +338,78 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   await button("Release Store").click();
   await expect(dialog).toContainText("Desired stopped · Observed stopped");
   await expect(dialog).toContainText("1 vCPU · 1 GB · 1 CU");
+
+  // Saving a new size while stopped must not start a writer. An explicit
+  // start must still reopen the original volume at the selected size.
+  await refreshCapacity();
+  const runningLedger = guest("backend");
+  // Another environment's newer receipt cannot change production storage.
+  await db.query(
+    `INSERT INTO "ResourceStarts"
+      ("ownerId","requestId","projectId","environmentId","serviceId",workload,
+       hardware,state,deadline,plan,execution)
+     SELECT "ownerId",$1,"projectId",$2,"serviceId",workload,
+       jsonb_set(hardware,'{storageBytes}','1000000000'),'released',deadline,plan,
+       jsonb_build_object('production','serving','state','stopped',
+         'generation',100,'retainedVolumeId',$3::text)
+     FROM "ResourceStarts" WHERE "requestId"=$4`,
+    [randomUUID(), randomUUID(), randomUUID(), resized.requestId],
+  );
+  await button("Close dialog").click();
+  await button("Hardware for Store").click();
+  await dialog.getByLabel("CPU and memory").selectOption("free-256");
+  await expect(
+    dialog.getByLabel("Persistent data").locator("option"),
+  ).toHaveCount(1);
+  await expect(dialog.getByLabel("Persistent data")).toHaveValue("256000000");
+  const differentVolume = await page.request.post(
+    origin + "/api/trpc/project.saveHardware",
+    {
+      headers: { Origin: origin },
+      data: {
+        json: {
+          projectId: 501,
+          serviceId: store.serviceId,
+          profileId: "free-256",
+          catalogVersion: input.catalogVersion,
+          storageBytes: 1_000_000_000,
+        },
+      },
+    },
+  );
+  expect(differentVolume.status()).toBe(400);
+  await button("Save hardware").click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await button("Release Store").click();
+  await expect(dialog).toContainText("Desired stopped · Observed stopped");
+  expect([...host.workload.vms.keys()]).toEqual([runningLedger.executionId]);
+  await expect(dialog).toContainText("0.5 vCPU · 256 MB · 0.5 CU");
+  const staleStart = {
+    projectId: 501,
+    serviceId: store.serviceId,
+    requestId: resized.requestId,
+    releaseId: store.release!.id,
+    generation: resized.generation,
+    version: input.version + 2,
+    operationId: randomUUID(),
+    action: "start",
+  };
+  expect(await submit(staleStart)).toBe(409);
+  const start = page.waitForRequest((req) =>
+    req.url().includes("project.controlService"),
+  );
+  await button("Start service").click();
+  const startCommand = (await start).postDataJSON()["0"].json;
+  await expect(status).toHaveText("Running", { timeout: 15000 });
+  expect(await submit(startCommand)).toBe(200);
+  expect(await submit({ ...startCommand, startSize: undefined })).toBe(404);
+  expect(guest("frontend")).toMatchObject({
+    cpuMillicores: 500,
+    memoryBytes: 256_000_000,
+    volumeId: store.volumeId,
+    release: store.release,
+  });
+  expect(await (await page.request.get(url + "&data")).text()).toBe(marker);
+  expect(guest("backend")).toEqual(runningLedger);
 });

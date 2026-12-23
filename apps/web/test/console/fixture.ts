@@ -149,6 +149,7 @@ export const test = base.extend<object, ConsoleWorker>({
             if (suite === "replacement" || suite === "lifecycle")
               review.profiles.push({ ...free, workload: "backend" });
             if (suite === "resize") {
+              review.profiles.push({ ...free, storageBytes: 1_000_000_000 });
               review.profiles.push({ ...free, workload: "backend" });
               for (const workload of ["frontend", "backend"]) {
                 review.profiles.push({

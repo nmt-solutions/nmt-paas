@@ -27,6 +27,11 @@ installation and build inputs. A resize reuses the serving image even if
 the branch has moved. It does not build a new version or change job holds.
 The new size becomes the saved choice only when the guest is ready.
 
+For a stopped app, choose CPU and memory in **Hardware**. Saving keeps the
+app stopped and the disk size fixed. Open **Release** to check the saved
+size, then choose **Start service** to reopen the same image and volume.
+An older Start request cannot select a different size.
+
 If a reply is lost, use **Check service** to recover the pending operation.
 **Cancel resize** withdraws the new start while the original stop finishes.
 After a failed replacement, wait for cleanup to be confirmed. **Start

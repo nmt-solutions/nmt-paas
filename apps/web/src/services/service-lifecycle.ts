@@ -30,7 +30,17 @@ const serviceTarget = {
 export const ServiceCommand = Schema.Union([
   Schema.Struct({
     ...serviceTarget,
-    action: Schema.Literals(["start", "stop", "restart"]),
+    action: Schema.Literals(["stop", "restart"]),
+  }),
+  Schema.Struct({
+    ...serviceTarget,
+    action: Schema.Literal("start"),
+    startSize: Schema.optionalKey(
+      Schema.Struct({
+        catalogVersion: Schema.NonEmptyString,
+        profileId: Schema.NonEmptyString,
+      }),
+    ),
   }),
   Schema.Struct({
     ...serviceTarget,
@@ -185,8 +195,15 @@ export async function serviceState(
     apps.length === 1 &&
     !current.unavailable;
 
+  const hardware = service.hardware ?? guest.hardware;
   const canStart =
-    stopped && apps.length === 0 && lastStop.retainedVolumeId === run.volumeId;
+    stopped &&
+    apps.length === 0 &&
+    lastStop.retainedVolumeId === run.volumeId &&
+    hardware.storageBytes === guest.hardware.storageBytes;
+  // A stopped app can have a new saved CPU and memory profile. Bind Start
+  // to that selection so an older dialog cannot accept a different rate.
+  const changedSize = canStart && !isDeepStrictEqual(hardware, guest.hardware);
   const canRestart = single && running;
   const pendingResize =
     operation?.action === "resize" &&
@@ -210,10 +227,16 @@ export async function serviceState(
       releaseId: guest.release.id,
       generation: target.execution?.generation ?? run.generation,
       version: latest?.command.version ?? 0,
+      ...(changedSize && {
+        startSize: {
+          profileId: hardware.profileId,
+          catalogVersion: hardware.catalogVersion,
+        },
+      }),
     },
     operationId: operation?.operationId,
     action: operation?.action,
-    hardware: guest.hardware,
+    hardware,
     pendingSize: pendingResize ? operation.resizeHardware : null,
     cancelResize,
     resizeFailed:

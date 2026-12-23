@@ -150,6 +150,11 @@ export function ReleaseSettings({
     if (
       lifecycle.isError &&
       previous?.action === action &&
+      (previous.action !== "start" ||
+        (previous.startSize?.profileId ===
+          data.lifecycle.target.startSize?.profileId &&
+          previous.startSize?.catalogVersion ===
+            data.lifecycle.target.startSize?.catalogVersion)) &&
       previous.version === data.lifecycle.target.version &&
       previous.requestId === data.lifecycle.target.requestId
     ) {
@@ -274,8 +279,10 @@ export function ReleaseSettings({
                   data.enabled &&
                   !data.busy && (
                     <p>
-                      Start service to use the previous size. Your data is
-                      retained.
+                      {data.lifecycle.target.startSize
+                        ? "Start service to use the saved size."
+                        : "Start service to use the previous size."}{" "}
+                      Your data is retained.
                     </p>
                   )}
                 <div className="flex flex-wrap gap-2">

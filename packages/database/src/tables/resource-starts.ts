@@ -285,7 +285,8 @@ export const ServiceOperations = pgTable(
     uniqueIndex("service_operation_version").on(item.serviceId, item.version),
     check(
       "service_operation_action",
-      sql`(${item.action} in ('start','stop','restart') and ${item.resizeHardware} is null)
+      sql`${item.action} = 'start'
+        or (${item.action} in ('stop','restart') and ${item.resizeHardware} is null)
         or (${item.action} = 'resize' and ${item.resizeHardware} is not null)`,
     ),
     check(
