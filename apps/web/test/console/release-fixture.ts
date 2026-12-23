@@ -4,6 +4,8 @@ import { once } from "node:events";
 import { resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import * as Effect from "effect/Effect";
+import type { ProductionLookup } from "../../src/services/hosted-ingress";
 import type { Execution } from "@repo/database/schema";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
@@ -48,6 +50,11 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       manager.send({ id, ...payload });
     });
   }
+  const productionTarget: ProductionLookup = (scope) =>
+    Effect.tryPromise(async () => {
+      const { target } = await request({ route: scope });
+      return target ?? null;
+    });
   return {
     signingKey: client.privateKey
       .export({ type: "pkcs8", format: "der" })
@@ -117,6 +124,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       });
       return signature ? { signature } : null;
     },
+    productionTarget,
     async retainedData(guest: ExecutionCommand) {
       const file = resolve(
         directory,

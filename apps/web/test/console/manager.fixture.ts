@@ -154,7 +154,7 @@ process.on(
       | {
           id: string;
           context?: Parameters<typeof manager.context>[0];
-          route?: ExecutionCommand;
+          route?: Parameters<typeof routing.productionTarget>[0];
           scope: ExecutionCommand;
           failPublication: boolean;
           failBuild: boolean;

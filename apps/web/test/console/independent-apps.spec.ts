@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { openConsole, test } from "./fixture";
 import { seed } from "./capacity-fixture";
+import { hostedFixture } from "./hosted-fixture";
 
 test.use({
   integrations: "apps",
@@ -75,7 +76,7 @@ function projects(page: Page, origin: string) {
     ).toHaveCount(apps.length, { timeout: 15000 });
   }
 
-  async function configure(app: App) {
+  async function configure(app: App, domain = app.script + ".market.test") {
     await button("Source for " + app.name).click();
     await dialog.getByLabel("GitHub repository").selectOption("4567");
     if (app.kind === "Backend") {
@@ -108,7 +109,7 @@ function projects(page: Page, origin: string) {
     await expect(button("Check INSTALL_TOKEN")).toBeVisible();
     await close();
     await button("Domains for " + app.name).click();
-    await dialog.getByLabel("Domain name").fill(app.script + ".market.test");
+    await dialog.getByLabel("Domain name").fill(domain);
     await button("Add domain").click();
     await expect(dialog.getByRole("status")).toHaveText(
       "Awaiting verification",
@@ -180,13 +181,15 @@ function projects(page: Page, origin: string) {
 
 test("a frontend-only project serves its selected root and keeps its port until the next release", async ({
   page,
-  consoleApp: { db, host, origin },
+  channel,
+  consoleApp: { db, host, origin, databaseURL, activation },
 }) => {
   const { create, configure, deploy, button, dialog, close, project } =
     projects(page, origin);
   await create(web);
   await page.setViewportSize({ width: 375, height: 812 });
-  const digest = await configure(web);
+  const domain = "shop.customer.test";
+  const digest = await configure(web, domain);
   await page.reload();
   await button("Source for Web").click();
   await expect(dialog.getByLabel("App port")).toHaveValue("3100");
@@ -199,6 +202,43 @@ test("a frontend-only project serves its selected root and keeps its port until 
   expect(guest.release!.port).toBe(3100);
   const url = host.releases.url + "?service=" + guest.serviceId;
   expect(await (await page.request.get(url)).text()).toBe("Web at aaaaaaaa");
+
+  // Use local HTTPS and a synthetic verified claim. DNS verification has
+  // its own journey. Only the serving guest may use this attachment.
+  await db.query(
+    `INSERT INTO "DomainNames" (domain,"serviceDomainId","verifiedAt")
+     SELECT domain,id,now() FROM "ServiceDomains"
+     WHERE domain=$1 AND "serviceId"=$2`,
+    [domain, guest.serviceId],
+  );
+  await using cleanup = new AsyncDisposableStack();
+  const attachment = {
+    executionId: guest.executionId,
+    generation: guest.generation,
+    releaseId: guest.release!.id,
+    image: guest.release!.image!,
+  };
+  const hosted = await hostedFixture(
+    cleanup,
+    databaseURL,
+    activation,
+    {
+      projectId: guest.projectId,
+      serviceId: guest.serviceId,
+      ownerId: guest.ownerId,
+      environmentId: guest.environmentId,
+      port: web.port,
+      guest: attachment,
+    },
+    channel,
+    host.releases.productionTarget,
+  );
+  const visit = async () =>
+    (await hosted.page.goto("https://" + domain + "/stock"))?.status();
+  expect(await visit()).toBe(200);
+  attachment.generation++;
+  expect(await visit()).toBe(404);
+  attachment.generation = guest.generation;
   const target = {
     projectId: guest.projectId,
     serviceId: guest.serviceId,
@@ -223,6 +263,10 @@ test("a frontend-only project serves its selected root and keeps its port until 
   await button("Source for Web").click();
   await expect(dialog.getByLabel("App port")).toHaveValue("3200");
   await close();
+  expect(await visit()).toBe(200);
+  hosted.target.port = 3200;
+  expect(await visit()).toBe(404);
+  hosted.target.port = web.port;
   const stale = await page.request.post(
     origin + "/api/trpc/project.requestRelease",
     {
@@ -245,6 +289,8 @@ test("a frontend-only project serves its selected root and keeps its port until 
   await button("Stop service").click();
   await expect(dialog.getByRole("status")).toHaveText("Service stopped");
   expect((await page.request.get(url)).status()).toBe(503);
+  expect(await visit()).toBe(404);
+  expect(hosted.accepted.filter((path) => path === "/stock")).toHaveLength(2);
   await expect(dialog.getByText("Service log")).toBeVisible();
   await close();
   // Age only the stopped guest. Build history has its own retention window.

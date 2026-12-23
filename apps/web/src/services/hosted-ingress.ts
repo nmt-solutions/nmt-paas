@@ -6,6 +6,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Pool } from "pg";
 import { customDomain, type DomainPolicy } from "./domain-policy";
+import type { productionTarget } from "./production";
+
+type ServingGuest = NonNullable<
+  Effect.Success<ReturnType<typeof productionTarget>>
+>;
+export type ProductionLookup = (
+  scope: Parameters<typeof productionTarget>[0],
+) => Effect.Effect<ServingGuest | null, unknown>;
 
 // Only the infrastructure supplying a ready service attachment can open the
 // destination. A claim, public DNS answer or request header is never a dialer.
@@ -15,6 +23,7 @@ export type HostedTarget = {
   readonly environmentId: string;
   readonly ownerId: string;
   readonly port: number;
+  readonly guest?: Omit<ServingGuest, "port">;
   readonly open: () => Socket;
   readonly signal: AbortSignal;
 };
@@ -54,12 +63,25 @@ function authority(client: IncomingMessage, policy: IngressPolicy) {
   return name;
 }
 
+function matchesGuest(target: HostedTarget, serving: ServingGuest) {
+  const guest = target.guest;
+  return (
+    !!guest &&
+    target.port === serving.port &&
+    guest.executionId === serving.executionId &&
+    guest.generation === serving.generation &&
+    guest.releaseId === serving.releaseId &&
+    guest.image === serving.image
+  );
+}
+
 function routeFor(
   pool: Pool,
   activation: { publicWorkloads: boolean },
   policy: IngressPolicy,
   targets: readonly HostedTarget[],
   name: string,
+  production?: ProductionLookup,
 ) {
   const enabled = () =>
     activation.publicWorkloads &&
@@ -77,9 +99,14 @@ function routeFor(
           environmentId: string;
           serviceId: string;
           kind: "frontend" | "backend";
+          managed: boolean;
         }>(
           `
-        SELECT d.id, d."ownerId", d."projectId", d."environmentId", d."serviceId", s.kind
+        SELECT d.id, d."ownerId", d."projectId", d."environmentId", d."serviceId", s.kind,
+          (s.source IS NOT NULL OR EXISTS (
+            SELECT 1 FROM "ResourceStarts" r
+            WHERE r."serviceId"=s.id AND r.workload=s.kind::text AND r.release IS NOT NULL
+          )) AS managed
         FROM "DomainNames" n
         JOIN "ServiceDomains" d ON d.id=n."serviceDomainId" AND d.domain=n.domain
         JOIN "Projects" p ON p.id=d."projectId" AND p."userId"=d."ownerId"
@@ -92,6 +119,8 @@ function routeFor(
             SELECT 1 FROM "ResourceStarts" r
             WHERE r."serviceId"=s.id AND r.workload=s.kind::text
               AND r.state='recovery'
+              AND (r.release IS NULL OR r."ownerId"<>d."ownerId"
+                OR r."projectId"<>d."projectId" OR r."environmentId"<>d."environmentId")
           )
           AND n."verifiedAt" <= statement_timestamp()
           AND n."verifiedAt" > statement_timestamp() - $2 * interval '1 hour'
@@ -102,14 +131,25 @@ function routeFor(
     }).pipe(Effect.timeout("1 second"));
     const row = rows[0];
     if (!enabled() || !row) return yield* new NoRoute();
+
+    // A saved source can describe the next release. Only the current serving
+    // guest can authorize a managed attachment, including during replacement.
+    let serving: ServingGuest | null = null;
+    if (row.managed) {
+      if (!production) return yield* new NoRoute();
+      serving = yield* production(row).pipe(Effect.timeout("1 second"));
+      if (!serving || !enabled()) return yield* new NoRoute();
+    }
     const matches = targets.filter(
       (target) =>
         target.ownerId === row.ownerId &&
         target.projectId === row.projectId &&
         target.environmentId === row.environmentId &&
         target.serviceId === row.serviceId &&
-        target.port === policy.ports[row.kind] &&
-        !target.signal.aborted,
+        !target.signal.aborted &&
+        (serving
+          ? matchesGuest(target, serving)
+          : !target.guest && target.port === policy.ports[row.kind]),
     );
     const target = matches[0];
     if (!target || matches.length !== 1) return yield* new NoRoute();
@@ -214,6 +254,7 @@ export function hostedIngress(
   activation: { publicWorkloads: boolean },
   policy: IngressPolicy,
   targets: readonly HostedTarget[],
+  production?: ProductionLookup,
 ) {
   return (client: IncomingMessage, response: ServerResponse) => {
     response.setHeader("Cache-Control", "no-store");
@@ -234,7 +275,7 @@ export function hostedIngress(
     }
     const closed = new AbortController();
     response.once("close", () => closed.abort());
-    const check = routeFor(pool, activation, policy, targets, name);
+    const check = routeFor(pool, activation, policy, targets, name, production);
     const task = forward(check, client, response, name);
     void Effect.runPromiseExit(Effect.scoped(task), {
       signal: closed.signal,

@@ -23,6 +23,13 @@ connection setting cannot enable verification or traffic.
   project, production environment, service and configured port. Direct TLS
   requires matching SNI and Host. Only listed proxy peers may terminate TLS
   and supply the original HTTPS host.
+- For an app with source or release history, supply `productionTarget` as
+  the ingress lookup and the exact guest identity from the trusted attachment.
+  The execution, generation, release, image and port must match the serving
+  version on each check. Saving a port for the next release leaves the
+  existing route unchanged. A stopped app, missing lookup or stale attachment
+  receives no traffic. Only an attachment without a managed release or
+  source can use the fixed port policy.
 - **Check HTTPS** needs approved public ingress addresses. It checks the root
   URL of the verified name, pins a validated address and follows no redirects.
 

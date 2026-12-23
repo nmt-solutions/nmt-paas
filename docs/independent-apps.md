@@ -9,6 +9,9 @@
 - Read each service's HTTP response through the isolated production target
   adapter. Check the published bytes and signed guest identity during edits,
   replacement and stop. This cannot prove real Linux isolation, DNS or ingress.
+- Use the isolated HTTPS fixture with a verified test claim to check that
+  only the serving guest and port receive traffic. This covers attachment
+  selection and revocation, not public DNS or certificate issuance.
 - Exercise the authenticated project API with invalid ports, changed
   selections and foreign or retired identities. Check the visible outcome
   through a fresh read. API checks alone cannot verify presentation.
@@ -49,7 +52,9 @@ separate synthetic build secrets with the same name. The Starter case
 keeps both apps available while a third 8 GB image hold would exceed the
 20 GB node cache. Free profiles exercise successful overlap.
 
-The app port is an unprivileged guest port (1024–65535). It does not
-change a private binding, create a host listener or grant public access.
-Private network, domain and workload gates still apply. Repeat guest,
-attachment and provider checks on approved infrastructure before activation.
+The app port is an unprivileged guest port (1024–65535). Verified
+[domain routes](service-domains.md) follow the serving release's port.
+Saving a port does not change a private binding, create a host listener
+or grant public access. Private network, domain and workload gates still
+apply. Repeat guest, attachment and provider checks on approved
+infrastructure before activation.

@@ -5,7 +5,11 @@ import { createConnection } from "node:net";
 import { Pool } from "pg";
 import { chromium } from "@playwright/test";
 import settings from "../../src/config/domains.json" with { type: "json" };
-import { hostedIngress } from "../../src/services/hosted-ingress";
+import {
+  hostedIngress,
+  type HostedTarget,
+  type ProductionLookup,
+} from "../../src/services/hosted-ingress";
 import { domainTLS } from "./domain-tls";
 
 async function listen(server: Server, cleanup: AsyncDisposableStack) {
@@ -26,13 +30,9 @@ export async function hostedFixture(
   cleanup: AsyncDisposableStack,
   databaseURL: string,
   activation: { publicWorkloads: boolean },
-  scope: {
-    ownerId: string;
-    projectId: number;
-    serviceId: string;
-    environmentId: string;
-  },
+  scope: Omit<HostedTarget, "port" | "open" | "signal"> & { port?: number },
   channel?: string,
+  production?: ProductionLookup,
 ) {
   const pool = new Pool({ connectionString: databaseURL });
   cleanup.defer(() => pool.end());
@@ -57,7 +57,7 @@ export async function hostedFixture(
   );
   const target = {
     ...scope,
-    port: 8080,
+    port: scope.port ?? 8080,
     signal: new AbortController().signal,
     open: () => createConnection({ host: "127.0.0.1", port: backend }),
   };
@@ -69,7 +69,7 @@ export async function hostedFixture(
     hostedZone: "example.invalid",
     trustedProxies: [] as string[],
   };
-  const receive = hostedIngress(pool, activation, policy, [target]);
+  const receive = hostedIngress(pool, activation, policy, [target], production);
   const tls = domainTLS();
   const port = await listen(createTLS(tls, receive), cleanup);
   const browser = await chromium.launch({
@@ -83,5 +83,5 @@ export async function hostedFixture(
   cleanup.defer(() => browser.close());
   const context = await browser.newContext();
   const page = await context.newPage();
-  return { page, accepted };
+  return { page, accepted, target };
 }

@@ -55,7 +55,8 @@ export const productionTarget = Effect.fn("productionTarget")(function* (
         if (!row) return null;
         const apps = await productionApps(tx, row.service, scope.environmentId);
         const item = servingApp(apps)?.item;
-        if (!item?.execution || !item.release?.image) return null;
+        if (!item?.execution || !item.release?.image || !item.release.port)
+          return null;
         return {
           executionId: item.execution.executionId,
           generation: item.execution.generation,
