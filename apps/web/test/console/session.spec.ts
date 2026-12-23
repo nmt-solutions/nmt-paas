@@ -5,6 +5,9 @@ import { targetId, runtimeId } from "./providers";
 import type { PGlite } from "@electric-sql/pglite";
 
 async function registerRuntime(db: PGlite) {
+  await db.exec(
+    'UPDATE "Deployments" SET "executionComplete" = true WHERE id = 11',
+  );
   await db.exec(`INSERT INTO "DisposableTargets" (id, "databaseName","clusterId","hostId","projectId","ownerId",inventory)
  SELECT '${targetId}', current_database(), system_identifier::text, 'test-host', 1, 'user_owner',
  '{"apps":[{"id":1,"deployments":[11]}],"artifacts":[{"kind":"runtime","id":"${runtimeId}","deploymentId":11}]}'
@@ -131,7 +134,27 @@ test("an operator verifies a new session, inspects and stops an owned test runti
   await page.getByLabel("Authenticator code").fill("235711");
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page.getByText("Running", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/trpc/admin.operate**",
+    async (route) => {
+      await waiting;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await stop.click();
+    await expect(page.getByText("Stopping…", { exact: true })).toBeVisible();
+    await expect(stop).toBeDisabled();
+    await expect(page.getByText("Running", { exact: true })).toHaveCount(0);
+  } finally {
+    release();
+  }
   await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
   expect(
     (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,

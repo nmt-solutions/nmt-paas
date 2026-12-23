@@ -72,6 +72,12 @@ test("an operator initializes the approved project and sees the saved result and
   const target = page.getByRole("region", { name: "Project #3" });
   await expect(target).toContainText("test-host");
   const inspect = page.getByRole("button", { name: "Inspect", exact: true });
+  await expect(page.getByText("No approved runtimes.")).toBeVisible();
+  await expect(inspect).toHaveCount(0);
+  await db.exec(
+    'UPDATE "Deployments" SET "executionComplete" = true WHERE id = 31',
+  );
+  await page.reload();
   await expect(inspect).toBeVisible();
   await target.getByRole("button", { name: "Initialize" }).click();
   await page

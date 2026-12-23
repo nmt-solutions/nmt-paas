@@ -3,16 +3,17 @@
 ## Approved acceptance boundaries
 
 - The primary Chromium journey signs in to Admin, verifies the operator,
-  inspects and stops a disposable test runtime and reloads the persisted
-  result. It checks a foreign runtime, lost confirmation and surviving
-  resources. The isolated console cannot establish hosted identity or
-  real workload isolation.
-- The management API and PostgreSQL exercise current ownership, stale
-  selections, administrator verification and durable outcomes under
-  contention. These checks do not establish how the result is displayed.
+  inspects a disposable test runtime, checks the pending stop and reloads
+  the persisted result. It checks a foreign runtime, lost confirmation and
+  surviving resources. The isolated console cannot establish hosted identity
+  or real workload isolation.
+- The management API and PostgreSQL exercise current ownership, unfinished
+  deployments, stale selections, administrator verification and durable
+  outcomes under contention. These checks do not establish how the result
+  is displayed.
 - The SDK and the Go and Express HTTP contracts exercise scoped requests,
-  replay, malformed replies and transport failures. They do not establish
-  private network deployment or node enrollment.
+  replay, missing credentials, malformed replies and transport failures.
+  They do not establish private network deployment or node enrollment.
 - A loopback Docker HTTP fixture exposes the effects on independently
   approved runtime identities and failures before and after a change.
   This does not verify a real daemon, Kata, capacity or public admission.
@@ -26,6 +27,8 @@ old listeners before allowing traffic. There is no compatibility fallback.
 **Admin → Test runtimes** lists active, current production deployments in
 [registered disposable targets](disposable-targets.md) for the signed-in
 operator's own account. No default target or enrollment route exists.
+The worker must finish deployment recovery and cleanup before controls
+become available. A recorded container start alone is insufficient.
 The existing initialization inventory is a necessary condition. A node
 administrator must independently approve the full immutable ID with daemon
 label `nmt.test-runtime.<target UUID>=<64 lowercase hex digits>`. Only use
@@ -73,6 +76,10 @@ the local tunnel address including `/api/v1`, using the literal loopback
 address. Keep management files and signing credentials off the workload
 machine. Replace any old full workspace environment copies and rotate
 previously shared credentials separately. Never log grant headers.
+
+Supply the management connection and signing key at runtime. The console
+build needs neither. The SDK validates both before contacting the listener,
+including before it requests a challenge.
 
 1. The SDK sends HEAD to the intended path. The listener returns 204
    with a random `NMT-Challenge`, valid for 15 seconds on that listener.

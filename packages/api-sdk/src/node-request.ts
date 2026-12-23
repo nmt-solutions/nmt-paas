@@ -1,14 +1,6 @@
 import axios from "axios";
 import { createPrivateKey, sign } from "node:crypto";
-import env from "./env/vars.js";
-
-const key = createPrivateKey({
-  key: Buffer.from(env.variables.NODE_SIGNING_KEY, "base64"),
-  format: "der",
-  type: "pkcs8",
-});
-if (key.asymmetricKeyType !== "ed25519")
-  throw new Error("Invalid node signing key");
+import { readNodeConnection } from "./env/vars.js";
 
 // The other end of a private tunnel terminates on the node's loopback
 // listener. Never send a grant to a public address or follow redirects.
@@ -17,7 +9,8 @@ export async function nodeRequest(
   input?: unknown,
   signal?: AbortSignal,
 ) {
-  const url = new URL(env.variables.API_BASE_URL + path);
+  const { API_BASE_URL, NODE_SIGNING_KEY } = readNodeConnection();
+  const url = new URL(API_BASE_URL + path);
   if (
     !["127.0.0.1", "[::1]"].includes(url.hostname) ||
     !["http:", "https:"].includes(url.protocol) ||
@@ -28,6 +21,16 @@ export async function nodeRequest(
   ) {
     throw new Error("A private loopback connection is required");
   }
+
+  const key = createPrivateKey({
+    key: Buffer.from(NODE_SIGNING_KEY, "base64"),
+    format: "der",
+    type: "pkcs8",
+  });
+  if (key.asymmetricKeyType !== "ed25519") {
+    throw new Error("Invalid node signing key");
+  }
+
   const method = input === undefined ? "GET" : "POST";
   const body = input === undefined ? undefined : JSON.stringify(input);
   // A failed handshake cannot establish a definitive queue rejection.

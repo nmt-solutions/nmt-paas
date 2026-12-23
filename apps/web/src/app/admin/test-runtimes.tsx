@@ -12,6 +12,12 @@ const descriptions = {
   denied: "Access denied. Check runtime ownership.",
 };
 
+const pendingDescriptions = {
+  inspect: "Inspecting…",
+  start: "Starting…",
+  stop: "Stopping…",
+};
+
 export function TestRuntimes() {
   const trpc = useTRPC();
   const runtimes = useQuery(
@@ -39,6 +45,11 @@ export function TestRuntimes() {
       {runtimes.isSuccess &&
         runtimes.data.map(
           ({ targetId, runtimeId, deploymentId, hostId, last }) => {
+            const isPending =
+              operation.isPending &&
+              selection?.targetId === targetId &&
+              selection.runtimeId === runtimeId;
+            const status = last ? descriptions[last.state] : "Not inspected";
             const run = (action: "inspect" | "start" | "stop") =>
               operation.mutate({
                 action,
@@ -54,7 +65,7 @@ export function TestRuntimes() {
                 <div className="space-y-1">
                   <h3 className="font-semibold">Deployment #{deploymentId}</h3>
                   <p role="status">
-                    {last ? descriptions[last.state] : "Not inspected"}
+                    {isPending ? pendingDescriptions[selection.action] : status}
                   </p>
                   <details>
                     <summary className="cursor-pointer text-primary">

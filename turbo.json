@@ -29,7 +29,6 @@
         "ENV_ENCRYPTION_KEY",
         "BASE_DOMAIN",
         "API_APP_PORT",
-        "API_BASE_URL",
         "VERCEL_URL"
       ]
     },

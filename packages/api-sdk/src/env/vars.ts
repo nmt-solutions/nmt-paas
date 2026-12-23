@@ -2,37 +2,16 @@
 import z from "zod";
 import "dotenv/config";
 
-const EnvVarsSchema = z.object({
+const nodeConnection = z.object({
   NODE_SIGNING_KEY: z.string().nonempty(),
-  API_BASE_URL: z
-    .string()
-    .nonempty({ error: "API_BASE_URL is required." })
-    .nonoptional({ error: "API_BASE_URL is required." }),
+  API_BASE_URL: z.string().nonempty(),
 });
 
-const {
-  success,
-  data: variables,
-  error,
-} = EnvVarsSchema.safeParse(process.env);
-
-if (!success) {
-  const errorTree = z.treeifyError(error);
-
-  const errorMessages = Object.entries(errorTree.properties ?? {}).map(
-    ([key, value]) => {
-      const messages = value.errors.map((err) => `${key}: ${err}`);
-      return messages.join(", ");
-    },
-  );
-
-  throw new Error(
-    `Invalid environment variables:\n${errorMessages.join("\n")}`,
-  );
+// The console build imports the SDK without access to the signing key.
+export function readNodeConnection() {
+  const result = nodeConnection.safeParse(process.env);
+  if (!result.success) {
+    throw new Error("Node connection settings are missing");
+  }
+  return result.data;
 }
-
-const env = { variables };
-
-export default env;
-
-export type EnvVars = z.infer<typeof EnvVarsSchema>;

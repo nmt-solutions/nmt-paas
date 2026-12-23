@@ -52,6 +52,7 @@ export const listRuntimes = Effect.fn("listRuntimes")(function* (
               eq(Deployments.id, item.deploymentId),
               eq(Deployments.env, "production"),
               eq(Deployments.status, "success"),
+              eq(Deployments.executionComplete, true),
               eq(Deployments.generation, Apps.desiredGeneration),
             ),
           ),

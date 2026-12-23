@@ -1193,6 +1193,14 @@ test("a failed receipt write leaves one unknown operation across concurrent call
     action: "inspect" as const,
     previous: null,
   };
+  // A recorded start can still be under worker recovery.
+  assert.deepEqual(await operator().runtimes(), []);
+  await assert.rejects(operator().operate(input), {
+    code: "PRECONDITION_FAILED",
+  });
+  await fixtures.query(
+    'UPDATE "Deployments" SET "executionComplete" = true WHERE id = 491',
+  );
   const outcomes = await Promise.allSettled([
     operator().operate(input),
     operator().operate(input),

@@ -9,6 +9,42 @@ import {
   signingKey,
 } from "../../../tests/node-credentials.mjs";
 
+test("loading the console needs no node credentials and invalid credentials send no requests", async (t) => {
+  const previous = process.env;
+  const settings: NodeJS.ProcessEnv = {
+    ...previous,
+    DOTENV_CONFIG_PATH: "__no_dev_environment__",
+  };
+  delete settings.API_BASE_URL;
+  delete settings.NODE_SIGNING_KEY;
+  process.env = settings;
+  t.after(() => {
+    process.env = previous;
+  });
+  const { nodeCapabilities } = await import("../src/node-operation");
+  const capabilities = () => Effect.runPromise(nodeCapabilities());
+  assert.equal(await capabilities(), null);
+
+  let requests = 0;
+  const server = createServer((_req, res) => {
+    requests += 1;
+    res.writeHead(401).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  settings.API_BASE_URL = `http://127.0.0.1:${address.port}/api/v1`;
+  assert.equal(await capabilities(), null);
+  settings.NODE_SIGNING_KEY = "invalid";
+  assert.equal(await capabilities(), null);
+  assert.equal(requests, 0);
+});
+
 test("stop receipts must confirm the same action, operation and runtime, without redirects", async (t) => {
   const command = {
     operationId: crypto.randomUUID(),
