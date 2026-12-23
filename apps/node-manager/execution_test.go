@@ -23,7 +23,8 @@ func sampleCheck() executionCommand {
 		OwnerID: "customer", ProjectID: 1, ServiceID: "277aec51-b5bb-4189-8efa-65e26f128c41",
 		EnvironmentID: "377aec51-b5bb-4189-8efa-65e26f128c41", RequestID: "477aec51-b5bb-4189-8efa-65e26f128c41",
 		ExecutionID: "577aec51-b5bb-4189-8efa-65e26f128c41", VolumeID: "677aec51-b5bb-4189-8efa-65e26f128c41",
-		IssuedAt: now, ExpiresAt: now + 120000,
+		IssuedAt: now, ExpiresAt: now + 120000, Generation: 1, Sequence: 1,
+		LeaseIssuedAt: now, LeaseExpiresAt: now + 300000,
 		executionLimits: executionLimits{Workload: "frontend", CPU: 500, Memory: 256000000, Storage: 256000000, HostCPU: 750, HostMemory: 1329741824, Filesystem: 67108864, Pids: 128, Files: 1024, LogRate: 100000, LogBytes: 10000000},
 	}
 }
@@ -65,6 +66,7 @@ func TestExecutionGrant(t *testing.T) {
 		"runtime": "runc", "privileged": true, "network": "host", "mount": "/", "device": "/dev/kvm",
 		"sandbox": cmd.ExecutionID, "volumeId": cmd.ExecutionID, "maxPids": 0, "expiresAt": cmd.IssuedAt - 1,
 		"hostCpuMillicores": 501, "hostMemoryBytes": 256000000, "workload": "database",
+		"generation": 0, "sequence": 2, "leaseIssuedAt": cmd.IssuedAt + 1, "leaseExpiresAt": cmd.IssuedAt + 300001,
 	} {
 		send(true, map[string]any{field: value}, 403)
 	}

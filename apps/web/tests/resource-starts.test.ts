@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
+import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 import { once } from "node:events";
@@ -631,6 +632,162 @@ test("a missing measurement or tampered receipt cannot substitute for proof, and
   await refresh({ memoryAvailableBytes: 2_659_483_648 });
   await retry();
   assert.equal((await app.read())?.state, "reserved");
+});
+
+async function leasedService(t: TestContext) {
+  const context = await fixture();
+  const { node, run, service, refresh } = context;
+  const { checkExecution } = await import("../src/services/bounded-executions");
+  await refresh({ cpuMillicores: 3000 });
+  const app = await service(randomUUID());
+  const transport = {
+    send: (command: ExecutionCommand): unknown => node.execute(command),
+  };
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    const command = (await json(req)) as ExecutionCommand;
+    const receipt = await transport.send(command);
+    if (!receipt) return res.destroy();
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(receipt));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const execute = (action: "start" | "inspect" | "stop") =>
+    run(checkExecution(app.ownerId, { ...app.input, action }));
+  await app.start();
+  await execute("start");
+  return { ...context, app, transport, execute };
+}
+
+test("leased checks advance generations and never release a replacement on an old stop receipt", async (t) => {
+  const { app, execute, node, transport } = await leasedService(t);
+  const [first] = node.vms.values();
+  assert.ok(first);
+  assert.equal(first.generation, 1);
+  assert.equal(first.leaseExpiresAt - first.issuedAt, 300_000);
+  assert.equal(first.expiresAt - first.issuedAt, 120_000);
+  let previous: unknown;
+  transport.send = (command) => (previous = node.execute(command));
+  await execute("stop");
+  assert.equal((await app.read())?.state, "released");
+  transport.send = (command) => node.execute(command);
+  app.input.requestId = randomUUID();
+  await app.start();
+  await execute("start");
+  const [current] = node.vms.values();
+  assert.equal(current?.generation, 2);
+  transport.send = () => previous;
+  await execute("stop");
+  assert.equal((await app.read())?.state, "recovery");
+  await assert.rejects(execute("start"));
+  assert.equal(node.vms.size, 1);
+  transport.send = (command) => node.execute(command);
+  await execute("stop");
+});
+
+test("heartbeat and renewal respect cadence, preserve the hard deadline and stop after a lost response", async (t) => {
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { app, run, node, transport, service, execute } =
+    await leasedService(t);
+  const [first] = node.vms.values();
+  assert.ok(first);
+  const initial = (await app.read())!.execution!;
+  assert.equal(initial.leaseExpiresAt, first.issuedAt + 300_000);
+  assert.ok(initial.heartbeatAt);
+  const tick = () => run(reconcileExecutions());
+  await tick();
+  assert.deepEqual((await app.read())?.execution, initial);
+  await delay(10_100);
+  await Promise.all([tick(), tick()]);
+  const beat = (await app.read())!.execution!;
+  assert.ok(beat.heartbeatAt! > initial.heartbeatAt);
+  assert.equal(beat.leaseExpiresAt, initial.leaseExpiresAt);
+  // A manual inspection supplies fresh liveness, but must not postpone the
+  // independent renewal interval, even if an owner keeps inspecting.
+  await delay(16_000);
+  await execute("inspect");
+  await delay(4_100);
+  await Promise.all([tick(), tick()]);
+  const renewed = (await app.read())!.execution!;
+  assert.ok(renewed.leaseExpiresAt >= initial.leaseExpiresAt + 30_000);
+  assert.equal(renewed.expiresAt, initial.expiresAt);
+  assert.equal(renewed.generation, first.generation);
+  assert.equal(node.vms.size, 1);
+  transport.send = () => null;
+  await delay(10_100);
+  await tick();
+  assert.equal((await app.read())?.execution?.state, "unknown");
+  const other = await service(randomUUID());
+  assert.equal((await other.start()).state, "waiting");
+  await assert.rejects(execute("start"));
+  assert.equal(node.vms.size, 1);
+  await other.cancel();
+  transport.send = (command) => node.execute(command);
+  await execute("stop");
+});
+
+test("partition recovery is scoped to the operator and stale fencing cannot release a different execution", async (t) => {
+  const { executionIncidents, recoverExecution } =
+    await import("../src/services/bounded-executions");
+  const { app, run, node, scope, transport, execute, service, retry } =
+    await leasedService(t);
+  const operator = scope.ownerId;
+  const incidents = (user: string = operator) => run(executionIncidents(user));
+  const partition = () => null;
+  assert.deepEqual(await incidents(), []);
+  transport.send = partition;
+  await execute("stop");
+  const [incident] = await incidents();
+  assert.ok(incident);
+  assert.equal(incident.reason, "Stop unconfirmed");
+  assert.equal(incident.generation, 1);
+  assert.deepEqual(await incidents(app.ownerId), []);
+  const target = {
+    executionId: incident.executionId,
+    generation: incident.generation,
+    sequence: incident.sequence,
+  };
+  await assert.rejects(run(recoverExecution(app.ownerId, target)));
+  await assert.rejects(
+    run(recoverExecution(operator, { ...target, generation: 2 })),
+  );
+  const other = await service(randomUUID());
+  assert.equal((await other.start()).state, "waiting");
+  const [active] = node.vms.values();
+  assert.ok(active);
+  transport.send = (command) => node.execute({ ...command, action: "inspect" });
+  await run(recoverExecution(operator, target));
+  assert.equal((await app.read())?.state, "recovery");
+  assert.equal(node.vms.size, 1);
+  await assert.rejects(run(recoverExecution(operator, target)));
+  const [current] = await incidents();
+  transport.send = (command) => node.execute(command);
+  const result = await Promise.allSettled(
+    [1, 2].map(() =>
+      run(
+        recoverExecution(operator, { ...target, sequence: current!.sequence }),
+      ),
+    ),
+  );
+  assert.equal(result.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(node.vms.size, 0);
+  assert.equal((await app.read())?.state, "released");
+  assert.ok((await incidents())[0]?.confirmedAt);
+  await retry();
+  assert.equal((await other.read())?.state, "reserved");
 });
 
 test("a committed VM handoff excludes duplicate starts, stale cancellation and retirement until exact cleanup", async (t) => {

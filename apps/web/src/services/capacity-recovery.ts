@@ -1,6 +1,6 @@
 import "server-only";
 import * as Effect from "effect/Effect";
-import { stopExpiredChecks } from "./bounded-executions";
+import { reconcileExecutions } from "./bounded-executions";
 import { retryWaitingStarts } from "./resource-starts";
 
 const recovery = globalThis as typeof globalThis & {
@@ -28,13 +28,13 @@ export function startCapacityRecovery() {
   // A partitioned node must not stall admission for other owners.
   async function reconcile() {
     try {
-      await Effect.runPromise(stopExpiredChecks());
+      await Effect.runPromise(reconcileExecutions());
     } catch {
       console.warn("Execution cleanup unavailable. Hardware remains held.");
     } finally {
       setTimeout(() => {
         void reconcile();
-      }, 5000).unref();
+      }, 1000).unref();
     }
   }
   void reconcile();

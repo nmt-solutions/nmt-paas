@@ -49,7 +49,12 @@ test("Admin enrolls only the operator's approved host and reloads verified capac
     resume = resolve;
   });
   await page.route(
-    "**/api/trpc/admin.nodes**",
+    // Incident polling may share a tRPC batch with the node inventory.
+    (url) =>
+      url.pathname
+        .replace(/^\/api\/trpc\//, "")
+        .split(",")
+        .includes("admin.nodes"),
     async (route) => {
       await stalled;
       await route.continue();

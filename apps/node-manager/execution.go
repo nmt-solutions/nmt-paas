@@ -30,21 +30,25 @@ type executionLimits struct {
 }
 
 type executionCommand struct {
-	Action        string `json:"action"`
-	OperationID   string `json:"operationId"`
-	NodeID        string `json:"nodeId"`
-	OperatorID    string `json:"operatorId"`
-	HostID        string `json:"hostId"`
-	BundleDigest  string `json:"bundleDigest"`
-	OwnerID       string `json:"ownerId"`
-	ProjectID     int64  `json:"projectId"`
-	ServiceID     string `json:"serviceId"`
-	EnvironmentID string `json:"environmentId"`
-	RequestID     string `json:"requestId"`
-	ExecutionID   string `json:"executionId"`
-	VolumeID      string `json:"volumeId"`
-	IssuedAt      int64  `json:"issuedAt"`
-	ExpiresAt     int64  `json:"expiresAt"`
+	Action         string `json:"action"`
+	OperationID    string `json:"operationId"`
+	NodeID         string `json:"nodeId"`
+	OperatorID     string `json:"operatorId"`
+	HostID         string `json:"hostId"`
+	BundleDigest   string `json:"bundleDigest"`
+	OwnerID        string `json:"ownerId"`
+	ProjectID      int64  `json:"projectId"`
+	ServiceID      string `json:"serviceId"`
+	EnvironmentID  string `json:"environmentId"`
+	RequestID      string `json:"requestId"`
+	ExecutionID    string `json:"executionId"`
+	VolumeID       string `json:"volumeId"`
+	Generation     int64  `json:"generation"`
+	Sequence       int64  `json:"sequence"`
+	LeaseIssuedAt  int64  `json:"leaseIssuedAt"`
+	LeaseExpiresAt int64  `json:"leaseExpiresAt"`
+	IssuedAt       int64  `json:"issuedAt"`
+	ExpiresAt      int64  `json:"expiresAt"`
 	executionLimits
 }
 
@@ -63,10 +67,21 @@ func (cmd executionCommand) valid(now int64) bool {
 		}
 		ids[id] = true
 	}
-	if cmd.Action != "inspect" && cmd.Action != "start" && cmd.Action != "stop" {
+	if cmd.Generation <= 0 || cmd.Sequence <= 0 || cmd.LeaseIssuedAt < cmd.IssuedAt ||
+		cmd.LeaseIssuedAt >= cmd.ExpiresAt || cmd.LeaseExpiresAt-cmd.LeaseIssuedAt != 300000 {
 		return false
 	}
-	if cmd.Action == "start" && (cmd.IssuedAt > now+2000 || cmd.IssuedAt < now-15000 || cmd.ExpiresAt <= now) {
+	switch cmd.Action {
+	case "start":
+		if cmd.Sequence != 1 || cmd.LeaseIssuedAt != cmd.IssuedAt || cmd.IssuedAt > now+2000 || cmd.IssuedAt < now-15000 || cmd.ExpiresAt <= now {
+			return false
+		}
+	case "renew":
+		if cmd.LeaseIssuedAt > now+2000 || cmd.LeaseIssuedAt < now-15000 || now >= cmd.ExpiresAt {
+			return false
+		}
+	case "heartbeat", "inspect", "stop":
+	default:
 		return false
 	}
 	if cmd.IssuedAt <= 0 || cmd.ExpiresAt <= cmd.IssuedAt || cmd.ExpiresAt-cmd.IssuedAt > 120000 {

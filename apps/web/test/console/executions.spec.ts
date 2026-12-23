@@ -61,7 +61,7 @@ test("a reserved service runs a bounded check in its own VM, survives reload and
   host.workload.failure = "lost-start";
   await button("Start VM check").click();
   const state = dialog.getByRole("status");
-  await expect(state).toContainText("Unconfirmed · Hardware held");
+  await expect(state).toContainText("Recovery required · Hardware held");
   expect(host.workload.vms.size).toBe(1);
   const [second] = host.workload.vms.values();
   expect(second!.executionId).not.toBe(vm!.executionId);
@@ -74,7 +74,7 @@ test("a reserved service runs a bounded check in its own VM, survives reload and
   await expect(state).toContainText("VM running");
   host.workload.failure = "lost-stop";
   await button("Stop VM").click();
-  await expect(state).toContainText("Unconfirmed · Hardware held");
+  await expect(state).toContainText("Recovery required · Hardware held");
   expect(host.workload.vms.size).toBe(0);
   await button("Inspect").click();
   await expect(state).toContainText("VM stopped");
@@ -109,6 +109,25 @@ test("a reserved service runs a bounded check in its own VM, survives reload and
   expect(Date.now()).toBeGreaterThanOrEqual(hook!.expiresAt);
   await openHook();
   await expect(state).toContainText("VM stopped");
+
+  // Disconnect both directions. The fixture's independent deadline frees
+  // the guest, but management still has no evidence that it may reuse it.
+  await button("Request start").click();
+  await button("Start VM check").click();
+  await expect(state).toContainText("VM running");
+  const [partitioned] = host.workload.vms.values();
+  host.tunnel.partitioned = true;
+  await button("Close dialog").click();
+  await expect.poll(() => host.workload.vms.size, { timeout: 40_000 }).toBe(0);
+  expect(Date.now()).toBeGreaterThanOrEqual(partitioned!.expiresAt);
+  await page.reload();
+  await openHook();
+  await expect(state).toContainText("Recovery required · Hardware held");
+  await expect(button("Request start")).toHaveCount(0);
+  host.tunnel.partitioned = false;
+  await button("Inspect").click();
+  await expect(state).toContainText("VM stopped");
+  await expect(button("Request start")).toBeVisible();
 
   await button("Close dialog").click();
   await hardware.click();

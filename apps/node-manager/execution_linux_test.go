@@ -61,6 +61,7 @@ func TestExecutionRestartAndCleanup(t *testing.T) {
 	}
 	stop := cmd
 	stop.Action = "stop"
+	stop.Sequence++
 	vm.uncertain = true
 	if result, err := run(stop); err == nil || result.Cleaned {
 		t.Fatal("released an uncertain hold")
@@ -73,14 +74,84 @@ func TestExecutionRestartAndCleanup(t *testing.T) {
 	if result, _ := run(cmd); result.State == "running" || len(vm.active) != 1 {
 		t.Fatal("late duplicate revived stopped VM")
 	}
+	// A restored terminal journal must agree with current physical evidence.
+	vm.active[cmd.ExecutionID] = cmd.VolumeID
+	if result, err := run(stop); err == nil || result.Cleaned {
+		t.Fatal("old tombstone certified a surviving guest")
+	}
+	delete(vm.active, cmd.ExecutionID)
 	// A stop arriving before the first start must fence that delayed start too.
 	stop.ExecutionID = "877aec51-b5bb-4189-8efa-65e26f128c41"
+	stop.Generation++
 	if result, err := run(stop); err != nil || !result.Cleaned {
 		t.Fatal("cannot fence undelivered start")
 	}
 	stop.Action = "start"
+	stop.Sequence = 1
 	if result, _ := run(stop); result.State == "running" || len(vm.active) != 1 {
 		t.Fatal("late start won")
+	}
+}
+
+func TestLeaseRenewalAndLocalExpiry(t *testing.T) {
+	root := t.TempDir()
+	vm := disposableVM{active: map[string]string{"other": "unrelated"}}
+	start := sampleCheck()
+	now := start.IssuedAt
+	run := func(cmd executionCommand) (observation, error) {
+		return manageAt(context.Background(), root, vm, cmd, now)
+	}
+	if _, err := run(start); err != nil {
+		t.Fatal("start failed")
+	}
+	next := start
+	next.ExecutionID = "877aec51-b5bb-4189-8efa-65e26f128c41"
+	next.VolumeID = "a77aec51-b5bb-4189-8efa-65e26f128c41"
+	next.Generation++
+	if _, err := run(next); err == nil || len(vm.active) != 2 {
+		t.Fatal("higher generation displaced an unfenced VM")
+	}
+	beat := start
+	beat.Action = "heartbeat"
+	beat.Sequence++
+	now += 10000
+	if result, err := run(beat); err != nil || result.State != "running" {
+		t.Fatal("heartbeat failed")
+	}
+	renew := beat
+	renew.Action = "renew"
+	renew.Sequence++
+	renew.LeaseIssuedAt += 30000
+	renew.LeaseExpiresAt += 30000
+	if _, err := run(renew); err == nil {
+		t.Fatal("early renewal")
+	}
+	now += 20000
+	if result, err := run(renew); err != nil || result.State != "running" {
+		t.Fatal("renewal failed")
+	}
+	if _, err := run(beat); err == nil {
+		t.Fatal("accepted stale observation")
+	}
+	// A restarted manager has only the durable journal and its own clock.
+	now = start.ExpiresAt
+	expireExecutions(context.Background(), root, vm, now)
+	if len(vm.active) != 1 || vm.active["other"] != "unrelated" {
+		t.Fatal("partition did not enforce the earlier diagnostic deadline")
+	}
+	renew.Sequence++
+	if result, _ := run(renew); result.State == "running" {
+		t.Fatal("late renewal resurrected expired authority")
+	}
+	next.IssuedAt = now
+	next.ExpiresAt = now + 120000
+	next.LeaseIssuedAt = now
+	next.LeaseExpiresAt = now + 300000
+	if result, err := run(next); err != nil || result.State != "running" {
+		t.Fatal("fenced slot could not admit the next generation")
+	}
+	if _, err := run(start); err == nil || len(vm.active) != 2 {
+		t.Fatal("old generation revived")
 	}
 }
 

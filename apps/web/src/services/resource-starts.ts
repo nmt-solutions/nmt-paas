@@ -63,7 +63,11 @@ const expiredWait = and(
 // Keep the last signed observation for reconciliation. Once the operator
 // withdraws a node, we can no longer inspect it or issue a stop to it.
 const checkStatus = {
-  expiredCheck: sql<boolean>`(${starts.execution}->>'expiresAt')::bigint <= extract(epoch from clock_timestamp())*1000`,
+  expiredCheck: sql<boolean>`least(
+    (${starts.execution}->>'expiresAt')::bigint,
+    (${starts.execution}->>'leaseExpiresAt')::bigint,
+    coalesce((${starts.execution}->>'heartbeatAt')::bigint, 0) + ${catalog.executionDefaults.leaseRenewalSeconds * 1000}::bigint
+  ) <= extract(epoch from clock_timestamp())*1000`,
   unavailable: sql<boolean>`${starts.state} = 'recovery' and not exists (
     select 1 from ${nodes}
     where ${nodes.id} = ${starts.nodeId}
@@ -77,6 +81,9 @@ function status(
 ) {
   const check = execution && {
     executionId: execution.executionId,
+    generation: execution.generation,
+    heartbeatAt: execution.heartbeatAt,
+    leaseExpiresAt: execution.leaseExpiresAt,
     volumeId: execution.volumeId,
     state: checkState?.unavailable
       ? ("unavailable" as const)

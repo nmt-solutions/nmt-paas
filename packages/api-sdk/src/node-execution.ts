@@ -12,7 +12,7 @@ const owner = Schema.NonEmptyString.check(Schema.isMaxLength(128));
 const strict = { onExcessProperty: "error" } as const;
 
 const Command = Schema.Struct({
-  action: Schema.Literals(["start", "inspect", "stop"]),
+  action: Schema.Literals(["start", "inspect", "stop", "heartbeat", "renew"]),
   operationId: uuid,
   nodeId: uuid,
   operatorId: owner,
@@ -32,6 +32,10 @@ const Command = Schema.Struct({
   ]),
   executionId: uuid,
   volumeId: uuid,
+  generation: positive,
+  sequence: positive,
+  leaseIssuedAt: positive,
+  leaseExpiresAt: positive,
   issuedAt: positive,
   expiresAt: positive,
   cpuMillicores: positive,
@@ -68,9 +72,17 @@ const Report = Schema.fromJsonString(
 
 // Only an authenticated, exact-scope cleanup receipt can release a hold.
 // A timeout or denial tells us nothing about an earlier start.
-export const requestExecution = Effect.fn("requestExecution")(
+export const requestExecutionProof = Effect.fn("requestExecutionProof")(
   function* (input: ExecutionCommand, publicKey: string) {
     const scope = yield* Schema.decodeUnknownEffect(Command)(input, strict);
+    if (
+      scope.leaseIssuedAt < scope.issuedAt ||
+      scope.leaseIssuedAt >= scope.expiresAt ||
+      scope.leaseExpiresAt !== scope.leaseIssuedAt + 300_000 ||
+      (scope.action === "start" &&
+        (scope.sequence !== 1 || scope.leaseIssuedAt !== scope.issuedAt))
+    )
+      return null;
     const identities = [
       scope.executionId,
       scope.volumeId,
@@ -116,7 +128,15 @@ export const requestExecution = Effect.fn("requestExecution")(
       strict,
     );
     if (!isDeepStrictEqual(report.scope, scope)) return null;
-    return report.observation;
+    return { observation: report.observation, receipt };
   },
   Effect.catch(() => Effect.succeed(null)),
 );
+
+export const requestExecution = Effect.fnUntraced(function* (
+  input: ExecutionCommand,
+  publicKey: string,
+) {
+  const proof = yield* requestExecutionProof(input, publicKey);
+  return proof?.observation ?? null;
+});
