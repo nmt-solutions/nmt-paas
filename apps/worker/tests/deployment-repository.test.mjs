@@ -106,7 +106,7 @@ test(
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
       await import("@repo/database/access-layer/deployment-logs.dal");
-    const { getCloneUrl } = await import("../src/services/github.ts");
+    const { getCloneSource } = await import("../src/services/github.ts");
     const { createDeploymentExecutor } =
       await import("../src/deployment/execute-deployment.ts");
     const { createDockerCommandAdapter } =
@@ -179,6 +179,7 @@ test(
         const fixture = await deploymentFixture({
           source: {
             cloneUrl: "https://github.com/moved-org/renamed-repository.git",
+            cloneToken: "fixture-clone-token",
             rootDirectory: "/app",
             head: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
             commits: {
@@ -195,13 +196,17 @@ test(
           updateDeployment,
           saveDeploymentCleanup,
           createDeploymentLogs,
-          getCloneUrl,
+          getCloneSource,
         };
         const execute = createDeploymentExecutor({
           ...dependencies,
           ...createDockerCommandAdapter(dependencies),
         });
         await execute({ userId, deploymentId: deployment.id });
+        assert.deepEqual(fixture.cloneAccess(), {
+          credentialInMetadata: false,
+          cloneAuthenticated: true,
+        });
         const view = await getUserApp(app.id, userId);
         assert.equal(view.deployments[0].status, "success");
         const logs = (await readHistoryLogs(app.id, deployment.id, userId))
@@ -230,7 +235,7 @@ test(
           updateDeployment,
           saveDeploymentCleanup,
           createDeploymentLogs,
-          getCloneUrl,
+          getCloneSource,
         };
         await assert.rejects(
           createDeploymentExecutor(dependencies)({
@@ -277,7 +282,7 @@ test(
             updateDeployment,
             saveDeploymentCleanup,
             createDeploymentLogs,
-            getCloneUrl,
+            getCloneSource,
           })({ userId, deploymentId: deployment.id }),
           /GitHub installation unavailable.*[Rr]econnect/,
         );
@@ -317,7 +322,7 @@ test(
             updateDeployment,
             saveDeploymentCleanup,
             createDeploymentLogs,
-            getCloneUrl,
+            getCloneSource,
           })({ userId, deploymentId: deployment.id }),
           /GitHub installation not found.*[Cc]onnect/,
         );

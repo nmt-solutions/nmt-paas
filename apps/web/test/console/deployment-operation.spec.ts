@@ -27,6 +27,12 @@ test("an owner can recover the same deployment after a lost reply and inspect an
     await page
       .getByPlaceholder("my-project")
       .fill("Orders", { timeout: 15_000 });
+    await expect(
+      page.getByText("Imports do not inherit project secrets."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Environment variables" }),
+    ).toHaveCount(0);
     await page.getByRole("button", { name: "Deploy", exact: true }).click();
     const operation = page.getByRole("region", {
       name: "Deployment operation",
@@ -42,6 +48,12 @@ test("an owner can recover the same deployment after a lost reply and inspect an
     await expect(identity).toBeVisible();
     const saved = await identity.innerText();
     await expect(operation).toContainText("Generation 1");
+    await expect(
+      page.getByText("Project values are not delivered to imported apps."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Add variable" }),
+    ).toHaveCount(0);
     await page.reload();
     await expect(details).toBeVisible();
     await expect(identity).toBeHidden();

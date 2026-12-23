@@ -1124,10 +1124,13 @@ test(
         getDocker: dockerFixture.dependencies.getDocker,
       }),
       withAppLifecycleLock,
-      getCloneUrl: async () => {
+      getCloneSource: async () => {
         entered.resolve();
         await release.promise;
-        return "https://fixture.invalid/repo.git";
+        return {
+          url: "https://fixture.invalid/repo.git",
+          authorization: () => Buffer.from("\n"),
+        };
       },
     });
     const running = execute({ userId, deploymentId: second.deploymentId });
@@ -1462,10 +1465,13 @@ test(
       withAppLifecycleLock,
       // GitHub credential acquisition is an external boundary. Hold the actual
       // execution there while retirement arrives from another request process.
-      getCloneUrl: async () => {
+      getCloneSource: async () => {
         entered.resolve();
         await release.promise;
-        return "https://fixture.invalid/repo.git";
+        return {
+          url: "https://fixture.invalid/repo.git",
+          authorization: () => Buffer.from("\n"),
+        };
       },
     });
     const running = execute({ userId, deploymentId: resource.deploymentId });

@@ -4,7 +4,8 @@ import console from "node:console";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
-import { Readable } from "node:stream";
+import { Duplex, Readable, Writable } from "node:stream";
+import Docker from "dockerode";
 import { format } from "node:util";
 import test, { mock } from "node:test";
 import pg from "pg";
@@ -136,9 +137,10 @@ test(
                 ? command.includes("git clone")
                 : command.includes("npm run build");
             if (fails && failureStage === "environment") {
-              assert.ok(Env.includes("APP_PASSWORD=fixture-app-secret-value"));
+              assert.equal(Env?.length ?? 0, 0);
             }
             return {
+              modem: new Docker().modem,
               start: async () => {
                 const chunks =
                   fails && failureStage === "environment"
@@ -153,7 +155,7 @@ test(
                         ]
                       : ["command completed\n"];
                 // Docker exec without TTY sends multiplex headers between frames.
-                return Readable.from(
+                const readable = Readable.from(
                   chunks.map((chunk) => {
                     if (Tty) return chunk;
                     const header = Buffer.alloc(8);
@@ -162,6 +164,15 @@ test(
                     return Buffer.concat([header, Buffer.from(chunk)]);
                   }),
                 );
+                if (Tty) return readable;
+                return Duplex.from({
+                  readable,
+                  writable: new Writable({
+                    write(_chunk, _encoding, done) {
+                      done();
+                    },
+                  }),
+                });
               },
               inspect: async () => ({ ExitCode: fails ? 128 : 0 }),
             };

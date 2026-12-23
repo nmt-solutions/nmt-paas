@@ -18,8 +18,8 @@ import {
   getDocker,
   getLocalDocker,
 } from "../services/docker.js";
-import { getCloneUrl } from "../services/github.js";
-import { fetchEnvVars } from "../services/env-vars.js";
+import { getCloneSource } from "../services/github.js";
+import { registerLegacyDiagnostics } from "../services/env-vars.js";
 import env from "../env/vars.js";
 
 // One instance per process shares app coordination for execution and recovery.
@@ -38,8 +38,8 @@ export const executeDeployment = createDeploymentExecutor({
   getCleanupDocker: async () => getLocalDocker(),
   createBuilderContainer,
   executeCommand,
-  getCloneUrl,
-  fetchEnvVars,
+  getCloneSource,
+  registerLegacyDiagnostics,
   registry: {
     username: env.variables.GITHUB_USER_NAME,
     password: env.variables.GITHUB_PAT,

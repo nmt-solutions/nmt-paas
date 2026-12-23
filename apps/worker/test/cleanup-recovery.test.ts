@@ -43,10 +43,10 @@ test("cleanup-only recovery survives restart, resolves partial removal, and pres
     executeCommand: async () => {
       throw new Error("Cleanup must not run build commands");
     },
-    getCloneUrl: async () => {
+    getCloneSource: async () => {
       throw new Error("Cleanup must not clone");
     },
-    fetchEnvVars: async () => {
+    registerLegacyDiagnostics: async () => {
       throw new Error("Cleanup must not load build configuration");
     },
   });
@@ -148,7 +148,7 @@ test("retry adoption cancels failed-runtime and image removal while preserving t
   Reflect.deleteProperty(failRemove, "fixture-image");
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneUrl: async () => {
+    getCloneSource: async () => {
       throw new Error("Must adopt");
     },
   })({ userId, deploymentId });

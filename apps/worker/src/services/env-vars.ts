@@ -20,7 +20,7 @@ function getKey(): Buffer {
   return buffer;
 }
 
-export function decrypt(payload: string): string {
+function decrypt(payload: string): string {
   const key = getKey();
 
   const [ivB64, authTagB64, encryptedB64] = payload.split(":");
@@ -45,16 +45,16 @@ export function decrypt(payload: string): string {
   return decrypted.toString("utf8");
 }
 
-export const fetchEnvVars = async (
+// Legacy variables may still appear in logs from a previous deployment.
+// Keep the plaintext inside the redactor, out of the execution interface.
+export const registerLegacyDiagnostics = async (
   projectId: number,
   env: "production" | "preview",
   userId: string,
-): Promise<{ key: string; value: string }[]> => {
+): Promise<void> => {
   const envVars = await getEnvVars(projectId, env, userId);
 
-  return envVars.map((envVar) => {
-    const value = decrypt(envVar.encryptedValue);
-    registerDiagnosticSecrets(value);
-    return { key: envVar.key, value };
-  });
+  for (const variable of envVars) {
+    registerDiagnosticSecrets(decrypt(variable.encryptedValue));
+  }
 };

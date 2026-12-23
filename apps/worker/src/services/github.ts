@@ -39,7 +39,7 @@ export async function getUserGithubAppInstallationId(userId: string) {
   return appInstall.installationId;
 }
 
-export const getUserOctokitToken = async (userId: string) => {
+const getUserOctokitToken = async (userId: string) => {
   const installationId = await getUserGithubAppInstallationId(userId);
 
   const { data: octokit, error } = await tryCatch(
@@ -75,7 +75,7 @@ export const getUserOctokitToken = async (userId: string) => {
   };
 };
 
-export const getCloneUrl = async (userId: string, repositoryId: number) => {
+export const getCloneSource = async (userId: string, repositoryId: number) => {
   const { token: octokitToken, octokit } = await getUserOctokitToken(userId);
   registerDiagnosticSecrets(octokitToken);
 
@@ -90,8 +90,26 @@ export const getCloneUrl = async (userId: string, repositoryId: number) => {
     );
   }
   const cloneUrl = new URL(repository.data.clone_url);
-  cloneUrl.username = "x-access-token";
-  cloneUrl.password = octokitToken;
-
-  return cloneUrl.href;
+  if (
+    cloneUrl.origin !== "https://github.com" ||
+    cloneUrl.username ||
+    cloneUrl.password ||
+    cloneUrl.search ||
+    cloneUrl.hash ||
+    !/^\/[\w.-]+\/[\w.-]+\.git$/.test(cloneUrl.pathname)
+  ) {
+    throw new Error("Unexpected repository location");
+  }
+  // Only the clone stream needs the installation token. Never put it in the
+  // remote URL, command, Docker configuration or repository metadata.
+  return {
+    url: cloneUrl.href,
+    authorization() {
+      const basic = Buffer.from("x-access-token:" + octokitToken).toString(
+        "base64",
+      );
+      registerDiagnosticSecrets(basic);
+      return Buffer.from(basic + "\n");
+    },
+  };
 };

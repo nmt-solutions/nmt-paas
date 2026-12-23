@@ -57,6 +57,8 @@ test(
       GITHUB_APP_ID: "1",
       GITHUB_APP_SLUG: "fixture",
       GITHUB_APP_PRIVATE_KEY: "fixture-private-key",
+      GITHUB_PAT: randomBytes(32).toString("hex"),
+      GITHUB_USER_NAME: "fixture-owner",
       ENV_ENCRYPTION_KEY: "11".repeat(32),
     });
     // Next's build-only import guard is unnecessary in this combined Node workflow.
@@ -322,10 +324,10 @@ test(
     const dependencies = {
       ...dockerFixture.dependencies,
       ...persistence,
-      getCloneUrl: async () => {
+      getCloneSource: async () => {
         throw new Error("Cleanup must not clone");
       },
-      fetchEnvVars: async () => {
+      registerLegacyDiagnostics: async () => {
         throw new Error("Cleanup must not load build configuration");
       },
     };

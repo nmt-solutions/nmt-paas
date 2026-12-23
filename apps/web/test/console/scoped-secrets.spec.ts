@@ -50,6 +50,152 @@ async function pasteSecret(dialog: Locator, oversized = false) {
     }, oversized);
 }
 
+test("only a frontend offers public configuration and keeps edits after reload", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_public_config";
+  try {
+    await openConsole(page, origin);
+    await page.getByRole("link", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill("Library");
+    await page.getByRole("checkbox", { name: "Frontend" }).check();
+    await page.getByRole("checkbox", { name: "Backend" }).check();
+    await page.getByRole("button", { name: "Create project" }).click();
+    const open = page.getByRole("button", { name: "Secrets for Frontend" });
+    const dialog = page.getByRole("dialog");
+    const config = dialog.getByRole("button", { name: "Public configuration" });
+    await open.click({ timeout: 15_000 });
+    await expect(config).toBeVisible({ timeout: 15_000 });
+    await config.click();
+    await expect(dialog).toContainText("visible to visitors");
+    await dialog.getByLabel("Public name").fill("BOOKS_REGION");
+    await dialog.getByLabel("Public value").fill("Mumbai");
+    const save = dialog.getByRole("button", { name: "Save public value" });
+    await save.click();
+    await expect(dialog.getByText("Mumbai")).toBeVisible();
+    await dialog.getByRole("button", { name: "Edit BOOKS_REGION" }).click();
+    await dialog.getByLabel("Public value").fill("Delhi");
+    await save.click();
+    await expect(dialog.getByText("Delhi")).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await open.click();
+    await config.click();
+    await expect(dialog.getByText("Delhi")).toBeVisible();
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Secrets for Backend" }).click();
+    await expect(dialog.getByLabel("Secret name")).toBeVisible();
+    await expect(config).toHaveCount(0);
+    await expect(dialog).not.toContainText("BOOKS_REGION");
+  } finally {
+    host.identity.id = "user_owner";
+  }
+});
+
+test("an owner chooses a private consumer and cannot use the binding on a sibling", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_bindings";
+  try {
+    await openConsole(page, origin);
+    await page.getByRole("link", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill("Studio");
+    for (const name of ["Frontend", "Backend", "Job service"]) {
+      await page.getByRole("checkbox", { name }).check();
+    }
+    await page.getByRole("button", { name: "Create project" }).click();
+
+    const open = (name: string) =>
+      page
+        .getByRole("button", { name: "Secrets for " + name })
+        .click({ timeout: 15_000 });
+    const dialog = page.getByRole("dialog");
+    await open("Frontend");
+    const access = dialog.getByLabel("Used by");
+    await expect(access).toHaveValue("none");
+    await expect(dialog).toContainText("NMT credentials");
+    await dialog.getByLabel("Secret name").fill("NEXT_PUBLIC_PRIVATE");
+    await access.selectOption("build");
+    const value = await enterSecret(dialog);
+    await dialog.getByRole("button", { name: "Save secret" }).click();
+    await expect(
+      dialog.getByText("Build only", { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
+    await page.reload();
+    await open("Frontend");
+    await expect(dialog.getByText("NEXT_PUBLIC_PRIVATE")).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Check NEXT_PUBLIC_PRIVATE" })
+      .click();
+    await expect(dialog.getByRole("status")).toHaveText("Version 1 verified");
+    await dialog.getByRole("button", { name: "Public configuration" }).click();
+    await expect(dialog).not.toContainText("NEXT_PUBLIC_PRIVATE");
+    expect((await page.content()).includes(value)).toBe(false);
+    await page.keyboard.press("Escape");
+    const sibling = page.waitForResponse((response) =>
+      response.url().endsWith("/secrets"),
+    );
+    await open("Backend");
+    const siblingUrl = (await sibling).url();
+    await expect(dialog.getByText("No secrets yet")).toBeVisible();
+    await expect(access.locator("option")).toHaveText([
+      "No access",
+      "Build only",
+      "Server runtime",
+    ]);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await open("Job service");
+    await expect(access.locator("option")).toHaveText([
+      "No access",
+      "Build only",
+      "Job tasks",
+    ]);
+    await dialog.getByLabel("Secret name").fill("MAIL");
+    await access.selectOption("job");
+    await pasteSecret(dialog);
+    await dialog.getByRole("button", { name: "Save secret" }).click();
+    const change = dialog.getByRole("button", { name: "Access for MAIL" });
+    await change.click();
+    await expect(access).toHaveValue("job");
+    await access.selectOption("build");
+    await dialog.getByRole("button", { name: "Save access" }).click();
+    await expect(dialog).toContainText("Version 2");
+    await page.reload();
+    await open("Job service");
+    await expect(
+      dialog.getByText("Build only", { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+
+    // Redirect just the target of a real form submission to a sibling.
+    // Both services allow builds and share the same production environment.
+    await change.click();
+    await access.selectOption("none");
+    await page.route("**/secrets", async (route) => {
+      if (route.request().method() === "POST") {
+        return route.continue({ url: siblingUrl });
+      }
+      await route.continue();
+    });
+    await dialog.getByRole("button", { name: "Save access" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Could not save");
+    await page.reload();
+    await open("Job service");
+    await change.click();
+    await expect(access).toHaveValue("build");
+  } finally {
+    host.identity.id = "user_owner";
+  }
+});
+
 test("an owner saves a production secret and sees only its metadata after reload", async ({
   page,
   consoleApp: { origin, db, host },
@@ -213,6 +359,8 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
       const { items } = await (await fetch(first!)).json();
       const { id, version } = items[0];
       const check = { action: "verify", id, version };
+      const bind = { action: "bind", id, version, consumer: "runtime" };
+      const bound = { action: "check", id, version: 2, consumer: "runtime" };
       return {
         created,
         metadata: Object.keys(items[0]).sort(),
@@ -222,6 +370,28 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
         foreign: await send(check, sibling!),
         write: await send({ ...check, action: "update", value }, sibling!),
         duplicate: await send(create),
+        publicBackend: await send({
+          ...create,
+          action: "createPublic",
+          value: "region",
+        }),
+        platform: await send({ ...bind, consumer: "nmt" }),
+        wrongKind: await send({ ...bind, consumer: "job" }),
+        unbound: await send({ ...bound, version }),
+        bind: await send(bind),
+        stale: await send(bind),
+        oldVerifier: await send({ ...check, version: 2 }),
+        wrongConsumer: await send({ ...bound, consumer: "build" }),
+        foreignCheck: await send(bound, sibling!),
+        wrongEnvironment: await send({
+          ...bound,
+          environmentId: crypto.randomUUID(),
+        }),
+        forgedOperation: await send({
+          ...bound,
+          operationId: crypto.randomUUID(),
+        }),
+        authorized: await send(bound),
         malformed: await send({
           ...create,
           name: "BAD",
@@ -231,13 +401,25 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
     }, endpoints);
     expect(results).toEqual({
       created: 204,
-      metadata: ["id", "name", "version"],
+      metadata: ["consumer", "id", "name", "version"],
       reveal: 400,
       override: 400,
       client: 401,
       foreign: 404,
       write: 404,
       duplicate: 409,
+      publicBackend: 400,
+      platform: 400,
+      wrongKind: 400,
+      unbound: 404,
+      bind: 204,
+      stale: 409,
+      oldVerifier: 404,
+      wrongConsumer: 404,
+      foreignCheck: 404,
+      wrongEnvironment: 404,
+      forgedOperation: 400,
+      authorized: 204,
       malformed: 400,
     });
   } finally {
