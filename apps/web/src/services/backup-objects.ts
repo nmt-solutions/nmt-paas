@@ -4,22 +4,26 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   hkdfSync,
   randomBytes,
 } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { open, rm, stat } from "node:fs/promises";
-import type { PostgresArchive as ArchiveManifest } from "@repo/database/schema";
+import type {
+  PostgresArchive as ArchiveManifest,
+  WalBatch,
+} from "@repo/database/schema";
 import { catalog } from "./platform-catalog";
 import type { DatabaseScope } from "./postgres";
 
 export type ArchiveIdentity = DatabaseScope & {
   volumeId: string;
   id: string;
-  kind: "manual" | "scheduled";
-};
+} & ({ kind: "manual" | "scheduled" } | { kind: "wal"; batch: WalBatch });
 
 export class BackupSpaceFull extends Error {}
+export class RecoveryKeyUnavailable extends Error {}
 export class UnknownUpload extends Error {
   constructor() {
     super("Upload outcome unknown");
@@ -54,6 +58,17 @@ function context(scope: ArchiveIdentity, manifest: ArchiveManifest) {
       scope.executionId,
       scope.id,
       scope.kind,
+      ...(scope.kind === "wal"
+        ? [
+            scope.batch.systemId,
+            scope.batch.timeline,
+            scope.batch.first,
+            scope.batch.next,
+            scope.batch.through,
+            scope.batch.closedAt,
+            scope.batch.changes,
+          ]
+        : []),
       manifest.keyVersion,
       manifest.length,
       manifest.sha256,
@@ -154,13 +169,26 @@ export function privateBackupStore(
   function derive(prefix: string, version: string) {
     const key = keys[version];
     if (!key || !/^[0-9a-f]{64}$/i.test(key))
-      throw new Error("Recovery key unavailable");
+      throw new RecoveryKeyUnavailable();
     return Buffer.from(
       hkdfSync("sha256", Buffer.from(key, "hex"), prefix, "nmt-pg-v1", 32),
     );
   }
 
+  // A version can be accidentally reissued with a different root. Keep a
+  // verifier of the per-archive subkey in the private manifest, never R2.
+  const keyCheck = (key: Buffer) =>
+    createHmac("sha256", key).update("nmt-pg-key-check-v1").digest("hex");
   return {
+    requireKey(scope: ArchiveIdentity, manifest: ArchiveManifest) {
+      const key = derive(context(scope, manifest), manifest.keyVersion);
+      try {
+        if (manifest.keyCheck && keyCheck(key) !== manifest.keyCheck)
+          throw new RecoveryKeyUnavailable();
+      } finally {
+        key.fill(0);
+      }
+    },
     async publish(
       scope: ArchiveIdentity,
       file: string,
@@ -173,7 +201,7 @@ export function privateBackupStore(
       const digest = createHash("sha256");
       for await (const data of createReadStream(file, { signal }))
         digest.update(data);
-      const manifest = {
+      const manifest: ArchiveManifest = {
         keyVersion,
         length,
         bytes: storedBytes(length),
@@ -182,6 +210,7 @@ export function privateBackupStore(
       const prefix = context(scope, manifest);
       const key = derive(prefix, keyVersion);
       try {
+        manifest.keyCheck = keyCheck(key);
         await reserve(manifest);
         let index = 0;
         for await (const part of createReadStream(file, {

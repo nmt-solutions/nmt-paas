@@ -1,5 +1,11 @@
 import { once } from "node:events";
-import { readdir, stat, readFile } from "node:fs/promises";
+import {
+  appendFile,
+  writeFile,
+  readdir,
+  stat,
+  readFile,
+} from "node:fs/promises";
 import { createSecureContext } from "node:tls";
 import { createConnection, createServer } from "node:net";
 import { resolve } from "node:path";
@@ -56,7 +62,11 @@ let current: ReturnType<Attachment["current"]>;
 let ports: Record<string, number> | undefined;
 const endpoint = new AbortController();
 let recoverRows:
-  | ((backupId: string, password: string, port: number) => Promise<number[]>)
+  | ((
+      backupId: string | number,
+      password: string,
+      port: number,
+    ) => Promise<number[]>)
   | undefined;
 
 // Only this disposable test process may start a second, isolated reader.
@@ -82,25 +92,45 @@ async function readRecovered(
     const [code] = await once(processHandle, "exit");
     if (code !== 0) throw new Error("Disposable recovery failed");
   }
-  const client = new Client({
-    host: "127.0.0.1",
-    port,
-    ssl: { ca, servername: serviceId + ".postgres.internal" },
-    database: "postgres",
-    user: "nmt_consumer",
-    password,
-    connectionTimeoutMillis: 3000,
-  });
+  const reader = () =>
+    new Client({
+      host: "127.0.0.1",
+      port,
+      ssl: { ca, servername: serviceId + ".postgres.internal" },
+      database: "postgres",
+      user: "nmt_consumer",
+      password,
+      connectionTimeoutMillis: 3000,
+    });
+  let client = reader();
   try {
     // Keep the open log outside PGDATA so recovery can fsync every file.
     await control(
       "-l",
       resolve(data, "..", "reader.log"),
       "-o",
-      `-h 127.0.0.1 -p ${port} -c ssl=on -c unix_socket_directories= -c default_transaction_read_only=on`,
+      `-h 127.0.0.1 -p ${port} -c ssl=on -c unix_socket_directories= -c default_transaction_read_only=on -c hot_standby=off`,
       "start",
     );
-    await client.connect();
+    // pg_ctl can observe "standby" before PITR has finished promoting.
+    // Wait only for the transient startup denial, never an auth failure.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await client.connect();
+        break;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "57P03" || attempt >= 50)
+          throw error;
+        await client.end();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        client = reader();
+      }
+    }
+    if (
+      (await client.query("SELECT pg_is_in_recovery() AS recovering")).rows[0]
+        .recovering
+    )
+      throw new Error("Recovery target not reached");
     const result = await client.query<{ id: number }>(
       "SELECT id FROM app.records ORDER BY id",
     );
@@ -219,7 +249,7 @@ process.on(
     scope: ExecutionCommand;
     ports?: Record<string, number>;
     action?: string;
-    backupId?: string;
+    backupId?: string | number;
     password?: string;
     seconds?: number;
     data: string;
@@ -239,6 +269,12 @@ process.on(
       await new Promise((resolve) => setTimeout(resolve, 1100));
       offset += seconds * 1000;
       await new Promise((resolve) => setTimeout(resolve, 1100));
+      process.send!({ id });
+      return;
+    }
+    if (action === "withdraw-key") {
+      // Replace the synthetic delivery in this isolated manager only.
+      Object.assign(process.env, { POSTGRES_RECOVERY_KEYS: "{}" });
       process.send!({ id });
       return;
     }
@@ -292,18 +328,46 @@ process.on(
             inspectPostgresBackup,
           }: typeof import("../../src/services/postgres-backup-broker") =
             await import(services("postgres-backup-broker"));
-          return inspectPostgresBackup(
-            {
-              source: scope,
-              image: scope.postgres!.image,
-              grant: buildGrant(scope),
-              monitor: maintenance!,
-              connection,
-            },
-            backupId,
-            signal,
-            (path) =>
-              readRecovered(path, recoveryPort, password, ca, scope.serviceId),
+          const attachment = {
+            source: scope,
+            image: scope.postgres!.image,
+            grant: buildGrant(scope),
+            monitor: maintenance!,
+            connection,
+          };
+          if (typeof backupId === "number") {
+            const {
+              inspectPostgresTime,
+            }: typeof import("../../src/services/postgres-history-broker") =
+              await import(services("postgres-history-broker"));
+            return inspectPostgresTime(
+              attachment,
+              backupId,
+              signal,
+              async (path) => {
+                // PostgreSQL must reach the requested time or startup fails.
+                // All required segments are already staged in the copy's pg_wal.
+                await appendFile(
+                  resolve(path, "postgresql.auto.conf"),
+                  `
+restore_command = 'exit 1'
+recovery_target_time = '${new Date(backupId).toISOString().replace("T", " ").replace("Z", "+00")}'
+recovery_target_action = 'promote'
+`,
+                );
+                await writeFile(resolve(path, "recovery.signal"), "");
+                return readRecovered(
+                  path,
+                  recoveryPort,
+                  password,
+                  ca,
+                  scope.serviceId,
+                );
+              },
+            );
+          }
+          return inspectPostgresBackup(attachment, backupId, signal, (path) =>
+            readRecovered(path, recoveryPort, password, ca, scope.serviceId),
           );
         };
         current = {

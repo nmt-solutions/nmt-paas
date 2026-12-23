@@ -39,6 +39,7 @@ export async function postgresFixture(
   dir: string,
   env: Record<string, string>,
   backups: boolean,
+  archiveIntervalSeconds: number,
 ) {
   const port = await freePort();
   const { image } = JSON.parse(
@@ -71,11 +72,13 @@ export async function postgresFixture(
       join(dir, "src/config/postgres-backups.json"),
       JSON.stringify({
         enabled: true,
+        archiveIntervalSeconds,
         keyVersion: "v1",
         bucket: bucket.settings.bucket,
       }),
     );
   }
+  const recoveryKeys = JSON.stringify({ v1: randomBytes(32).toString("hex") });
   const startManager = () =>
     fork(new URL("./postgres-manager.fixture.ts", import.meta.url), [], {
       cwd: dir,
@@ -95,9 +98,7 @@ export async function postgresFixture(
           POSTGRES_BACKUP_ENDPOINT: bucket.settings.endpoint,
           POSTGRES_BACKUP_ACCESS_KEY: bucket.settings.accessKeyId,
           POSTGRES_BACKUP_SECRET: bucket.settings.secretAccessKey,
-          POSTGRES_RECOVERY_KEYS: JSON.stringify({
-            v1: randomBytes(32).toString("hex"),
-          }),
+          POSTGRES_RECOVERY_KEYS: recoveryKeys,
         }),
       },
     });
@@ -160,7 +161,13 @@ export async function postgresFixture(
   return {
     sourceId,
     bucket,
-    async recoveredRows(backupId: string, password: string) {
+    async withdrawRecoveryKey() {
+      const id = randomUUID();
+      const reply = replyFor(id);
+      manager.send({ id, action: "withdraw-key" });
+      await reply;
+    },
+    async recoveredRows(backupId: string | number, password: string) {
       if (!bucket || !writer)
         throw new Error("Expected a private backup fixture");
       const id = randomUUID();

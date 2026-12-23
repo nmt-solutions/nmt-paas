@@ -430,9 +430,16 @@ export async function providers() {
       dir: string,
       env: Record<string, string>,
       backups: boolean,
+      archiveIntervalSeconds: number,
     ) {
       const { postgresFixture } = await import("./postgres-fixture");
-      postgres = await postgresFixture(workload, dir, env, backups);
+      postgres = await postgresFixture(
+        workload,
+        dir,
+        env,
+        backups,
+        archiveIntervalSeconds,
+      );
       return postgres.close;
     },
     workload,

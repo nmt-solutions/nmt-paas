@@ -353,6 +353,149 @@ function backupSize(bytes: number) {
   return `${Math.floor(amount * 100) / 100} ${units[index]}`;
 }
 
+function HistorySettings({
+  history,
+  busy,
+  submit,
+}: {
+  history: NonNullable<Policy["backups"]>["history"];
+  busy: boolean;
+  submit: (command: object) => Promise<void>;
+}) {
+  const [days, setDays] = useState(String(history.days ?? ""));
+  const value = Number(days);
+  const { range, checked } = history;
+  const [time, setTime] = useState("");
+  const utc = (ms: number) => new Date(ms).toISOString().slice(0, -1);
+  const selection = time || (range ? utc(range.through) : "");
+  const instant = Date.parse(selection + "Z");
+  return (
+    <div className="grid gap-2">
+      <p className="font-medium">Recovery history</p>
+      {history.gap && (
+        <p role="alert">Gap in history. Check the available times.</p>
+      )}
+      {history.failure === "key" && (
+        <p role="alert">Recovery key unavailable. History is paused.</p>
+      )}
+      {(history.failure === "space" || history.failure === "archive") && (
+        <p role="alert">
+          {history.failure === "space"
+            ? "History paused. Backup storage is full."
+            : "History archive delayed. Newer changes may be missing."}
+        </p>
+      )}
+      {range ? (
+        <>
+          <p className="text-xs text-muted-foreground break-words">
+            {utc(range.from).replace("T", " ")} to{" "}
+            {utc(range.through).replace("T", " ")} UTC
+          </p>
+          {range.limited && <p>The change limit shortened this window.</p>}
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="min-w-0 grid gap-1">
+              Recovery time (UTC)
+              <Input
+                type="datetime-local"
+                step="0.001"
+                min={utc(range.from)}
+                max={utc(range.through)}
+                value={selection}
+                onChange={(e) => setTime(e.target.value)}
+              />
+            </label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={
+                !history.editable ||
+                busy ||
+                history.pending ||
+                !Number.isFinite(instant) ||
+                instant < range.from ||
+                instant > range.through
+              }
+              onClick={() => {
+                setTime(selection);
+                void submit({ action: "check-time", instant });
+              }}
+            >
+              {history.pending ? "Checking…" : "Check time"}
+            </Button>
+          </div>
+          <div className="flex gap-3">
+            <button
+              className="underline"
+              type="button"
+              onClick={() => setTime(utc(range.from))}
+            >
+              Earliest
+            </button>
+            <button
+              className="underline"
+              type="button"
+              onClick={() => setTime(utc(range.through))}
+            >
+              Latest
+            </button>
+          </div>
+          {checked && (
+            <p className="text-xs break-all">
+              Verified · {new Date(checked).toISOString()}
+            </p>
+          )}
+        </>
+      ) : (
+        <p>No verified times yet.</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {history.days
+          ? `Up to ${history.days} ${history.days === 1 ? "day" : "days"}`
+          : "Up to 6 hours or 1 GB of changes"}
+      </p>
+      {history.days && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2">
+            History days
+            <Input
+              type="number"
+              className="h-8 w-20"
+              min={1}
+              max={history.maxDays}
+              value={days}
+              onChange={(e) => setDays(e.target.value)}
+              disabled={!history.editable || busy}
+            />
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={
+              busy ||
+              !history.editable ||
+              !Number.isInteger(value) ||
+              value < 1 ||
+              value > history.maxDays ||
+              value === history.days
+            }
+            onClick={() =>
+              void submit({
+                action: "history",
+                days: value,
+                version: history.version,
+              })
+            }
+          >
+            Save history
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Backups({
   target,
   data,
@@ -419,6 +562,12 @@ function Backups({
         {failed && (
           <p role="alert">Check the latest backup status and try again.</p>
         )}
+        <HistorySettings
+          key={`${data.history.version}-${data.history.maxDays}`}
+          history={data.history}
+          busy={busy}
+          submit={submit}
+        />
         <p className="text-xs text-muted-foreground">
           Encrypted backups every{" "}
           {data.intervalHours === 1 ? "hour" : data.intervalHours + " hours"}{" "}

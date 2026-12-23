@@ -17,7 +17,7 @@ export type BackupAttachment = {
 
 type Store = ReturnType<typeof privateBackupStore>;
 
-async function run(
+export async function run(
   directory: string,
   signal: AbortSignal,
   binary: string,
@@ -34,7 +34,7 @@ async function run(
     ...connection,
   };
   try {
-    await promisify(execFile)(binary, args, {
+    const { stdout } = await promisify(execFile)(binary, args, {
       cwd: directory,
       windowsHide: true,
       signal,
@@ -42,6 +42,7 @@ async function run(
       timeout: 900_000,
       maxBuffer: 64 * 1024,
     });
+    return stdout;
   } catch {
     // Child output may identify customer files and credentials.
     throw new Error("PostgreSQL backup tool failed");
