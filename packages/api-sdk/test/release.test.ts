@@ -206,9 +206,21 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   assert.equal(await check(stop), null);
   reply = node.attest(stop, { ...absent, retainedVolumeId: randomUUID() });
   assert.equal(await check(stop), null);
-  const retained = { ...absent, retainedVolumeId: stop.volumeId };
+  const retained = {
+    ...absent,
+    retainedVolumeId: stop.volumeId,
+    runningMs: 42000,
+  };
   reply = node.attest(stop, retained);
   assert.deepEqual((await check(stop))?.observation, retained);
+  // A cleanup report for the old size cannot end the resized allocation.
+  assert.equal(await check({ ...stop, memoryBytes: 512000000 }), null);
+  assert.equal(await check({ ...stop, cpuMillicores: 500 }), null);
+  for (const runningMs of [undefined, -1, 1.5, 180001]) {
+    reply = node.attest(stop, { ...retained, runningMs });
+    assert.equal(await check(stop), null);
+  }
+  reply = node.attest(stop, retained);
   assert.equal(await check({ ...stop, generation: 2 }), null);
   assert.equal(await check({ ...stop, executionId: randomUUID() }), null);
   assert.equal(await check({ ...stop, volumeId: randomUUID() }), null);

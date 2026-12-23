@@ -18,13 +18,14 @@ import {
   ServiceOperations as operations,
   WorkloadNodes as nodes,
   type Execution,
+  type ServiceHardware,
 } from "@repo/database/schema";
 import {
   buildGrant,
   requestExecutionProof,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { lockAccountPlan } from "./account";
+import { lockAccountPlan, recordAppUsage } from "./account";
 import { admitQueuedPushes } from "./automatic-releases";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { fresh } from "./node-enrollment";
@@ -44,11 +45,16 @@ import { assessCapacity, CancelRequest, utcMonth } from "./resource-starts";
 import {
   requireIdle,
   RuntimeEvidence,
+  selectedHardware,
   SizeUnavailable,
   StartInProgress,
   workload,
 } from "./service-hardware";
-import { ServiceCommand, serviceState } from "./service-lifecycle";
+import {
+  ResizeUnavailable,
+  ServiceCommand,
+  serviceState,
+} from "./service-lifecycle";
 import settings from "../config/releases.json";
 import {
   queueImage,
@@ -62,6 +68,7 @@ import {
   ReviewChanged,
   stageSource,
   validateRelease,
+  verifiedAppImage,
 } from "./source-releases";
 
 export const ExecutionRequest = Schema.Struct({
@@ -267,12 +274,42 @@ async function verifyBudget(
   );
 }
 
+async function reserveResize(
+  tx: Transaction,
+  request: Start,
+  hardware: ServiceHardware,
+  evidence: unknown,
+) {
+  const capacity = await assessCapacity(tx, request, evidence, hardware);
+  if (capacity === "size") throw new SizeUnavailable();
+  if (typeof capacity === "string")
+    throw new ResizeUnavailable({ reason: capacity });
+  if (!capacity.storageVerified || capacity.node.id !== request.nodeId) {
+    throw new ResizeUnavailable({ reason: "host" });
+  }
+  const held = capacity.heldByOwner.reduce(
+    (sum, item) => sum + budget(item),
+    budget(request),
+  );
+  if (held + hardware.milliCu * overlapMs > capacity.remaining) {
+    throw new ResizeUnavailable({ reason: "allowance" });
+  }
+  return {
+    hold: { milliCu: hardware.milliCu, allocation: capacity.allocation },
+    guard: and(
+      eq(utcMonth, capacity.month),
+      sql`exists(select 1 from ${nodes} where ${nodes.id}=${capacity.node.id} and ${fresh})`,
+    ),
+  };
+}
+
 async function resumeService(
   tx: Transaction,
   request: Start,
   service: typeof ProjectServices.$inferSelect,
   operationId: string,
   evidence: unknown,
+  resizeHardware?: ServiceHardware,
 ) {
   const { execution, release, nodeId, workload } = request;
   if (
@@ -293,10 +330,11 @@ async function resumeService(
     tx,
     request,
     workload,
-    request.hardware,
+    resizeHardware ?? request.hardware,
     {
       ...release,
       resume: {
+        ...(resizeHardware && { resize: true }),
         operationId,
         requestId: request.requestId,
         generation: execution.generation,
@@ -339,11 +377,14 @@ async function acceptServiceCommand(
       prior.targetRequestId !== requestId ||
       prior.generation !== generation ||
       prior.action !== action ||
+      (command.action === "resize" &&
+        (prior.resizeHardware?.profileId !== command.profileId ||
+          prior.resizeHardware.catalogVersion !== command.catalogVersion)) ||
       prior.serviceId !== serviceId ||
       prior.version !== version + 1
     )
       throw new ProjectUnavailable();
-    return false;
+    return null;
   }
   if (
     action !== "stop" &&
@@ -363,13 +404,35 @@ async function acceptServiceCommand(
     current.target.version !== version ||
     (action === "start" && !current.canStart) ||
     (action === "stop" && !current.canStop) ||
-    (action === "restart" && !current.canRestart)
+    ((action === "restart" || action === "resize") && !current.canRestart)
   )
     throw new ReviewChanged();
+  let resizeHardware;
   if (action !== "stop") {
     await requireIdle(tx, service.id, "build");
     if (action === "start") {
       await resumeService(tx, request, service, operationId, evidence);
+    } else if (command.action === "resize") {
+      if (!(await verifiedAppImage(tx, request))) throw new ReviewChanged();
+      resizeHardware = hardwareChoices(
+        account.terms,
+        service.kind,
+        evidence,
+      ).find(
+        (choice) =>
+          choice.catalogVersion === command.catalogVersion &&
+          choice.profileId === command.profileId &&
+          choice.storageBytes === request.hardware.storageBytes,
+      );
+      if (
+        !resizeHardware ||
+        !isDeepStrictEqual(
+          request.hardware,
+          runtimeChoice(service, request.plan, evidence),
+        ) ||
+        request.hardware.profileId === resizeHardware.profileId
+      )
+        throw new SizeUnavailable();
     } else {
       await verifyBudget(tx, request, evidence, budget(request));
     }
@@ -383,7 +446,12 @@ async function acceptServiceCommand(
     targetRequestId: requestId,
     generation,
     action,
+    resizeHardware,
   });
+
+  // Withdraw only the successor. Leave the exact pending stop and its
+  // reservation untouched so the original proof can still settle it.
+  if (action === "stop" && current.cancelResize) return null;
 
   // Before dispatch there is no guest to stop. A concurrent dispatch will
   // have assigned a new generation, invalidating this exact cancellation.
@@ -392,10 +460,10 @@ async function acceptServiceCommand(
       .update(starts)
       .set({ state: "released", reason: null })
       .where(and(eq(starts.ownerId, ownerId), eq(starts.requestId, requestId)));
-    return false;
+    return null;
   }
 
-  return action !== "start";
+  return action === "start" ? null : { resizeHardware };
 }
 
 // Commit the quarantine and the exact operation before any grant leaves management.
@@ -410,6 +478,7 @@ async function claim(
   const scope = await authorize(tx, ownerId, input, build);
   const { account, service, key, request } = scope;
   const { workload, hardware, allocation, nodeId } = request;
+  let resize;
   if (input.serviceCommand) {
     const needsStop = await acceptServiceCommand(
       tx,
@@ -418,6 +487,14 @@ async function claim(
       evidence,
     );
     if (!needsStop) return null;
+    if (needsStop.resizeHardware) {
+      resize = await reserveResize(
+        tx,
+        request,
+        needsStop.resizeHardware,
+        evidence,
+      );
+    }
   }
   if (
     !nodeId ||
@@ -430,7 +507,7 @@ async function claim(
   const operationId = randomUUID();
   let action = input.action;
   let execution: Execution;
-  let guard;
+  let guard = resize?.guard;
   if (input.action === "start") {
     if (
       request.state !== "reserved" ||
@@ -438,7 +515,7 @@ async function claim(
       account.plan !== request.plan
     )
       throw new SizeUnavailable();
-    const saved = input.hook ? service.hookHardware : service.hardware;
+    const saved = selectedHardware(service, request, input.hook);
     const eligible = build
       ? platformHardware(terms, service.kind, "build", evidence)
       : hardwareChoices(terms, service.kind, evidence, input.hook).find(
@@ -554,6 +631,7 @@ async function claim(
       throw new ProjectUnavailable();
     execution = {
       ...previous,
+      ...(resize && { resizeHold: resize.hold }),
       sequence: previous.sequence + 1,
       operationId,
       operationAt: now,
@@ -679,11 +757,16 @@ async function claim(
 
 function budget(item: Start, leaseEnd?: number) {
   const run = item.execution;
-  if (!run) return 0;
+  if (!run) {
+    return item.state === "reserved" && item.release?.resume?.resize
+      ? item.hardware.milliCu * overlapMs
+      : 0;
+  }
   const end = item.release?.image
     ? Math.min(run.expiresAt, leaseEnd ?? run.leaseExpiresAt)
     : run.expiresAt;
-  return item.hardware.milliCu * (end - run.issuedAt);
+  const successor = (run.resizeHold?.milliCu ?? 0) * overlapMs;
+  return item.hardware.milliCu * (end - run.issuedAt) + successor;
 }
 
 function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
@@ -693,6 +776,7 @@ function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
       cause instanceof ProjectUnavailable ||
       cause instanceof StartInProgress ||
       cause instanceof SizeUnavailable ||
+      cause instanceof ResizeUnavailable ||
       cause instanceof ReviewChanged
         ? cause
         : new DefinitionUnavailable(),
@@ -805,6 +889,17 @@ const execute = Effect.fn("execute")(function* (
       }
       if (request.release?.slot)
         await observeProduction(tx, request, service, observed, now);
+      if (
+        request.release?.resume?.resize &&
+        run.production === "checking" &&
+        observed.production === "serving"
+      ) {
+        // Keep the last working size until readiness and the route commit together.
+        await tx
+          .update(ProjectServices)
+          .set({ hardware: request.hardware })
+          .where(eq(ProjectServices.id, service.id));
+      }
       const [saved] = await tx
         .update(starts)
         .set({
@@ -842,15 +937,26 @@ const execute = Effect.fn("execute")(function* (
         execution: {
           ...run,
           publication,
+          resizeHold: undefined,
           pending: false,
           state: result.state,
           confirmedAt: now,
+          runningMs: result.runningMs,
           retainedVolumeId: result.retainedVolumeId,
           cleanupReceipt: proof.receipt,
         },
       })
       .where(key)
       .returning();
+    if (released && result.runningMs !== undefined && request.release?.image) {
+      await recordAppUsage(
+        tx,
+        ownerId,
+        run.issuedAt,
+        request.hardware.milliCu,
+        result.runningMs,
+      );
+    }
     // A later inspection or operator stop can supply the missing evidence
     // after a lost reply. Commit the successor only with that exact proof.
     if (
@@ -868,11 +974,12 @@ const execute = Effect.fn("execute")(function* (
             eq(operations.serviceId, service.id),
             eq(operations.targetRequestId, request.requestId),
             eq(operations.generation, run.generation),
-            eq(operations.action, "restart"),
           ),
-        );
+        )
+        .orderBy(desc(operations.version))
+        .limit(1);
       if (
-        restart &&
+        (restart?.action === "restart" || restart?.action === "resize") &&
         request.plan === account.plan &&
         isDeepStrictEqual(
           request.hardware,
@@ -885,6 +992,7 @@ const execute = Effect.fn("execute")(function* (
           service,
           restart.operationId,
           evidence,
+          restart.resizeHardware ?? undefined,
         );
       }
     }
@@ -909,7 +1017,7 @@ export const controlService = Effect.fn("controlService")(function* (
       serviceId: input.serviceId,
       requestId: input.requestId,
       releaseId: input.releaseId,
-      action: input.action === "restart" ? "stop" : input.action,
+      action: input.action === "start" ? "start" : "stop",
       serviceCommand: input,
     },
     false,

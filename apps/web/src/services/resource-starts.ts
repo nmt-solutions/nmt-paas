@@ -19,9 +19,15 @@ import {
   ResourceStarts as starts,
   NodeOccupancy,
   WorkloadNodes as nodes,
+  type ServiceHardware,
 } from "@repo/database/schema";
 import { lockAccountPlan, lockGrant } from "./account";
-import { accountFits, nodeFits, startDemand } from "./capacity-policy";
+import {
+  accountFits,
+  nodeFits,
+  resizeAllocation,
+  startDemand,
+} from "./capacity-policy";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { capacity, fresh, inspectNode } from "./node-enrollment";
 import { catalog, planTerms } from "./platform-catalog";
@@ -37,6 +43,7 @@ import {
   SizeUnavailable,
   StartInProgress,
   requireIdle,
+  selectedHardware,
   workload,
   persistentBytes,
 } from "./service-hardware";
@@ -178,13 +185,21 @@ export async function assessCapacity(
   tx: Transaction,
   request: Start,
   evidence: unknown,
+  resize?: ServiceHardware,
 ) {
   const { workload } = request;
-  const demand = startDemand(request, evidence);
+  const demand = startDemand(
+    resize ? { ...request, hardware: resize } : request,
+    evidence,
+  );
   if (!demand) {
     return "size" as const;
   }
-  const { hostId, bundleDigest, platform, allocation } = demand;
+  const { hostId, bundleDigest, platform } = demand;
+  const allocation =
+    resize && request.allocation
+      ? resizeAllocation(request.allocation, demand.allocation)
+      : demand.allocation;
 
   const [node] = await tx
     .select()
@@ -230,7 +245,11 @@ export async function assessCapacity(
         inArray(starts.state, ["reserved", "recovery"]),
       ),
     );
-  if (!accountFits(heldByOwner, request)) return "account" as const;
+  const largest =
+    resize && resize.milliCu > request.hardware.milliCu
+      ? { ...request, hardware: resize }
+      : request;
+  if (!accountFits(heldByOwner, largest)) return "account" as const;
   if (
     ["frontend", "backend", "database"].includes(request.workload) &&
     (await persistentBytes(tx, request.ownerId)) >
@@ -249,7 +268,11 @@ export async function assessCapacity(
   // transaction might have committed while this request was waiting.
   const heldOnNode = await tx
     .select({
-      allocation: starts.allocation,
+      allocation: sql<
+        Start["allocation"]
+      >`case when ${starts.execution}->'resizeHold' is not null
+        then ${starts.execution}->'resizeHold'->'allocation'
+        else ${starts.allocation} end`,
       plan: starts.plan,
       workload: starts.workload,
     })
@@ -437,7 +460,7 @@ const changeStart = Effect.fn("changeStart")(function* (
         }
         if (action === "retry" && !existing) throw new ProjectUnavailable();
 
-        const saved = input.hook ? service.hookHardware : service.hardware;
+        const saved = selectedHardware(service, existing, input.hook);
         const hardware = platform
           ? platformHardware(terms, service.kind, platform, evidence)
           : hardwareChoices(terms, service.kind, evidence, input.hook).find(

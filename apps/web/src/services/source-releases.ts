@@ -652,6 +652,57 @@ export const stageSource = Effect.fn("stageSource")(
   Effect.catch(() => Effect.succeed(false)),
 );
 
+// Use the same publication proof before stopping a writer and before
+// issuing its replacement. The release can predate the current branch head.
+export async function verifiedAppImage(tx: Tx, request: Start) {
+  const release = request.release;
+  if (
+    !release ||
+    (request.workload !== "frontend" && request.workload !== "backend")
+  ) {
+    return false;
+  }
+  const terms = planTerms(request.plan);
+  const { image, port, slot, resume, ...source } = release;
+  if (
+    !image ||
+    !slot ||
+    release.supersededBy ||
+    release.buildOnly ||
+    port !== ports[request.workload] ||
+    release.archiveLimit !== terms.maxOciArchiveBytes ||
+    release.unpackedLimit !== terms.maxUnpackedImageBytes ||
+    (resume && resume.nodeId !== request.nodeId)
+  )
+    return false;
+  const [origin] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, request.ownerId),
+        eq(starts.projectId, request.projectId),
+        eq(starts.serviceId, request.serviceId),
+        eq(starts.environmentId, request.environmentId),
+        eq(starts.requestId, release.id),
+        eq(starts.workload, "build"),
+        eq(starts.plan, request.plan),
+        eq(starts.state, "released"),
+      ),
+    );
+  return (
+    !!origin?.execution?.cleanupReceipt &&
+    origin.execution.state === "stopped" &&
+    origin.execution.publication?.image === image &&
+    origin.release?.provenance?.outcome === "published" &&
+    isDeepStrictEqual(
+      origin.execution.publication,
+      origin.release.provenance.receipt,
+    ) &&
+    isDeepStrictEqual(origin.release, source)
+  );
+}
+
 export async function validateRelease(
   tx: Tx,
   request: Start,
@@ -688,24 +739,8 @@ export async function validateRelease(
       throw new SizeUnavailable();
     return;
   }
-  // Capacity waits can outlive an entitlement or a selection. Require the
-  // exact build admitted by this owner and its verified cleanup and output.
-  const [origin] = await tx
-    .select()
-    .from(starts)
-    .where(
-      and(
-        eq(starts.ownerId, request.ownerId),
-        eq(starts.projectId, request.projectId),
-        eq(starts.serviceId, request.serviceId),
-        eq(starts.environmentId, request.environmentId),
-        eq(starts.requestId, release.id),
-        eq(starts.workload, "build"),
-        eq(starts.plan, request.plan),
-        eq(starts.state, "released"),
-      ),
-    );
-  const { image, port, slot, resume, ...source } = release;
+  if (!(await verifiedAppImage(tx, request))) throw new SizeUnavailable();
+  const { image, slot, resume } = release;
   const apps = await productionApps(tx, service, request.environmentId);
   const previous = servingApp(apps)?.item.release;
   if (resume) {
@@ -727,6 +762,7 @@ export async function validateRelease(
       !operation ||
       operation.operationId !== resume.operationId ||
       operation.action === "stop" ||
+      (operation.action === "resize") !== !!resume.resize ||
       operation.targetRequestId !== resume.requestId ||
       operation.generation !== resume.generation
     )
@@ -757,32 +793,22 @@ export async function validateRelease(
       prior.release?.id !== release.id ||
       prior.release.image !== image ||
       prior.release.slot !== slot ||
-      !isDeepStrictEqual(prior.hardware, request.hardware)
+      !isDeepStrictEqual(prior.hardware, service.hardware) ||
+      !isDeepStrictEqual(
+        operation.resizeHardware ?? prior.hardware,
+        request.hardware,
+      ) ||
+      prior.hardware.storageBytes !== request.hardware.storageBytes
     )
       throw new SizeUnavailable();
   }
   const replaces = resume ? undefined : release.replaces;
   if (
-    !image ||
-    !slot ||
     apps.length !== (replaces ? 2 : 1) ||
     previous?.id !== replaces ||
     (!resume && slot !== (previous?.slot === "a" ? "b" : "a")) ||
-    release.supersededBy ||
     (release.push && !resume && service.lastPushId !== release.id) ||
-    !isDeepStrictEqual(await buildInputs(tx, request), release.buildInputs) ||
-    (request.workload !== "frontend" && request.workload !== "backend") ||
-    port !== ports[request.workload] ||
-    release.buildOnly ||
-    !origin?.execution?.cleanupReceipt ||
-    origin.release?.provenance?.outcome !== "published" ||
-    !isDeepStrictEqual(
-      origin.execution.publication,
-      origin.release.provenance.receipt,
-    ) ||
-    origin.execution.state !== "stopped" ||
-    origin.execution.publication?.image !== image ||
-    !isDeepStrictEqual(origin.release, source)
+    !isDeepStrictEqual(await buildInputs(tx, request), release.buildInputs)
   )
     throw new SizeUnavailable();
 }
@@ -1099,6 +1125,9 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           else
             status =
               run?.state === "stopped" ? "Service stopped" : "Start failed";
+        }
+        if (lifecycle?.resizeFailed && !active(build)) {
+          status = "Resize failed";
         }
         const source = service.source;
         const history = await pushHistory(

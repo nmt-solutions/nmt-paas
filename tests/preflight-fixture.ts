@@ -31,12 +31,21 @@ export function testNode() {
     credentialId: string;
   };
   const vms = new Map<string, Guest>();
+  const runningSince = new Map<string, number>();
+  const durations = new Map<string, number>();
   return {
     vms,
+    durations,
     failure: null as null | "lost-start" | "lost-stop" | "limits",
     execute(scope: import("@repo/api-sdk/node-execution").ExecutionCommand) {
       const id = scope.executionId;
       if (scope.action === "start" && !vms.has(id)) {
+        if (
+          durations.has(id) ||
+          [...vms.values()].some((vm) => vm.volumeId === scope.volumeId)
+        ) {
+          return null;
+        }
         vms.set(id, {
           ...scope,
           bootId: randomUUID(),
@@ -46,6 +55,19 @@ export function testNode() {
       if (scope.action === "stop") vms.delete(id);
       if (this.failure === "limits") vms.delete(id);
       const guest = vms.get(id);
+      if (scope.release?.image) {
+        if (guest && !runningSince.has(id)) {
+          runningSince.set(id, Date.now());
+        } else if (!guest && !durations.has(id)) {
+          const began = runningSince.get(id);
+          const end = Math.min(
+            Date.now(),
+            scope.leaseExpiresAt,
+            scope.expiresAt,
+          );
+          durations.set(id, began ? Math.max(0, end - began) : 0);
+        }
+      }
       const observation = guest
         ? {
             state: "running",
@@ -55,6 +77,7 @@ export function testNode() {
         : {
             state: this.failure === "limits" ? "failed" : "stopped",
             cleaned: true,
+            runningMs: durations.get(id),
             retainedVolumeId: scope.release?.image ? scope.volumeId : undefined,
           };
       return this.attest(scope, observation);

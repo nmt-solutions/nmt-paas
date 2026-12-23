@@ -188,6 +188,9 @@ const Observation = Schema.Union([
     state: Schema.Literals(["failed", "stopped"]),
     cleaned: Schema.Literal(true),
     retainedVolumeId: Schema.optionalKey(uuid),
+    runningMs: Schema.optionalKey(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    ),
     publication: Schema.optionalKey(Publication),
   }),
 ]);
@@ -279,11 +282,23 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     );
     if (!isDeepStrictEqual(report.scope, scope)) return null;
     const result = report.observation;
-    if (
-      result.state !== "running" &&
-      result.retainedVolumeId !== (payload?.image ? scope.volumeId : undefined)
-    )
-      return null;
+    if (result.state !== "running") {
+      if (payload?.image) {
+        const limit =
+          Math.min(scope.expiresAt, scope.leaseExpiresAt) - scope.issuedAt;
+        if (
+          result.retainedVolumeId !== scope.volumeId ||
+          result.runningMs === undefined ||
+          result.runningMs > limit
+        )
+          return null;
+      } else if (
+        result.retainedVolumeId !== undefined ||
+        result.runningMs !== undefined
+      ) {
+        return null;
+      }
+    }
     if (result.state === "running") {
       if (result.image !== payload?.image) return null;
       if (payload?.image) {

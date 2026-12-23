@@ -20,6 +20,8 @@ route and returns compute after confirmed cleanup. **Start service** runs
 the last serving image again with the same data. **Restart service**
 requests both steps in order. Expect downtime during a restart. The
 service gets a fresh guest, credential and generation on each start.
+To change CPU and memory while keeping the same data, see
+[Resize a production app](app-resizing.md).
 Job images and database hardware reservations have separate lifecycles.
 
 **Desired** shows the owner's intent. **Observed** reflects the signed

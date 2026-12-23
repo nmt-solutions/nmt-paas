@@ -58,6 +58,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     url: "",
     digest: "",
     failBuild: false,
+    failServiceStart: false,
     starting: "",
     beforeReady: undefined as
       | ((scope: ExecutionCommand) => Promise<void>)
@@ -177,6 +178,9 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         }
       }
       if (release.image && !images.has(release.image)) return null;
+      if (release.image && scope.action === "start" && this.failServiceStart) {
+        node.failure = "limits";
+      }
       const reply = node.execute(scope);
       const guest = node.vms.get(id);
       if (!guest) return reply;

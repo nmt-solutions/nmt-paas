@@ -597,6 +597,82 @@ test("only one replacement across projects can overlap at the steady CU limit, i
   assert.equal((await other.app.read())?.state, "recovery");
 });
 
+test("an uncertain resize holds the larger size across projects and cannot fall back to a damaged reservation", async () => {
+  const { service, refresh } = await fixture();
+  const remote = await fixture();
+  const owner = randomUUID();
+  const other = randomUUID();
+  await db.query(
+    `INSERT INTO "UserAccounts" ("ownerId",plan) VALUES ($1,'Starter'),($2,'Starter')`,
+    [owner, other],
+  );
+  const current = await service(owner);
+  assert.equal((await current.start()).state, "reserved");
+
+  // Recover a 0.5 -> 1 CU resize after its stop reply was lost. The two
+  // writers never overlap, but the 1,250m commitment must survive a restart.
+  await db.query(
+    `UPDATE "ResourceStarts" SET state='recovery',
+    execution=jsonb_build_object('state','unknown','stopRequested',true,'resizeHold',
+      jsonb_build_object('milliCu',1000,'allocation',allocation ||
+        '{"cpuMillicores":1250,"memoryBytes":2073741824}'::jsonb))
+    WHERE "requestId"=$1`,
+    [current.input.requestId],
+  );
+  await refresh({ cpuMillicores: 2750 });
+  const rival = await service(other);
+  assert.equal((await rival.start()).reason, "host");
+  await rival.cancel();
+  await refresh({ cpuMillicores: 8000 });
+
+  // Another node holds 17 steady CU and three 2-CU tasks for this owner.
+  // The next 0.5 CU fits the 20 steady CU cap, but exceeds 24 active CU.
+  for (const [kind, weight] of [
+    ["database", 16000],
+    ["frontend", 1000],
+    ["job", 2000],
+    ["job", 2000],
+    ["job", 2000],
+  ] as const) {
+    const app = await remote.service(owner, kind);
+    await db.query(
+      `INSERT INTO "ResourceStarts"
+      ("ownerId","requestId","projectId","environmentId","serviceId",workload,
+       hardware,state,deadline,plan,"nodeId","nodeRevision",allocation)
+      SELECT $1,$2,p.id,p."productionEnvironmentId",$3,$4,
+        jsonb_build_object('milliCu',$5::int,'storageBytes',256000000),
+        'reserved',now()+interval '1 hour','Starter',$6,1,'{}'::jsonb
+      FROM "Projects" p WHERE p.id=$7`,
+      [
+        owner,
+        app.input.requestId,
+        app.input.serviceId,
+        kind === "job" ? "task-attempt" : kind,
+        weight,
+        remote.scope.nodeId,
+        app.input.projectId,
+      ],
+    );
+  }
+  const sibling = await service(owner);
+  const competitor = await service(other);
+  const [blocked, admitted] = await Promise.all([
+    sibling.start(),
+    competitor.start(),
+  ]);
+  assert.equal(blocked.reason, "account");
+  assert.equal(admitted.state, "reserved");
+  await competitor.cancel();
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution #- '{resizeHold,allocation}'
+    WHERE "requestId"=$1`,
+    [current.input.requestId],
+  );
+  const next = await service(other);
+  await assert.rejects(next.start(), { _tag: "DefinitionUnavailable" });
+  assert.equal(await next.read(), null);
+});
+
 test("withdrawing the measurements rejects a waiting start even when its saved size remains valid", async () => {
   const { service, refresh, retry, evidence } = await fixture();
   const app = await service(randomUUID());

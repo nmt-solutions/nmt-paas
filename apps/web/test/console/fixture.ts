@@ -77,6 +77,7 @@ type ConsoleWorker = {
     | "push"
     | "replacement"
     | "lifecycle"
+    | "resize"
     | "bindings"
     | "domains"
     | "capacity";
@@ -92,7 +93,8 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "apply" ||
         suite === "push" ||
         suite === "replacement" ||
-        suite === "lifecycle"
+        suite === "lifecycle" ||
+        suite === "resize"
           ? "release"
           : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
@@ -146,6 +148,27 @@ export const test = base.extend<object, ConsoleWorker>({
             const free = review.profiles[0]!;
             if (suite === "replacement" || suite === "lifecycle")
               review.profiles.push({ ...free, workload: "backend" });
+            if (suite === "resize") {
+              review.profiles.push({ ...free, workload: "backend" });
+              for (const workload of ["frontend", "backend"]) {
+                review.profiles.push({
+                  ...free,
+                  workload,
+                  profileId: "standard-1g",
+                  cpuMillicores: 1000,
+                  memoryBytes: 1_000_000_000,
+                });
+              }
+              review.profiles.push({
+                ...free,
+                workload: "build",
+                profileId: "build-starter",
+                passed: [...free.passed, "P04", "P05", "P06"],
+                cpuMillicores: 2000,
+                memoryBytes: 4_000_000_000,
+                storageBytes: 10_000_000_000,
+              });
+            }
             review.profiles.push({
               ...free,
               workload: "build",

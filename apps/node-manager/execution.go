@@ -54,6 +54,7 @@ type executionCommand struct {
 }
 
 type observation struct {
+	RunningMs        *int64       `json:"runningMs,omitempty"`
 	RetainedVolumeID string       `json:"retainedVolumeId,omitempty"`
 	Stage            string       `json:"stage,omitempty"`
 	Image            string       `json:"image,omitempty"`

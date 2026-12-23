@@ -23,7 +23,7 @@ type HardwareProps = {
   service: Pick<typeof ProjectServices.$inferSelect, "id" | "name" | "kind">;
 };
 
-const selectStyle =
+export const selectStyle =
   "h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm";
 
 function capacity(bytes: number) {
@@ -34,7 +34,7 @@ function capacity(bytes: number) {
   return bytes / 1_000_000_000 + " GB";
 }
 
-function sizeLabel(size: ServiceHardware) {
+export function sizeLabel(size: ServiceHardware) {
   return `${size.cpuMillicores / 1000} vCPU · ${capacity(size.memoryBytes)} · ${size.milliCu / 1000} CU`;
 }
 
