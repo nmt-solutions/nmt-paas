@@ -1,0 +1,207 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"reflect"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Fixed local provisioning boundary. The broker presents a reviewed root,
+// quota and network attachment, watches the independent local lease and
+// transfers content to/from management. It cannot select the runtime or spec.
+type releaseBroker struct {
+	socket string
+	digest string
+}
+
+// systemd measures RuntimeMaxSec from activation, not from the renewal.
+// Keep this independent cutoff even if both the broker and manager die.
+// A host unable to adjust its transient unit cannot renew an execution.
+func renewUnit(ctx context.Context, cmd executionCommand) bool {
+	if ctx.Err() != nil || cmd.Release == nil || cmd.Action != "renew" ||
+		unitProperty(ctx, cmd, "Description") != "NMT check "+cmd.VolumeID {
+		return false
+	}
+	started, err := strconv.ParseInt(unitProperty(ctx, cmd, "ActiveEnterTimestampMonotonic"), 10, 64)
+	if err != nil || started <= 0 {
+		return false
+	}
+	var now unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &now) != nil {
+		return false
+	}
+	elapsed := now.Nano()/1000 - started
+	remaining := cmd.deadline() - time.Now().UnixMilli() - 2000
+	if elapsed < 0 || remaining < 1000 {
+		return false
+	}
+	duration := elapsed/1000 + remaining
+	return local(ctx, "/usr/bin/systemctl", "set-property", "--runtime", unit(cmd), "RuntimeMaxSec="+decimal(duration)+"ms") == nil
+}
+
+type brokerRequest struct {
+	Action string           `json:"action"`
+	Scope  executionCommand `json:"scope"`
+}
+
+type brokerReply struct {
+	Action         string           `json:"action"`
+	Scope          executionCommand `json:"scope"`
+	State          string           `json:"state"`
+	Quota          int64            `json:"quotaBytes,omitempty"`
+	Network        string           `json:"network,omitempty"`
+	Rootless       bool             `json:"rootless,omitempty"`
+	ProcessSandbox bool             `json:"processSandbox,omitempty"`
+	BuildKit       string           `json:"buildKit,omitempty"`
+	SourceDigest   string           `json:"sourceDigest,omitempty"`
+	Image          string           `json:"image,omitempty"`
+	Lease          int64            `json:"leaseDeadline,omitempty"`
+	Guest          *observation     `json:"guest,omitempty"`
+}
+
+func binaryPin(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func (b releaseBroker) trusted(conn *net.UnixConn) bool {
+	raw, err := conn.SyscallConn()
+	if err != nil || !digestPattern.MatchString(b.digest) {
+		return false
+	}
+	var peer *syscall.Ucred
+	err = raw.Control(func(fd uintptr) {
+		peer, _ = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	})
+	return err == nil && peer != nil && peer.Pid > 1 && peer.Uid == uint32(os.Geteuid()) &&
+		binaryPin("/proc/"+strconv.Itoa(int(peer.Pid))+"/exe") == b.digest
+}
+
+func (b releaseBroker) call(ctx context.Context, action string, cmd executionCommand) (brokerReply, error) {
+	var empty brokerReply
+	if cmd.Release == nil {
+		return empty, errUnconfirmed
+	}
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := new(net.Dialer).DialContext(bounded, "unix", b.socket)
+	if err != nil {
+		return empty, errUnconfirmed
+	}
+	defer conn.Close()
+	deadline, _ := bounded.Deadline()
+	if conn.SetDeadline(deadline) != nil || !b.trusted(conn.(*net.UnixConn)) {
+		return empty, errUnconfirmed
+	}
+	if json.NewEncoder(conn).Encode(brokerRequest{action, cmd}) != nil {
+		return empty, errUnconfirmed
+	}
+	line, err := bufio.NewReaderSize(conn, 8192).ReadSlice('\n')
+	var reply brokerReply
+	if err != nil || !strictJSON(bytes.NewReader(line), &reply) || reply.Action != action || !reflect.DeepEqual(reply.Scope, cmd) {
+		return empty, errUnconfirmed
+	}
+	if action == "absent" || action == "detach" {
+		if reply.State != "absent" {
+			return empty, errUnconfirmed
+		}
+		return reply, nil
+	}
+	if reply.SourceDigest != cmd.Release.SourceDigest || reply.Quota != cmd.Storage || reply.Lease != cmd.deadline() || time.Now().UnixMilli() >= reply.Lease {
+		return empty, errUnconfirmed
+	}
+	if cmd.Workload == "build" {
+		if reply.Network != "offline" || !reply.Rootless || !reply.ProcessSandbox || reply.BuildKit != "0.34.2" || reply.Image != "" {
+			return empty, errUnconfirmed
+		}
+	} else if reply.Image != cmd.Release.Image || reply.Network != "private" {
+		return empty, errUnconfirmed
+	}
+	if action == "prepare" && reply.State == "prepared" {
+		return reply, nil
+	}
+	if action != "observe" || reply.Guest == nil || reply.State != "observed" {
+		return empty, errUnconfirmed
+	}
+	result := reply.Guest
+	if result.State == "stopped" && result.Publication != nil && result.Publication.valid(cmd) {
+		return reply, nil
+	}
+	if result.State != "running" || result.Cleaned || result.Publication != nil ||
+		!uuid.MatchString(result.BootID) || result.BootID == contents("/proc/sys/kernel/random/boot_id") || !digestPattern.MatchString(result.CredentialID) || result.Image != cmd.Release.Image {
+		return empty, errUnconfirmed
+	}
+	if cmd.Workload == "build" {
+		if result.Stage != "solving" && result.Stage != "exporting" && result.Stage != "publishing" {
+			return empty, errUnconfirmed
+		}
+	} else if result.Stage != "starting" && result.Stage != "ready" {
+		return empty, errUnconfirmed
+	}
+	return reply, nil
+}
+
+func installedBroker() releaseBroker {
+	var review executionApproval
+	raw, err := os.ReadFile("/etc/nmt/executions.json")
+	if err != nil || !strictJSON(bytes.NewReader(raw), &review) {
+		return releaseBroker{}
+	}
+	return releaseBroker{socket: "/run/nmt/release-broker.sock", digest: review.Broker}
+}
+
+func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error {
+	if _, err := installedBroker().call(ctx, "prepare", cmd); err != nil {
+		return err
+	}
+	spec := checkSpec(fs, cmd)
+	type obj = map[string]any
+	process := spec["process"].(obj)
+	mounts := spec["mounts"].([]obj)
+	// Retain the same private namespaces, cgroups, rlimits and read-only root.
+	// No user-controlled mount source, device or OCI option is accepted.
+	volume := mounts[len(mounts)-1]
+	volume["destination"] = "/data"
+	process["args"] = []string{"/nmt/entry"}
+	process["env"] = []string{"PORT=8080"}
+	if cmd.Workload == "build" {
+		volume["destination"] = "/scratch"
+		volume["options"] = []string{"bind", "rw", "nodev", "nosuid"}
+		process["args"] = []string{"/nmt/build", decimal(cmd.ExpiresAt), decimal(cmd.Release.ArchiveLimit)}
+		process["env"] = []string{"GOMAXPROCS=2"}
+		// Only the immutable builder image has UID/GID map helpers. Their
+		// guest-only file capabilities are unavailable to repository processes.
+		process["noNewPrivileges"] = false
+		process["capabilities"].(obj)["bounding"] = []string{"CAP_SETUID", "CAP_SETGID"}
+		mounts[0]["options"] = []string{"nosuid", "nodev", "noexec"}
+		spec["mounts"] = append(mounts, obj{"destination": "/context", "type": "bind", "source": fs + "/context",
+			"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return err
+	}
+	return durableFile(fs+"/spec.json", raw)
+}

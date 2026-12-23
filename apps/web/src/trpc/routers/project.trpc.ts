@@ -4,9 +4,18 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   checkExecution,
+  ReleaseControl,
+  controlRelease,
   ExecutionRequest,
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
+import {
+  ReleaseTarget,
+  releasesEnabled,
+  ReleaseRequest,
+  requestRelease,
+  releaseStatus,
+} from "@/services/source-releases";
 import {
   DomainChange,
   DomainService,
@@ -238,6 +247,43 @@ export const projectRouter = createTRPCRouter({
         { signal },
       ),
     ),
+
+  releaseStatus: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ReleaseTarget, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        releaseStatus(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  controlRelease: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ReleaseControl, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        controlRelease(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+      ),
+    ),
+
+  requestRelease: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ReleaseRequest, strict))
+    .mutation(({ ctx, input }) => {
+      if (!releasesEnabled) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Release checks are still pending.",
+        });
+      }
+      return Effect.runPromise(
+        requestRelease(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+      );
+    }),
 
   requestStart: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(StartRequest, strict))

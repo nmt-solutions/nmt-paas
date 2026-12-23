@@ -1,0 +1,176 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useTRPC } from "@/trpc/client";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+
+export function ReleaseSettings({
+  projectId,
+  service,
+}: {
+  projectId: number;
+  service: { id: string; name: string };
+}) {
+  const [open, setOpen] = useState(false);
+  const trpc = useTRPC();
+  const target = { projectId, serviceId: service.id };
+  const status = useQuery(
+    trpc.project.releaseStatus.queryOptions(target, {
+      enabled: open,
+      retry: false,
+      gcTime: 0,
+      staleTime: 0,
+      refetchInterval: open ? 2000 : false,
+    }),
+  );
+  const request = useMutation(
+    trpc.project.requestRelease.mutationOptions({
+      onSuccess: async () => {
+        await status.refetch();
+      },
+    }),
+  );
+  const control = useMutation(
+    trpc.project.controlRelease.mutationOptions({
+      onSettled: async () => {
+        await status.refetch();
+      },
+    }),
+  );
+  const data = status.isError ? null : status.data;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(value) => {
+        setOpen(value);
+        request.reset();
+        control.reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button size="sm" aria-label={`Release ${service.name}`}>
+          Release
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[92dvh] gap-4 overflow-y-auto p-5 text-sm sm:p-6">
+        <DialogHeader>
+          <DialogTitle className="wrap-anywhere text-xl font-semibold">
+            {service.name} release
+          </DialogTitle>
+          <DialogDescription className="text-muted-foreground">
+            Production
+          </DialogDescription>
+        </DialogHeader>
+        {status.isError && <p role="alert">Release status unavailable.</p>}
+        {status.isPending && <p>Checking release…</p>}
+        {data && (
+          <>
+            <p role="status" className="font-medium">
+              {data.status}
+            </p>
+            {data.stopped && data.status !== "Service stopped" && (
+              <p>Service stopped</p>
+            )}
+            {data.checkService && data.status !== "Recovery required" && (
+              <p role="alert">
+                Service recovery required. Hardware remains held.
+              </p>
+            )}
+            {data.serving && (
+              <div className="grid min-w-0 gap-1">
+                <span>
+                  Serving <code>{data.serving.commit.slice(0, 8)}</code>
+                </span>
+                <code className="wrap-anywhere text-xs text-muted-foreground">
+                  {data.serving.image}
+                </code>
+                <p className="text-muted-foreground">
+                  The running version stays in place. Stop it before building a
+                  replacement.
+                </p>
+              </div>
+            )}
+            <div className="grid min-w-0 gap-1 border-t pt-3">
+              <span className="text-muted-foreground">Selected commit</span>
+              <code className="wrap-anywhere text-xs">{data.commit}</code>
+            </div>
+            {!data.enabled ? (
+              <p>Builds are unavailable while platform checks are pending.</p>
+            ) : !data.hardware ? (
+              <p>Save a size in Hardware first.</p>
+            ) : (
+              !data.busy &&
+              data.commit && (
+                <Button
+                  disabled={request.isPending}
+                  onClick={() =>
+                    request.mutate({
+                      ...target,
+                      buildOnly: !!data.serving,
+                      selection: data.selection,
+                      requestId: crypto.randomUUID(),
+                    })
+                  }
+                >
+                  {request.isPending
+                    ? "Requesting…"
+                    : data.serving
+                      ? "Build only"
+                      : "Build and run"}
+                </Button>
+              )
+            )}
+            {request.isError && <p role="alert">{request.error.message}</p>}
+            {data.controls.map((item) => (
+              <div key={item.requestId} className="flex flex-wrap gap-2">
+                {(item.build ? data.checkBuild : data.checkService) && (
+                  <Button
+                    disabled={control.isPending}
+                    onClick={() =>
+                      control.mutate({ ...target, ...item, action: "inspect" })
+                    }
+                  >
+                    {item.build ? "Check build" : "Check service"}
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  disabled={control.isPending}
+                  onClick={() =>
+                    control.mutate({ ...target, ...item, action: "stop" })
+                  }
+                >
+                  {item.build ? "Cancel build" : "Stop service"}
+                </Button>
+              </div>
+            ))}
+            {control.isError && (
+              <p role="alert">
+                Couldn’t confirm the request. Check the current status.
+              </p>
+            )}
+            {!!data.log.length && (
+              <details className="min-w-0">
+                <summary className="cursor-pointer font-medium">
+                  Build log
+                </summary>
+                <pre className="mt-2 rounded-lg bg-muted p-3 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere">
+                  {data.log.join("\n")}
+                </pre>
+              </details>
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

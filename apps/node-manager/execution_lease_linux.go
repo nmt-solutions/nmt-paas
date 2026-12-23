@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 )
 
@@ -25,12 +26,12 @@ func sameExecution(original, cmd executionCommand) bool {
 	cmd.Sequence = original.Sequence
 	cmd.LeaseIssuedAt = original.LeaseIssuedAt
 	cmd.LeaseExpiresAt = original.LeaseExpiresAt
-	return cmd == original
+	return reflect.DeepEqual(cmd, original)
 }
 
 func (current executionCommand) accepts(cmd executionCommand, now int64) bool {
 	if current.Sequence >= cmd.Sequence {
-		return current == cmd
+		return reflect.DeepEqual(current, cmd)
 	}
 	if cmd.Action == "stop" {
 		// Management may have committed a renewal that never reached this node.

@@ -16,6 +16,7 @@ import {
 import { json as readJson } from "node:stream/consumers";
 import { SignJWT } from "jose";
 import { testNode } from "../../../../tests/preflight-fixture";
+import { releaseFixture } from "./release-fixture";
 
 export const targetId = "977aec51-b5bb-4189-8efa-65e26f128c41";
 export const recoveryId = "2a109f2a-7a9d-43b9-9023-ac21dad8ea35";
@@ -38,6 +39,14 @@ export async function providers() {
   runtime.seed(1, 11, runtimeId);
   const node = express();
   const workload = testNode();
+  const releases = releaseFixture(workload);
+  node.use(
+    "/releases/context",
+    nodeAuth(releases.verificationKey),
+    (req: express.Request, res: express.Response) => {
+      res.json(releases.context(req.body));
+    },
+  );
   const rogue = testNode();
   const tunnel = { misdirected: false, partitioned: false };
   node.use(
@@ -56,7 +65,9 @@ export async function providers() {
         res.destroy();
         return;
       }
-      const reply = workload.execute(req.body);
+      const reply = req.body.release
+        ? releases.execute(req.body)
+        : workload.execute(req.body);
       if (req.body.action === "start") {
         // The synthetic VM has its own watchdog. A partition blocks every
         // management command, including the coordinator's deadline stop.
@@ -298,7 +309,15 @@ export async function providers() {
       return;
     }
 
-    if (url.pathname.startsWith("/node/")) {
+    if (url.pathname === "/result") {
+      const body = releases.result();
+      response.writeHead(body ? 200 : 503).end(body);
+      return;
+    }
+    if (
+      url.pathname.startsWith("/node/") ||
+      url.pathname === "/releases/context"
+    ) {
       if (request.method === "POST" && loseReply.delete(runtimeId)) {
         response.end = () => {
           response.destroy();
@@ -388,6 +407,7 @@ export async function providers() {
   return {
     server,
     workload,
+    releases,
     tunnel,
     runtime,
     queue,

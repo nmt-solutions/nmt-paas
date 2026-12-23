@@ -3,13 +3,30 @@ import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import axios from "axios";
-import { nodePost } from "./node-request.js";
+import { contextPost, nodePost } from "./node-request.js";
 
 const uuid = Schema.String.check(Schema.isUUID());
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const owner = Schema.NonEmptyString.check(Schema.isMaxLength(128));
 const strict = { onExcessProperty: "error" } as const;
+const digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/));
+const signature = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{86}$/));
+const Release = Schema.Struct({
+  id: uuid,
+  repoId: positive,
+  commit: Schema.String.check(Schema.isPattern(/^(?!0{40})[a-f0-9]{40}$/)),
+  sourceDigest: hex,
+  archiveLimit: positive,
+  unpackedLimit: positive,
+  image: Schema.optionalKey(digest),
+});
+const Publication = Schema.Struct({
+  image: digest,
+  bytes: positive,
+  unpacked: positive,
+  signature,
+});
 
 const Command = Schema.Struct({
   action: Schema.Literals(["start", "inspect", "stop", "heartbeat", "renew"]),
@@ -48,22 +65,87 @@ const Command = Schema.Struct({
   maxOpenFiles: positive,
   logRate: positive,
   logBytes: positive,
+  release: Schema.optionalKey(Release),
 });
 export type ExecutionCommand = typeof Command.Type;
 
+// The private gateway terminates this route at management's source broker,
+// separately from the node listener. It receives no GitHub credential.
+export const prepareBuildContext = Effect.fn("prepareBuildContext")(
+  function* (
+    request: {
+      ownerId: string;
+      projectId: number;
+      environmentId: string;
+      serviceId: string;
+      release: typeof Release.Type;
+      installationId: number;
+      rootDirectory: string;
+      installCommand: string;
+      buildCommand: string;
+      startCommand: string;
+    },
+    publisherKey: string,
+  ) {
+    const pin = yield* Schema.decodeUnknownEffect(hex)(publisherKey);
+    const challenge = crypto.randomUUID();
+    const body = { ...request, challenge };
+    const response = yield* Effect.tryPromise(async (signal) =>
+      axios.request<unknown>({
+        ...(await contextPost(body, signal)),
+        signal,
+        maxContentLength: 1024,
+      }),
+    );
+    const proof = yield* Schema.decodeUnknownEffect(
+      Schema.Struct({ signature }),
+    )(response.data, strict);
+    return (
+      response.status === 200 &&
+      (yield* Effect.try(() =>
+        verify(
+          null,
+          Buffer.from("nmt-build-context-v1\n" + JSON.stringify(body)),
+          createPublicKey({
+            format: "jwk",
+            key: {
+              kty: "OKP",
+              crv: "Ed25519",
+              x: Buffer.from(pin, "hex").toString("base64url"),
+            },
+          }),
+          Buffer.from(proof.signature, "base64url"),
+        ),
+      ))
+    );
+  },
+  Effect.catch(() => Effect.succeed(false)),
+);
+
 const Receipt = Schema.Struct({
   report: Schema.String.check(Schema.isMaxLength(4096)),
-  signature: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{86}$/)),
+  signature,
 });
 const Observation = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("running"),
     bootId: uuid,
     credentialId: hex,
+    stage: Schema.optionalKey(
+      Schema.Literals([
+        "solving",
+        "exporting",
+        "publishing",
+        "starting",
+        "ready",
+      ]),
+    ),
+    image: Schema.optionalKey(digest),
   }),
   Schema.Struct({
     state: Schema.Literals(["failed", "stopped"]),
     cleaned: Schema.Literal(true),
+    publication: Schema.optionalKey(Publication),
   }),
 ]);
 const Report = Schema.fromJsonString(
@@ -73,8 +155,22 @@ const Report = Schema.fromJsonString(
 // Only an authenticated, exact-scope cleanup receipt can release a hold.
 // A timeout or denial tells us nothing about an earlier start.
 export const requestExecutionProof = Effect.fn("requestExecutionProof")(
-  function* (input: ExecutionCommand, publicKey: string) {
+  function* (
+    input: ExecutionCommand,
+    publicKey: string,
+    publisherKey?: string,
+  ) {
     const scope = yield* Schema.decodeUnknownEffect(Command)(input, strict);
+    const payload = scope.release;
+    if (
+      payload &&
+      (scope.workload === "build"
+        ? payload.image !== undefined || payload.id !== scope.requestId
+        : !payload.image ||
+          payload.id === scope.requestId ||
+          (scope.workload !== "frontend" && scope.workload !== "backend"))
+    )
+      return null;
     if (
       scope.leaseIssuedAt < scope.issuedAt ||
       scope.leaseIssuedAt >= scope.expiresAt ||
@@ -128,6 +224,70 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
       strict,
     );
     if (!isDeepStrictEqual(report.scope, scope)) return null;
+    const result = report.observation;
+    if (result.state === "running") {
+      if (result.image !== payload?.image) return null;
+      if (payload?.image) {
+        if (result.stage !== "starting" && result.stage !== "ready")
+          return null;
+      } else if (payload) {
+        if (
+          !result.stage ||
+          !["solving", "exporting", "publishing"].includes(result.stage)
+        )
+          return null;
+      } else if (result.stage) return null;
+    }
+    if (result.state !== "running" && result.publication) {
+      const release = scope.release;
+      const { image, bytes, unpacked, signature } = result.publication;
+      if (
+        !release ||
+        scope.workload !== "build" ||
+        release.id !== scope.requestId ||
+        result.state !== "stopped" ||
+        scope.action === "stop" ||
+        bytes > release.archiveLimit ||
+        unpacked > release.unpackedLimit ||
+        publisherKey === pin
+      )
+        return null;
+
+      // A node receipt alone is never authority to serve exported bytes.
+      const publisher = yield* Schema.decodeUnknownEffect(hex)(publisherKey);
+      const payload = JSON.stringify([
+        "nmt-publication-v1",
+        scope.ownerId,
+        scope.projectId,
+        scope.environmentId,
+        scope.serviceId,
+        release.id,
+        release.repoId,
+        release.commit,
+        release.sourceDigest,
+        scope.executionId,
+        scope.generation,
+        image,
+        bytes,
+        unpacked,
+      ]);
+      const published = yield* Effect.try(() =>
+        verify(
+          null,
+          Buffer.from(payload),
+          createPublicKey({
+            format: "jwk",
+            key: {
+              kty: "OKP",
+              crv: "Ed25519",
+              x: Buffer.from(publisher, "hex").toString("base64url"),
+            },
+          }),
+          Buffer.from(signature, "base64url"),
+        ),
+      );
+      if (!published) return null;
+    }
     return { observation: report.observation, receipt };
   },
   Effect.catch(() => Effect.succeed(null)),

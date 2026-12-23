@@ -100,6 +100,19 @@ func (k kataAdapter) inspect(ctx context.Context, cmd executionCommand) (observa
 	if !dedicatedVolume(fs, cmd) {
 		return observation{}, errUnconfirmed
 	}
+	if cmd.Release != nil {
+		if !waitUntil(ctx, 5*time.Second, func() bool { return runningSandbox(cmd) }) {
+			return observation{}, errUnconfirmed
+		}
+		reply, err := installedBroker().call(ctx, "observe", cmd)
+		if err != nil || !runningSandbox(cmd) {
+			return observation{}, errUnconfirmed
+		}
+		if cmd.Action == "renew" && reply.Guest.State == "running" && !renewUnit(ctx, cmd) {
+			return observation{}, errUnconfirmed
+		}
+		return *reply.Guest, nil
+	}
 	var result observation
 	if !waitUntil(ctx, 5*time.Second, func() bool {
 		proof, err := guestProof(fs+"/data/"+cmd.VolumeID, cmd)

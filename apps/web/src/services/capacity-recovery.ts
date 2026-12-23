@@ -1,6 +1,6 @@
 import "server-only";
 import * as Effect from "effect/Effect";
-import { reconcileExecutions } from "./bounded-executions";
+import { dispatchReleases, reconcileExecutions } from "./bounded-executions";
 import { retryWaitingStarts } from "./resource-starts";
 
 const recovery = globalThis as typeof globalThis & {
@@ -24,6 +24,19 @@ export function startCapacityRecovery() {
     }
   }
   void check();
+
+  async function dispatch() {
+    try {
+      await Effect.runPromise(dispatchReleases());
+    } catch {
+      console.warn("Release dispatch unavailable. Reservations remain held.");
+    } finally {
+      setTimeout(() => {
+        void dispatch();
+      }, 1000).unref();
+    }
+  }
+  void dispatch();
 
   // A partitioned node must not stall admission for other owners.
   async function reconcile() {

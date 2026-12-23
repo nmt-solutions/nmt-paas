@@ -33,6 +33,14 @@ import {
 } from "./project-definitions";
 import { assessCapacity, CancelRequest, utcMonth } from "./resource-starts";
 import { RuntimeEvidence, SizeUnavailable, workload } from "./service-hardware";
+import settings from "../config/releases.json";
+import {
+  queueImage,
+  releasePayload,
+  releasesEnabled,
+  stageSource,
+  validateRelease,
+} from "./source-releases";
 
 export const ExecutionRequest = Schema.Struct({
   ...CancelRequest.fields,
@@ -42,6 +50,7 @@ type Input = typeof ExecutionRequest.Type;
 type Operation = Omit<Input, "action"> & {
   action: ExecutionCommand["action"];
   expectedSequence?: number;
+  releaseId?: string;
   recovery?: Recovery & { operatorId: string };
 };
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -169,6 +178,13 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
+  if (
+    request.release &&
+    !input.recovery &&
+    input.expectedSequence === undefined &&
+    input.releaseId !== request.release.id
+  )
+    throw new ProjectUnavailable();
   return { account, service, key, request };
 }
 
@@ -244,13 +260,23 @@ async function claim(
         );
     if (!isDeepStrictEqual(eligible, hardware)) throw new SizeUnavailable();
 
-    // These checks run only a trusted diagnostic, never customer code. Bound
-    // the entire session including boot, and hold its maximum compute budget.
-    const duration =
+    if (request.release) await validateRelease(tx, request, service);
+    // The diagnostic still has a hard two-minute cap. Reserve the whole
+    // build, or a renewable lease of the service's monthly allocation.
+    let duration =
       Math.min(
         120,
         workload === "customer-hook-attempt" ? terms.maxHookSeconds : 120,
       ) * 1000;
+    if (request.release && build) {
+      const profile = Object.entries(catalog.buildProfiles).find(
+        ([id]) => id === hardware.profileId,
+      )?.[1];
+      if (!profile) throw new SizeUnavailable();
+      duration = profile.timeoutSeconds * 1000;
+    } else if (request.release) {
+      duration = leaseMs;
+    }
     const available = await verifyBudget(
       tx,
       request,
@@ -266,6 +292,10 @@ async function claim(
             Number,
           ),
         now: nowMs,
+        periodEnd:
+          sql<number>`extract(epoch from ((date_trunc('month',clock_timestamp() at time zone 'UTC') + interval '1 month') at time zone 'UTC'))::bigint * 1000 - 1`.mapWith(
+            Number,
+          ),
       })
       .from(starts)
       .where(
@@ -286,11 +316,14 @@ async function claim(
       executionId: randomUUID(),
       volumeId: randomUUID(),
       issuedAt: clock.now,
-      expiresAt: clock.now + duration,
+      expiresAt: request.release?.image
+        ? clock.periodEnd
+        : clock.now + duration,
       state: "unknown",
     };
     guard = and(
       available,
+      request.release ? sql`${starts.deadline} > clock_timestamp()` : undefined,
       sql`to_timestamp(${execution.expiresAt}::double precision/1000) < (date_trunc('month',clock_timestamp() at time zone 'UTC') + interval '1 month') at time zone 'UTC'`,
     );
   } else {
@@ -306,6 +339,12 @@ async function claim(
     const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
     if (!clock) throw new DefinitionUnavailable();
     const now = clock.now;
+    if (
+      request.release &&
+      action === "inspect" &&
+      !incidentReason(previous, now)
+    )
+      throw new ProjectUnavailable();
     // A stop can supersede a start. Once stopping, preserve the command ID
     // until the node replies or its confirmation window closes.
     if (
@@ -354,10 +393,17 @@ async function claim(
         throw new ProjectUnavailable();
       execution.state = "running";
       if (renew) {
-        // The full diagnostic budget was reserved before start. Renewal
-        // never buys extra runtime or extends the immutable check deadline.
-        if (account.plan !== request.plan) throw new SizeUnavailable();
-        guard = await verifyBudget(tx, request, evidence, budget(request));
+        if (
+          account.plan !== request.plan ||
+          (request.release && !releasesEnabled)
+        )
+          throw new SizeUnavailable();
+        guard = await verifyBudget(
+          tx,
+          request,
+          evidence,
+          budget(request, now + leaseMs),
+        );
         action = "renew";
         execution.leaseIssuedAt = now;
         execution.leaseExpiresAt = now + leaseMs;
@@ -413,13 +459,18 @@ async function claim(
     maxOpenFiles: terms.maxOpenFiles,
     logRate: terms.maxLogBytesPerSecondPerExecution,
     logBytes: terms.maxLogBytesPerExecution,
+    ...(request.release ? { release: releasePayload(request.release) } : {}),
   };
   return { command, publicKey: node.publicKey };
 }
 
-function budget(item: Start) {
+function budget(item: Start, leaseEnd?: number) {
   const run = item.execution;
-  return run ? item.hardware.milliCu * (run.expiresAt - run.issuedAt) : 0;
+  if (!run) return 0;
+  const end = item.release?.image
+    ? Math.min(run.expiresAt, leaseEnd ?? run.leaseExpiresAt)
+    : run.expiresAt;
+  return item.hardware.milliCu * (end - run.issuedAt);
 }
 
 function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
@@ -441,7 +492,11 @@ const execute = Effect.fn("execute")(function* (
   const { command, publicKey } = yield* transaction((tx) =>
     claim(tx, ownerId, input, build, evidence),
   );
-  const proof = yield* requestExecutionProof(command, publicKey).pipe(
+  const proof = yield* requestExecutionProof(
+    command,
+    publicKey,
+    settings.publisherPublicKey,
+  ).pipe(
     Effect.timeoutOrElse({
       duration: confirmationMs,
       orElse: () => Effect.succeed(null),
@@ -449,7 +504,12 @@ const execute = Effect.fn("execute")(function* (
   );
   const result = proof?.observation;
   yield* transaction(async (tx) => {
-    const { request, key } = await authorize(tx, ownerId, input, build);
+    const { request, key, service } = await authorize(
+      tx,
+      ownerId,
+      input,
+      build,
+    );
     const run = request.execution;
     if (
       request.state !== "recovery" ||
@@ -516,12 +576,15 @@ const execute = Effect.fn("execute")(function* (
         );
       return;
     }
+    const publication =
+      !run.stopRequested && !expired ? result.publication : undefined;
     await tx
       .update(starts)
       .set({
         state: "released",
         execution: {
           ...run,
+          publication,
           pending: false,
           state: result.state,
           confirmedAt: now,
@@ -529,6 +592,9 @@ const execute = Effect.fn("execute")(function* (
         },
       })
       .where(key);
+    if (publication && request.release && releasesEnabled) {
+      await queueImage(tx, request, service, publication.image, evidence);
+    }
   });
 });
 
@@ -572,6 +638,87 @@ export const recoverExecution = Effect.fn("recoverExecution")(function* (
 export function checkBuildExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, true);
 }
+
+export const ReleaseControl = Schema.Struct({
+  action: Schema.Literals(["inspect", "stop"]),
+  projectId: CancelRequest.fields.projectId,
+  serviceId: CancelRequest.fields.serviceId,
+  requestId: CancelRequest.fields.requestId,
+  releaseId: Schema.String.check(Schema.isUUID()),
+  build: Schema.Boolean,
+});
+
+export const controlRelease = Effect.fn("controlRelease")(function* (
+  ownerId: string,
+  input: typeof ReleaseControl.Type,
+) {
+  const issued = yield* transaction(async (tx) => {
+    const { key, request } = await authorize(tx, ownerId, input, input.build);
+    if (request.release?.id !== input.releaseId) throw new ProjectUnavailable();
+    if (
+      input.action === "stop" &&
+      (request.state === "reserved" || request.state === "waiting")
+    ) {
+      await tx
+        .update(starts)
+        .set({ state: "released", reason: null })
+        .where(key);
+    }
+    return request.state === "recovery";
+  });
+  if (issued) yield* execute(ownerId, input, input.build);
+});
+
+// A reserved release row is the durable dispatch intent. A lost response
+// leaves the issued row in recovery, never eligible for another start.
+export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
+  if (!releasesEnabled) return;
+  const pending = yield* Effect.tryPromise({
+    try: () =>
+      database
+        .select()
+        .from(starts)
+        .where(and(eq(starts.state, "reserved"), isNotNull(starts.release))),
+    catch: () => new DefinitionUnavailable(),
+  });
+  yield* Effect.forEach(
+    pending,
+    (item) =>
+      Effect.gen(function* () {
+        if (!item.release) return;
+        const build = item.workload === "build";
+        const operation: Operation = {
+          projectId: item.projectId,
+          serviceId: item.serviceId,
+          requestId: item.requestId,
+          action: "start",
+          releaseId: item.release.id,
+        };
+        const ready = !build || (yield* stageSource(item));
+        if (ready) {
+          const issued = yield* execute(item.ownerId, operation, build).pipe(
+            Effect.isSuccess,
+          );
+          if (issued) return;
+        }
+        yield* transaction(async (tx) => {
+          const { key, request } = await authorize(
+            tx,
+            item.ownerId,
+            operation,
+            build,
+          );
+          if (request.state === "reserved" && !request.execution) {
+            await tx
+              .update(starts)
+              .set({ state: "rejected", reason: ready ? "size" : "source" })
+              .where(key);
+          }
+        });
+      }).pipe(Effect.ignore),
+    { concurrency: 4, discard: true },
+  );
+});
 
 // Re-read the work list on every pass. Only a matching sequence can claim
 // work, so a delayed sweep cannot supersede a stop or another coordinator.

@@ -17,6 +17,8 @@ import { HardwareSettings } from "./hardware-settings";
 import { SecretSettings } from "./secret-settings";
 import { ConnectionSettings } from "./connection-settings";
 import { DomainSettings } from "./domain-settings";
+import { ReleaseSettings } from "./release-settings";
+import releases from "@/config/releases.json";
 
 export type Service = Pick<
   typeof ProjectServices.$inferSelect,
@@ -132,7 +134,11 @@ export function ServiceRow({
         <p className="font-brand font-medium">{service.name}</p>
         <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           {service.name !== option.label && <span>{option.label}</span>}
-          <span>Not running</span>
+          <span>
+            {releases.enabled && service.source && service.kind !== "job"
+              ? "Production"
+              : "Not running"}
+          </span>
         </p>
         {service.source && (
           <p className="mt-1 flex items-center gap-1 text-xs">
@@ -171,6 +177,10 @@ export function ServiceRow({
           }}
         />
       )}
+      {service.source &&
+        (service.kind === "frontend" || service.kind === "backend") && (
+          <ReleaseSettings projectId={projectId} service={service} />
+        )}
     </div>
   );
 }

@@ -65,7 +65,7 @@ const decodeBranch = Schema.decodeUnknownSync(
   Schema.Struct({ name: branchName, commit: Schema.Struct({ sha: commitId }) }),
 );
 
-async function resolveSource(userId: string, input: SourceInput) {
+export async function resolveSource(userId: string, input: SourceInput) {
   // Listing or retiring a project does not require GitHub configuration.
   const { installationRepositories } = await import("./github");
   // An installation token may also read public repositories outside the installation.

@@ -1,0 +1,540 @@
+import "server-only";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { prepareBuildContext } from "@repo/api-sdk/node-execution";
+import { database } from "@repo/database";
+import { and, desc, eq, isNotNull, sql } from "@repo/database/drizzle-orm";
+import {
+  GithubAppInstallations as installations,
+  ProjectServices as services,
+  Projects,
+  ResourceStarts as starts,
+  type ServiceHardware,
+  type SourceRelease,
+} from "@repo/database/schema";
+import activation from "../config/activation.json";
+import settings from "../config/releases.json";
+import { lockAccountPlan } from "./account";
+import { hardwareChoices, platformHardware } from "./hardware-profiles";
+import { catalog, planTerms } from "./platform-catalog";
+import { resolveSource, SourceUnavailable } from "./production-source";
+import {
+  DefinitionUnavailable,
+  lockProject,
+  ProjectId,
+  ProjectUnavailable,
+} from "./project-definitions";
+import { checkStatus, reserve } from "./resource-starts";
+import {
+  requireIdle,
+  RuntimeEvidence,
+  SizeUnavailable,
+  StartInProgress,
+} from "./service-hardware";
+
+const uuid = Schema.String.check(Schema.isUUID());
+export const ReleaseTarget = Schema.Struct({
+  projectId: ProjectId,
+  serviceId: uuid,
+});
+export const ReleaseRequest = Schema.Struct({
+  ...ReleaseTarget.fields,
+  requestId: uuid,
+  buildOnly: Schema.optionalKey(Schema.Boolean),
+  selection: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+});
+type Target = typeof ReleaseTarget.Type;
+type Start = typeof starts.$inferSelect;
+type Service = typeof services.$inferSelect;
+type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+const required = [
+  "P02",
+  "P03",
+  "P04",
+  "P05",
+  "P06",
+  "P07",
+  "P13",
+  "P14",
+  "P15",
+];
+const approvals: string[] = settings.passed;
+export const releasesEnabled =
+  activation.publicWorkloads &&
+  settings.enabled &&
+  required.every((id) => approvals.includes(id)) &&
+  /^[a-f0-9]{64}$/.test(settings.publisherPublicKey);
+
+function fingerprint(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function selection(service: Service) {
+  return fingerprint([service.source, service.hardware]);
+}
+
+function owned(ownerId: string, target: Target) {
+  return and(
+    eq(services.projectId, target.projectId),
+    eq(services.id, target.serviceId),
+    eq(services.createdBy, ownerId),
+    sql`${services.kind} in ('frontend','backend')`,
+  );
+}
+
+async function activeInstallation(tx: Tx, ownerId: string) {
+  const [current] = await tx
+    .select()
+    .from(installations)
+    .where(
+      and(
+        eq(installations.userId, ownerId),
+        eq(installations.resourceStatus, "active"),
+      ),
+    )
+    .orderBy(desc(installations.id))
+    .limit(1)
+    .for("share");
+  if (!current?.installationId || current.state !== "completed")
+    throw new SourceUnavailable();
+  return current.installationId;
+}
+
+function runtimeChoice(service: Service, plan: string, evidence: unknown) {
+  return hardwareChoices(planTerms(plan), service.kind, evidence).find((item) =>
+    isDeepStrictEqual(item, service.hardware),
+  );
+}
+
+async function reserveRelease(
+  tx: Tx,
+  scope: Pick<
+    Start,
+    "ownerId" | "projectId" | "serviceId" | "environmentId" | "plan"
+  >,
+  workload: Start["workload"],
+  hardware: ServiceHardware,
+  release: SourceRelease,
+  evidence: unknown,
+) {
+  const [request] = await tx
+    .insert(starts)
+    .values({
+      ownerId: scope.ownerId,
+      projectId: scope.projectId,
+      serviceId: scope.serviceId,
+      environmentId: scope.environmentId,
+      plan: scope.plan,
+      requestId: workload === "build" ? release.id : randomUUID(),
+      workload,
+      hardware,
+      release,
+      state: "waiting",
+      reason: "host",
+      deadline: sql`clock_timestamp()+${catalog.executionDefaults.pendingCapacityDeadlineSeconds} * interval '1 second'`,
+    })
+    .returning();
+  if (!request) throw new DefinitionUnavailable();
+  return reserve(tx, request, evidence);
+}
+
+export const requestRelease = Effect.fn("requestRelease")(function* (
+  ownerId: string,
+  input: typeof ReleaseRequest.Type,
+) {
+  if (!releasesEnabled) return yield* new SizeUnavailable();
+  const evidence = yield* RuntimeEvidence;
+  yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        await tx.execute(sql`set local lock_timeout='5s'`);
+        const project = await lockProject(tx, ownerId, input.projectId);
+        const { plan, terms } = await lockAccountPlan(tx, ownerId);
+        const [service] = await tx
+          .select()
+          .from(services)
+          .where(owned(ownerId, input))
+          .for("update");
+        if (!service) throw new ProjectUnavailable();
+        const [existing] = await tx
+          .select()
+          .from(starts)
+          .where(
+            and(
+              eq(starts.ownerId, ownerId),
+              eq(starts.requestId, input.requestId),
+            ),
+          );
+        if (existing) {
+          if (
+            existing.serviceId !== service.id ||
+            existing.environmentId !== project.environmentId ||
+            existing.workload !== "build" ||
+            existing.release?.buildOnly !== (input.buildOnly ?? false) ||
+            existing.release?.sourceDigest !== input.selection
+          )
+            throw new ProjectUnavailable();
+          return;
+        }
+        if (!service.source || selection(service) !== input.selection)
+          throw new SourceUnavailable();
+        const installationId = await activeInstallation(tx, ownerId);
+        const hardware = platformHardware(
+          terms,
+          service.kind,
+          "build",
+          evidence,
+        );
+        if (!hardware || !runtimeChoice(service, plan, evidence))
+          throw new SizeUnavailable();
+        await requireIdle(tx, service.id, "build");
+        await reserveRelease(
+          tx,
+          {
+            ownerId,
+            projectId: project.id,
+            environmentId: project.environmentId,
+            serviceId: service.id,
+            plan,
+          },
+          "build",
+          hardware,
+          {
+            id: input.requestId,
+            buildOnly: input.buildOnly ?? false,
+            repoId: service.source.repoId,
+            commit: service.source.commit,
+            installationId,
+            sourceDigest: input.selection,
+            archiveLimit: terms.maxOciArchiveBytes,
+            unpackedLimit: terms.maxUnpackedImageBytes,
+          },
+          evidence,
+        );
+      }),
+    catch: (cause) =>
+      cause instanceof ProjectUnavailable ||
+      cause instanceof SourceUnavailable ||
+      cause instanceof SizeUnavailable ||
+      cause instanceof StartInProgress
+        ? cause
+        : new DefinitionUnavailable(),
+  });
+});
+
+export function releasePayload(release: SourceRelease) {
+  return {
+    id: release.id,
+    repoId: release.repoId,
+    commit: release.commit,
+    sourceDigest: release.sourceDigest,
+    archiveLimit: release.archiveLimit,
+    unpackedLimit: release.unpackedLimit,
+    ...(release.image ? { image: release.image } : {}),
+  };
+}
+
+// Resolve the actual installation and exact branch commit outside locks. Only the
+// trusted broker stages content. Recheck local ownership and selection at claim.
+export const stageSource = Effect.fn("stageSource")(
+  function* (item: Start) {
+    const release = item.release;
+    if (!release || !releasesEnabled) return false;
+    const [service] = yield* Effect.tryPromise(() =>
+      database
+        .select({ service: services })
+        .from(services)
+        .innerJoin(Projects, eq(Projects.id, services.projectId))
+        .where(
+          and(
+            owned(item.ownerId, item),
+            eq(Projects.userId, item.ownerId),
+            eq(Projects.resourceStatus, "active"),
+            eq(Projects.productionEnvironmentId, item.environmentId),
+          ),
+        ),
+    );
+    const source = service?.service.source;
+    if (!source || selection(service.service) !== release.sourceDigest)
+      return false;
+    const verified = yield* Effect.tryPromise(() =>
+      resolveSource(item.ownerId, {
+        ...source,
+        projectId: item.projectId,
+        serviceId: item.serviceId,
+      }),
+    );
+    if (
+      verified.installationId !== release.installationId ||
+      !isDeepStrictEqual(verified.source, source)
+    )
+      return false;
+    return yield* prepareBuildContext(
+      {
+        ownerId: item.ownerId,
+        projectId: item.projectId,
+        serviceId: item.serviceId,
+        environmentId: item.environmentId,
+        release: releasePayload(release),
+        installationId: verified.installationId,
+        rootDirectory: source.rootDirectory,
+        installCommand: source.installCommand,
+        buildCommand: source.buildCommand,
+        startCommand: source.startCommand,
+      },
+      settings.publisherPublicKey,
+    );
+  },
+  Effect.timeout("20 seconds"),
+  Effect.catch(() => Effect.succeed(false)),
+);
+
+export async function validateRelease(
+  tx: Tx,
+  request: Start,
+  service: Service,
+) {
+  const release = request.release;
+  const terms = planTerms(request.plan);
+  if (
+    !releasesEnabled ||
+    !release ||
+    !service.source ||
+    release.archiveLimit !== terms.maxOciArchiveBytes ||
+    release.unpackedLimit !== terms.maxUnpackedImageBytes ||
+    selection(service) !== release.sourceDigest ||
+    service.source.commit !== release.commit ||
+    service.source.repoId !== release.repoId ||
+    (await activeInstallation(tx, request.ownerId)) !== release.installationId
+  )
+    throw new SizeUnavailable();
+
+  if (request.workload === "build") {
+    if (release.image || release.id !== request.requestId)
+      throw new SizeUnavailable();
+    return;
+  }
+  // Capacity waits can outlive an entitlement or a selection. Require the
+  // exact build admitted by this owner and its verified cleanup and output.
+  const [origin] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, request.ownerId),
+        eq(starts.projectId, request.projectId),
+        eq(starts.serviceId, request.serviceId),
+        eq(starts.environmentId, request.environmentId),
+        eq(starts.requestId, release.id),
+        eq(starts.workload, "build"),
+        eq(starts.plan, request.plan),
+        eq(starts.state, "released"),
+      ),
+    );
+  const { image, ...source } = release;
+  if (
+    !image ||
+    release.buildOnly ||
+    !origin?.execution?.cleanupReceipt ||
+    origin.execution.state !== "stopped" ||
+    origin.execution.publication?.image !== image ||
+    !isDeepStrictEqual(origin.release, source)
+  )
+    throw new SizeUnavailable();
+}
+
+// Commit a distinct runtime intent in the same transaction as build cleanup.
+// An already held service slot is never evicted to make this release fit.
+export async function queueImage(
+  tx: Tx,
+  build: Start,
+  service: Service,
+  image: string,
+  evidence: unknown,
+) {
+  const release = build.release;
+  const hardware = runtimeChoice(service, build.plan, evidence);
+  if (
+    !release ||
+    release.buildOnly ||
+    !hardware ||
+    selection(service) !== release.sourceDigest ||
+    (service.kind !== "frontend" && service.kind !== "backend")
+  )
+    return;
+  const [held] = await tx
+    .select({ id: starts.requestId })
+    .from(starts)
+    .where(
+      and(
+        eq(starts.serviceId, service.id),
+        eq(starts.workload, service.kind),
+        sql`${starts.state} in ('waiting','reserved','recovery')`,
+      ),
+    );
+  if (held) return;
+  await reserveRelease(
+    tx,
+    build,
+    service.kind,
+    hardware,
+    { ...release, image },
+    evidence,
+  );
+}
+
+function logFor(build: Start) {
+  const run = build.execution;
+  const lines = ["Requested commit " + build.release!.commit];
+  if (run) lines.push("Rootless BuildKit requested");
+  if (run?.bootId) lines.push("Build VM started");
+  if (
+    run?.stage === "exporting" ||
+    run?.stage === "publishing" ||
+    run?.publication
+  )
+    lines.push("Exporting OCI image");
+  if (run?.publication)
+    lines.push("Verified published image " + run.publication.image);
+  if (run?.state === "failed") lines.push("Build failed before publication");
+  if (build.state === "rejected") {
+    lines.push(
+      build.reason === "source"
+        ? "Source access could not be verified. Check GitHub and save the branch again."
+        : "Build failed · Check hardware and allowance",
+    );
+  }
+  if (build.state === "expired") lines.push("Capacity wait expired");
+  if (run?.confirmedAt) lines.push("Build VM removed");
+  return lines;
+}
+
+export const releaseStatus = Effect.fn("releaseStatus")(function* (
+  ownerId: string,
+  input: Target,
+) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const project = await lockProject(tx, ownerId, input.projectId);
+        const [service] = await tx
+          .select()
+          .from(services)
+          .where(owned(ownerId, input));
+        if (!service) throw new ProjectUnavailable();
+        const scope = and(
+          eq(starts.ownerId, ownerId),
+          eq(starts.projectId, project.id),
+          eq(starts.environmentId, project.environmentId),
+          eq(starts.serviceId, service.id),
+          isNotNull(starts.release),
+        );
+        async function last(workload: Start["workload"]) {
+          const [row] = await tx
+            .select({
+              item: starts,
+              ...checkStatus,
+              ageDays:
+                sql<number>`extract(epoch from (clock_timestamp()-coalesce(to_timestamp((${starts.execution}->>'confirmedAt')::double precision/1000),${starts.createdAt})))/86400`.mapWith(
+                  Number,
+                ),
+              pending: sql<boolean>`(${starts.execution}->>'pending')::boolean and extract(epoch from clock_timestamp())*1000 < (${starts.execution}->>'operationAt')::bigint + ${catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000}::bigint`,
+            })
+            .from(starts)
+            .where(and(scope, eq(starts.workload, workload)))
+            .orderBy(desc(starts.createdAt))
+            .limit(1);
+          return row;
+        }
+        const build = await last("build");
+        const app = await last(
+          service.kind === "frontend" ? "frontend" : "backend",
+        );
+        const serving =
+          app &&
+          !app.unavailable &&
+          !app.expiredCheck &&
+          app.item.execution?.state === "running" &&
+          app.item.execution.stage === "ready" &&
+          !app.item.execution.stopRequested
+            ? app.item.release
+            : null;
+        const current =
+          app && app.item.release?.id === build?.item.release?.id ? app : build;
+        function needsRecovery(row: typeof app) {
+          return (
+            !!row &&
+            row.item.state === "recovery" &&
+            (row.unavailable ||
+              ((row.expiredCheck || row.item.execution?.state !== "running") &&
+                !row.pending))
+          );
+        }
+        function active(row: typeof app) {
+          return (
+            !!row &&
+            ["waiting", "reserved", "recovery"].includes(row.item.state)
+          );
+        }
+        const run = current?.item.execution;
+        let status = "Not running";
+        if (current) {
+          if (current.item.state === "waiting") status = "Waiting for capacity";
+          else if (current.item.state === "reserved")
+            status = current === build ? "Checking source" : "Starting";
+          else if (current.item.state === "recovery") {
+            if (needsRecovery(current)) status = "Recovery required";
+            else if (run?.stopRequested) status = "Stopping";
+            else if (current === build && !run?.stage)
+              status = "Starting build";
+            else if (current === build)
+              status = run?.stage === "publishing" ? "Publishing" : "Building";
+            else status = serving ? "Running" : "Starting";
+          } else if (current === build)
+            status = run?.publication
+              ? "Image ready · Service unchanged"
+              : run?.stopRequested ||
+                  (current.item.state === "released" && !run)
+                ? "Build cancelled"
+                : "Build failed";
+          else
+            status =
+              run?.state === "stopped" ? "Service stopped" : "Start failed";
+        }
+        const source = service.source;
+        function control(row: typeof app) {
+          if (!row || row.unavailable || !active(row)) return null;
+          return {
+            requestId: row.item.requestId,
+            releaseId: row.item.release!.id,
+            build: row.item.workload === "build",
+          };
+        }
+        return {
+          enabled: releasesEnabled,
+          selection: selection(service),
+          commit: source?.commit,
+          hardware: !!service.hardware,
+          status,
+          serving: serving
+            ? { commit: serving.commit, image: serving.image }
+            : null,
+          log:
+            build && build.ageDays < planTerms(build.item.plan).logRetentionDays
+              ? logFor(build.item)
+              : [],
+          controls: [control(build), control(app)].filter(
+            (item) => item !== null,
+          ),
+          checkBuild: needsRecovery(build),
+          checkService: needsRecovery(app),
+          stopped: app?.item.execution?.state === "stopped",
+          busy: active(build) || (active(app) && !serving),
+        };
+      }),
+    catch: (cause) =>
+      cause instanceof ProjectUnavailable ? cause : new DefinitionUnavailable(),
+  });
+});

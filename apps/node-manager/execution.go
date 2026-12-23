@@ -30,33 +30,37 @@ type executionLimits struct {
 }
 
 type executionCommand struct {
-	Action         string `json:"action"`
-	OperationID    string `json:"operationId"`
-	NodeID         string `json:"nodeId"`
-	OperatorID     string `json:"operatorId"`
-	HostID         string `json:"hostId"`
-	BundleDigest   string `json:"bundleDigest"`
-	OwnerID        string `json:"ownerId"`
-	ProjectID      int64  `json:"projectId"`
-	ServiceID      string `json:"serviceId"`
-	EnvironmentID  string `json:"environmentId"`
-	RequestID      string `json:"requestId"`
-	ExecutionID    string `json:"executionId"`
-	VolumeID       string `json:"volumeId"`
-	Generation     int64  `json:"generation"`
-	Sequence       int64  `json:"sequence"`
-	LeaseIssuedAt  int64  `json:"leaseIssuedAt"`
-	LeaseExpiresAt int64  `json:"leaseExpiresAt"`
-	IssuedAt       int64  `json:"issuedAt"`
-	ExpiresAt      int64  `json:"expiresAt"`
+	Release        *releaseScope `json:"release,omitempty"`
+	Action         string        `json:"action"`
+	OperationID    string        `json:"operationId"`
+	NodeID         string        `json:"nodeId"`
+	OperatorID     string        `json:"operatorId"`
+	HostID         string        `json:"hostId"`
+	BundleDigest   string        `json:"bundleDigest"`
+	OwnerID        string        `json:"ownerId"`
+	ProjectID      int64         `json:"projectId"`
+	ServiceID      string        `json:"serviceId"`
+	EnvironmentID  string        `json:"environmentId"`
+	RequestID      string        `json:"requestId"`
+	ExecutionID    string        `json:"executionId"`
+	VolumeID       string        `json:"volumeId"`
+	Generation     int64         `json:"generation"`
+	Sequence       int64         `json:"sequence"`
+	LeaseIssuedAt  int64         `json:"leaseIssuedAt"`
+	LeaseExpiresAt int64         `json:"leaseExpiresAt"`
+	IssuedAt       int64         `json:"issuedAt"`
+	ExpiresAt      int64         `json:"expiresAt"`
 	executionLimits
 }
 
 type observation struct {
-	State        string `json:"state"`
-	BootID       string `json:"bootId,omitempty"`
-	CredentialID string `json:"credentialId,omitempty"`
-	Cleaned      bool   `json:"cleaned,omitempty"`
+	Stage        string       `json:"stage,omitempty"`
+	Image        string       `json:"image,omitempty"`
+	Publication  *publication `json:"publication,omitempty"`
+	State        string       `json:"state"`
+	BootID       string       `json:"bootId,omitempty"`
+	CredentialID string       `json:"credentialId,omitempty"`
+	Cleaned      bool         `json:"cleaned,omitempty"`
 }
 
 func (cmd executionCommand) valid(now int64) bool {
@@ -84,7 +88,7 @@ func (cmd executionCommand) valid(now int64) bool {
 	default:
 		return false
 	}
-	if cmd.IssuedAt <= 0 || cmd.ExpiresAt <= cmd.IssuedAt || cmd.ExpiresAt-cmd.IssuedAt > 120000 {
+	if cmd.IssuedAt <= 0 || cmd.ExpiresAt <= cmd.IssuedAt || !cmd.validPayload() {
 		return false
 	}
 	switch cmd.Workload {
