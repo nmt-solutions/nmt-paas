@@ -3,6 +3,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
+import {
+  signingKey,
+  fixtureChallenge,
+} from "../../../tests/node-credentials.mjs";
 import { Client } from "pg";
 import { testNode } from "../../../tests/preflight-fixture";
 import { fixtureEvidence } from "../test/hardware-evidence";
@@ -100,6 +107,7 @@ async function fixture() {
     };
   }
   return {
+    node,
     scope,
     evidence,
     refresh,
@@ -623,4 +631,181 @@ test("a missing measurement or tampered receipt cannot substitute for proof, and
   await refresh({ memoryAvailableBytes: 2_659_483_648 });
   await retry();
   assert.equal((await app.read())?.state, "reserved");
+});
+
+test("a committed VM handoff excludes duplicate starts, stale cancellation and retirement until exact cleanup", async (t) => {
+  const { scope, node, service, run, refresh, evidence } = await fixture();
+  const { checkExecution } = await import("../src/services/bounded-executions");
+  const owner = randomUUID();
+  const app = await service(owner);
+  const waiting = await service(randomUUID());
+  await refresh({ cpuMillicores: 3000 });
+  const execute = (action: "start" | "inspect" | "stop", user = owner) =>
+    run(
+      checkExecution(user, {
+        ...app.target,
+        requestId: app.input.requestId,
+        action,
+      }),
+    );
+  function barrier() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  const started = barrier();
+  const unblock = barrier();
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    const command = (await json(
+      req,
+    )) as import("@repo/api-sdk/node-execution").ExecutionCommand;
+    const reply = node.execute(command);
+    if (command.action === "start") {
+      started.resolve();
+      await unblock.promise;
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(reply));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
+  });
+  t.after(() => {
+    unblock.resolve();
+    server.closeAllConnections();
+    server.close();
+  });
+  assert.equal((await app.start()).state, "reserved");
+  await assert.rejects(execute("start", randomUUID()));
+  await refresh({ cpuMillicores: 2000 });
+  await assert.rejects(execute("start"));
+  await refresh({ cpuMillicores: 3000 });
+  evidence.profiles[0]!.passed = ["P02", "P07"];
+  await assert.rejects(execute("start"));
+  evidence.profiles[0]!.passed.push("P03");
+  await db.query(
+    `UPDATE "WorkloadNodes" SET "startedAt"=now()-interval '3 minutes',"finishedAt"=now()-interval '3 minutes' WHERE id=$1`,
+    [scope.nodeId],
+  );
+  await assert.rejects(execute("start"));
+  await refresh();
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-1 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  await assert.rejects(execute("start"));
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  assert.equal(node.vms.size, 0);
+  const pending = execute("start");
+  await Promise.race([
+    started.promise,
+    pending.then(() => assert.fail("grant missing")),
+  ]);
+  await assert.rejects(execute("start"));
+  await assert.rejects(execute("stop", randomUUID()));
+  await app.cancel();
+  assert.equal((await app.read())?.execution?.state, "unknown");
+  assert.equal((await waiting.start()).state, "waiting");
+  const { deactivateOwnedProject } =
+    await import("@repo/database/access-layer/project-retirement.dal");
+  await assert.rejects(deactivateOwnedProject(app.input.projectId, owner));
+  assert.equal(node.vms.size, 1);
+  await execute("stop");
+  unblock.resolve();
+  await pending;
+  assert.equal((await app.read())?.execution?.state, "stopped");
+  assert.equal(node.vms.size, 0);
+  await deactivateOwnedProject(app.input.projectId, owner);
+  assert.equal(await app.read(), null);
+});
+
+test("a build, task and hook each get a fresh guest only with exact storage evidence", async (t) => {
+  const { node, service, run, evidence } = await fixture();
+  const { checkExecution, checkBuildExecution } =
+    await import("../src/services/bounded-executions");
+  const { reservePlatformWork } =
+    await import("../src/services/resource-starts");
+  const owner = randomUUID();
+  const job = await service(owner, "job");
+  const profile = evidence.profiles.find(
+    (item) => item.workload === "task-attempt",
+  )!;
+  evidence.profiles.push(
+    { ...profile, workload: "customer-hook-attempt" },
+    {
+      ...profile,
+      workload: "build",
+      profileId: "build-free",
+      cpuMillicores: 1000,
+      memoryBytes: 2_000_000_000,
+      storageBytes: 2_000_000_000,
+      passed: ["P02", "P03", "P05", "P07"],
+    },
+  );
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    const scope = (await json(
+      req,
+    )) as import("@repo/api-sdk/node-execution").ExecutionCommand;
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(node.execute(scope)));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  const build = { ...job.target, requestId: randomUUID() };
+  const hook = { ...job.input, hook: true, requestId: randomUUID() };
+  await run(saveHardware(owner, hook));
+  await job.start();
+  profile.passed = ["P02", "P03"];
+  await assert.rejects(
+    run(checkExecution(owner, { ...job.input, action: "start" })),
+  );
+  profile.passed.push("P07");
+  await run(reservePlatformWork(owner, build, "build"));
+  await assert.rejects(
+    run(checkExecution(owner, { ...build, action: "start" })),
+  );
+  await run(checkBuildExecution(owner, { ...build, action: "start" }));
+  await run(checkExecution(owner, { ...job.input, action: "start" }));
+  const [builder, task] = node.vms.values();
+  assert.ok(builder && task);
+  assert.notEqual(builder.bootId, task.bootId);
+  await run(checkExecution(owner, { ...job.input, action: "stop" }));
+  assert.equal(node.vms.size, 1);
+  assert.equal((await run(requestStart(owner, hook))).state, "reserved");
+  await run(checkExecution(owner, { ...hook, action: "start" }));
+  const [, finalizer] = node.vms.values();
+  assert.ok(finalizer);
+  assert.notEqual(finalizer.credentialId, task.credentialId);
+  assert.notEqual(builder.volumeId, finalizer.volumeId);
+  assert.equal(finalizer.expiresAt - finalizer.issuedAt, 30000);
+  assert.equal(finalizer.workload, "customer-hook-attempt");
+  assert.equal(builder.workload, "build");
+  assert.equal(task.workload, "task-attempt");
+  await run(checkExecution(owner, { ...hook, action: "stop" }));
+  await run(checkBuildExecution(owner, { ...build, action: "stop" }));
+  assert.equal(node.vms.size, 0);
 });

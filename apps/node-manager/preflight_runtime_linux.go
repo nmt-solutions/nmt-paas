@@ -82,21 +82,28 @@ func runningBinary(root string, pid int, path string) bool {
 }
 
 func activeContainerd(ctx context.Context) bool {
+	return containerdPeer(ctx, "/run/containerd/containerd.sock") > 1
+}
+
+func containerdPeer(ctx context.Context, address string) int {
 	// Authenticate the actual peer of the system socket, not a PATH lookup.
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", "/run/containerd/containerd.sock")
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", address)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer conn.Close()
 	socket, err := conn.(*net.UnixConn).SyscallConn()
 	if err != nil {
-		return false
+		return 0
 	}
 	var peer *syscall.Ucred
 	err = socket.Control(func(fd uintptr) {
 		peer, _ = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	})
-	return err == nil && peer != nil && runningBinary("/", int(peer.Pid), containerdBinary)
+	if err != nil || peer == nil || !runningBinary("/", int(peer.Pid), containerdBinary) {
+		return 0
+	}
+	return int(peer.Pid)
 }
 
 // An independently booted, operator-owned canary must already be running.
@@ -110,9 +117,13 @@ func activeKata(root string) bool {
 	if err != nil || !runningBinary(root, qemu, qemuBinary) {
 		return false
 	}
+	return verifyVM(root, shim, qemu, "nmt-preflight")
+}
+
+func verifyVM(root string, shim, qemu int, name string) bool {
 	shimArgs := strings.Split(contents(filepath.Join(root, "proc", strconv.Itoa(shim), "cmdline")), "\x00")
 	id := slices.Index(shimArgs, "-id")
-	if id < 0 || id+1 >= len(shimArgs) || shimArgs[id+1] != "nmt-preflight" {
+	if id < 0 || id+1 >= len(shimArgs) || shimArgs[id+1] != name {
 		return false
 	}
 	proc := filepath.Join(root, "proc", strconv.Itoa(qemu))

@@ -10,6 +10,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   sql,
 } from "@repo/database/drizzle-orm";
 import {
@@ -59,8 +60,21 @@ const expiredWait = and(
   sql`${starts.deadline} <= clock_timestamp()`,
 );
 
-function status({ requestId, state, reason, deadline }: Start) {
-  return { requestId, state, reason, deadline };
+function status(
+  { requestId, state, reason, deadline, execution }: Start,
+  expiredCheck = false,
+) {
+  const check = execution && {
+    executionId: execution.executionId,
+    volumeId: execution.volumeId,
+    state:
+      expiredCheck && execution.state === "running"
+        ? ("unknown" as const)
+        : execution.state,
+    expiresAt: execution.expiresAt,
+    bootId: execution.bootId,
+  };
+  return { requestId, state, reason, deadline, execution: check };
 }
 
 export const startStatus = Effect.fn("startStatus")(function* (
@@ -70,7 +84,11 @@ export const startStatus = Effect.fn("startStatus")(function* (
   const [current] = yield* Effect.tryPromise({
     try: () =>
       database
-        .select({ start: starts, expired: sql<boolean>`${expiredWait}` })
+        .select({
+          start: starts,
+          expired: sql<boolean>`${expiredWait}`,
+          expiredCheck: sql<boolean>`(${starts.execution}->>'expiresAt')::bigint<=extract(epoch from clock_timestamp())*1000`,
+        })
         .from(starts)
         .innerJoin(Projects, eq(Projects.id, starts.projectId))
         .innerJoin(ProjectServices, eq(ProjectServices.id, starts.serviceId))
@@ -98,6 +116,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
     current.expired
       ? { ...current.start, state: "expired", reason: null }
       : current.start,
+    current.expiredCheck,
   );
 });
 
@@ -123,13 +142,17 @@ async function outcome(
   return result;
 }
 
-const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
+export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
 
-async function reserve(tx: Transaction, request: Start, evidence: unknown) {
+export async function assessCapacity(
+  tx: Transaction,
+  request: Start,
+  evidence: unknown,
+) {
   const { workload } = request;
   const demand = startDemand(request, evidence);
   if (!demand) {
-    return outcome(tx, request, "rejected", "size");
+    return "size" as const;
   }
   const { hostId, bundleDigest, platform, allocation } = demand;
 
@@ -163,33 +186,31 @@ async function reserve(tx: Transaction, request: Start, evidence: unknown) {
     terms.monthlyCuHours,
   );
   if (workload !== "maintenance" && grant.used >= grant.included)
-    return outcome(tx, request, "rejected", "allowance");
+    return "allowance" as const;
   const heldByOwner = await tx
     .select()
     .from(starts)
     .where(
       and(
         eq(starts.ownerId, request.ownerId),
+        ne(starts.requestId, request.requestId),
         inArray(starts.state, ["reserved", "recovery"]),
       ),
     );
-  if (!accountFits(heldByOwner, request))
-    return outcome(tx, request, "waiting", "account");
+  if (!accountFits(heldByOwner, request)) return "account" as const;
   if (
     ["frontend", "backend", "database"].includes(request.workload) &&
     (await persistentBytes(tx, request.ownerId)) >
       BigInt(terms.maxPersistentDataBytes)
   ) {
-    return outcome(tx, request, "waiting", "account");
+    return "account" as const;
   }
-  if (request.reason !== "host")
-    request = await outcome(tx, request, "waiting", "host");
-  if (!node) return request;
+  if (!node) return "host" as const;
   const verified = Effect.runSync(inspectNode(node));
-  if (!verified.evidence) return request;
+  if (!verified.evidence) return "host" as const;
 
   const available = capacity(verified.evidence, platform);
-  if (!available) return request;
+  if (!available) return "host" as const;
 
   // Read in a new statement after the node lock. A competing owner's
   // transaction might have committed while this request was waiting.
@@ -203,6 +224,7 @@ async function reserve(tx: Transaction, request: Start, evidence: unknown) {
     .where(
       and(
         eq(starts.nodeId, node.id),
+        sql`(${starts.ownerId},${starts.requestId}) <> (${request.ownerId},${request.requestId}::uuid)`,
         inArray(starts.state, ["reserved", "recovery"]),
       ),
     );
@@ -211,8 +233,28 @@ async function reserve(tx: Transaction, request: Start, evidence: unknown) {
     .from(NodeOccupancy)
     .where(eq(NodeOccupancy.nodeId, node.id));
   if (!nodeFits(available, request, allocation, heldOnNode, inventory))
-    return request;
+    return "host" as const;
 
+  return {
+    node,
+    allocation,
+    month: clock.month,
+    storageVerified: demand.storageVerified,
+    remaining: grant.included - grant.used,
+    heldByOwner,
+  };
+}
+
+async function reserve(tx: Transaction, request: Start, evidence: unknown) {
+  const result = await assessCapacity(tx, request, evidence);
+  if (typeof result === "string") {
+    const state =
+      result === "account" || result === "host" ? "waiting" : "rejected";
+    return outcome(tx, request, state, result);
+  }
+  const { node, allocation } = result;
+  if (request.reason !== "host")
+    request = await outcome(tx, request, "waiting", "host");
   const [held] = await tx
     .update(starts)
     .set({
@@ -229,7 +271,7 @@ async function reserve(tx: Transaction, request: Start, evidence: unknown) {
         eq(starts.requestId, request.requestId),
         eq(starts.state, "waiting"),
         sql`${starts.deadline} > clock_timestamp()`,
-        eq(utcMonth, clock.month),
+        eq(utcMonth, result.month),
         sql`exists (select 1 from ${nodes} where ${nodes.id} = ${node.id} and ${fresh})`,
       ),
     )

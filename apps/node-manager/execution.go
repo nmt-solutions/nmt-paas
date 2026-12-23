@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+var digestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
+var errUnconfirmed = errors.New("execution unconfirmed")
+
+type executionLimits struct {
+	Workload   string `json:"workload"`
+	CPU        int64  `json:"cpuMillicores"`
+	Memory     int64  `json:"memoryBytes"`
+	Storage    int64  `json:"storageBytes"`
+	HostCPU    int64  `json:"hostCpuMillicores"`
+	HostMemory int64  `json:"hostMemoryBytes"`
+	Filesystem int64  `json:"filesystemBytes"`
+	Pids       int64  `json:"maxPids"`
+	Files      int64  `json:"maxOpenFiles"`
+	LogRate    int64  `json:"logRate"`
+	LogBytes   int64  `json:"logBytes"`
+}
+
+type executionCommand struct {
+	Action        string `json:"action"`
+	OperationID   string `json:"operationId"`
+	NodeID        string `json:"nodeId"`
+	OperatorID    string `json:"operatorId"`
+	HostID        string `json:"hostId"`
+	BundleDigest  string `json:"bundleDigest"`
+	OwnerID       string `json:"ownerId"`
+	ProjectID     int64  `json:"projectId"`
+	ServiceID     string `json:"serviceId"`
+	EnvironmentID string `json:"environmentId"`
+	RequestID     string `json:"requestId"`
+	ExecutionID   string `json:"executionId"`
+	VolumeID      string `json:"volumeId"`
+	IssuedAt      int64  `json:"issuedAt"`
+	ExpiresAt     int64  `json:"expiresAt"`
+	executionLimits
+}
+
+type observation struct {
+	State        string `json:"state"`
+	BootID       string `json:"bootId,omitempty"`
+	CredentialID string `json:"credentialId,omitempty"`
+	Cleaned      bool   `json:"cleaned,omitempty"`
+}
+
+func (cmd executionCommand) valid(now int64) bool {
+	ids := map[string]bool{}
+	for _, id := range []string{cmd.OperationID, cmd.NodeID, cmd.ServiceID, cmd.EnvironmentID, cmd.RequestID, cmd.ExecutionID, cmd.VolumeID} {
+		if !uuid.MatchString(id) || ids[id] {
+			return false
+		}
+		ids[id] = true
+	}
+	if cmd.Action != "inspect" && cmd.Action != "start" && cmd.Action != "stop" {
+		return false
+	}
+	if cmd.Action == "start" && (cmd.IssuedAt > now+2000 || cmd.IssuedAt < now-15000 || cmd.ExpiresAt <= now) {
+		return false
+	}
+	if cmd.IssuedAt <= 0 || cmd.ExpiresAt <= cmd.IssuedAt || cmd.ExpiresAt-cmd.IssuedAt > 120000 {
+		return false
+	}
+	switch cmd.Workload {
+	case "frontend", "backend", "build", "task-attempt", "customer-hook-attempt":
+	default:
+		return false
+	}
+	return cmd.OwnerID != "" && len(cmd.OwnerID) <= 128 && cmd.OperatorID != "" && cmd.ProjectID > 0 &&
+		digestPattern.MatchString(cmd.HostID) && digestPattern.MatchString(cmd.BundleDigest) &&
+		cmd.CPU >= 500 && cmd.CPU <= 4000 && cmd.Memory >= 256000000 && cmd.Memory <= 8000000000 &&
+		cmd.HostCPU >= cmd.CPU+250 && cmd.HostCPU <= 64000 && cmd.HostMemory >= cmd.Memory+(1<<30) && cmd.HostMemory <= 128<<30 &&
+		cmd.Filesystem >= 64<<20 && cmd.Filesystem <= 4<<30 && cmd.Storage >= 256000000 && cmd.Storage <= 20000000000 &&
+		cmd.Pids > 0 && cmd.Pids <= 512 && cmd.Files > 0 && cmd.Files <= 8192 &&
+		cmd.LogBytes > 0 && cmd.LogBytes <= 250000000 && cmd.LogRate > 0 && cmd.LogRate <= 1000000
+}
+
+func executionHandler(
+	identity func() (preflightIdentity, error),
+	execute func(context.Context, executionCommand) (observation, error),
+) gin.HandlerFunc {
+	busy := make(chan struct{}, 8)
+	return func(c *gin.Context) {
+		var cmd executionCommand
+		if !strictJSON(c.Request.Body, &cmd) || !cmd.valid(time.Now().UnixMilli()) {
+			c.Status(403)
+			return
+		}
+		node, err := identity()
+		if err != nil || node.NodeID != cmd.NodeID || node.OwnerID != cmd.OperatorID ||
+			node.HostID != cmd.HostID || len(node.Key) != ed25519.PrivateKeySize {
+			c.Status(403)
+			return
+		}
+		select {
+		case busy <- struct{}{}:
+			defer func() { <-busy }()
+		default:
+			c.Status(503)
+			return
+		}
+		// A dropped management connection must not interrupt a local stop.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		result, err := execute(ctx, cmd)
+		if err != nil {
+			c.Status(503)
+			return
+		}
+		report, err := json.Marshal(gin.H{"scope": cmd, "observation": result})
+		if err != nil {
+			c.Status(503)
+			return
+		}
+		signature := ed25519.Sign(node.Key, append([]byte("nmt-execution-v1\n"), report...))
+		c.JSON(200, gin.H{"report": string(report), "signature": base64.RawURLEncoding.EncodeToString(signature)})
+	}
+}
