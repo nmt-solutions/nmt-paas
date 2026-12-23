@@ -142,7 +142,13 @@ export async function historyInventory(
       : [],
   );
   const verified = rows.filter((item) => item.state === "verified");
-  const batches = verified.map((item) => ({ ...item.batch, id: item.id }));
+  const batches = rows
+    .filter((item) => item.state === "verified" || item.state === "unavailable")
+    .map((item) => ({
+      ...item.batch,
+      id: item.id,
+      unavailable: item.state === "unavailable",
+    }));
   const range = recoverableHistory(
     config.policy,
     view.usage.now,

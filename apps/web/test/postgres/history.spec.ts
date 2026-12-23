@@ -141,6 +141,8 @@ test("an owner can verify named times on either side of a committed marker", asy
   const paused = dialog.getByText(/History paused/);
   await expect(paused).toBeVisible({ timeout: 30_000 });
   const end = await latest();
+  await backups.click();
+  await expect(backups).toHaveText("Backups · Needs attention");
   await reload();
   await expect(paused).toBeVisible();
   expect(await latest()).toBe(end);
@@ -249,6 +251,7 @@ test("an owner can verify named times on either side of a committed marker", asy
   await expect(dialog.getByText(/Recovery key unavailable/)).toBeVisible({
     timeout: 30_000,
   });
+  await expect(backups).toHaveText("Backups · Needs attention");
   await reload();
   await expect(time).toHaveCount(0);
   expect((await check(nextStart)).status()).toBe(409);

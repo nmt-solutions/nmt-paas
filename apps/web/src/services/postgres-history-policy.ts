@@ -17,7 +17,7 @@ export function historyPolicy(plan: string, requestedDays?: number | null) {
 }
 
 type Base = WalAnchor & { id: string };
-type Batch = WalBatch & { id: string };
+type Batch = WalBatch & { id: string; unavailable?: boolean };
 type Window = {
   baseId: string;
   walIds: string[];
@@ -35,29 +35,35 @@ function continues(batch: Batch, previous: Batch) {
   );
 }
 
+function changeCutoff(wal: readonly Batch[], limit: number | null) {
+  if (limit === null) return 0;
+  // After a missing batch is detected, capture can restart at an earlier
+  // segment. Count the newer, wider capture once, even if the older
+  // object's reservation is still held.
+  const newest = [...wal].sort((a, b) => b.through - a.through);
+  const covered = new Map<string, WalBatch>();
+  let changes = 0;
+  for (const item of newest) {
+    const stream = `${item.systemId}:${item.timeline}`;
+    const later = covered.get(stream);
+    if (later && item.first >= later.first && item.next <= later.next) continue;
+    covered.set(stream, item);
+    changes += item.changes;
+    // Exclude the entire crossing batch from selection. Replay can still
+    // need these records between the base and the first eligible instant.
+    if (changes > limit) return item.closedAt;
+  }
+  return 0;
+}
+
 function available(
-  policy: ReturnType<typeof historyPolicy>,
-  now: number,
+  cutoff: number,
+  earliest: number,
   bases: readonly Base[],
   run: readonly Batch[],
 ): Window | undefined {
   const first = run[0]!;
   const last = run.at(-1)!;
-  const cutoff = now - policy.seconds * 1000;
-  let earliest = cutoff;
-  if (policy.changeLimit !== null) {
-    let changes = 0;
-    for (let i = run.length - 1; i >= 0; i--) {
-      const item = run[i]!;
-      changes += item.changes;
-      if (changes > policy.changeLimit) {
-        // Exclude the whole crossing batch, including commits between
-        // the witness and the switch. It can still be needed for replay.
-        earliest = Math.max(cutoff, item.closedAt);
-        break;
-      }
-    }
-  }
   if (earliest > last.through) return;
   // Use the newest base that covers the cutoff. If none does, start
   // with the oldest available one. A base can end inside a WAL batch.
@@ -80,7 +86,13 @@ function available(
       base = candidate;
   }
   if (!base) return;
-  const from = Math.max(base.from, earliest);
+  // The clock moves between displaying Earliest and verifying the choice.
+  // Round only that moving boundary inward, never beyond archived data.
+  const startTime = Math.max(base.from, earliest);
+  const from =
+    startTime === cutoff
+      ? Math.min(Math.ceil(cutoff / 60_000) * 60_000, last.through)
+      : startTime;
   const start = run.findIndex((batch) => batch.next > base.first);
   return {
     baseId: base.id,
@@ -95,8 +107,12 @@ export function recoverableHistory(
   policy: ReturnType<typeof historyPolicy>,
   now: number,
   bases: readonly Base[],
-  wal: readonly Batch[],
+  batches: readonly Batch[],
 ) {
+  // A gap limits replay, but it does not undo later database changes.
+  const cutoff = now - policy.seconds * 1000;
+  const earliest = Math.max(cutoff, changeCutoff(batches, policy.changeLimit));
+  const wal = batches.filter((item) => !item.unavailable);
   // Walk each verified run once, even on Pro with hundreds of bases.
   let selected: Window | undefined;
   let start = 0;
@@ -117,7 +133,7 @@ export function recoverableHistory(
       start++;
       continue;
     }
-    const range = available(policy, now, bases, wal.slice(start, end));
+    const range = available(cutoff, earliest, bases, wal.slice(start, end));
     if (range && (!selected || range.through > selected.through))
       selected = range;
     start = end;

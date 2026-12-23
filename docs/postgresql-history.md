@@ -20,8 +20,11 @@ prerequisites. Provisioning an admitted restore target belongs to #71.
 ## Owner workflow
 
 Open **Projects**, **Hardware** for the running database, then **Backups**.
-The UTC range runs from the earliest eligible instant to the most recent
-archived transaction boundary. Choose **Earliest**, **Latest** or enter a
+The UTC range ends at the most recent archived transaction boundary.
+When the plan's time limit sets the start, it moves forward by whole UTC
+minutes so **Earliest** stays selectable between refreshes. This can
+shorten the range by less than one minute. A shorter remaining interval
+still offers the last eligible instant. Choose **Earliest**, **Latest** or enter a
 UTC time including seconds and milliseconds. **Check time** asks the private
 broker to recheck the base and read every required WAL batch on private
 scratch. This check does not start a database. A restore must separately validate
@@ -58,7 +61,10 @@ segment addresses, record parsing and the witness commit. PostgreSQL's
 WAL parser counts record bytes including full-page images. Unused switch
 padding does not count as changes. At the byte boundary the entire crossing
 batch is excluded from timestamp selection. Its bytes may still be needed
-for replay from the base. Encryption and accounting apply to the compressed
+for replay from the base. A missing batch ends continuous replay. Its recorded
+changes and later changes still count toward the Free limit, so a gap cannot
+reopen older times. A replacement covering the same segments counts once.
+Encryption and accounting apply to the compressed
 archive including every authentication tag and nonce.
 
 The broker does not install a slot or block PostgreSQL recycling on an

@@ -513,7 +513,9 @@ function Backups({
   );
   let status = data.points.length ? "Verified" : "Waiting";
   if (pending) status = "In progress";
-  if (data.failure) status = "Needs attention";
+  if (data.failure || data.history.failure || data.history.gap) {
+    status = "Needs attention";
+  }
 
   async function submit(command: object) {
     setBusy(true);

@@ -66,6 +66,69 @@ test("Free keeps the original base and prerequisite WAL behind the moving time a
   assert.equal(window(), undefined);
 });
 
+test("the earliest choice stays selectable while the owner checks a rolling window", () => {
+  const policy = historyPolicy("Free");
+  const wal = [batch(100, 8 * hour, 10)];
+  const at = (now: number) => recoverableHistory(policy, now, [base], wal);
+  const offered = at(9 * hour + 100);
+  const checked = at(9 * hour + 5_000);
+  assert.equal(offered?.from, checked?.from);
+  assert.equal(checked?.from, 3 * hour + 60_000);
+  // A delayed archive may have less than a minute of eligibility left.
+  assert.equal(at(14 * hour - 100)?.from, 8 * hour);
+  assert.equal(at(14 * hour + 1), undefined);
+});
+
+test("a gap cannot reopen older times excluded by the Free change limit", () => {
+  const first = batch(100, 2 * hour, 400_000_000);
+  const second = batch(101, 3 * hour, 400_000_000);
+  const latest = batch(103, 5 * hour, 400_000_000);
+  const range = recoverableHistory(
+    historyPolicy("Free"),
+    6 * hour,
+    [base],
+    [first, second, latest],
+  );
+  assert.deepEqual(range, {
+    baseId: "base",
+    walIds: ["100", "101"],
+    from: first.closedAt,
+    through: second.through,
+    limited: true,
+  });
+});
+
+test("a lost batch still counts toward the change limit until a replacement covers it", () => {
+  const first = batch(100, 2 * hour, 400_000_000);
+  const second = batch(101, 3 * hour, 400_000_000);
+  const lost = { ...batch(102, 4 * hour, 400_000_000), unavailable: true };
+  const policy = historyPolicy("Free");
+  const before = recoverableHistory(
+    policy,
+    6 * hour,
+    [base],
+    [first, second, lost],
+  );
+  assert.equal(before?.through, second.through);
+  assert.equal(before?.from, first.closedAt);
+  assert.deepEqual(before?.walIds, ["100", "101"]);
+
+  const retry = {
+    ...batch(102, 5 * hour, 450_000_000),
+    next: 104,
+    id: "retry",
+  };
+  const after = recoverableHistory(
+    policy,
+    6 * hour,
+    [base],
+    [first, second, lost, retry],
+  );
+  assert.equal(after?.from, first.closedAt);
+  assert.equal(after?.through, retry.through);
+  assert.deepEqual(after?.walIds, ["100", "101", "retry"]);
+});
+
 test("only a verified chain on the same cluster and timeline reaches a named time after a gap", () => {
   const first = batch(100, 2 * hour, 400);
   const last = batch(102, 4 * hour, 400);
