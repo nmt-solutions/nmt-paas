@@ -26,6 +26,7 @@ import { deploymentSummary } from "@/utils/deployment-status";
 import { ProjectRetirementPanel } from "@/components/projects/project-retirement-panel";
 import { ServiceRow } from "@/components/projects/service-fields";
 import { AddServices } from "@/components/projects/add-services";
+import { ServiceRetirements } from "@/components/projects/service-retirement";
 
 const ProjectsPage = () => {
   const trpc = useTRPC();
@@ -35,7 +36,16 @@ const ProjectsPage = () => {
     isLoading,
     isError,
     refetch,
-  } = useQuery(trpc.project.list.queryOptions());
+  } = useQuery(
+    trpc.project.list.queryOptions(undefined, {
+      refetchInterval: ({ state }) =>
+        state.data?.some((project) =>
+          project.retiredServices.some((service) => service.pending),
+        )
+          ? 5000
+          : false,
+    }),
+  );
   const [selectedId, setSelectedId] = useState<number>();
   const selected = projects?.find((project) => project.id === selectedId);
   const [deletingProjectIds, setDeletingProjectIds] = useState<number[]>([]);
@@ -126,15 +136,18 @@ const ProjectsPage = () => {
                 )}
               </div>
               <div className="mt-4 space-y-2">
-                {!project.apps.length && !project.services.length && (
-                  <p className="text-sm text-muted-foreground">
-                    No services yet
-                  </p>
-                )}
+                {!project.apps.length &&
+                  !project.services.length &&
+                  !project.retiredServices.length && (
+                    <p className="text-sm text-muted-foreground">
+                      No services yet
+                    </p>
+                  )}
                 {project.services.map((service) => (
                   <ServiceRow
                     key={service.id}
                     projectId={project.id}
+                    environmentId={project.productionEnvironmentId}
                     service={service}
                   />
                 ))}
@@ -158,6 +171,13 @@ const ProjectsPage = () => {
                     </Link>
                   );
                 })}
+                <ServiceRetirements
+                  production={{
+                    projectId: project.id,
+                    environmentId: project.productionEnvironmentId,
+                  }}
+                  services={project.retiredServices}
+                />
               </div>
             </section>
           ))}
@@ -166,7 +186,13 @@ const ProjectsPage = () => {
       <ProjectRetirementPanel />
       {!isError && selected && (
         <AddServices
-          project={selected}
+          project={{
+            ...selected,
+            services: [
+              ...selected.services,
+              ...selected.retiredServices.filter((service) => service.pending),
+            ],
+          }}
           onClose={() => setSelectedId(undefined)}
         />
       )}

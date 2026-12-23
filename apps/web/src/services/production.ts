@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
   Projects,
@@ -44,6 +44,7 @@ export const productionTarget = Effect.fn("productionTarget")(function* (
             and(
               eq(ProjectServices.id, scope.serviceId),
               eq(ProjectServices.createdBy, scope.ownerId),
+              isNull(ProjectServices.retirement),
               eq(Projects.id, scope.projectId),
               eq(Projects.userId, scope.ownerId),
               eq(Projects.productionEnvironmentId, scope.environmentId),
@@ -103,6 +104,7 @@ async function holdDependents(tx: Tx, api: Start) {
         eq(starts.workload, "build"),
         eq(starts.state, "released"),
         eq(ProjectServices.createdBy, api.ownerId),
+        isNull(ProjectServices.retirement),
         eq(ProjectServices.projectId, api.projectId),
         eq(ProjectServices.kind, "job"),
         sql`(${starts.release}->'compatibilityHold'->'dependencies'->>${api.serviceId}::text is not null
@@ -141,7 +143,8 @@ export async function rollback(
   run: Execution,
   reason: "owner" | "recovery" = "recovery",
 ) {
-  if (run.production !== "verifying") return;
+  // Neither slot may become routable again after service retirement.
+  if (service.retirement || run.production !== "verifying") return;
   const apps = await productionApps(tx, service, item.environmentId);
   const standby = rollbackStandby(apps, item);
   if (standby && healthy(standby)) {

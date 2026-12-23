@@ -135,6 +135,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
             eq(Projects.userId, ownerId),
             eq(ProjectServices.projectId, Projects.id),
             eq(ProjectServices.createdBy, ownerId),
+            isNull(ProjectServices.retirement),
             input.hook
               ? eq(starts.workload, "customer-hook-attempt")
               : sql`${starts.workload} in ('frontend','backend','database','task-attempt')`,
@@ -288,8 +289,8 @@ export async function assessCapacity(
     .select()
     .from(NodeOccupancy)
     .where(eq(NodeOccupancy.nodeId, node.id));
-  // A stop returns CPU, memory and images. Keep the last confirmed volume
-  // and its filesystem overhead until the same disk is covered by a hold.
+  // Retirement can leave retained disks from either replacement slot.
+  // Keep each disk and its filesystem overhead once, including after retry.
   const volumeId = sql<string>`${starts.execution}->>'retainedVolumeId'`;
   const retained = await tx
     .selectDistinctOn([volumeId], {
@@ -303,7 +304,12 @@ export async function assessCapacity(
       and(
         eq(starts.nodeId, node.id),
         eq(starts.state, "released"),
-        sql`${volumeId} is not null and ${starts.execution}->>'production'='serving'`,
+        sql`${volumeId} is not null and (
+          ${starts.execution}->>'production'='serving' or exists (
+            select 1 from ${ProjectServices}
+            where ${ProjectServices.id}=${starts.serviceId}
+              and ${ProjectServices.retirement} is not null
+          ))`,
         sql`not exists (select 1 from "ResourceStarts" active
       where active."nodeId"=${node.id} and active.state in ('reserved','recovery')
         and active.release->'resume'->>'volumeId'=${volumeId})`,
@@ -398,6 +404,7 @@ const changeStart = Effect.fn("changeStart")(function* (
               eq(ProjectServices.id, input.serviceId),
               eq(ProjectServices.projectId, project.id),
               eq(ProjectServices.createdBy, ownerId),
+              isNull(ProjectServices.retirement),
             ),
           )
           .for("update");

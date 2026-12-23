@@ -824,6 +824,231 @@ async function leasedService(t: TestContext) {
   return { ...context, app, transport, execute };
 }
 
+test("service retirement returns unissued hardware and blocks delayed starts without reserving unused storage", async () => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { service, refresh, retry, run } = await fixture();
+  await refresh({ cpuMillicores: 3000 });
+  const owner = randomUUID();
+  const app = await service(owner);
+  const competing = await service(owner);
+  assert.equal((await app.start()).state, "reserved");
+  assert.equal((await competing.start()).state, "waiting");
+  const {
+    rows: [project],
+  } = await db.query(
+    'SELECT "productionEnvironmentId" FROM "Projects" WHERE id=$1',
+    [app.target.projectId],
+  );
+  const target = {
+    ...app.target,
+    environmentId: project.productionEnvironmentId,
+  };
+  assert.equal((await run(retireService(owner, target))).pending, 0);
+  await assert.rejects(app.start(), { _tag: "ProjectUnavailable" });
+  await retry();
+  assert.equal((await competing.read())?.state, "reserved");
+  for (let index = 0; index < 6; index++) {
+    await service(owner);
+  }
+  await assert.rejects(service(owner), { _tag: "StorageLimit" });
+});
+
+test("service retirement fences access during a lost stop and holds capacity through mismatched proof and overlapping retries", async (t) => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { app, node, transport, service, retry, run, execute } =
+    await leasedService(t);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const target = { ...app.target, environmentId: guest.environmentId };
+  const retire = () => run(retireService(app.ownerId, target));
+  transport.send = () => null;
+  assert.equal((await retire()).pending, 1);
+  assert.equal(node.vms.size, 1);
+  await assert.rejects(execute("inspect"), { _tag: "ProjectUnavailable" });
+  await assert.rejects(app.start(), { _tag: "ProjectUnavailable" });
+  const competing = await service(randomUUID());
+  assert.equal((await competing.start()).state, "waiting");
+  transport.send = (command) =>
+    node.attest(
+      { ...command, volumeId: randomUUID() },
+      { state: "stopped", cleaned: true },
+    );
+  assert.equal((await retire()).pending, 1);
+  await retry();
+  assert.equal((await competing.read())?.state, "waiting");
+
+  const stopped = barrier();
+  const reply = barrier();
+  transport.send = async (command) => {
+    const proof = node.execute(command);
+    stopped.resolve();
+    await reply.promise;
+    return proof;
+  };
+  const cleanup = retire();
+  await Promise.race([
+    stopped.promise,
+    cleanup.then(() => assert.fail("no stop")),
+  ]);
+  try {
+    assert.equal(node.vms.size, 0);
+    assert.equal((await retire()).pending, 1);
+    await retry();
+    assert.equal((await competing.read())?.state, "waiting");
+  } finally {
+    reply.resolve();
+  }
+  assert.equal((await cleanup).pending, 0);
+  await retry();
+  assert.equal((await competing.read())?.state, "reserved");
+  assert.equal((await retire()).pending, 0);
+});
+
+test("service retirement never sends a stop for a substituted disk and the operator can finish after repair", async (t) => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { executionIncidents, recoverExecution } =
+    await import("../src/services/bounded-executions");
+  const { app, node, run, scope, service, retry } = await leasedService(t);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const retire = () =>
+    run(
+      retireService(app.ownerId, {
+        ...app.target,
+        environmentId: guest.environmentId,
+      }),
+    );
+  const substitute = (id: string) =>
+    db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{volumeId}',to_jsonb($1::text))
+      WHERE "requestId"=$2`,
+      [id, guest.requestId],
+    );
+  await substitute(randomUUID());
+  assert.equal((await retire()).pending, 1);
+  assert.equal(node.vms.get(guest.executionId)?.volumeId, guest.volumeId);
+  const other = await service(randomUUID());
+  assert.equal((await other.start()).state, "waiting");
+  await substitute(guest.volumeId);
+  const [incident] = await run(executionIncidents(scope.ownerId));
+  assert.ok(incident);
+  await run(recoverExecution(scope.ownerId, incident));
+  assert.equal(node.vms.size, 0);
+  assert.equal((await retire()).pending, 0);
+  await retry();
+  assert.equal((await other.read())?.state, "reserved");
+});
+
+test("service retirement cannot redirect cleanup to a different node or signer", async (t) => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { app, node, scope, run } = await leasedService(t);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const retire = () =>
+    run(
+      retireService(app.ownerId, {
+        ...app.target,
+        environmentId: guest.environmentId,
+      }),
+    );
+  const replacement = await fixture();
+  await assert.rejects(
+    db.query('UPDATE "WorkloadNodes" SET "publicKey"=$1 WHERE id=$2', [
+      replacement.node.publicKey,
+      scope.nodeId,
+    ]),
+    /identity is immutable/,
+  );
+  const redirect = (id: string) =>
+    db.query('UPDATE "ResourceStarts" SET "nodeId"=$1 WHERE "requestId"=$2', [
+      id,
+      guest.requestId,
+    ]);
+  await redirect(replacement.scope.nodeId);
+  assert.equal((await retire()).pending, 1);
+  assert.equal(node.vms.has(guest.executionId), true);
+  await redirect(scope.nodeId);
+  assert.equal((await retire()).pending, 0);
+  assert.equal(node.vms.size, 0);
+});
+
+test("service retirement preserves a stop already in flight until its original receipt arrives", async (t) => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { app, node, run, execute, transport } = await leasedService(t);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const retire = () =>
+    run(
+      retireService(app.ownerId, {
+        ...app.target,
+        environmentId: guest.environmentId,
+      }),
+    );
+  const stopped = barrier();
+  const reply = barrier();
+  transport.send = async (command) => {
+    const receipt = node.execute(command);
+    stopped.resolve();
+    await reply.promise;
+    return receipt;
+  };
+  const stop = execute("stop");
+  await Promise.race([
+    stopped.promise,
+    stop.then(() => assert.fail("no stop")),
+  ]);
+  try {
+    assert.equal(node.vms.size, 0);
+    assert.equal((await retire()).pending, 1);
+    await assert.rejects(execute("stop"), { _tag: "ProjectUnavailable" });
+  } finally {
+    reply.resolve();
+  }
+  await stop;
+  assert.equal((await retire()).pending, 0);
+});
+
+test("service retirement counts a detached replacement disk once against account and node storage", async () => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { service, refresh, retry, run } = await fixture();
+  const owner = randomUUID();
+  const app = await service(owner);
+  assert.equal((await app.start()).state, "reserved");
+  // Recovery can leave several generations with receipts for the same
+  // disk, including a candidate that never became the serving version.
+  const volume = randomUUID();
+  const {
+    rows: [request],
+  } = await db.query(
+    `UPDATE "ResourceStarts" SET state='released',
+       execution=jsonb_build_object('state','stopped','retainedVolumeId',$1::text,
+        'volumeId',$1::text,'production','cancelled')
+       WHERE "requestId"=$2 RETURNING "environmentId"`,
+    [volume, app.input.requestId],
+  );
+  await db.query(
+    `INSERT INTO "ResourceStarts"
+      ("ownerId","requestId","projectId","environmentId","serviceId",workload,
+       hardware,state,deadline,plan,"nodeId","nodeRevision",allocation,execution)
+      SELECT "ownerId",$1,"projectId","environmentId","serviceId",workload,
+       hardware,state,deadline,plan,"nodeId","nodeRevision",allocation,execution
+      FROM "ResourceStarts" WHERE "requestId"=$2`,
+    [randomUUID(), app.input.requestId],
+  );
+  const target = { ...app.target, environmentId: request.environmentId };
+  await run(retireService(owner, target));
+  await refresh({ diskAvailableBytes: 19_000_000_000 });
+  const other = await service(randomUUID());
+  assert.equal((await other.start()).state, "waiting");
+  await refresh({ diskAvailableBytes: 19_200_000_000 });
+  await retry();
+  assert.equal((await other.read())?.state, "reserved");
+  for (let index = 0; index < 6; index++) {
+    await service(owner);
+  }
+  await assert.rejects(service(owner), { _tag: "StorageLimit" });
+});
+
 test("leased checks advance generations and never release a replacement on an old stop receipt", async (t) => {
   const { app, execute, node, transport } = await leasedService(t);
   const [first] = node.vms.values();

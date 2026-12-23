@@ -85,6 +85,7 @@ function routeFor(
         JOIN "Projects" p ON p.id=d."projectId" AND p."userId"=d."ownerId"
           AND p."productionEnvironmentId"=d."environmentId" AND p."resourceStatus"='active'
         JOIN "ProjectServices" s ON s.id=d."serviceId" AND s."projectId"=p.id
+          AND s.retirement IS NULL
           AND s."createdBy"=d."ownerId" AND s.kind IN ('frontend','backend')
         WHERE n.domain=$1 AND d.attempt IS NULL AND d.failure IS NULL
           AND NOT EXISTS (

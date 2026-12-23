@@ -58,6 +58,17 @@ export type ServiceHardware = {
   storageBytes: number;
 };
 
+export type RetirementTarget = {
+  requestId: string;
+  workload: string;
+  releaseId: string | null;
+  identity: string | null;
+};
+
+export type ServiceRetirementTask =
+  | RetirementTarget
+  | { secrets: { id: string; version: number }[] };
+
 export const ProjectServices = pgTable(
   "ProjectServices",
   {
@@ -71,6 +82,10 @@ export const ProjectServices = pgTable(
     lastPushId: uuid(),
     hardware: jsonb().$type<ServiceHardware>(),
     hookHardware: jsonb().$type<ServiceHardware>(),
+    retirement: jsonb().$type<{
+      environmentId: string;
+      pending: ServiceRetirementTask[];
+    }>(),
     createdAt: timestampDefault("createdAt"),
     createdBy: text().notNull(),
   },
@@ -88,9 +103,10 @@ export const ProjectServices = pgTable(
       "only_job_services_have_hooks",
       sql`${service.kind} = 'job' OR ${service.hookHardware} IS NULL`,
     ),
-    uniqueIndex("project_singleton_service")
-      .on(service.projectId, service.kind)
-      .where(sql`${service.kind} <> 'job'`),
+    uniqueIndex("project_singleton_service").on(service.projectId, service.kind)
+      .where(sql`${service.kind} <> 'job' and (
+        ${service.retirement} is null or jsonb_array_length(${service.retirement}->'pending') > 0
+      )`),
   ],
 );
 

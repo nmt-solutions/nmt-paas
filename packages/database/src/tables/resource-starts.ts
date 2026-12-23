@@ -30,6 +30,9 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  // Bound to the immutable grant before dispatch. Renewals and stops
+  // change the operation and lease, never the identity of a cleanup target.
+  issuedIdentity?: string;
   // A resize stops this writer before starting its successor. The hold
   // covers both sizes without changing the limits signed for this guest.
   resizeHold?: { milliCu: number; allocation: PhysicalReservation };

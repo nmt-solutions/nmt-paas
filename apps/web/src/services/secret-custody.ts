@@ -70,6 +70,7 @@ function authority(client: ReturnType<typeof session>) {
       approval: { id: string; projectId: number; ownerId: string },
       environmentId: string,
       items: { id: string; serviceId: string; version: number }[],
+      serviceId?: string,
     ) {
       // Reconcile the entire approved set before changing any row. A retry
       // after a lost application commit also accepts existing tombstones.
@@ -77,6 +78,7 @@ function authority(client: ReturnType<typeof session>) {
         `WITH inventory AS (
            SELECT id, "serviceId", version, "revokedAt" FROM "SecretAuthority"
            WHERE "projectId" = $2 AND "ownerId" = $3 AND "environmentId" = $4
+             AND ($7::uuid IS NULL OR "serviceId" = $7::uuid)
            FOR UPDATE
          ), approved AS (
            SELECT a.id FROM inventory a
@@ -102,6 +104,7 @@ function authority(client: ReturnType<typeof session>) {
           environmentId,
           approval.id,
           items.length,
+          serviceId ?? null,
         ],
       );
       if (!result.rows[0]?.complete) throw new SecretError({ status: 409 });

@@ -2,7 +2,7 @@ import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, inArray, or } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, inArray, or } from "@repo/database/drizzle-orm";
 import {
   ProjectServices as services,
   ServiceBindings as bindings,
@@ -51,6 +51,7 @@ async function connections(
       and(
         eq(services.projectId, projectId),
         eq(services.createdBy, ownerId),
+        isNull(services.retirement),
         or(
           eq(services.id, serviceId),
           inArray(services.kind, ["backend", "database"]),

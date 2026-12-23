@@ -247,6 +247,7 @@ async function authorize(tx: Transaction, target: Target, ownerId: string) {
         eq(ProjectServices.projectId, project.id),
         eq(ProjectServices.id, target.serviceId),
         eq(ProjectServices.createdBy, ownerId),
+        isNull(ProjectServices.retirement),
       ),
     )
     .for("share");

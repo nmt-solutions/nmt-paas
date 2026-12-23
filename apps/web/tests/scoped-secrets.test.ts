@@ -186,6 +186,53 @@ test("the build canary name cannot be assigned to a build, including by changing
   assert.deepEqual(await find(), runtime);
 });
 
+test("service retirement persists a custody failure and revokes only its own backup across a stale restore", async () => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { consumer, target, siblingId, secret, inventory } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const sibling = { ...target, serviceId: siblingId };
+  await Effect.runPromise(
+    manageSecret(sibling, ownerId, {
+      action: "create",
+      environmentId,
+      name: "TOKEN",
+      value: Redacted.make(randomUUID()),
+    }).pipe(
+      Effect.provide(SecretRoot.layer),
+      Effect.provide(SecretChecks.layer),
+    ),
+  );
+  const retire = () =>
+    Effect.runPromise(retireService(ownerId, { ...target, environmentId }));
+  // A changed independent version cannot be revoked from this stale inventory.
+  await independent.query(
+    'UPDATE "SecretAuthority" SET version=2 WHERE id=$1',
+    [secret.id],
+  );
+  assert.equal((await retire()).pending, 1);
+  await assert.rejects(inventory(), { status: 404 });
+  const { deactivateOwnedProject } =
+    await import("@repo/database/access-layer/project-retirement.dal");
+  await assert.rejects(
+    deactivateOwnedProject(target.projectId, ownerId),
+    /Service cleanup pending/,
+  );
+  await independent.query(
+    'UPDATE "SecretAuthority" SET version=1 WHERE id=$1',
+    [secret.id],
+  );
+  assert.equal((await retire()).pending, 0);
+  assert.equal((await retire()).pending, 0);
+  await db.query('UPDATE "ProjectServices" SET retirement=null WHERE id=$1', [
+    target.serviceId,
+  ]);
+  assert.equal((await inventory()).items[0]?.recovery, "revoked");
+  await assert.rejects(verify(consumer, secret));
+  const unaffected = await Effect.runPromise(listSecrets(sibling, ownerId));
+  assert.equal(unaffected.items[0]?.revokedAt, null);
+  assert.equal(unaffected.items[0]?.recovery, "saved");
+});
+
 test("an older application backup cannot reinstate a revoked version or its authority to rotate", async () => {
   const { consumer, target, secret, value, inventory } = await setup();
   const { ownerId, environmentId } = consumer;

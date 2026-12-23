@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { database } from "..";
 import env from "../env/vars";
@@ -81,6 +81,19 @@ export async function deactivateOwnedProject(
         )
         .limit(1);
       if (issued) throw new Error("Execution cleanup pending");
+      // Preserve the owner's retry path if only credential cleanup remains.
+      const [pending] = await tx
+        .select({ id: ProjectServices.id })
+        .from(ProjectServices)
+        .where(
+          and(
+            eq(ProjectServices.projectId, project.id),
+            eq(ProjectServices.createdBy, userId),
+            sql`jsonb_array_length(${ProjectServices.retirement}->'pending') > 0`,
+          ),
+        )
+        .limit(1);
+      if (pending) throw new Error("Service cleanup pending");
       // These holds have never issued execution authority. Keep uncertain
       // reservations and retained volumes, even after project retirement.
       await tx

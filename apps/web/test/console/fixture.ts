@@ -78,6 +78,7 @@ type ConsoleWorker = {
     | "replacement"
     | "lifecycle"
     | "resize"
+    | "retirement"
     | "bindings"
     | "domains"
     | "capacity";
@@ -94,6 +95,7 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "push" ||
         suite === "replacement" ||
         suite === "lifecycle" ||
+        suite === "retirement" ||
         suite === "resize"
           ? "release"
           : suite;
@@ -146,7 +148,11 @@ export const test = base.extend<object, ConsoleWorker>({
           const review = fixtureEvidence();
           if (integrations === "release") {
             const free = review.profiles[0]!;
-            if (suite === "replacement" || suite === "lifecycle")
+            if (
+              suite === "replacement" ||
+              suite === "lifecycle" ||
+              suite === "retirement"
+            )
               review.profiles.push({ ...free, workload: "backend" });
             if (suite === "resize") {
               review.profiles.push({ ...free, storageBytes: 1_000_000_000 });
