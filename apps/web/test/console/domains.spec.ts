@@ -4,7 +4,7 @@ import { openConsole, test } from "./fixture";
 import { hostedFixture } from "./hosted-fixture";
 
 // Approved seams for Story 21:
-// Chromium checks persisted console state and traffic over isolated HTTPS.
+// Chromium checks proof deadlines, renewal and traffic over isolated HTTPS.
 // Project API and PostgreSQL cover identity, lifecycle, and competing owners.
 // Ingress and URL adapters cover peer trust, pinning, and unsafe destinations.
 // No fixture establishes live DNS, certificates, or workload isolation.
@@ -70,7 +70,14 @@ test("a production backend can correct a failed TXT check and revoke the binding
   await page.reload();
   await open.click();
   await expect(dialog.getByRole("status")).toHaveText("Ownership verified");
+  const deadline = dialog.getByText(/^Recheck by /);
+  await expect(deadline).toBeVisible();
+  const expiration = await deadline.locator("time").getAttribute("datetime");
   await dialog.getByText("DNS record").click();
+  const verified = await dialog
+    .locator("details time")
+    .getAttribute("datetime");
+  expect(Date.parse(expiration!) - Date.parse(verified!)).toBe(86_400_000);
   await dialog
     .getByRole("button", { name: "Check HTTPS" })
     .click({ timeout: 5000 });
@@ -86,6 +93,25 @@ test("a production backend can correct a failed TXT check and revoke the binding
   expect(hosted.url()).toBe(site);
   expect(accepted).toContain("/");
   await hosted.close();
+
+  // Age only this fixture's proof. The DNS record remains available for renewal.
+  await db.exec(`
+    UPDATE "DomainNames" SET "verifiedAt" = now() - interval '25 hours'
+    WHERE domain = 'shop.customer.test'
+  `);
+  expect((await visitor.goto(site + "expired"))?.status()).toBe(404);
+  expect(accepted).not.toContain("/expired");
+  await page.reload();
+  await open.click();
+  await expect(dialog.getByRole("status")).toHaveText("Verification expired");
+  await expect(deadline).toHaveCount(0);
+  await expect(dialog.getByRole("link")).toHaveCount(0);
+  await verify.click();
+  await expect(dialog.getByRole("status")).toHaveText("Ownership verified");
+  await expect(deadline).toBeVisible();
+  expect((await visitor.goto(site + "renewed"))?.status()).toBe(200);
+  expect(accepted).toContain("/renewed");
+
   records!.clear();
   await dialog.getByRole("button", { name: "Recheck" }).click();
   await expect(dialog.getByRole("status")).toHaveText("Verification failed");
