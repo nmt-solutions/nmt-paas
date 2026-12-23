@@ -542,6 +542,197 @@ test("only the active project owner can add services and a changed owner cannot 
   assert.deepEqual(await first.project.list(), []);
 });
 
+test("hardware access requires current ownership, an active project and a verified size", async () => {
+  const current = owner("hardware-owner");
+  const other = owner("hardware-other");
+  const { id } = await current.project.create({
+    name: "Shop",
+    services: [{ kind: "frontend", name: "Storefront" }],
+  });
+  const [project] = await current.project.list();
+  const service = project?.services[0];
+  assert.ok(service);
+  const target = { projectId: id, serviceId: service.id };
+  const input = {
+    ...target,
+    catalogVersion: "2026-11-07.3",
+    profileId: "free-256",
+    storageBytes: 256_000_000,
+  };
+  assert.deepEqual(await current.project.hardware(target), {
+    selection: null,
+    choices: [],
+  });
+  await assert.rejects(current.project.saveHardware(input), {
+    code: "BAD_REQUEST",
+  });
+  const forged = { ...input, cpuMillicores: 500, milliCu: 0 };
+  await assert.rejects(current.project.saveHardware(forged), {
+    code: "BAD_REQUEST",
+  });
+  await assert.rejects(current.project.saveHardware({ ...input, hook: true }), {
+    code: "NOT_FOUND",
+  });
+  await assert.rejects(other.project.hardware(target), { code: "NOT_FOUND" });
+  await assert.rejects(other.project.saveHardware(input), {
+    code: "NOT_FOUND",
+  });
+  const unrelated = await current.project.create({
+    name: "Second",
+    services: [],
+  });
+  await assert.rejects(
+    current.project.saveHardware({ ...input, projectId: unrelated.id }),
+    { code: "NOT_FOUND" },
+  );
+  await fixtures.query(
+    `UPDATE "Projects" SET "userId" = 'hardware-other' WHERE id = $1`,
+    [id],
+  );
+  for (const caller of [current, other]) {
+    await assert.rejects(caller.project.hardware(target), {
+      code: "NOT_FOUND",
+    });
+    await assert.rejects(caller.project.saveHardware(input), {
+      code: "NOT_FOUND",
+    });
+  }
+  await fixtures.query(
+    `UPDATE "Projects" SET "userId" = 'hardware-owner' WHERE id = $1`,
+    [id],
+  );
+  await current.project.deleteProject({ projectId: id });
+  await assert.rejects(current.project.hardware(target), { code: "NOT_FOUND" });
+  await assert.rejects(current.project.saveHardware(input), {
+    code: "NOT_FOUND",
+  });
+});
+
+test("concurrent hardware saves in different projects fit two Free volumes and preserve the grant", async () => {
+  const { saveHardware, serviceHardware, RuntimeEvidence } =
+    await import("../src/services/service-hardware");
+  const { fixtureEvidence } = await import("../test/hardware-evidence");
+  const ownerId = "volume-owner";
+  const caller = owner(ownerId);
+  const before = await caller.account.plan();
+
+  async function effects() {
+    const { rows } = await fixtures.query(
+      `SELECT g.*,
+        (SELECT count(*) FROM "Deployments" WHERE "userId" = $1) AS deployments,
+        (SELECT count(*) FROM "DeploymentDispatches" WHERE "userId" = $1) AS dispatches
+       FROM "MonthlyComputeGrants" g WHERE "ownerId" = $1`,
+      [ownerId],
+    );
+    return rows;
+  }
+
+  const initial = await effects();
+  assert.equal(initial.length, 1);
+
+  for (const name of ["North", "West", "South"]) {
+    await caller.project.create({
+      name,
+      services: [{ kind: "database", name: "Sales" }],
+    });
+  }
+  const projects = await caller.project.list();
+  const selections = projects.map((project) => {
+    const [db] = project.services;
+    assert.ok(db);
+    return {
+      projectId: project.id,
+      serviceId: db.id,
+      catalogVersion: "2026-11-07.3",
+      profileId: "pg-0.25",
+      storageBytes: 1_000_000_000,
+    };
+  });
+  const withEvidence = Effect.provideService(
+    RuntimeEvidence,
+    fixtureEvidence(),
+  );
+  const results = await Promise.allSettled(
+    selections.map((input) =>
+      Effect.runPromise(saveHardware(ownerId, input).pipe(withEvidence)),
+    ),
+  );
+  assert.equal(results.filter((item) => item.status === "fulfilled").length, 2);
+  for (const [index, input] of selections.entries()) {
+    const saved = await Effect.runPromise(
+      serviceHardware(ownerId, input).pipe(withEvidence),
+    );
+    const result = results[index];
+    if (result?.status === "rejected") {
+      assert.equal(result.reason._tag, "StorageLimit");
+      assert.equal(saved.selection, null);
+    } else {
+      assert.equal(saved.selection?.milliCu, 250);
+      assert.equal(saved.selection?.storageBytes, 1_000_000_000);
+      await Effect.runPromise(saveHardware(ownerId, input).pipe(withEvidence));
+    }
+  }
+
+  // Stopped tasks have neither an active CU reservation nor allocated scratch.
+  // Together their settings exceed both simultaneous limits on Free.
+  const [first] = projects;
+  assert.ok(first);
+  await fixtures.query(
+    `INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy", "createdAt")
+     SELECT $1, 'job', 'Job ' || n, $2, now() - interval '1 week'
+     FROM generate_series(1, 12) AS n`,
+    [first.id, ownerId],
+  );
+  const reloaded = (await caller.project.list()).find(
+    (project) => project.id === first.id,
+  );
+  assert.ok(reloaded);
+  const jobs = reloaded.services.filter((service) => service.kind === "job");
+  assert.equal(jobs.length, 12);
+  for (const job of jobs) {
+    await Effect.runPromise(
+      saveHardware(ownerId, {
+        projectId: first.id,
+        serviceId: job.id,
+        catalogVersion: "2026-11-07.3",
+        profileId: "free-256",
+        storageBytes: 256_000_000,
+      }).pipe(withEvidence),
+    );
+  }
+
+  assert.deepEqual(await effects(), initial);
+  assert.deepEqual(await caller.account.plan(), before);
+});
+
+test("the persisted plan sets current limits without replacing a recorded grant", async () => {
+  const id = "recorded-plan-owner";
+  const caller = owner(id);
+  await caller.account.plan();
+  await fixtures.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs" = 135000000000,
+       "catalogVersion" = 'prior-version' WHERE "ownerId" = $1`,
+    [id],
+  );
+  await fixtures.query(
+    `UPDATE "UserAccounts" SET plan = 'Starter' WHERE "ownerId" = $1`,
+    [id],
+  );
+  const plan = await caller.account.plan();
+  assert.equal(plan.plan, "Starter");
+  assert.equal(plan.includedCuHours, 200);
+  assert.equal(plan.usedCuHours, 37.5);
+  assert.equal(plan.limits.maxActiveCu, 24);
+  assert.equal(plan.limits.maxPersistentDataBytes, 12_000_000_000);
+  assert.equal(plan.limits.monthlyPublicEgressBytes, 100_000_000_000);
+  assert.equal(plan.limits.serviceCreationsPerHour, 30);
+  const { rows } = await fixtures.query(
+    `SELECT "catalogVersion" FROM "MonthlyComputeGrants" WHERE "ownerId" = $1`,
+    [id],
+  );
+  assert.deepEqual(rows, [{ catalogVersion: "prior-version" }]);
+});
+
 test("simultaneous account reads grant Free compute once and preserve usage", async () => {
   const userId = "monthly-grant-owner";
   const caller = owner(userId);

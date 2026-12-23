@@ -66,7 +66,9 @@ export function AddServices({
             <p role="alert" className="text-sm text-destructive">
               {add.error.data?.code === "CONFLICT"
                 ? "A selected service already exists. Nothing was saved. Review your choices."
-                : "Couldn’t save services. Check the project before retrying."}
+                : add.error.data?.code === "TOO_MANY_REQUESTS"
+                  ? add.error.message
+                  : "Couldn’t save services. Check the project before retrying."}
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">

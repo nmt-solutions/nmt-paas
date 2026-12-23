@@ -53,7 +53,9 @@ export function CreateProject() {
       </p>
       {create.isError && (
         <p role="alert">
-          Couldn’t create the project. Check your projects before retrying.
+          {create.error.data?.code === "TOO_MANY_REQUESTS"
+            ? create.error.message
+            : "Couldn’t create the project. Check your projects before retrying."}
         </p>
       )}
       <Button

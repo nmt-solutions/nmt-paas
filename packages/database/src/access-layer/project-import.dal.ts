@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { database } from "..";
 import {
   Apps,
@@ -11,12 +12,18 @@ import {
   AdmissionDenied,
   lockDeploymentSubmission,
   recordDeploymentDispatch,
+  type AdmissionTransaction,
   type Submission,
 } from "./deployment-dispatch.dal";
 
 /** Commit the related local setup together; callers resolve GitHub before this
  * operation and contact the deployment host only after it commits. */
 export const createProjectImport = (params: {
+  checkServiceCreations: (
+    tx: AdmissionTransaction,
+    ownerId: string,
+    count: number,
+  ) => Promise<void>;
   userId: string;
   repoId: number;
   projectName: string;
@@ -40,6 +47,8 @@ export const createProjectImport = (params: {
     const existing = await lockDeploymentSubmission(tx, params.submission);
     if (existing) return existing;
     const { userId, repoId } = params;
+    await params.checkServiceCreations(tx, userId, 1);
+
     const [project] = await tx
       .insert(Projects)
       .values({ name: params.projectName, userId, createdBy: userId })
@@ -54,6 +63,7 @@ export const createProjectImport = (params: {
         appName: params.appName,
         gitProvider: "github",
         createdBy: userId,
+        createdAt: sql`statement_timestamp()`,
       })
       .returning();
     if (!app) throw new Error("App creation failed");

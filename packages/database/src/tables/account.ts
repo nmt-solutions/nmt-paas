@@ -16,7 +16,9 @@ export const UserAccounts = pgTable(
     plan: text().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
-  (account) => [check("known_plan", sql`${account.plan} = 'Free'`)],
+  (account) => [
+    check("known_plan", sql`${account.plan} IN ('Free', 'Starter', 'Pro')`),
+  ],
 );
 
 export const MonthlyComputeGrants = pgTable(

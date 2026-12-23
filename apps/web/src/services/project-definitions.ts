@@ -3,7 +3,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
-import { Projects, ProjectServices, ServiceKind } from "@repo/database/schema";
+import {
+  Apps,
+  Projects,
+  ProjectServices,
+  ServiceKind,
+} from "@repo/database/schema";
+import { lockAccountPlan } from "./account";
 
 const name = Schema.Trim.check(
   Schema.isMaxLength(80),
@@ -46,6 +52,41 @@ export class ServiceConflict extends Schema.TaggedError<ServiceConflict>()(
 ) {}
 
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+export class CreationLimit extends Schema.TaggedError<CreationLimit>()(
+  "CreationLimit",
+  { message: Schema.String },
+) {}
+
+export async function checkServiceCreations(
+  tx: Transaction,
+  ownerId: string,
+  count: number,
+) {
+  // Serialize every creation path by owner. Count successful creations in a
+  // fresh statement after acquiring the lock, even if later retired.
+  const { terms } = await lockAccountPlan(tx, ownerId);
+  const recent = await tx.execute(sql`
+    SELECT
+      (SELECT count(*) FROM ${ProjectServices}
+        WHERE ${ProjectServices.createdBy} = ${ownerId}
+          AND ${ProjectServices.createdAt} > statement_timestamp() - interval '1 hour')
+      +
+      (SELECT count(*) FROM ${Apps}
+        WHERE ${Apps.createdBy} = ${ownerId}
+          AND ${Apps.createdAt} > statement_timestamp() - interval '1 hour')
+      AS total
+  `);
+  const created = Number(recent.rows[0]?.total);
+  if (
+    !Number.isSafeInteger(created) ||
+    created + count > terms.serviceCreationsPerHour
+  ) {
+    throw new CreationLimit({
+      message: `Your account allows ${terms.serviceCreationsPerHour} new services per hour. Try again later.`,
+    });
+  }
+}
 
 export async function lockProject(
   tx: Transaction,
@@ -104,6 +145,7 @@ export const saveDefinitions = Effect.fn("saveDefinitions")(function* (
             : await insertProject(tx, userId, input.name);
 
         if (input.services.length) {
+          await checkServiceCreations(tx, userId, input.services.length);
           const saved = await tx
             .insert(ProjectServices)
             .values(
@@ -111,6 +153,7 @@ export const saveDefinitions = Effect.fn("saveDefinitions")(function* (
                 ...service,
                 projectId: project.id,
                 createdBy: userId,
+                createdAt: sql`statement_timestamp()`,
               })),
             )
             .onConflictDoNothing()
@@ -124,7 +167,9 @@ export const saveDefinitions = Effect.fn("saveDefinitions")(function* (
         return project;
       }),
     catch: (cause) =>
-      cause instanceof ServiceConflict || cause instanceof ProjectUnavailable
+      cause instanceof ServiceConflict ||
+      cause instanceof ProjectUnavailable ||
+      cause instanceof CreationLimit
         ? cause
         : new DefinitionUnavailable(),
   });

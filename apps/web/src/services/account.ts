@@ -8,47 +8,44 @@ import {
   MonthlyComputeGrants as grants,
   UserAccounts as accounts,
 } from "@repo/database/schema";
+import { catalog, planTerms } from "./platform-catalog";
 
-// Snapshot the published Free terms when a new monthly period begins.
-const freePlan = {
-  name: "Free",
-  catalogVersion: "2026-11-07.3",
-  monthlyCuHours: 200,
-  limits: {
-    maxActiveCu: 4,
-    maxSteadyLongLivedCu: 3,
-    maxConcurrentBuilds: 1,
-    maxConcurrentTasksAndHooks: 1,
-    maxPersistentDataBytes: 2_000_000_000,
-    maxArtifactAndTaskObjectBytes: 2_000_000_000,
-    maxBackupObjectBytes: 8_000_000_000,
-    maxActiveScratchBytes: 3_000_000_000,
-    monthlyPublicEgressBytes: 5_000_000_000,
-    serviceCreationsPerHour: 10,
-    managementRequestsPerMinute: 120,
-  },
-};
-const milliCuMsPerCuHour = 3_600_000_000;
+const milliCuMsPerCuHour = catalog.units.oneCuHourInMilliCuMilliseconds;
+
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export class AccountUnavailable extends Schema.TaggedError<AccountUnavailable>()(
   "AccountUnavailable",
   {},
 ) {}
 
+export async function lockAccountPlan(tx: Transaction, ownerId: string) {
+  await tx
+    .insert(accounts)
+    .values({ ownerId, plan: "Free" })
+    .onConflictDoNothing();
+
+  const [account] = await tx
+    .select({ plan: accounts.plan })
+    .from(accounts)
+    .where(eq(accounts.ownerId, ownerId))
+    .for("update");
+  if (!account) {
+    throw new AccountUnavailable();
+  }
+  return { plan: account.plan, terms: planTerms(account.plan) };
+}
+
 function currentGrant(ownerId: string, monthStart: string) {
   return database.transaction(async (tx) => {
-    await tx
-      .insert(accounts)
-      .values({ ownerId, plan: freePlan.name })
-      .onConflictDoNothing();
-
+    const account = await lockAccountPlan(tx, ownerId);
     await tx
       .insert(grants)
       .values({
         ownerId,
         monthStart,
-        catalogVersion: freePlan.catalogVersion,
-        includedMilliCuMs: freePlan.monthlyCuHours * milliCuMsPerCuHour,
+        catalogVersion: catalog.catalogVersion,
+        includedMilliCuMs: account.terms.monthlyCuHours * milliCuMsPerCuHour,
       })
       .onConflictDoNothing();
 
@@ -56,20 +53,18 @@ function currentGrant(ownerId: string, monthStart: string) {
     // READ COMMITTED. Never update a grant just to return its usage.
     const [grant] = await tx
       .select({
-        plan: accounts.plan,
         included: grants.includedMilliCuMs,
         used: grants.usedMilliCuMs,
       })
-      .from(accounts)
-      .innerJoin(grants, eq(grants.ownerId, accounts.ownerId))
+      .from(grants)
       .where(
-        and(eq(accounts.ownerId, ownerId), eq(grants.monthStart, monthStart)),
+        and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)),
       );
 
     if (!grant) {
       throw new AccountUnavailable();
     }
-    return grant;
+    return { ...account, ...grant };
   });
 }
 
@@ -89,9 +84,23 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     }),
   );
 
+  const { terms } = grant;
   return {
     plan: grant.plan,
-    limits: freePlan.limits,
+    limits: {
+      maxActiveCu: terms.maxActiveCu,
+      maxSteadyLongLivedCu: terms.maxSteadyLongLivedCu,
+      maxConcurrentBuilds: terms.maxConcurrentBuilds,
+      maxConcurrentTasksAndHooks: terms.maxConcurrentTasksAndHooks,
+      maxPersistentDataBytes: terms.maxPersistentDataBytes,
+      maxArtifactAndTaskObjectBytes: terms.maxArtifactAndTaskObjectBytes,
+      maxBackupObjectBytes: terms.maxBackupObjectBytes,
+      maxActiveScratchBytes: terms.maxActiveScratchBytes,
+      monthlyPublicEgressBytes: terms.monthlyPublicEgressBytes,
+      maxPublicEgressMbpsPerInstance: terms.maxPublicEgressMbpsPerInstance,
+      serviceCreationsPerHour: terms.serviceCreationsPerHour,
+      managementRequestsPerMinute: terms.managementRequestsPerMinute,
+    },
     includedCuHours: grant.included / milliCuMsPerCuHour,
     usedCuHours: grant.used / milliCuMsPerCuHour,
     monthStart,

@@ -3,7 +3,16 @@ import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  HardwareSelection,
+  HardwareTarget,
+  saveHardware,
+  serviceHardware,
+  SizeUnavailable,
+  StorageLimit,
+} from "@/services/service-hardware";
+import {
   saveDefinitions,
+  CreationLimit,
   AddServices,
   NewProject,
   ProjectUnavailable,
@@ -27,9 +36,28 @@ function definitionError(
   error:
     | ProjectUnavailable
     | ServiceConflict
+    | CreationLimit
     | DefinitionUnavailable
+    | SizeUnavailable
+    | StorageLimit
     | SourceUnavailable,
 ) {
+  if (error._tag === "CreationLimit") {
+    return new TRPCError({ code: "TOO_MANY_REQUESTS", message: error.message });
+  }
+  if (error._tag === "StorageLimit") {
+    return new TRPCError({
+      code: "CONFLICT",
+      message: `This would exceed your account’s ${error.limitBytes / 1_000_000_000} GB persistent data limit. Your settings are unchanged.`,
+    });
+  }
+  if (error._tag === "SizeUnavailable") {
+    return new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This size is unavailable. Reopen Hardware to check your choices.",
+    });
+  }
   if (error._tag === "SourceUnavailable") {
     return new TRPCError({
       code: "FORBIDDEN",
@@ -80,6 +108,28 @@ export const projectRouter = createTRPCRouter({
     .input(Schema.toStandardSchemaV1(AddServices, strict))
     .mutation(({ ctx, input, signal }) =>
       save(ctx.userInfo.user.id, input, signal),
+    ),
+
+  hardware: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(HardwareTarget, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        serviceHardware(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  saveHardware: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(HardwareSelection, strict))
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        saveHardware(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
     ),
 
   saveSource: authenticatedProcedure

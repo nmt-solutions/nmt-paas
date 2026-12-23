@@ -13,6 +13,7 @@ import type { ProjectServices } from "@repo/database/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
+import { HardwareSettings } from "./hardware-settings";
 
 export type Service = Pick<
   typeof ProjectServices.$inferSelect,
@@ -122,9 +123,9 @@ export function ServiceRow({
   if (!option) return null;
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border bg-card px-3 py-3">
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
       <option.icon className="size-4 shrink-0 text-primary" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
         <p className="font-brand font-medium">{service.name}</p>
         <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           {service.name !== option.label && <span>{option.label}</span>}
@@ -137,6 +138,7 @@ export function ServiceRow({
           </p>
         )}
       </div>
+      <HardwareSettings projectId={projectId} service={service} />
       {service.kind !== "database" && (
         <Button
           size="sm"

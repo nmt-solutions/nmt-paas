@@ -49,8 +49,9 @@ and are not reclassified into service types.
 account-wide project, app or job-service count cap. Its 200 monthly
 CU-hours cover all projects, including databases. The console shows
 the separate compute, storage, transfer and rate limits from
-[catalog 2026-11-07.3](config/platform-defaults.v1.json). Story 11 covers
-catalog loading and enforcement of creation rates and aggregate limits.
+[catalog 2026-11-07.3](config/platform-defaults.v1.json). See
+[service hardware](service-hardware.md) for the shared storage and hourly
+creation limits.
 
 ## Choose a deployed branch
 

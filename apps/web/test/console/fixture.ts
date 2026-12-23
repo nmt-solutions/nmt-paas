@@ -52,7 +52,7 @@ interface ConsoleFixture {
 
 type ConsoleWorker = {
   consoleApp: ConsoleFixture;
-  integrations: "pending" | "identity" | "import";
+  integrations: "pending" | "identity" | "import" | "hardware";
 };
 
 export const test = base.extend<object, ConsoleWorker>({
@@ -61,10 +61,12 @@ export const test = base.extend<object, ConsoleWorker>({
   consoleApp: [
     async ({ integrations }, use) => {
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
-      const dir = await mkdtemp(resolve("../../.console-e2e-"));
+      // Match apps/web's depth so the same reviewed catalog resolves in both.
+      const root = await mkdtemp(resolve("../../.console-e2e-"));
+      const dir = join(root, "web");
       const cleanup = new AsyncDisposableStack();
       cleanup.defer(() =>
-        rm(dir, { recursive: true, force: true, maxRetries: 4 }),
+        rm(root, { recursive: true, force: true, maxRetries: 4 }),
       );
       try {
         for (const file of [
@@ -85,6 +87,14 @@ export const test = base.extend<object, ConsoleWorker>({
               workos: true,
               publicWorkloads: integrations === "import",
             }),
+          );
+        }
+
+        if (integrations === "hardware") {
+          const { fixtureEvidence } = await import("../hardware-evidence");
+          await writeFile(
+            join(dir, "src/config/hardware-evidence.json"),
+            JSON.stringify(fixtureEvidence()),
           );
         }
 

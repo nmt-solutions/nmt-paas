@@ -24,6 +24,66 @@ test.afterEach(async ({ consoleApp: { host, db } }) => {
   ]);
 });
 
+test("boot evidence alone leaves hardware unavailable", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_unverified_hardware";
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "New project" }).click();
+  await page.getByLabel("Project name").fill("Nursery");
+  await page.getByRole("checkbox", { name: "Database" }).check();
+  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("button", { name: "Hardware for Database" }).click({
+    timeout: 15_000,
+  });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("No verified sizes available.")).toBeVisible();
+  await expect(dialog.getByRole("option")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Save hardware" }),
+  ).toHaveCount(0);
+});
+
+test("the hourly service limit leaves a new project and an existing project unchanged", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_hourly_limit";
+  await db.exec(`
+    WITH project AS (
+      INSERT INTO "Projects" (name, "userId", "createdBy")
+      VALUES ('Reports', 'user_hourly_limit', 'user_hourly_limit') RETURNING id
+    )
+    INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
+    SELECT id, 'job', 'Job ' || n, 'user_hourly_limit'
+    FROM project CROSS JOIN generate_series(1, 10) AS n;
+  `);
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "New project" }).click();
+  await page.getByLabel("Project name").fill("Sales");
+  await page.getByRole("checkbox", { name: "Database" }).check();
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "10 new services per hour" }),
+  ).toBeVisible();
+  await page.getByRole("checkbox", { name: "Database", exact: true }).uncheck();
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Sales" })).toHaveCount(1);
+  await page
+    .getByRole("region", { name: "Reports" })
+    .getByRole("button", { name: "Add service" })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox", { name: "Backend" }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "10 new services per hour",
+  );
+  await page.reload();
+  await expect(page.getByText("Not running")).toHaveCount(10);
+});
+
 test("an owner can create an empty project without connecting GitHub", async ({
   page,
   consoleApp: { origin, host },

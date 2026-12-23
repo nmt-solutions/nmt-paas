@@ -10,6 +10,7 @@ import { Octokit } from "octokit";
 import { encrypt } from "./env-vars";
 import { getUserGithubOctokit, installationRepositories } from "./github";
 import { admissionError } from "./deployment-dispatch";
+import { checkServiceCreations, CreationLimit } from "./project-definitions";
 
 export const deployProject = async (params: {
   octokit?: Octokit;
@@ -187,6 +188,7 @@ export const initializeNewProjectAndDeploy = async ({
     // Keep the established encrypted format; plaintext never enters persistence.
     Promise.resolve().then(() =>
       createProjectImport({
+        checkServiceCreations,
         submission,
         userId,
         repoId: repository.id,
@@ -203,6 +205,12 @@ export const initializeNewProjectAndDeploy = async ({
     ),
   );
   if (setupError) {
+    if (setupError instanceof CreationLimit) {
+      throw new TRPCError({
+        code: "TOO_MANY_REQUESTS",
+        message: setupError.message,
+      });
+    }
     // Database errors can include SQL parameters and encrypted configuration.
     throw admissionError(
       setupError,

@@ -4,6 +4,49 @@ import { openConsole, test } from "./fixture";
 test.use({ integrations: "import" });
 test.setTimeout(120_000);
 
+test("a first GitHub import explains the shared service limit before dispatch", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  host.identity.id = "user_import_limit";
+  try {
+    await db.exec(`
+      INSERT INTO "GithubAppInstallations" ("userId", "createdBy", "installationId", state)
+      VALUES ('user_import_limit', 'user_import_limit', 456, 'completed');
+      WITH project AS (
+        INSERT INTO "Projects" (id, name, "userId", "createdBy")
+        VALUES (50000, 'History', 'user_import_limit', 'user_import_limit') RETURNING id
+      )
+      INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
+      SELECT id, 'job', 'Job ' || n, 'user_import_limit'
+      FROM project CROSS JOIN generate_series(1, 10) AS n;
+    `);
+    await openConsole(page, origin);
+    await page.getByRole("link", { name: "New project" }).click();
+    await page.getByRole("tab", { name: "Import from GitHub" }).click();
+    await page
+      .getByRole("link", { name: "Import", exact: true })
+      .click({ timeout: 20_000 });
+    await page
+      .getByPlaceholder("my-project")
+      .fill("Storefront", { timeout: 15_000 });
+    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    await expect(page.getByText(/10 new services per hour/)).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.goto(origin + "/projects");
+    await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Storefront" })).toHaveCount(
+      0,
+    );
+  } finally {
+    host.identity.id = "user_owner";
+    await db.exec(
+      `DELETE FROM "GithubAppInstallations" WHERE "userId" = 'user_import_limit'`,
+    );
+  }
+});
+
 test("creating a second project and signing back in preserve the owner's monthly grant and usage", async ({
   page,
   consoleApp: { origin, db },
