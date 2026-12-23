@@ -247,13 +247,23 @@ test("force publishes a new job image without running tasks or resuming a held r
   await expect(button("Publish job image")).toBeDisabled();
   expect(host.releases.digest).toBe(original);
   await force.check();
-  // The console must reconcile a committed force even if the response is lost.
+  // Lose both the committed reply and the immediate status check. A later
+  // poll must reconcile the request without asking the owner to force again.
   let saved = "";
+  let missedStatus = false;
   await page.route(
     "**/api/trpc/project.requestRelease*",
     async (route) => {
       const reply = await route.fetch();
       saved = (await reply.json())[0].result.data.json.requestId;
+      await page.route(
+        "**/api/trpc/project.releaseStatus*",
+        async (check) => {
+          missedStatus = true;
+          await check.abort();
+        },
+        { times: 1 },
+      );
       await route.abort();
     },
     { times: 1 },
@@ -263,7 +273,12 @@ test("force publishes a new job image without running tasks or resuming a held r
     .poll(() => host.releases.digest, { timeout: 25000 })
     .not.toBe(original);
   await expect(status).toHaveText("Job image published", { timeout: 15000 });
+  expect(missedStatus).toBe(true);
   await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(force).not.toBeChecked();
+  await expect(button("Publish job image")).toBeDisabled();
+  await dialog.getByText("Provenance").click();
+  await expect(dialog).toContainText(saved);
   await page.reload();
   await button("Release Receipts").click();
   await expect(dialog).toContainText("1 job release on hold");

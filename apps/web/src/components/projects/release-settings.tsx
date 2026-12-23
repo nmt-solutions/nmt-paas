@@ -39,18 +39,12 @@ export function ReleaseSettings({
   );
   const request = useMutation(
     trpc.project.requestRelease.mutationOptions({
-      onSettled: async (result, _error, submitted) => {
+      onMutate: () => {
         setReviewed("");
-        // A lost reply can follow a committed reservation. Keep the same
-        // request ID until the console can account for that submission.
-        const saved = result ?? (await status.refetch()).data?.requested;
-        if (
-          saved?.requestId === submitted.requestId &&
-          saved.review === submitted.review &&
-          saved.decision === submitted.decision
-        ) {
-          setRequestId(crypto.randomUUID());
-        }
+        return { nextId: crypto.randomUUID() };
+      },
+      onError: async () => {
+        await status.refetch();
       },
     }),
   );
@@ -62,6 +56,21 @@ export function ReleaseSettings({
     }),
   );
   const data = status.isError ? null : status.data;
+  // Both the reply and the first status check can be lost. A later poll
+  // can confirm the same submission. Never advance a different dialog.
+  const submitted = request.variables;
+  const saved = request.data ?? data?.requested;
+  if (
+    !request.isPending &&
+    request.context &&
+    submitted?.requestId === requestId &&
+    saved?.requestId === requestId &&
+    saved.review === submitted.review &&
+    saved.decision === submitted.decision
+  ) {
+    setRequestId(request.context.nextId);
+  }
+
   const needsReview = !!data?.proposal.warnings.length;
   return (
     <Dialog
@@ -150,6 +159,7 @@ export function ReleaseSettings({
                       <label className="flex items-center gap-2 font-medium">
                         <input
                           type="checkbox"
+                          disabled={request.isPending}
                           checked={reviewed === data.proposal.review}
                           onChange={(event) =>
                             setReviewed(
