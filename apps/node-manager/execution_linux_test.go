@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -90,6 +91,33 @@ func TestExecutionRestartAndCleanup(t *testing.T) {
 	stop.Sequence = 1
 	if result, _ := run(stop); result.State == "running" || len(vm.active) != 1 {
 		t.Fatal("late start won")
+	}
+}
+
+func TestInterruptedStopCannotCertifyASurvivingGuest(t *testing.T) {
+	root := t.TempDir()
+	vm := disposableVM{active: make(map[string]string)}
+	stop := sampleCheck()
+	stop.Action = "stop"
+	stop.Sequence++
+	run := func() (observation, error) {
+		return manageExecution(context.Background(), root, vm, stop)
+	}
+	if result, err := run(); err != nil || !result.Cleaned {
+		t.Fatal("cannot fence an undelivered start")
+	}
+
+	// A restored journal can contain the stop intent but no final receipt.
+	if err := os.Remove(filepath.Join(root, stop.ExecutionID+".done")); err != nil {
+		t.Fatal(err)
+	}
+	vm.active[stop.ExecutionID] = stop.VolumeID
+	if result, err := run(); err == nil || result.Cleaned {
+		t.Fatal("stop intent certified a surviving guest")
+	}
+	delete(vm.active, stop.ExecutionID)
+	if result, err := run(); err != nil || !result.Cleaned {
+		t.Fatal("cannot confirm the stop after independent cleanup")
 	}
 }
 

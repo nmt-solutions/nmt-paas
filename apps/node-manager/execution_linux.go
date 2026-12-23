@@ -161,10 +161,12 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 			if err = vm.stop(ctx, cmd); err != nil {
 				return observation{}, err
 			}
-			if !vm.absent(ctx, cmd) {
-				return observation{}, errUnconfirmed
-			}
 		}
+	}
+	// A restored stop intent can predate the final absence check. Require
+	// current evidence even if this manager never saw the matching start.
+	if !vm.absent(ctx, cmd) {
+		return observation{}, errUnconfirmed
 	}
 	if err = durableFile(id+".done", []byte(state)); err != nil {
 		return observation{}, err

@@ -58,14 +58,18 @@ a signed heartbeat every ten seconds and renews every thirty seconds after
 checking admission again. Missed contact or a stale heartbeat withdraws
 the running observation. The coordinator attempts one automatic stop at the
 deadline. A command has a thirty-second confirmation window. An interrupted
-operation never becomes permission to replay a start.
+operation never becomes permission to replay a start. An inspection or
+second stop cannot supersede a stop awaiting confirmation. After the window
+expires, the operator can retry the same execution.
 
 On Linux the manager journals the current generation per service and
 workload under a file lock. A higher generation cannot supersede an
 unconfirmed guest. The guest and its systemd unit enforce the earlier
 deadline locally. The manager checks the journal independently of
 management and after restart. It retains terminal tombstones, including
-when a stop preceded the start. A diagnostic has no network authority.
+when a stop preceded the start. A recovered stop intent alone cannot confirm
+cleanup. The manager checks that the guest and its resources are absent
+before issuing or repeating a receipt. A diagnostic has no network authority.
 Hosted ingress and private forwarding recheck service holds on existing
 connections as well as new ones.
 

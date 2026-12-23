@@ -306,6 +306,15 @@ async function claim(
     const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
     if (!clock) throw new DefinitionUnavailable();
     const now = clock.now;
+    // A stop can supersede a start. Once stopping, preserve the command ID
+    // until the node replies or its confirmation window closes.
+    if (
+      previous.stopRequested &&
+      previous.pending &&
+      now < previous.operationAt + confirmationMs
+    ) {
+      throw new ProjectUnavailable();
+    }
     const recovery = input.recovery;
     if (
       recovery &&

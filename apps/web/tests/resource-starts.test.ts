@@ -790,6 +790,52 @@ test("partition recovery is scoped to the operator and stale fencing cannot rele
   assert.equal((await other.read())?.state, "reserved");
 });
 
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test("an owner inspecting during operator recovery cannot discard the pending stop receipt", async (t) => {
+  const { executionIncidents, recoverExecution } =
+    await import("../src/services/bounded-executions");
+  const { app, run, node, scope, transport, execute } = await leasedService(t);
+  transport.send = () => null;
+  await execute("stop");
+  const [incident] = await run(executionIncidents(scope.ownerId));
+  assert.ok(incident);
+
+  const stopped = barrier();
+  const reply = barrier();
+  transport.send = async (command) => {
+    if (command.action !== "stop") return null;
+    const receipt = node.execute(command);
+    stopped.resolve();
+    await reply.promise;
+    return receipt;
+  };
+  const { executionId, generation, sequence } = incident;
+  const recovery = run(
+    recoverExecution(scope.ownerId, { executionId, generation, sequence }),
+  );
+  await Promise.race([
+    stopped.promise,
+    recovery.then(() => assert.fail("Stop did not reach the node")),
+  ]);
+  try {
+    assert.equal(node.vms.size, 0);
+    assert.equal((await app.read())?.state, "recovery");
+    await assert.rejects(execute("inspect"), { _tag: "ProjectUnavailable" });
+  } finally {
+    reply.resolve();
+    await recovery;
+  }
+  assert.equal((await app.read())?.state, "released");
+  assert.ok((await run(executionIncidents(scope.ownerId)))[0]?.confirmedAt);
+});
+
 test("a committed VM handoff excludes duplicate starts, stale cancellation and retirement until exact cleanup", async (t) => {
   const { scope, node, service, run, refresh, evidence } = await fixture();
   const { checkExecution } = await import("../src/services/bounded-executions");
@@ -805,13 +851,6 @@ test("a committed VM handoff excludes duplicate starts, stale cancellation and r
         action,
       }),
     );
-  function barrier() {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  }
   const started = barrier();
   const unblock = barrier();
   const server = createServer(async (req, res) => {
