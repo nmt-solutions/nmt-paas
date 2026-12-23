@@ -265,18 +265,66 @@ test("an active build finishes late and only the latest queued commit reaches pr
   await page.reload();
   await button("Release Store").click();
   await expect(dialog).toContainText("Serving dddddddd");
-  await advance("e");
-  await expect(status).toHaveText(/Image ready.*Service unchanged/, {
-    timeout: 25000,
+  // A newer push arrives after a candidate has booted but before management
+  // receives its ready receipt. The delayed reply must never route traffic.
+  let resume!: () => void;
+  let ready = false;
+  const delayed = new Promise<void>((resolve) => {
+    resume = resolve;
   });
+  host.releases.beforeReady = async (scope) => {
+    if (scope.release?.commit !== "a".repeat(40)) return;
+    ready = true;
+    await delayed;
+  };
+  await advance("a");
+  await expect.poll(() => ready, { timeout: 25000 }).toBe(true);
   expect(await (await request.get(host.releases.url)).text()).toBe(
     "Store at dddddddd",
   );
+  await advance("e");
+  resume();
+  await expect(status).toHaveText("Building", { timeout: 15000 });
   await expect(dialog).toContainText("Serving dddddddd");
+  expect(await (await request.get(host.releases.url)).text()).toBe(
+    "Store at dddddddd",
+  );
+  await expect(dialog).toContainText("Serving eeeeeeee", { timeout: 30000 });
+  await expect(status).toHaveText("Running", { timeout: 20000 });
+  await page.reload();
+  await button("Release Store").click();
+  expect(await (await request.get(host.releases.url)).text()).toBe(
+    "Store at eeeeeeee",
+  );
+  await expect(dialog).toContainText("Serving eeeeeeee");
+  expect(host.workload.vms.size).toBe(1);
+  const [serving] = host.workload.vms.values();
+  const staleCancel = await page.request.post(
+    origin + "/api/trpc/project.controlRelease",
+    {
+      headers: { Origin: origin },
+      data: {
+        json: {
+          projectId: 501,
+          serviceId: serving!.serviceId,
+          requestId: serving!.requestId,
+          releaseId: serving!.release!.id,
+          action: "stop",
+          build: false,
+          intent: "replacement",
+        },
+      },
+    },
+  );
+  expect(staleCancel.status()).toBe(404);
+  expect(await (await request.get(host.releases.url)).text()).toBe(
+    "Store at eeeeeeee",
+  );
   await expect(dialog.getByText("Push history")).toBeVisible();
   await dialog.getByText("Push history").click();
-  await expect(history.first()).toHaveText(/eeeeeeee.*Published/);
-  await expect(history.nth(1)).toHaveText(/dddddddd.*Serving/);
+  await expect(history.first()).toHaveText(/eeeeeeee.*Serving/);
+  await expect(history.nth(1)).toHaveText(/aaaaaaaa.*Superseded/);
+  await expect(history.nth(2)).toHaveText(/dddddddd.*Published/);
   await button("Stop service").click();
   await expect(dialog).toContainText("Service stopped");
   await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=501`);

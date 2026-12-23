@@ -25,8 +25,9 @@ The warnings are conservative because the platform cannot infer compatibility
 from a commit. The selected action submits the release directly.
 
 - **Build and run** uses the [signed release path](source-releases.md).
-- **Build only** keeps the serving version in place. [Automatic releases](automatic-releases.md)
-  also preserve an occupied slot. Production replacement belongs to Story 27.
+- **Build only** keeps the serving version in place. **Build and replace**,
+  CLI apply and [automatic releases](automatic-releases.md) use the
+  [production replacement](production-replacement.md) checks.
 - **Publish job image** ends at verified publication and build cleanup. It
   never starts a task, changes the version of an existing run or resumes a
   held job. Job definitions, scheduling and execution are separate stories.
@@ -78,8 +79,8 @@ warnings. Its request UUID stays the release ID through publication and the
 separate service reservation. No migration or new platform setting is needed.
 The compatibility workflow owns `compatibilityHold` on older job build
 records, with a hold ID and dependency versions keyed by API service ID.
-This story only reads that state. Fixtures supply existing holds. Creating,
-notifying and explicitly resuming holds remain Stories 46–48.
+Apply reads that state. Production switches refresh affected holds. Job
+dependency authoring, notifications and explicit resumption remain Stories 46–48.
 
 Run the isolated checks from `apps/web` after building the SDK and database
 packages with `npx playwright test test/console/source-releases.spec.ts

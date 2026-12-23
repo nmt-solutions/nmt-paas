@@ -20,6 +20,7 @@ const Release = Schema.Struct({
   archiveLimit: positive,
   unpackedLimit: positive,
   image: Schema.optionalKey(digest),
+  slot: Schema.optionalKey(Schema.Literals(["a", "b"])),
   port: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65535 })),
   ),
@@ -207,18 +208,23 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
       payload &&
       (scope.workload === "build"
         ? payload.image !== undefined ||
+          payload.slot !== undefined ||
           payload.port !== undefined ||
           payload.id !== scope.requestId
         : !payload.image ||
+          (scope.action === "start" && !payload.slot) ||
           payload.port === undefined ||
           payload.id === scope.requestId ||
           (scope.workload !== "frontend" && scope.workload !== "backend"))
     )
       return null;
+    const initialService =
+      payload?.slot && scope.leaseIssuedAt === scope.issuedAt;
     if (
       scope.leaseIssuedAt < scope.issuedAt ||
       scope.leaseIssuedAt >= scope.expiresAt ||
-      scope.leaseExpiresAt !== scope.leaseIssuedAt + 300_000 ||
+      scope.leaseExpiresAt !==
+        scope.leaseIssuedAt + (initialService ? 180_000 : 300_000) ||
       (scope.action === "start" &&
         (scope.sequence !== 1 || scope.leaseIssuedAt !== scope.issuedAt))
     )

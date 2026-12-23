@@ -16,7 +16,7 @@ Save the production repository and branch in **Source** and choose a verified si
 
 A release can wait for account or node capacity for up to 900 seconds. **Build log** shows bounded platform events from the durable request and signed observations, including cleanup and the verified digest. It never renders raw repository output. The display expires after the plan's log retention period. The private cleanup proof and immutable identities remain with the reservation.
 
-When a version is running, **Build only** leaves its VM alone on success and failure. That intent survives a concurrent stop. Stop the service explicitly before requesting a new running version. Even a **Build and run** request cannot evict a new occupant of the slot. Readiness-based replacement and overlap belong to Story 27.
+When a version is running, **Build only** leaves its VM alone on success and failure. That intent survives a concurrent stop. **Build and replace** follows [production replacement](production-replacement.md) and can switch only from the reviewed version after readiness succeeds.
 
 **Recovery required** retains hardware. Check that exact build or service again or request an exact stop. A timeout, lease expiry, stale reply or operator revocation cannot certify absence. Operator recovery follows [execution recovery](execution-recovery.md). A diagnostic cannot start or control a release. Initialization and retirement continue to use the same ledger.
 

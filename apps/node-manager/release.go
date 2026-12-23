@@ -15,6 +15,7 @@ type releaseScope struct {
 	ArchiveLimit  int64  `json:"archiveLimit"`
 	UnpackedLimit int64  `json:"unpackedLimit"`
 	Image         string `json:"image,omitempty"`
+	Slot          string `json:"slot,omitempty"`
 	Port          int64  `json:"port,omitempty"`
 }
 type publication struct {
@@ -58,8 +59,11 @@ func (cmd executionCommand) validPayload() bool {
 		return false
 	}
 	if cmd.Workload == "build" {
-		return release.ID == cmd.RequestID && release.Image == "" && release.Port == 0 &&
+		return release.ID == cmd.RequestID && release.Image == "" && release.Port == 0 && release.Slot == "" &&
 			cmd.CPU == cpu && cmd.Memory == memory && cmd.Storage == scratch && duration == seconds*1000
+	}
+	if release.Slot != "" && release.Slot != "a" && release.Slot != "b" {
+		return false
 	}
 	if release.Port < 1024 || release.Port > 65535 {
 		return false

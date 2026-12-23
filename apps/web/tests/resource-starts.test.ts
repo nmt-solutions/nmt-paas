@@ -520,6 +520,83 @@ test("six Free frontends leave build room but cannot overrun steady or total act
   await denied.cancel();
 });
 
+test("only one replacement across projects can overlap at the steady CU limit, including an uncertain guest", async () => {
+  const { service, retry, refresh, run } = await fixture();
+  const owner = randomUUID();
+  await refresh({
+    cpuMillicores: 24000,
+    memoryBytes: 64000000000,
+    memoryAvailableBytes: 60000000000,
+  });
+  const apps = [];
+  for (let index = 0; index < 6; index++) {
+    const app = await service(owner);
+    assert.equal((await app.start()).state, "reserved");
+    apps.push(app);
+  }
+  const { controlRelease } = await import("../src/services/bounded-executions");
+  const attempts = [];
+  for (const app of apps.slice(0, 2)) {
+    const prior = randomUUID();
+    const requestId = randomUUID();
+    const releaseId = randomUUID();
+    const image = "sha256:" + "a".repeat(64);
+    await db.query(
+      `UPDATE "ResourceStarts" SET state='recovery',release=$1,
+      execution='{"production":"serving","state":"running","stage":"ready"}'
+      WHERE "ownerId"=$2 AND "requestId"=$3`,
+      [{ slot: "a", id: prior, image }, owner, app.input.requestId],
+    );
+    await db.query(
+      `INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId","serviceId",
+      workload,hardware,state,reason,deadline,plan,release)
+      SELECT "ownerId",$1,"projectId","environmentId","serviceId",workload,hardware,'waiting','host',
+      deadline,plan,$2 FROM "ResourceStarts" WHERE "ownerId"=$3 AND "requestId"=$4`,
+      [
+        requestId,
+        { slot: "b", id: releaseId, image, replaces: prior },
+        owner,
+        app.input.requestId,
+      ],
+    );
+    attempts.push({
+      app,
+      control: {
+        ...app.target,
+        requestId,
+        releaseId,
+        build: false,
+        action: "stop" as const,
+        intent: "replacement" as const,
+      },
+    });
+  }
+  await Promise.all([retry(), retry()]);
+  const states = await Promise.all(attempts.map(({ app }) => app.read()));
+  assert.deepEqual(states.map((state) => state?.state).sort(), [
+    "reserved",
+    "waiting",
+  ]);
+  const winner =
+    attempts[states.findIndex((state) => state?.state === "reserved")]!;
+  const other = attempts.find((attempt) => attempt !== winner)!;
+  assert.equal((await other.app.read())?.reason, "account");
+  await assert.rejects(
+    run(controlRelease(owner, { ...winner.control, intent: "service" })),
+    { _tag: "ProjectUnavailable" },
+  );
+  await db.query(
+    `UPDATE "ResourceStarts" SET state='recovery',execution='{"state":"unknown","production":"checking"}'
+    WHERE "requestId"=$1`,
+    [winner.control.requestId],
+  );
+  await retry();
+  assert.equal((await other.app.read())?.state, "waiting");
+  await run(controlRelease(owner, other.control));
+  assert.equal((await other.app.read())?.requestId, other.app.input.requestId);
+  assert.equal((await other.app.read())?.state, "recovery");
+});
+
 test("withdrawing the measurements rejects a waiting start even when its saved size remains valid", async () => {
   const { service, refresh, retry, evidence } = await fixture();
   const app = await service(randomUUID());

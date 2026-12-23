@@ -29,6 +29,12 @@ import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { fresh } from "./node-enrollment";
 import { catalog, planTerms } from "./platform-catalog";
 import {
+  observeProduction,
+  overlapMs,
+  readinessMs,
+  rollback,
+} from "./production";
+import {
   DefinitionUnavailable,
   lockProject,
   ProjectUnavailable,
@@ -38,6 +44,8 @@ import { RuntimeEvidence, SizeUnavailable, workload } from "./service-hardware";
 import settings from "../config/releases.json";
 import {
   queueImage,
+  productionApps,
+  releaseAction,
   releasePayload,
   releasesEnabled,
   stageSource,
@@ -51,6 +59,7 @@ export const ExecutionRequest = Schema.Struct({
 type Input = typeof ExecutionRequest.Type;
 type Operation = Omit<Input, "action"> & {
   action: ExecutionCommand["action"];
+  intent?: ReturnType<typeof releaseAction>;
   expectedSequence?: number;
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
@@ -153,6 +162,7 @@ async function authorize(
   ownerId: string,
   input: Operation,
   build: boolean,
+  confirming = false,
 ) {
   await tx.execute(sql`set local lock_timeout = '5s'`);
   const project = await lockProject(tx, ownerId, input.projectId);
@@ -180,6 +190,16 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
+  if (!confirming && input.intent && request.release) {
+    if (releaseAction(request) !== input.intent) throw new ProjectUnavailable();
+    if (
+      input.intent === "service" &&
+      (await productionApps(tx, service, request.environmentId)).length > 1
+    )
+      throw new ProjectUnavailable();
+    if (request.execution?.production === "standby")
+      throw new ProjectUnavailable();
+  }
   if (
     request.release &&
     !input.recovery &&
@@ -277,7 +297,7 @@ async function claim(
       if (!profile) throw new SizeUnavailable();
       duration = profile.timeoutSeconds * 1000;
     } else if (request.release) {
-      duration = leaseMs;
+      duration = overlapMs;
     }
     const available = await verifyBudget(
       tx,
@@ -313,7 +333,10 @@ async function claim(
       operationAt: clock.now,
       pending: true,
       leaseIssuedAt: clock.now,
-      leaseExpiresAt: clock.now + leaseMs,
+      leaseExpiresAt: clock.now + (request.release?.slot ? overlapMs : leaseMs),
+      ...(request.release?.slot
+        ? { production: "checking", readyBy: clock.now + readinessMs }
+        : {}),
       operationId,
       executionId: randomUUID(),
       volumeId: randomUUID(),
@@ -374,6 +397,13 @@ async function claim(
       state: "unknown",
     };
     if (action === "stop") {
+      await rollback(tx, request, service, execution);
+      if (previous.production === "checking") {
+        execution.production =
+          now >= Math.min(previous.readyBy!, previous.issuedAt + readinessMs)
+            ? "timedOut"
+            : "cancelled";
+      }
       execution.stopRequested = true;
       if (recovery) execution.recoveryOperator = recovery.operatorId;
       if (input.expectedSequence !== undefined) execution.automaticStopAt = now;
@@ -381,7 +411,17 @@ async function claim(
     if (action === "heartbeat") {
       const last = previous.heartbeatAt;
       const deadline = Math.min(previous.leaseExpiresAt, previous.expiresAt);
-      const renew = now >= previous.leaseIssuedAt + renewalMs;
+      const initial =
+        request.release?.slot && previous.leaseIssuedAt === previous.issuedAt;
+      const canExtend =
+        !initial ||
+        (previous.production === "serving" &&
+          !(await productionApps(tx, service, request.environmentId)).some(
+            (row) =>
+              row.item.release?.id === request.release?.replaces &&
+              row.item.state === "recovery",
+          ));
+      const renew = canExtend && now >= previous.leaseIssuedAt + renewalMs;
       if (
         !last ||
         previous.pending ||
@@ -511,11 +551,12 @@ const execute = Effect.fn("execute")(function* (
   );
   const result = proof?.observation;
   yield* transaction(async (tx) => {
-    const { request, key, service } = await authorize(
+    const { request, key, service, account } = await authorize(
       tx,
       ownerId,
       input,
       build,
+      true,
     );
     const run = request.execution;
     if (
@@ -561,6 +602,7 @@ const execute = Effect.fn("execute")(function* (
       differentGuest ||
       (result.state === "running" && (run.stopRequested || expired))
     ) {
+      await rollback(tx, request, service, run);
       await tx
         .update(starts)
         .set({
@@ -570,20 +612,48 @@ const execute = Effect.fn("execute")(function* (
       return;
     }
     if (result.state === "running") {
-      await tx
+      const observed: Execution = {
+        ...run,
+        ...result,
+        pending: false,
+        heartbeatAt: now,
+      };
+      let guard;
+      if (observed.production === "checking" && result.stage === "ready") {
+        try {
+          if (request.plan !== account.plan) throw new SizeUnavailable();
+          await validateRelease(tx, request, service);
+          guard = await verifyBudget(tx, request, evidence, budget(request));
+        } catch (cause) {
+          if (!(cause instanceof SizeUnavailable)) throw cause;
+          observed.production = "superseded";
+        }
+      }
+      if (request.release?.slot)
+        await observeProduction(tx, request, service, observed, now);
+      const [saved] = await tx
         .update(starts)
         .set({
-          execution: { ...run, ...result, pending: false, heartbeatAt: now },
+          execution: observed,
         })
         .where(
           and(
             key,
-            sql`clock_timestamp()<to_timestamp(${run.expiresAt}::double precision/1000)`,
+            guard,
+            sql`${nowMs} < ${Math.min(run.expiresAt, run.leaseExpiresAt, run.operationAt + confirmationMs)}::bigint`,
+            run.production === "checking" &&
+              (observed.production === "serving" ||
+                observed.production === "verifying")
+              ? sql`${nowMs} < ${Math.min(run.readyBy!, run.issuedAt + readinessMs)}::bigint`
+              : undefined,
           ),
-        );
+        )
+        .returning({ id: starts.requestId });
+      if (!saved) throw new SizeUnavailable();
       return;
     }
     const provenance = request.release?.provenance;
+    await rollback(tx, request, service, run);
     const publication =
       !run.stopRequested &&
       !expired &&
@@ -654,6 +724,13 @@ export function checkBuildExecution(ownerId: string, input: Input) {
 
 export const ReleaseControl = Schema.Struct({
   action: Schema.Literals(["inspect", "stop"]),
+  intent: Schema.Literals([
+    "build",
+    "service",
+    "replacement",
+    "rollback",
+    "previous",
+  ]),
   projectId: CancelRequest.fields.projectId,
   serviceId: CancelRequest.fields.serviceId,
   requestId: CancelRequest.fields.requestId,
@@ -740,8 +817,13 @@ export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
 // work, so a delayed sweep cannot supersede a stop or another coordinator.
 export const reconcileExecutions = Effect.fn("reconcileExecutions")(
   function* () {
-    const expired = sql<boolean>`least((${starts.execution}->>'expiresAt')::bigint,
-    (${starts.execution}->>'leaseExpiresAt')::bigint) <= ${nowMs}`;
+    const expired = sql<boolean>`(least((${starts.execution}->>'expiresAt')::bigint,
+    (${starts.execution}->>'leaseExpiresAt')::bigint) <= ${nowMs}
+    or ${starts.execution}->>'production' in ('retiring','timedOut','superseded','rolledBack','failed')
+    or (${starts.execution}->>'production' = 'verifying' and
+      (${starts.execution}->>'heartbeatAt')::bigint + ${renewalMs}::bigint <= ${nowMs})
+    or (${starts.execution}->>'production' = 'checking' and
+      least((${starts.execution}->>'readyBy')::bigint,(${starts.execution}->>'issuedAt')::bigint + ${readinessMs}::bigint) <= ${nowMs}))`;
     const heartbeatAge = sql`${nowMs} - (${starts.execution}->>'heartbeatAt')::bigint`;
     const leaseAge = sql`${nowMs} - (${starts.execution}->>'leaseIssuedAt')::bigint`;
     const due = yield* Effect.tryPromise({

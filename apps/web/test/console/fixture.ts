@@ -75,6 +75,7 @@ type ConsoleWorker = {
     | "release"
     | "apply"
     | "push"
+    | "replacement"
     | "bindings"
     | "domains"
     | "capacity";
@@ -87,7 +88,9 @@ export const test = base.extend<object, ConsoleWorker>({
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
       const integrations =
-        suite === "apply" || suite === "push" ? "release" : suite;
+        suite === "apply" || suite === "push" || suite === "replacement"
+          ? "release"
+          : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
       // Match apps/web's depth so the same reviewed catalog resolves in both.
       const root = await mkdtemp(resolve("../../.console-e2e-"));
@@ -137,6 +140,8 @@ export const test = base.extend<object, ConsoleWorker>({
           const review = fixtureEvidence();
           if (integrations === "release") {
             const free = review.profiles[0]!;
+            if (suite === "replacement")
+              review.profiles.push({ ...free, workload: "backend" });
             review.profiles.push({
               ...free,
               workload: "build",

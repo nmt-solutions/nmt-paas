@@ -71,8 +71,12 @@ func (cmd executionCommand) valid(now int64) bool {
 		}
 		ids[id] = true
 	}
+	lease := int64(300000)
+	if cmd.Release != nil && cmd.Release.Slot != "" && cmd.LeaseIssuedAt == cmd.IssuedAt {
+		lease = 180000
+	}
 	if cmd.Generation <= 0 || cmd.Sequence <= 0 || cmd.LeaseIssuedAt < cmd.IssuedAt ||
-		cmd.LeaseIssuedAt >= cmd.ExpiresAt || cmd.LeaseExpiresAt-cmd.LeaseIssuedAt != 300000 {
+		cmd.LeaseIssuedAt >= cmd.ExpiresAt || cmd.LeaseExpiresAt-cmd.LeaseIssuedAt != lease {
 		return false
 	}
 	switch cmd.Action {

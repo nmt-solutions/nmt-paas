@@ -8,6 +8,13 @@ import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
 
 type Reply = {
+  target?: {
+    executionId: string;
+    generation: number;
+    releaseId: string;
+    image: string;
+    port: number;
+  };
   sentManifest: boolean;
   alteredDenied: boolean;
   replayed: boolean;
@@ -49,6 +56,10 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     url: "",
     digest: "",
     failBuild: false,
+    starting: "",
+    beforeReady: undefined as
+      | ((scope: ExecutionCommand) => Promise<void>)
+      | undefined,
     holdBuild: false,
     failPublication: false,
     scanFailure: null as "dependencies" | "image" | null,
@@ -102,9 +113,20 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       });
       return signature ? { signature } : null;
     },
-    result() {
+    async result() {
       for (const guest of node.vms.values()) {
-        if (guest.release?.image) return images.get(guest.release.image);
+        if (!guest.release?.image) continue;
+        const { target } = await request({ route: guest });
+        if (
+          target?.executionId === guest.executionId &&
+          target.generation === guest.generation &&
+          target.releaseId === guest.release.id &&
+          target.port === guest.release.port &&
+          target.image === guest.release.image &&
+          node.vms.has(guest.executionId)
+        ) {
+          return images.get(guest.release.image);
+        }
       }
     },
     async execute(scope: ExecutionCommand) {
@@ -146,11 +168,17 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       const reply = node.execute(scope);
       const guest = node.vms.get(id);
       if (!guest) return reply;
+      if (release.image && scope.action === "start")
+        await this.beforeReady?.(scope);
       return node.attest(scope, {
         state: "running",
         bootId: guest.bootId,
         credentialId: guest.credentialId,
-        stage: release.image ? "ready" : "solving",
+        stage: release.image
+          ? this.starting === release.commit
+            ? "starting"
+            : "ready"
+          : "solving",
         image: release.image,
       });
     },

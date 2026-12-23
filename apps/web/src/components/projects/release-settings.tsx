@@ -13,6 +13,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 
+const actions = {
+  build: ["Check build", "Cancel build"],
+  service: ["Check service", "Stop service"],
+  replacement: ["Check replacement", "Cancel replacement"],
+  rollback: ["Check replacement", "Roll back"],
+  previous: ["Check previous version", "Remove previous version"],
+};
+
 export function ReleaseSettings({
   projectId,
   service,
@@ -72,6 +80,23 @@ export function ReleaseSettings({
   }
 
   const needsReview = !!data?.proposal.warnings.length;
+  const disabled =
+    request.isPending || (needsReview && reviewed !== data?.proposal.review);
+  function apply(buildOnly: boolean) {
+    if (!data) return;
+    const { proposal } = data;
+    request.mutate({
+      ...target,
+      buildOnly,
+      selection: data.selection,
+      requestId,
+      decision: proposal.decision,
+      review:
+        buildOnly && proposal.buildOnlyReview
+          ? proposal.buildOnlyReview
+          : proposal.review,
+    });
+  }
   return (
     <Dialog
       open={open}
@@ -133,13 +158,12 @@ export function ReleaseSettings({
                 <span>
                   Serving <code>{data.serving.commit.slice(0, 8)}</code>
                 </span>
-                <code className="wrap-anywhere text-xs text-muted-foreground">
-                  {data.serving.image}
-                </code>
-                <p className="text-muted-foreground">
-                  The running version stays in place. Stop it before building a
-                  replacement.
-                </p>
+                {!data.busy && (
+                  <p className="text-muted-foreground">
+                    The running version stays in place. A replacement takes over
+                    only when ready.
+                  </p>
+                )}
               </div>
             )}
             <div className="grid min-w-0 gap-1 border-t pt-3">
@@ -178,46 +202,45 @@ export function ReleaseSettings({
                       </label>
                     </div>
                   )}
-                  <Button
-                    disabled={
-                      request.isPending ||
-                      (needsReview && reviewed !== data.proposal.review)
-                    }
-                    onClick={() =>
-                      request.mutate({
-                        ...target,
-                        buildOnly: data.proposal.buildOnly,
-                        selection: data.selection,
-                        requestId,
-                        decision: data.proposal.decision,
-                        review: data.proposal.review,
-                      })
-                    }
-                  >
-                    {request.isPending
-                      ? "Requesting…"
-                      : data.proposal.job
-                        ? "Publish job image"
-                        : data.serving
-                          ? "Build only"
-                          : "Build and run"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={disabled}
+                      onClick={() => apply(data.proposal.buildOnly)}
+                    >
+                      {request.isPending
+                        ? "Requesting…"
+                        : data.proposal.job
+                          ? "Publish job image"
+                          : data.serving
+                            ? "Build and replace"
+                            : "Build and run"}
+                    </Button>
+                    {data.proposal.buildOnlyReview && (
+                      <Button
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => apply(true)}
+                      >
+                        Build only
+                      </Button>
+                    )}
+                  </div>
                 </>
               )
             )}
             {request.isError && request.variables.requestId === requestId && (
               <p role="alert">{request.error.message}</p>
             )}
-            {data.controls.map((item) => (
+            {data.controls.map(({ check, ...item }) => (
               <div key={item.requestId} className="flex flex-wrap gap-2">
-                {(item.build ? data.checkBuild : data.checkService) && (
+                {check && (
                   <Button
                     disabled={control.isPending}
                     onClick={() =>
                       control.mutate({ ...target, ...item, action: "inspect" })
                     }
                   >
-                    {item.build ? "Check build" : "Check service"}
+                    {actions[item.intent][0]}
                   </Button>
                 )}
                 <Button
@@ -227,7 +250,7 @@ export function ReleaseSettings({
                     control.mutate({ ...target, ...item, action: "stop" })
                   }
                 >
-                  {item.build ? "Cancel build" : "Stop service"}
+                  {actions[item.intent][1]}
                 </Button>
               </div>
             ))}
@@ -263,6 +286,17 @@ export function ReleaseSettings({
                   <span>
                     Release <code>{data.provenance.releaseId}</code>
                   </span>
+                  {data.serving &&
+                    data.serving.id !== data.provenance.releaseId && (
+                      <>
+                        <span>
+                          Serving release <code>{data.serving.id}</code>
+                        </span>
+                        <span>
+                          Serving image <code>{data.serving.image}</code>
+                        </span>
+                      </>
+                    )}
                   {data.provenance.automatic && <span>Automatic release</span>}
                   {data.provenance.apply?.decision === "apply" && (
                     <span>Applied without warnings</span>

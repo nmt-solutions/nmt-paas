@@ -67,12 +67,16 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 		return observation{}, errUnconfirmed
 	}
 	slot := slotPath(base, cmd)
-	guard, err := os.OpenFile(slot+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lockPath := filepath.Join(base, cmd.ServiceID+"-"+cmd.Workload+".lease.lock")
+	guard, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return observation{}, err
 	}
 	defer guard.Close()
 	if err = syscall.Flock(int(guard.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return observation{}, err
+	}
+	if err := checkPeerSlot(ctx, base, vm, cmd); err != nil {
 		return observation{}, err
 	}
 	current, err := readLease(slot)

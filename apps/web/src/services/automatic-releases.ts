@@ -27,6 +27,8 @@ import { RuntimeEvidence } from "./service-hardware";
 import {
   buildSelection,
   currentInstallation,
+  productionApps,
+  servingApp,
   releasesEnabled,
   reserveRelease,
   runtimeChoice,
@@ -135,6 +137,39 @@ async function alreadyReceived(
 
 async function supersedePending(tx: Tx, scope: Scope, requestId: string) {
   const target = releaseScope(scope);
+  // Fence both the build history and its guest before a late ready reply
+  // can select the previous head. A live guest still needs an exact stop.
+  const candidates = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        target,
+        inArray(starts.workload, ["frontend", "backend"]),
+        sql`${starts.release} is not null and (${starts.state} in ('waiting','reserved')
+      or (${starts.state}='recovery' and ${starts.execution}->>'production'='checking'))`,
+      ),
+    )
+    .for("update");
+  for (const candidate of candidates) {
+    await tx
+      .update(starts)
+      .set({
+        release: sql`jsonb_set(${starts.release},'{supersededBy}',to_jsonb(${requestId}::text))`,
+      })
+      .where(and(target, eq(starts.requestId, candidate.release!.id)));
+    await tx
+      .update(starts)
+      .set({
+        state: candidate.execution ? "recovery" : "released",
+        reason: null,
+        release: { ...candidate.release!, supersededBy: requestId },
+        execution: candidate.execution
+          ? { ...candidate.execution, production: "superseded" }
+          : null,
+      })
+      .where(and(target, eq(starts.requestId, candidate.requestId)));
+  }
   // A reservation without an issued grant can be returned immediately.
   // Never free a running or uncertain execution on a branch update.
   await tx
@@ -162,17 +197,7 @@ async function supersedePending(tx: Tx, scope: Scope, requestId: string) {
       })
       .where(and(target, eq(starts.requestId, active.requestId)));
   }
-  const [occupied] = await tx
-    .select({ id: starts.requestId })
-    .from(starts)
-    .where(
-      and(
-        target,
-        sql`${starts.workload} in ('frontend','backend') and ${starts.state} in ('waiting','reserved','recovery')`,
-      ),
-    );
-
-  return { queued: !!active, occupied: !!occupied };
+  return !!active;
 }
 
 const verifyService = Effect.fn("verifyService")(function* (
@@ -242,11 +267,15 @@ const verifyService = Effect.fn("verifyService")(function* (
         );
         if (!hardware || !runtimeChoice(service, plan, evidence)) return;
         const requestId = randomUUID();
-        const { queued, occupied } = await supersedePending(
-          tx,
-          scope,
-          requestId,
-        );
+        const building = await supersedePending(tx, scope, requestId);
+        const apps = await productionApps(tx, service, environmentId);
+        const live = servingApp(apps);
+        const queued =
+          building ||
+          apps.some(
+            (row) =>
+              row !== live || row.item.execution?.production !== "serving",
+          );
 
         // Keep the active build's selection unchanged through the broker's
         // final authority check. The queued record pins the next selection.
@@ -267,8 +296,9 @@ const verifyService = Effect.fn("verifyService")(function* (
           requestId,
           verified.installationId,
           await buildInputs(tx, scope),
-          service.kind === "job" || occupied,
+          service.kind === "job",
         );
+        release.replaces = live?.item.release?.id;
         release.push = { ...push, previousSelection: selection(service) };
         await reserveRelease(
           tx,
@@ -315,6 +345,14 @@ async function admitNext(tx: Tx, pending: Start, evidence: unknown) {
   );
   const [next] = await tx.select().from(starts).where(key).for("update");
   if (!next) return;
+  const apps = await productionApps(tx, service, pending.environmentId);
+  const live = servingApp(apps);
+  if (
+    apps.some(
+      (row) => row !== live || row.item.execution?.production !== "serving",
+    )
+  )
+    return;
   const { release } = next;
   if (
     !release?.push ||
@@ -360,7 +398,11 @@ async function admitNext(tx: Tx, pending: Start, evidence: unknown) {
     throw new DefinitionUnavailable();
   const [waiting] = await tx
     .update(starts)
-    .set({ state: "waiting", reason: "host" })
+    .set({
+      state: "waiting",
+      reason: "host",
+      release: { ...release, replaces: live?.item.release?.id },
+    })
     .where(key)
     .returning();
   if (!waiting) throw new DefinitionUnavailable();

@@ -33,6 +33,9 @@ const implementation: typeof import("../../src/services/publication/manager") =
     pathToFileURL(resolve("src/services/publication/manager.ts")).href
   );
 const registry = localRegistry();
+const routing: typeof import("../../src/services/production") = await import(
+  pathToFileURL(resolve("src/services/production.ts")).href
+);
 let failBuild = false;
 let retainInput = false;
 let scanFailure: "dependencies" | "image" | null = null;
@@ -149,6 +152,7 @@ process.on(
       | {
           id: string;
           context?: Parameters<typeof manager.context>[0];
+          route?: ExecutionCommand;
           scope: ExecutionCommand;
           failPublication: boolean;
           failBuild: boolean;
@@ -162,6 +166,13 @@ process.on(
       return;
     }
     const { id, context, scope } = message;
+    if (message.route) {
+      const target = await Effect.runPromise(
+        routing.productionTarget(message.route),
+      );
+      process.send!({ id, target });
+      return;
+    }
     scanFailure = message.scanFailure;
     if (context) {
       process.send!({

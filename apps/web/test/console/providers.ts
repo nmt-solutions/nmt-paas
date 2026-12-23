@@ -309,7 +309,7 @@ export async function providers() {
     }
 
     if (url.pathname === "/result") {
-      const body = releases.result();
+      const body = await releases.result();
       response.writeHead(body ? 200 : 503).end(body);
       return;
     }

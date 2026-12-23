@@ -26,8 +26,8 @@ The ledger retains earlier requests and the existing build log expiry applies.
 
 An issued build can finish and publish its image after a newer push. Only
 the current request can start a new service. The serving commit stays visible
-while a later build runs. A push with an occupied app slot builds only.
-Replacing that occupant after readiness is Story 27. A job ends at verified
+while a later build runs. A push to a running app requests
+[production replacement](production-replacement.md). A job ends at verified
 publication without running tasks or resuming held versions. Manual
 [owner apply](apply-releases.md) retains its own review and retry identity.
 

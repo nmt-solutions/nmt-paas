@@ -133,7 +133,11 @@ export const startStatus = Effect.fn("startStatus")(function* (
               : sql`${starts.workload} in ('frontend','backend','database','task-attempt')`,
           ),
         )
-        .orderBy(desc(starts.createdAt))
+        // A cancelled replacement must not hide the serving guest's hold.
+        .orderBy(
+          desc(sql`${starts.state} in ('waiting','reserved','recovery')`),
+          desc(starts.createdAt),
+        )
         .limit(1),
     catch: () => new DefinitionUnavailable(),
   });

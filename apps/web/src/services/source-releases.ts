@@ -117,12 +117,6 @@ export async function currentInstallation(tx: Tx, ownerId: string) {
   return current?.state === "completed" ? current.installationId : null;
 }
 
-async function activeInstallation(tx: Tx, ownerId: string) {
-  const id = await currentInstallation(tx, ownerId);
-  if (!id) throw new SourceUnavailable();
-  return id;
-}
-
 export function runtimeChoice(
   service: Service,
   plan: string,
@@ -166,8 +160,8 @@ export async function reserveRelease(
   return queued ? request : reserve(tx, request, evidence);
 }
 
-// Only the compatibility workflow can write holds. Include their identity
-// and dependency versions in the review, without exposing another job's data.
+// Include the current hold and dependency versions in the review without
+// exposing another job's data. Applying a release cannot lift a hold.
 async function compatibilityHolds(
   tx: Tx,
   ownerId: string,
@@ -199,12 +193,12 @@ async function compatibilityHolds(
     .orderBy(starts.requestId);
 }
 
-async function latestRelease(
+function releaseRows(
   tx: Tx,
   scope: ReturnType<typeof and>,
   workload: Start["workload"],
 ) {
-  const [row] = await tx
+  return tx
     .select({
       item: starts,
       ...checkStatus,
@@ -219,9 +213,67 @@ async function latestRelease(
     .orderBy(
       desc(sql`${starts.state} in ('waiting','reserved','recovery')`),
       desc(starts.createdAt),
-    )
-    .limit(1);
+    );
+}
+
+async function latestRelease(
+  tx: Tx,
+  scope: ReturnType<typeof and>,
+  workload: Start["workload"],
+) {
+  const [row] = await releaseRows(tx, scope, workload).limit(1);
   return row;
+}
+
+// The unique serving index makes this selection independent of build order.
+// A second guest can be ready without being authorized to receive traffic.
+export async function productionApps(
+  tx: Tx,
+  service: Service,
+  environmentId: string,
+) {
+  if (service.kind !== "frontend" && service.kind !== "backend") return [];
+  return releaseRows(
+    tx,
+    and(
+      eq(starts.ownerId, service.createdBy),
+      eq(starts.projectId, service.projectId),
+      eq(starts.serviceId, service.id),
+      eq(starts.environmentId, environmentId),
+      sql`${starts.state} in ('waiting','reserved','recovery')`,
+    ),
+    service.kind,
+  );
+}
+
+export function healthy(row: Awaited<ReturnType<typeof latestRelease>>) {
+  const run = row?.item.execution;
+  return (
+    !!row &&
+    !row.unavailable &&
+    !row.expiredCheck &&
+    run?.state === "running" &&
+    run.stage === "ready" &&
+    !run.stopRequested
+  );
+}
+
+export function servingApp(apps: Awaited<ReturnType<typeof productionApps>>) {
+  return apps.find((row) => {
+    const role = row.item.execution?.production;
+    return healthy(row) && (role === "serving" || role === "verifying");
+  });
+}
+
+// The action is part of what the owner saw. A delayed cancellation must
+// never be interpreted as a request to stop a newly promoted service.
+export function releaseAction(item: Start) {
+  if (item.workload === "build") return "build";
+  const role = item.execution?.production;
+  if (role === "verifying") return "rollback";
+  if (role === "retiring" || role === "standby") return "previous";
+  if (item.release?.replaces && role !== "serving") return "replacement";
+  return "service";
 }
 
 function active(row: Awaited<ReturnType<typeof latestRelease>>) {
@@ -266,19 +318,8 @@ async function reviewRelease(
     )
     .orderBy(desc(starts.createdAt))
     .limit(1);
-  const app =
-    service.kind === "frontend" || service.kind === "backend"
-      ? await latestRelease(tx, target, service.kind)
-      : undefined;
-  const serving =
-    app &&
-    !app.unavailable &&
-    !app.expiredCheck &&
-    app.item.execution?.state === "running" &&
-    app.item.execution.stage === "ready" &&
-    !app.item.execution.stopRequested
-      ? app.item.release
-      : null;
+  const apps = await productionApps(tx, service, environmentId);
+  const serving = servingApp(apps)?.item.release;
   const inputs = await buildInputs(tx, scope);
   const installationId = await currentInstallation(tx, ownerId);
   const selected = selection(service);
@@ -309,32 +350,38 @@ async function reviewRelease(
   }
   const decision: NonNullable<SourceRelease["apply"]>["decision"] =
     requiresForce ? "force" : warnings.length ? "acknowledge" : "apply";
-  const buildOnly = job || !!serving;
-  const review = fingerprint([
-    scope,
-    requestId,
-    selected,
-    inputs,
-    installationId,
-    previous?.id,
-    service.kind,
-    serving?.id,
-    buildOnly,
-    warnings,
-    holds,
-    decision,
-  ]);
+  const reviewFor = (buildOnly: boolean) =>
+    fingerprint([
+      scope,
+      requestId,
+      selected,
+      inputs,
+      installationId,
+      previous?.id,
+      service.kind,
+      service.lastPushId,
+      serving?.id,
+      buildOnly,
+      warnings,
+      holds,
+      decision,
+    ]);
   return {
     inputs,
     installationId,
     target,
-    app,
+    apps,
     serving,
-    busy: active(app) && !serving,
+    busy:
+      apps.length > 0 &&
+      (!serving ||
+        apps.length > 1 ||
+        apps[0]?.item.execution?.production !== "serving"),
     proposal: {
-      review,
+      review: reviewFor(job),
+      buildOnlyReview: serving ? reviewFor(true) : null,
       warnings,
-      buildOnly,
+      buildOnly: job,
       decision,
       job,
       held: holds.length,
@@ -425,21 +472,26 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
           return operation(existing);
         }
         await requireIdle(tx, service.id, "build");
-        const { inputs, installationId, busy, proposal } = await reviewRelease(
-          tx,
-          ownerId,
-          project.environmentId,
-          service,
-          input.requestId,
-        );
+        const { inputs, installationId, busy, proposal, serving } =
+          await reviewRelease(
+            tx,
+            ownerId,
+            project.environmentId,
+            service,
+            input.requestId,
+          );
         if (busy) throw new StartInProgress();
         if (!installationId || !service.source) throw new SourceUnavailable();
         const { decision } = proposal;
+        const buildOnly = input.buildOnly ?? false;
+        const review =
+          buildOnly && serving ? proposal.buildOnlyReview : proposal.review;
         if (
           input.selection !== selection(service) ||
-          input.review !== proposal.review ||
+          !review ||
+          input.review !== review ||
           input.decision !== decision ||
-          (input.buildOnly ?? false) !== proposal.buildOnly
+          (buildOnly !== proposal.buildOnly && !(buildOnly && serving))
         )
           throw new ReviewChanged();
         const hardware = platformHardware(
@@ -468,11 +520,12 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
               input.requestId,
               installationId,
               inputs,
-              proposal.buildOnly,
+              buildOnly,
             ),
+            replaces: buildOnly ? undefined : serving?.id,
             apply: {
               decision,
-              review: proposal.review,
+              review,
               warnings: proposal.warnings,
             },
           },
@@ -501,6 +554,7 @@ export function releasePayload(release: SourceRelease) {
     unpackedLimit: release.unpackedLimit,
     ...(release.image ? { image: release.image } : {}),
     ...(release.port !== undefined ? { port: release.port } : {}),
+    ...(release.slot ? { slot: release.slot } : {}),
   };
 }
 
@@ -577,7 +631,7 @@ export async function validateRelease(
     selection(service) !== release.sourceDigest ||
     service.source.commit !== release.commit ||
     service.source.repoId !== release.repoId ||
-    (await activeInstallation(tx, request.ownerId)) !== release.installationId
+    (await currentInstallation(tx, request.ownerId)) !== release.installationId
   )
     throw new SizeUnavailable();
 
@@ -608,9 +662,18 @@ export async function validateRelease(
         eq(starts.state, "released"),
       ),
     );
-  const { image, port, ...source } = release;
+  const { image, port, slot, ...source } = release;
+  const apps = await productionApps(tx, service, request.environmentId);
+  const previous = servingApp(apps)?.item.release;
   if (
     !image ||
+    !slot ||
+    apps.length !== (release.replaces ? 2 : 1) ||
+    previous?.id !== release.replaces ||
+    slot !== (previous?.slot === "a" ? "b" : "a") ||
+    release.supersededBy ||
+    (release.push && service.lastPushId !== release.id) ||
+    !isDeepStrictEqual(await buildInputs(tx, request), release.buildInputs) ||
     (request.workload !== "frontend" && request.workload !== "backend") ||
     port !== ports[request.workload] ||
     release.buildOnly ||
@@ -650,17 +713,14 @@ export async function queueImage(
     (service.kind !== "frontend" && service.kind !== "backend")
   )
     return;
-  const [held] = await tx
-    .select({ id: starts.requestId })
-    .from(starts)
-    .where(
-      and(
-        eq(starts.serviceId, service.id),
-        eq(starts.workload, service.kind),
-        sql`${starts.state} in ('waiting','reserved','recovery')`,
-      ),
-    );
-  if (held) return;
+  const apps = await productionApps(tx, service, build.environmentId);
+  const previous = servingApp(apps)?.item.release;
+  if (
+    apps.length !== (release.replaces ? 1 : 0) ||
+    previous?.id !== release.replaces
+  )
+    return;
+  const slot = previous?.slot === "a" ? "b" : "a";
   await reserveRelease(
     tx,
     build,
@@ -668,7 +728,7 @@ export async function queueImage(
     hardware,
     // Persist the port with the image so a policy edit cannot change the
     // signed scope of a subsequent heartbeat or stop.
-    { ...release, image, port: ports[service.kind] },
+    { ...release, image, slot, port: ports[service.kind] },
     evidence,
   );
 }
@@ -832,7 +892,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           .from(services)
           .where(owned(ownerId, input));
         if (!service) throw new ProjectUnavailable();
-        const { proposal, app, serving, busy, target } = await reviewRelease(
+        const { proposal, apps, serving, busy, target } = await reviewRelease(
           tx,
           ownerId,
           project.environmentId,
@@ -840,6 +900,17 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           input.requestId,
         );
         const build = await latestRelease(tx, target, "build");
+        const app =
+          build && (service.kind === "frontend" || service.kind === "backend")
+            ? await latestRelease(
+                tx,
+                and(
+                  target,
+                  sql`${starts.release}->>'id' = ${build.item.requestId}`,
+                ),
+                service.kind,
+              )
+            : undefined;
         const [requested] = await tx
           .select()
           .from(starts)
@@ -850,8 +921,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
               eq(starts.requestId, input.requestId),
             ),
           );
-        const current =
-          app && app.item.release?.id === build?.item.release?.id ? app : build;
+        const current = app ?? build;
         function needsRecovery(row: typeof app) {
           return (
             !!row &&
@@ -882,7 +952,18 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
               status = "Starting build";
             else if (current === build)
               status = run?.stage === "publishing" ? "Publishing" : "Building";
-            else status = serving ? "Running" : "Starting";
+            else if (run?.production === "verifying")
+              status = "Verifying release";
+            else if (run?.production === "serving") {
+              if (!serving || apps.some(needsRecovery))
+                status = "Recovery required";
+              else
+                status =
+                  apps.length > 1 ? "Removing previous version" : "Running";
+            } else if (run?.production === "rolledBack")
+              status = "Rolled back · Cleaning up";
+            else if (run?.production === "superseded") status = "Superseded";
+            else status = "Checking readiness";
           } else if (current === build) {
             if (run?.publication) {
               status =
@@ -899,7 +980,19 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
                 ? "Publication failed"
                 : "Build failed";
             }
-          } else
+          } else if (run?.production === "timedOut")
+            status = "Readiness timed out";
+          else if (run?.production === "rolledBack") status = "Rolled back";
+          else if (run?.production === "failed")
+            status = "Rollback unavailable";
+          else if (run?.production === "superseded") status = "Superseded";
+          else if (
+            run?.production === "cancelled" ||
+            (current.item.state === "released" && !run)
+          )
+            status = "Start cancelled";
+          else if (run?.production === "checking") status = "Readiness failed";
+          else
             status =
               run?.state === "stopped" ? "Service stopped" : "Start failed";
         }
@@ -914,11 +1007,20 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
 
         function control(row: typeof app) {
           if (!row || row.unavailable || !active(row)) return null;
+          const intent = releaseAction(row.item);
+          if (
+            row.item.execution?.production === "standby" ||
+            (intent === "previous" && !needsRecovery(row))
+          )
+            return null;
+          if (intent === "service" && apps.length > 1) return null;
           return {
+            intent,
+            check: needsRecovery(row),
             requestId: row.item.requestId,
             releaseId: row.item.release!.id,
             build: row.item.workload === "build",
-          };
+          } as const;
         }
         return {
           enabled: releasesEnabled,
@@ -933,18 +1035,23 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           hardware: !!service.hardware,
           status,
           serving: serving
-            ? { commit: serving.commit, image: serving.image }
+            ? { id: serving.id, commit: serving.commit, image: serving.image }
             : null,
           log:
             build && build.ageDays < planTerms(build.item.plan).logRetentionDays
               ? logFor(build.item)
               : [],
-          controls: [control(build), control(app)].filter(
-            (item) => item !== null,
-          ),
-          checkBuild: needsRecovery(build),
-          checkService: needsRecovery(app),
-          stopped: app?.item.execution?.state === "stopped",
+          controls: [
+            control(build),
+            ...apps.filter((row) => row.item.release).map(control),
+          ].filter((item) => item !== null),
+          checkService: apps.some(needsRecovery),
+          stopped:
+            apps.length === 0 &&
+            !!build &&
+            (service.kind === "frontend" || service.kind === "backend") &&
+            (await latestRelease(tx, target, service.kind))?.item.execution
+              ?.state === "stopped",
           busy: active(build) || busy,
         };
       }),
