@@ -6,6 +6,7 @@
 - The authenticated project API and disposable PostgreSQL check current ownership, concurrent handoff, capacity, allowance, retirement, withdrawal and stale results. They cannot establish how status is presented.
 - The SDK and signed Go HTTP contract check exact scope, node identity, restricted options, response binding and replay. A fixture cannot establish kernel enforcement.
 - The native adapter and separate approved Linux/KVM run check real guest and whole-sandbox limits, independent identities and termination. Only actual measurements on the pinned stack can contribute to profile acceptance. No fixture grants activation.
+- After operator revocation, the browser must withdraw the running status and unavailable controls even after reload. The project API must keep the reservation on reads and replay. Neither check proves termination on a revoked node.
 
 ## Current scope
 

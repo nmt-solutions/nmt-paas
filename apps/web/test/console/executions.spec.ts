@@ -109,4 +109,20 @@ test("a reserved service runs a bounded check in its own VM, survives reload and
   expect(Date.now()).toBeGreaterThanOrEqual(hook!.expiresAt);
   await openHook();
   await expect(state).toContainText("VM stopped");
+
+  await button("Close dialog").click();
+  await hardware.click();
+  await button("Request start").click();
+  await button("Start VM check").click();
+  await expect(state).toContainText("VM running");
+  await db.exec(`UPDATE "WorkloadNodes" SET "revokedAt" = now()`);
+  await expect(state).toContainText("Node unavailable · Hardware held");
+  await page.reload();
+  await hardware.click();
+  await expect(state).toContainText("Node unavailable · Hardware held");
+  await expect(button("Inspect")).toHaveCount(0);
+  await expect(button("Stop VM")).toHaveCount(0);
+  await expect(button("Release reservation")).toHaveCount(0);
+  await expect(button("Request start")).toHaveCount(0);
+  expect(host.workload.vms.size).toBe(1);
 });

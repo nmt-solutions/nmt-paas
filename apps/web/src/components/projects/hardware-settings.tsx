@@ -328,7 +328,9 @@ function StartControls({
   return (
     <div className="grid gap-2 border-b pb-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {held && execution ? (
+        {held && execution?.state === "unavailable" ? (
+          <p role="status">Node unavailable · Hardware held</p>
+        ) : held && execution ? (
           <>
             <p role="status">
               {execution.state === "running"

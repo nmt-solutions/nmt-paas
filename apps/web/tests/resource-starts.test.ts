@@ -731,7 +731,7 @@ test("a committed VM handoff excludes duplicate starts, stale cancellation and r
 });
 
 test("a build, task and hook each get a fresh guest only with exact storage evidence", async (t) => {
-  const { node, service, run, evidence } = await fixture();
+  const { node, service, run, evidence, scope } = await fixture();
   const { checkExecution, checkBuildExecution } =
     await import("../src/services/bounded-executions");
   const { reservePlatformWork } =
@@ -808,4 +808,23 @@ test("a build, task and hook each get a fresh guest only with exact storage evid
   await run(checkExecution(owner, { ...hook, action: "stop" }));
   await run(checkBuildExecution(owner, { ...build, action: "stop" }));
   assert.equal(node.vms.size, 0);
+
+  const app = await service(owner);
+  await app.start();
+  await run(checkExecution(owner, { ...app.input, action: "start" }));
+  assert.equal((await app.read())?.execution?.state, "running");
+  const { manageNode } = await import("../src/services/node-enrollment");
+  await run(
+    manageNode(scope.ownerId, {
+      id: scope.nodeId,
+      action: "revoke",
+      revision: 1,
+    }),
+  );
+  const held = await app.read();
+  assert.equal(held?.state, "recovery");
+  assert.equal(held.execution?.state, "unavailable");
+  assert.deepEqual(await app.cancel(), held);
+  assert.deepEqual(await app.start(), held);
+  assert.equal(node.vms.size, 1);
 });

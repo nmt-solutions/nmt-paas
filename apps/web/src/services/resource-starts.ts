@@ -60,15 +60,27 @@ const expiredWait = and(
   sql`${starts.deadline} <= clock_timestamp()`,
 );
 
+// Keep the last signed observation for reconciliation. Once the operator
+// withdraws a node, we can no longer inspect it or issue a stop to it.
+const checkStatus = {
+  expiredCheck: sql<boolean>`(${starts.execution}->>'expiresAt')::bigint <= extract(epoch from clock_timestamp())*1000`,
+  unavailable: sql<boolean>`${starts.state} = 'recovery' and not exists (
+    select 1 from ${nodes}
+    where ${nodes.id} = ${starts.nodeId}
+      and ${nodes.enrolledAt} is not null and ${nodes.revokedAt} is null
+  )`,
+};
+
 function status(
   { requestId, state, reason, deadline, execution }: Start,
-  expiredCheck = false,
+  checkState?: { expiredCheck: boolean; unavailable: boolean },
 ) {
   const check = execution && {
     executionId: execution.executionId,
     volumeId: execution.volumeId,
-    state:
-      expiredCheck && execution.state === "running"
+    state: checkState?.unavailable
+      ? ("unavailable" as const)
+      : checkState?.expiredCheck && execution.state === "running"
         ? ("unknown" as const)
         : execution.state,
     expiresAt: execution.expiresAt,
@@ -87,7 +99,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
         .select({
           start: starts,
           expired: sql<boolean>`${expiredWait}`,
-          expiredCheck: sql<boolean>`(${starts.execution}->>'expiresAt')::bigint<=extract(epoch from clock_timestamp())*1000`,
+          ...checkStatus,
         })
         .from(starts)
         .innerJoin(Projects, eq(Projects.id, starts.projectId))
@@ -116,7 +128,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
     current.expired
       ? { ...current.start, state: "expired", reason: null }
       : current.start,
-    current.expiredCheck,
+    current,
   );
 });
 
@@ -322,11 +334,12 @@ const changeStart = Effect.fn("changeStart")(function* (
           eq(starts.ownerId, ownerId),
           eq(starts.requestId, input.requestId),
         );
-        const [existing] = await tx
-          .select()
+        const [current] = await tx
+          .select({ start: starts, ...checkStatus })
           .from(starts)
           .where(key)
           .for("update");
+        const existing = current?.start;
         if (
           existing &&
           (existing.projectId !== project.id ||
@@ -338,7 +351,7 @@ const changeStart = Effect.fn("changeStart")(function* (
         if (action === "cancel") {
           if (!existing) throw new ProjectUnavailable();
           if (existing.state !== "reserved" && existing.state !== "waiting")
-            return status(existing);
+            return status(existing, current);
           const [released] = await tx
             .update(starts)
             .set({ state: "released", reason: null })
@@ -356,7 +369,7 @@ const changeStart = Effect.fn("changeStart")(function* (
           )
             throw new SizeUnavailable();
           if (action !== "retry" || existing.state !== "waiting")
-            return status(existing);
+            return status(existing, current);
         }
         if (action === "retry" && !existing) throw new ProjectUnavailable();
 
