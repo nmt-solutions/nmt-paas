@@ -27,7 +27,15 @@ export const getUserProjects = async (userId: string) => {
         where: activeAppEligibility(userId),
         with: {
           appDomains: activeDomains(userId),
-          deployments: { where: activeDeploymentEligibility(userId) },
+          deployments: {
+            where: activeDeploymentEligibility(userId),
+            with: {
+              dispatch: {
+                where: { userId },
+                columns: { state: true },
+              },
+            },
+          },
         },
       },
     },

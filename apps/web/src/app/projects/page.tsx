@@ -22,7 +22,7 @@ import {
 import toast from "@/components/toast/toast";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { deploymentStatusLabel } from "@/utils/deployment-status";
+import { deploymentSummary } from "@/utils/deployment-status";
 import { ProjectRetirementPanel } from "@/components/projects/project-retirement-panel";
 import { ServiceRow } from "@/components/projects/service-fields";
 import { AddServices } from "@/components/projects/add-services";
@@ -151,9 +151,7 @@ const ProjectsPage = () => {
                       <div>
                         <p className="font-brand font-medium">{app.appName}</p>
                         <p className="text-xs text-muted-foreground">
-                          {deploymentStatusLabel(
-                            latest?.status ?? "Not deployed",
-                          )}
+                          {deploymentSummary(latest)}
                         </p>
                       </div>
                       <ArrowUpRight className="size-4 text-muted-foreground transition group-hover:text-primary" />

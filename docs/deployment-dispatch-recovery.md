@@ -5,7 +5,9 @@
 - The primary [console journey](console-status-and-logs.md) imports an app,
   loses a redeploy response and retries after reload. Check the saved operation
   ID, generation, queue recovery, refusal and selected history on desktop and
-  phone. The browser cannot establish transaction ordering or runtime effects.
+  phone. Verify that Dashboard and Projects agree with a rejected deployment
+  and that the owner can expand its identifiers when needed. The browser
+  cannot establish transaction ordering or runtime effects.
 - Authenticated tRPC and disposable PostgreSQL check replay, ownership,
   rollback and concurrent replacement. A fresh Node dispatcher, loopback
   Express and Redis exercise committed intent and lost acknowledgements.
@@ -72,7 +74,8 @@ gets a new identity. Unknown results retain their identity.
 ## Operation state and replacement
 
 Open an app in **Projects** and select a release in **Deployments**. The header
-and logs follow that selection across reloads. **View latest** returns to the
+and logs follow that selection across reloads. Expand **Deployment details**
+for the operation ID and generation. **View latest** returns to the
 newest deployment. The authenticated app query reads the owner-filtered handoff
 and execution result in one snapshot, including selections outside the newest
 100 entries returned by `deployment.dispatches`.

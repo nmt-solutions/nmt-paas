@@ -20,9 +20,9 @@ export function useDeploymentSubmission(scope: string, acceptedTitle: string) {
   const [isResolving, setIsResolving] = useState(false);
   const unconfirmed = () =>
     toast({
-      title: "Could not confirm submission",
+      title: "Could not confirm deployment",
       description:
-        "Its outcome is unknown. Retry to check the same submission; your retry will keep its identity.",
+        "Try again to check the same request without creating a duplicate.",
       variant: "warning",
     });
   const resolve = async () => {
@@ -45,9 +45,9 @@ export function useDeploymentSubmission(scope: string, acceptedTitle: string) {
     if (result.outcome !== "uncertain") clearDeploymentSubmissionId(scope);
     const titles = {
       accepted: acceptedTitle,
-      rejected: "Dispatch rejected",
-      uncertain: "Deployment saved. Confirmation pending",
-      superseded: "Deployment superseded",
+      rejected: "Deployment rejected",
+      uncertain: "Deployment saved",
+      superseded: "A newer deployment was requested",
     };
     toast({
       title: titles[result.outcome],

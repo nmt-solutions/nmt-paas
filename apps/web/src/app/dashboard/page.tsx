@@ -5,7 +5,13 @@ import { Box, ChevronRight, Folder, GitCommitHorizontal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
-import { deploymentStatusLabel } from "@/utils/deployment-status";
+import { deploymentSummary } from "@/utils/deployment-status";
+
+function statusColor(status?: string, dispatch?: string) {
+  if (status === "success") return "bg-success";
+  if (status === "failed" || dispatch === "rejected") return "bg-destructive";
+  return "bg-muted-foreground";
+}
 
 export default function Dashboard() {
   const trpc = useTRPC();
@@ -140,9 +146,9 @@ export default function Dashboard() {
                 )}
                 <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:text-sm">
                   <span
-                    className={`size-2 shrink-0 rounded-full ${app.latest?.status === "success" ? "bg-success" : app.latest?.status === "failed" ? "bg-destructive" : "bg-muted-foreground"}`}
+                    className={`size-2 shrink-0 rounded-full ${statusColor(app.latest?.status, app.latest?.dispatch?.state)}`}
                   />
-                  {deploymentStatusLabel(app.latest?.status ?? "Not deployed")}
+                  {deploymentSummary(app.latest)}
                 </span>
                 <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary" />
               </Link>

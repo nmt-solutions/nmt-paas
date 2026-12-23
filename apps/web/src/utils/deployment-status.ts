@@ -6,6 +6,23 @@ export function deploymentStatusLabel(status: string) {
   return status;
 }
 
+export function deploymentSummary(
+  deployment:
+    | {
+        status: string;
+        dispatch: { state: string } | null;
+      }
+    | undefined,
+) {
+  if (!deployment) return "Not deployed";
+  // A declined request keeps the initial execution status in the database.
+  if (deployment.status === "queued") {
+    if (deployment.dispatch?.state === "rejected") return "Rejected";
+    if (deployment.dispatch?.state === "dispatched") return "Queued";
+  }
+  return deploymentStatusLabel(deployment.status);
+}
+
 export function operationStatus(
   deployment: { status: string; executionComplete: boolean },
   dispatch: "pending" | "dispatched" | "rejected",
@@ -13,15 +30,13 @@ export function operationStatus(
 ) {
   const details: string[] = [];
   if (superseded) {
-    details.push("Superseded by a newer deployment.");
+    details.push("A newer deployment was requested.");
   } else if (dispatch === "rejected") {
-    details.push(
-      "Dispatch rejected by the host. Contact the operator before submitting again.",
-    );
+    details.push("Deployment rejected. Contact support before retrying.");
   } else if (dispatch === "pending") {
-    details.push("Queue confirmation pending. Automatic recovery will retry.");
+    details.push("Waiting for confirmation. We’ll retry automatically.");
   } else if (deployment.status === "queued") {
-    details.push("Queue confirmed. Waiting for execution.");
+    details.push("Queued. Waiting to start.");
   }
 
   if (deployment.status === "success") {
@@ -31,7 +46,7 @@ export function operationStatus(
     }
     details.push("Application readiness has not been checked.");
   } else if (deployment.status === "failed") {
-    details.push("Execution failed. Check the deployment logs.");
+    details.push("Deployment failed. Check the logs.");
   } else if (!superseded && deployment.status !== "queued") {
     details.push(`Last reported step · ${deployment.status}`);
   }

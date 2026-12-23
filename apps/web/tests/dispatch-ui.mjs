@@ -201,8 +201,8 @@ export async function exerciseDispatchUI({
       `?deployment=${Math.max(...deployments.map(({ id }) => id))}`,
     );
     for (const [mode, expected] of [
-      ["unavailable", /Queue confirmation pending/],
-      ["rejected", /Dispatch rejected by the host/],
+      ["unavailable", /Waiting for confirmation/],
+      ["rejected", /Deployment rejected/],
     ]) {
       setHostMode(mode);
       await act(async () => {

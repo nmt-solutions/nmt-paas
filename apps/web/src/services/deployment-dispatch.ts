@@ -72,22 +72,19 @@ export async function dispatchSubmission(submission: Submission) {
 const outcomes = {
   dispatched: {
     outcome: "accepted",
-    message:
-      "Queue handoff confirmed. Check deployment details for execution progress.",
+    message: "Check the deployment logs for progress.",
   },
   pending: {
     outcome: "uncertain",
-    message:
-      "Deployment saved. Queue confirmation pending. Automatic recovery will retry.",
+    message: "Waiting for confirmation. We’ll retry automatically.",
   },
   rejected: {
     outcome: "rejected",
-    message:
-      "The deployment host rejected dispatch. Contact the operator before submitting again.",
+    message: "Contact support before retrying.",
   },
   superseded: {
     outcome: "superseded",
-    message: "A newer deployment superseded this operation.",
+    message: "Select View latest to see its progress.",
   },
 } as const;
 

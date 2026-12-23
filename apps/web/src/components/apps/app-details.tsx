@@ -38,6 +38,7 @@ import { PublicationPanel } from "./publication-panel";
 import { ServiceAccess } from "./service-access";
 import {
   deploymentStatusLabel,
+  deploymentSummary,
   operationStatus,
 } from "@/utils/deployment-status";
 import {
@@ -359,12 +360,18 @@ export default function AppDetails({
                 selectedDeployment.generation !== app.desiredGeneration,
               )}
             </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <span>Generation {selectedDeployment.generation}</span>
-              <span className="break-all font-mono max-sm:text-[11px]">
-                Operation {selectedDispatch.submissionId}
-              </span>
-            </div>
+            <details className="group text-xs text-muted-foreground">
+              <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded py-1 font-medium hover:text-primary">
+                Deployment details
+                <ChevronDown className="size-3.5 group-open:rotate-180" />
+              </summary>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                <span>Generation {selectedDeployment.generation}</span>
+                <span className="break-all font-mono max-sm:text-[11px]">
+                  Operation {selectedDispatch.submissionId}
+                </span>
+              </div>
+            </details>
           </section>
         ) : (
           <details className="group mt-3 text-sm">
@@ -735,11 +742,9 @@ function DeploymentHistory({
               !rejected &&
               !isSuccess &&
               deployment.status !== "failed";
-            let label = deploymentStatusLabel(deployment.status);
+            let label = deploymentSummary(deployment);
             if (superseded && !isSuccess && deployment.status !== "failed") {
-              label = "Superseded";
-            } else if (rejected && deployment.status === "queued") {
-              label = "Dispatch rejected";
+              label = "Replaced";
             }
             const timestamp = deployment.createdAt
               ? new Intl.DateTimeFormat(undefined, {
