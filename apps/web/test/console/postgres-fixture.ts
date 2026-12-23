@@ -74,6 +74,29 @@ export async function postgresFixture(
       env: { ...env, NODE_ENV: "test", TEMP: dir, HOME: dir },
     });
   let manager = startManager();
+  // A clock advance can trigger a resize before its own reply arrives.
+  // Match the two independent IPC requests even if they complete out of order.
+  function replyFor(id: string) {
+    const child = manager;
+    return new Promise<{
+      id: string;
+      ready?: boolean;
+      ports?: Record<string, number>;
+    }>((resolve, reject) => {
+      function receive(reply: { id: string }) {
+        if (reply.id !== id) return;
+        child.off("message", receive);
+        child.off("exit", closed);
+        resolve(reply);
+      }
+      function closed() {
+        child.off("message", receive);
+        reject(new Error("PostgreSQL fixture closed"));
+      }
+      child.on("message", receive);
+      child.once("exit", closed);
+    });
+  }
   const sourceId = randomUUID();
   const ports = { private: 0, external: 0, service: 0, unrelated: 0 };
   let cluster: string | undefined;
@@ -136,10 +159,9 @@ export async function postgresFixture(
     },
     async advanceIdle(seconds: number) {
       const id = randomUUID();
-      const response = once(manager, "message");
+      const response = replyFor(id);
       manager.send({ id, seconds });
-      const [reply] = await response;
-      if (reply.id !== id) throw new Error("Missing clock response");
+      await response;
     },
     async recovery(action: "retain" | "warn" | "suspend" | "release") {
       if (!cluster || !writer) throw new Error("Expected a running fixture");
@@ -233,7 +255,7 @@ export async function postgresFixture(
         writer = scope.executionId;
         serviceId = scope.serviceId;
         const id = randomUUID();
-        const response = once(manager, "message");
+        const response = replyFor(id);
         manager.send({
           scope,
           data,
@@ -243,8 +265,8 @@ export async function postgresFixture(
           bootstrap,
           ca: await readFile(join(data, "server.crt"), "utf8"),
         });
-        const [reply] = await response;
-        if (reply.id !== id || !reply.ready) return null;
+        const reply = await response;
+        if (!reply.ready) return null;
         Object.assign(ports, reply.ports);
       }
       if (scope.action === "stop" && writer === scope.executionId) stop();

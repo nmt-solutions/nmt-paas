@@ -15,6 +15,13 @@ type Target = {
 
 type Policy = {
   sleeping: boolean;
+  compute: {
+    cu: number;
+    version: number;
+    range?: { min: number; max: number };
+    waiting: boolean;
+    sizes: { cu: number; maxima: number[] }[];
+  };
   idle: {
     version: number;
     seconds: number | null;
@@ -190,7 +197,148 @@ function IdleSettings({
   );
 }
 
-function DatabaseStatus({ target }: { target: Target }) {
+type DatabaseProps = { target: Target; refresh: () => Promise<void> };
+
+function SizePicker({
+  label,
+  items,
+  selected,
+  onChange,
+  busy,
+}: {
+  label: string;
+  items: number[];
+  selected: number | undefined;
+  onChange: (cu: number) => void;
+  busy: boolean;
+}) {
+  return (
+    <label className="grid min-w-0 gap-1">
+      {label}
+      <select
+        className="h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm"
+        disabled={busy || !items.length}
+        value={selected ?? ""}
+        onChange={(event) => onChange(Number(event.target.value))}
+      >
+        {items.map((cu) => (
+          <option key={cu} value={cu}>
+            {cu} CU · {cu * 4} GB
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function ComputeSettings({
+  target,
+  compute,
+  refresh,
+}: DatabaseProps & { compute: Policy["compute"] }) {
+  const { range, sizes, cu } = compute;
+  const minima = sizes.filter((item) => item.maxima.length > 0);
+  const [automatic, setAutomatic] = useState(!!range);
+  const [min, setMin] = useState(
+    range?.min ?? minima.find((item) => item.cu === cu)?.cu ?? minima[0]?.cu,
+  );
+  const maxima = minima.find((item) => item.cu === min)?.maxima ?? [];
+  const [maximum, setMaximum] = useState(range?.max);
+  const max = maximum && maxima.includes(maximum) ? maximum : maxima[0];
+  const [size, setSize] = useState(compute.cu);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const changed = automatic
+    ? min && max && (min !== range?.min || max !== range?.max)
+    : !!range || size !== cu;
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await request(target, {
+        action: "resize",
+        version: compute.version,
+        choice: automatic ? { range: { min, max } } : { cu: size },
+      });
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.message === "409"
+          ? "Not enough capacity or compute allowance. Try a smaller size."
+          : "Size unavailable. Check the current settings and try again.",
+      );
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="min-w-0 border-t pt-2">
+      <summary className="cursor-pointer font-medium">
+        {range
+          ? `Autoscale · ${range.min}–${range.max} CU`
+          : `Fixed · ${cu} CU`}
+      </summary>
+      <div className="mt-2 grid gap-2">
+        {compute.waiting && (
+          <p className="text-xs text-muted-foreground">
+            Checking capacity for a size change.
+          </p>
+        )}
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={automatic}
+            disabled={busy || (!range && !minima.length)}
+            onChange={(event) => setAutomatic(event.target.checked)}
+          />
+          Autoscale
+        </label>
+        {automatic ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <SizePicker
+              label="Minimum size"
+              items={minima.map((item) => item.cu)}
+              selected={min}
+              onChange={setMin}
+              busy={busy}
+            />
+            <SizePicker
+              label="Maximum size"
+              items={maxima}
+              selected={max}
+              onChange={setMaximum}
+              busy={busy}
+            />
+          </div>
+        ) : (
+          <SizePicker
+            label="Fixed size"
+            items={sizes.map((item) => item.cu)}
+            selected={size}
+            onChange={setSize}
+            busy={busy}
+          />
+        )}
+        <p className="text-xs text-muted-foreground">
+          Only verified sizes are available. Resizing disconnects clients.
+          Reconnect at the same address.
+        </p>
+        {error && <p role="alert">{error}</p>}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy || !changed || !sizes.length}
+          onClick={() => void save()}
+        >
+          Apply size
+        </Button>
+      </div>
+    </details>
+  );
+}
+
+function DatabaseStatus({ target, refresh }: DatabaseProps) {
   const { data, refetch, isError } = useQuery<Policy>({
     queryKey: ["postgresAccess", target],
     queryFn: () => request(target, { action: "read" }),
@@ -241,6 +389,15 @@ function DatabaseStatus({ target }: { target: Target }) {
       {!policy.sleeping && (
         <>
           <Storage {...policy.storage} />
+          <ComputeSettings
+            key={`size-${policy.compute.version}`}
+            target={target}
+            compute={policy.compute}
+            refresh={async () => {
+              await refresh();
+              await refetch();
+            }}
+          />
           <IdleSettings
             key={policy.idle.version}
             target={target}
@@ -319,7 +476,7 @@ function DatabaseStatus({ target }: { target: Target }) {
   );
 }
 
-export function PostgresSettings({ target }: { target: Target }) {
+export function PostgresSettings({ target, refresh }: DatabaseProps) {
   const [password, setPassword] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -363,7 +520,7 @@ export function PostgresSettings({ target }: { target: Target }) {
           onFocus={(event) => event.target.select()}
         />
       )}
-      <DatabaseStatus target={target} />
+      <DatabaseStatus target={target} refresh={refresh} />
       {failed && (
         <p role="alert">Password unavailable. Check the database status.</p>
       )}

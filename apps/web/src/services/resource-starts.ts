@@ -90,6 +90,7 @@ function status(
     reason,
     deadline,
     execution,
+    hardware,
     release,
     workload,
     environmentId,
@@ -98,6 +99,7 @@ function status(
     expiredCheck: boolean;
     unavailable: boolean;
     retainedDatabase?: boolean;
+    saved?: ServiceHardware | null;
   },
 ) {
   const check = execution && {
@@ -107,6 +109,11 @@ function status(
     leaseExpiresAt: execution.leaseExpiresAt,
     volumeId: execution.volumeId,
     postgres: execution.postgres?.version,
+    resizing:
+      execution.postgresResize?.hardware.milliCu ??
+      (execution.postgresReplacing ? hardware.milliCu : undefined),
+    replacing: !!execution.postgresReplacing,
+    pending: execution.pending,
     postgresStopReason: execution.postgresStopReason,
     state: checkState?.unavailable
       ? ("unavailable" as const)
@@ -126,6 +133,8 @@ function status(
     isRelease: !!release,
     canProvisionDatabase: workload === "database" && postgresEnabled,
     retainedDatabase: !!checkState?.retainedDatabase,
+    savedDatabaseSize:
+      workload === "database" ? (checkState?.saved ?? hardware) : null,
   };
 }
 
@@ -138,6 +147,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
       database
         .select({
           start: starts,
+          saved: ProjectServices.hardware,
           expired: sql<boolean>`${expiredWait}`,
           retainedDatabase: sql<boolean>`${starts.workload}='database' and exists(
             select 1 from "ResourceStarts" prior where prior."serviceId"=${starts.serviceId}
@@ -476,7 +486,7 @@ const changeStart = Effect.fn("changeStart")(function* (
         if (action === "cancel") {
           if (!existing) throw new ProjectUnavailable();
           if (existing.state !== "reserved" && existing.state !== "waiting")
-            return status(existing, current);
+            return status(existing, { ...current, saved: service.hardware });
           const [released] = await tx
             .update(starts)
             .set({ state: "released", reason: null })
@@ -494,7 +504,7 @@ const changeStart = Effect.fn("changeStart")(function* (
           )
             throw new SizeUnavailable();
           if (action !== "retry" || existing.state !== "waiting")
-            return status(existing, current);
+            return status(existing, { ...current, saved: service.hardware });
         }
         if (action === "retry" && !existing) throw new ProjectUnavailable();
 

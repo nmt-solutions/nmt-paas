@@ -68,6 +68,7 @@ type ConsoleWorker = {
     | "postgres"
     | "postgresStorage"
     | "postgresIdle"
+    | "postgresResize"
     | "pending"
     | "identity"
     | "import"
@@ -98,7 +99,8 @@ export const test = base.extend<object, ConsoleWorker>({
       const postgresSuite =
         suite === "postgres" ||
         suite === "postgresStorage" ||
-        suite === "postgresIdle";
+        suite === "postgresIdle" ||
+        suite === "postgresResize";
       const integrations = postgresSuite
         ? "capacity"
         : suite === "apply" ||
@@ -157,6 +159,20 @@ export const test = base.extend<object, ConsoleWorker>({
         ) {
           const { fixtureEvidence } = await import("../hardware-evidence");
           const review = fixtureEvidence();
+          if (suite === "postgresResize") {
+            const minimum = review.profiles.find(
+              (p) => p.profileId === "pg-0.25",
+            )!;
+            for (const cu of [0.5, 1, 2, 3, 4]) {
+              review.profiles.push({
+                ...minimum,
+                profileId: "pg-" + cu,
+                cpuMillicores: cu * 1000,
+                memoryBytes: cu * 4_000_000_000,
+                status: cu === 3 ? "UNTESTED" : "VALIDATED",
+              });
+            }
+          }
           if (integrations === "release") {
             const free = review.profiles[0]!;
             if (

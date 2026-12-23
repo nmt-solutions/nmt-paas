@@ -1,6 +1,10 @@
 import "server-only";
 import * as Effect from "effect/Effect";
-import { dispatchReleases, reconcileExecutions } from "./bounded-executions";
+import {
+  autoscalePostgres,
+  dispatchReleases,
+  reconcileExecutions,
+} from "./bounded-executions";
 import { retryWaitingStarts } from "./resource-starts";
 
 const recovery = globalThis as typeof globalThis & {
@@ -37,6 +41,19 @@ export function startCapacityRecovery() {
     }
   }
   void dispatch();
+
+  async function scale() {
+    try {
+      await Effect.runPromise(autoscalePostgres());
+    } catch {
+      console.warn(
+        "Database sizing unavailable. Current sizes remain reserved.",
+      );
+    } finally {
+      setTimeout(() => void scale(), 2000).unref();
+    }
+  }
+  void scale();
 
   // A partitioned node must not stall admission for other owners.
   async function reconcile() {

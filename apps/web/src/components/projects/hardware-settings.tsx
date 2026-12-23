@@ -146,8 +146,9 @@ function HardwareForm({
     );
   }
 
-  const { choices, selection } = data;
   const start = current.data;
+  const { choices } = data;
+  const selection = start?.savedDatabaseSize ?? data.selection;
   const active = start?.state === "reserved" || start?.state === "waiting";
   const sleeping =
     start?.execution?.postgresStopReason === "idle" &&
@@ -347,11 +348,19 @@ function StartControls({
         ) : held && execution ? (
           <>
             <p role="status">
-              {execution.state === "running"
-                ? database
-                  ? "PostgreSQL 18.6 running"
-                  : "VM running · Check only"
-                : "Recovery required · Hardware held"}
+              {execution.resizing && execution.pending
+                ? `Changing to ${execution.resizing / 1000} CU…`
+                : execution.state === "running"
+                  ? database
+                    ? "PostgreSQL 18.6 running"
+                    : "VM running · Check only"
+                  : "Recovery required · Hardware held"}
+              {execution.resizing && !execution.pending && (
+                <span className="block text-xs text-muted-foreground">
+                  {execution.replacing ? "Changing to" : "Awaiting stop before"}{" "}
+                  {execution.resizing / 1000} CU
+                </span>
+              )}
             </p>
             <div className="flex gap-2">
               {(!database || execution.state !== "running") && (
@@ -455,6 +464,7 @@ function StartControls({
               {execution?.postgresStopReason === "administrative" &&
                 "Stopped by an administrator · "}
               {start?.reason === "size" && "Size unavailable · "}
+              {execution?.resizing && "Resize failed · "}
               {start?.state === "expired" && "Wait expired · "}
               {execution?.state === "failed" &&
                 (database
@@ -506,6 +516,7 @@ function StartControls({
         (sleeping || (held && execution.state === "running")) && (
           <PostgresSettings
             key={execution.executionId}
+            refresh={refresh}
             target={{
               projectId: target.projectId,
               serviceId: target.serviceId,

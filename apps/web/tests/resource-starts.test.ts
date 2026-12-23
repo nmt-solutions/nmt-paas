@@ -901,6 +901,200 @@ test("a database holds one admitted writer and cannot switch its retained disk a
   await assert.rejects(act("stop"));
 });
 
+async function runningDatabase(t: TestContext) {
+  const { service, run, node, evidence, transport, refresh } =
+    await leasedService(t);
+  const { checkExecution, resizePostgres } =
+    await import("../src/services/bounded-executions");
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  const image = "sha256:" + "8".repeat(64);
+  const admitted = <A, E>(effect: Effect.Effect<A, E>) =>
+    run(effect.pipe(Effect.provideService(PostgresAdmission, { image })));
+  const base = evidence.profiles.find((p) => p.profileId === "pg-0.25")!;
+  const target = {
+    ...base,
+    profileId: "pg-2",
+    cpuMillicores: 2000,
+    memoryBytes: 8_000_000_000,
+  };
+  evidence.profiles.push(target);
+  await refresh({
+    cpuMillicores: 12000,
+    memoryBytes: 40_000_000_000,
+    memoryAvailableBytes: 36_000_000_000,
+  });
+  const owner = randomUUID();
+  const pg = await service(owner, "database");
+  await pg.start();
+  await admitted(checkExecution(owner, { ...pg.input, action: "start" }));
+  const first = (await pg.read())!;
+  const executionId = first.execution!.executionId;
+  // This isolated transport has no SQL broker. Seed its ready observation
+  // for this transaction test, leaving the actual grant and node intact.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution ||
+      '{"state":"running","stage":"ready","postgresReady":true,
+      "postgresQuota":{"projectBytes":1001390080,"volumeBytes":3150004224}}'::jsonb ||
+      jsonb_build_object('heartbeatAt',$2::bigint, 'postgresStorage',jsonb_build_object(
+      'pressure','normal','observedAt',$2::bigint))
+      WHERE "requestId"=$1`,
+    [first.requestId, Date.now()],
+  );
+  const scope = {
+    ...pg.target,
+    ownerId: owner,
+    requestId: first.requestId,
+    environmentId: first.environmentId,
+    executionId,
+  };
+  return {
+    service,
+    node,
+    evidence,
+    transport,
+    admitted,
+    image,
+    pg,
+    owner,
+    scope,
+    target,
+    checkExecution,
+    resizePostgres,
+  };
+}
+
+test("a database resize cannot confirm a lost start after the range maximum loses approval", async (t) => {
+  const {
+    node,
+    evidence,
+    transport,
+    admitted,
+    image,
+    pg,
+    owner,
+    scope,
+    target,
+    checkExecution,
+    resizePostgres,
+  } = await runningDatabase(t);
+  for (const cu of [0.5, 1]) {
+    evidence.profiles.push({
+      ...target,
+      profileId: "pg-" + cu,
+      cpuMillicores: cu * 1000,
+      memoryBytes: cu * 4_000_000_000,
+    });
+  }
+  transport.send = (command) => {
+    const receipt = node.execute(command);
+    return command.action === "start" ? null : receipt;
+  };
+  await admitted(resizePostgres(scope, 0, { range: { min: 0.5, max: 2 } }));
+  const next = (await pg.read())!;
+  assert.equal(next.execution?.state, "unknown");
+  const guest = node.vms.get(next.execution!.executionId)!;
+  assert.equal(guest.cpuMillicores, 500);
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution || '{"postgresReady":true}'::jsonb
+    WHERE "requestId"=$1`,
+    [next.requestId],
+  );
+  transport.send = (command) =>
+    node.attest(command, {
+      state: "running",
+      stage: "ready",
+      image,
+      bootId: guest.bootId,
+      credentialId: guest.credentialId,
+      postgresQuota: {
+        projectBytes: 1_001_390_080,
+        volumeBytes: 3_150_004_224,
+      },
+    });
+  const inspect = () =>
+    admitted(
+      checkExecution(owner, {
+        ...pg.target,
+        requestId: next.requestId,
+        action: "inspect",
+      }),
+    );
+  target.status = "UNTESTED";
+  await inspect();
+  assert.equal((await pg.read())?.execution?.state, "unknown");
+  assert.equal((await pg.read())?.savedDatabaseSize?.milliCu, 250);
+  target.status = "VALIDATED";
+  await inspect();
+  assert.equal((await pg.read())?.execution?.state, "running");
+  assert.equal((await pg.read())?.savedDatabaseSize?.milliCu, 500);
+  assert.equal((await pg.read())?.execution?.executionId, guest.executionId);
+});
+
+test("a database resize holds the larger size until detach and accepts a concurrent manual stop", async (t) => {
+  const {
+    service,
+    node,
+    transport,
+    admitted,
+    pg,
+    owner,
+    scope,
+    target,
+    checkExecution,
+    resizePostgres,
+  } = await runningDatabase(t);
+  const { executionId } = scope;
+  const change = () => admitted(resizePostgres(scope, 0, { cu: 2 }));
+  target.status = "UNTESTED";
+  await assert.rejects(change(), { _tag: "SizeUnavailable" });
+  target.status = "VALIDATED";
+  // 0.25 CU for 300 s plus 2 CU for 300 s, short by one milli-CU-ms.
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-674999999 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  await assert.rejects(change(), {
+    _tag: "ResizeUnavailable",
+    reason: "allowance",
+  });
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  assert.ok(node.vms.has(executionId));
+  const waiting = barrier();
+  const finish = barrier();
+  transport.send = async (command) => {
+    if (command.action === "stop") {
+      waiting.resolve();
+      await finish.promise;
+    }
+    return node.execute(command);
+  };
+  const pending = change();
+  try {
+    await Promise.race([waiting.promise, pending]);
+    await assert.rejects(change(), { _tag: "ProjectUnavailable" });
+    assert.equal((await pg.read())?.execution?.resizing, 2000);
+    assert.equal((await (await service(owner)).start()).state, "reserved");
+    assert.equal((await (await service(owner)).start()).state, "reserved");
+    const other = await service(owner);
+    assert.equal((await other.start()).reason, "account");
+    await other.cancel();
+    await admitted(checkExecution(owner, { ...pg.input, action: "stop" }));
+    assert.ok(node.vms.has(executionId));
+  } finally {
+    finish.resolve();
+    await pending;
+  }
+  const stopped = await pg.read();
+  assert.equal(stopped?.execution?.postgresStopReason, "manual");
+  assert.equal(stopped?.state, "released");
+  assert.equal(stopped?.savedDatabaseSize?.milliCu, 250);
+  assert.ok(![...node.vms.values()].some((vm) => vm.postgres));
+});
+
 test("a lost administrative database stop holds capacity until proof and an owner retry cannot convert it to an idle stop", async (t) => {
   const { service, run, node, scope, transport, refresh } =
     await leasedService(t);

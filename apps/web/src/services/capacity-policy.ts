@@ -121,7 +121,7 @@ export function accountFits(held: Start[], request: Start) {
         break;
       }
       default:
-        steady += item.hardware.milliCu;
+        steady += milliCu;
     }
   }
   return (
