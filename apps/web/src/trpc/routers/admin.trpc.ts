@@ -11,6 +11,11 @@ import {
 import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
+import {
+  listNodes,
+  manageNode,
+  NodeSelection,
+} from "@/services/node-enrollment";
 
 function run<A>(
   program: Effect.Effect<A, InitializationError, TargetStore>,
@@ -32,6 +37,29 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  manageNode: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(NodeSelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        manageNode(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "Reload and check node status.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
+  nodes: adminProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(listNodes(ctx.userInfo.user.id), { signal }),
+  ),
   targets: adminProcedure.query(({ signal }) => run(listTargets(), signal)),
   initialize: adminProcedure
     .input(

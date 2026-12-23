@@ -12,3 +12,4 @@ export * from "./tables/deployment-dispatch";
 export * from "./tables/env-vars";
 export * from "./tables/framework-config";
 export * from "./tables/disposable-targets";
+export * from "./tables/workload-nodes";

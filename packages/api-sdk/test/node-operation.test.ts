@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { json } from "node:stream/consumers";
 import { Effect } from "effect";
+import { testNode } from "../../../tests/preflight-fixture";
 import {
   fixtureChallenge,
   signingKey,
@@ -99,4 +100,54 @@ test("stop receipts must confirm the same action, operation and runtime, without
   }
   reply = { ...command, state: "stopped" };
   assert.equal(await stop(), "stopped");
+});
+
+test("preflight accepts only a fresh receipt signed by the pinned host for that exact enrollment", async (t) => {
+  const node = testNode();
+  const scope = {
+    nodeId: crypto.randomUUID(),
+    hostId: "1".repeat(64),
+    ownerId: "user_owner",
+    action: "enroll" as const,
+    challenge: crypto.randomUUID(),
+  };
+  let reply: object = node.sign(scope);
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    assert.equal(req.url, "/api/v1/node/preflight");
+    assert.ok(req.headers.authorization?.startsWith("NMT "));
+    assert.deepEqual(await json(req), scope);
+    res
+      .writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify(reply));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
+  });
+  const { requestPreflight } = await import("../src/node-preflight");
+  const check = () =>
+    Effect.runPromise(requestPreflight(scope, node.publicKey));
+  assert.deepEqual(await check(), reply);
+  for (const invalid of [
+    { report: node.sign(scope).report },
+    testNode().sign(scope),
+    node.sign({ ...scope, challenge: crypto.randomUUID() }),
+    node.sign({ ...scope, ownerId: "user_other" }),
+    node.sign({ ...scope, hostId: "a".repeat(64) }),
+    node.sign({ ...scope, action: "check" }),
+    { ...node.sign(scope), report: node.sign(scope).report + " " },
+    { ...node.sign(scope), diagnostic: "untrusted" },
+  ]) {
+    reply = invalid;
+    assert.equal(await check(), null);
+  }
 });

@@ -1,0 +1,40 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+
+// Independent disposable node identity. Never use the management signing key here.
+export function testNode() {
+  const key = generateKeyPairSync("ed25519");
+  const evidence = {
+    ubuntu: "26.04.1",
+    kernel: "7.0.0-43-generic",
+    architecture: "x86_64",
+    cgroupV2: true,
+    kvm: true,
+    runtime: true,
+    stack:
+      "containerd 2.4.2 / Kata 4.3.1 runtime-rs / bundled-qemu 11.0.1 / BuildKit 0.34.2 / Node 26.13.0 / PostgreSQL 18.6",
+    bundleDigest: "3".repeat(64),
+    storage: true,
+    network: true,
+    cpuMillicores: 8000,
+    memoryBytes: 20_000_000_000,
+    memoryAvailableBytes: 19_000_000_000,
+    diskBytes: 100_000_000_000,
+    diskAvailableBytes: 80_000_000_000,
+  };
+  return {
+    publicKey: key.publicKey
+      .export({ type: "spki", format: "der" })
+      .subarray(-32)
+      .toString("hex"),
+    evidence,
+    sign(scope: unknown) {
+      const report = JSON.stringify({ scope, evidence });
+      const signature = sign(
+        null,
+        Buffer.from("nmt-preflight-v1\n" + report),
+        key.privateKey,
+      );
+      return { report, signature: signature.toString("base64url") };
+    },
+  };
+}

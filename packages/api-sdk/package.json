@@ -4,6 +4,11 @@
   "license": "ISC",
   "main": "./dist/index.js",
   "exports": {
+    "./node-preflight": {
+      "types": "./dist/node-preflight.d.ts",
+      "import": "./dist/node-preflight.js",
+      "default": "./dist/node-preflight.js"
+    },
     "./node-operation": {
       "types": "./dist/node-operation.d.ts",
       "import": "./dist/node-operation.js",

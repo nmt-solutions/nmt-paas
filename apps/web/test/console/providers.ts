@@ -15,6 +15,7 @@ import {
 } from "node:crypto";
 import { json as readJson } from "node:stream/consumers";
 import { SignJWT } from "jose";
+import { testNode } from "../../../../tests/preflight-fixture";
 
 export const targetId = "977aec51-b5bb-4189-8efa-65e26f128c41";
 export const recoveryId = "2a109f2a-7a9d-43b9-9023-ac21dad8ea35";
@@ -36,6 +37,17 @@ export async function providers() {
   runtime.info.Labels.push(`nmt.test-runtime.${targetId}=${runtimeId}`);
   runtime.seed(1, 11, runtimeId);
   const node = express();
+  const workload = testNode();
+  const rogue = testNode();
+  const tunnel = { misdirected: false };
+  node.use(
+    "/node/preflight",
+    nodeAuth(verificationKey),
+    (req: express.Request, res: express.Response) => {
+      const target = tunnel.misdirected ? rogue : workload;
+      res.json(target.sign(req.body));
+    },
+  );
   node.use("/node", nodeAuth(verificationKey), nodeRouter(runtime.docker));
   const volumes = new Set(["finance-db"]);
   const loseReply = new Set<string>();
@@ -341,6 +353,8 @@ export async function providers() {
   });
   return {
     server,
+    workload,
+    tunnel,
     runtime,
     queue,
     identity,
