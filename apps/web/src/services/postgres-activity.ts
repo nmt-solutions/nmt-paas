@@ -85,7 +85,11 @@ export class PostgresActivity {
     if (!range || !ready) return;
 
     const now = this.now();
-    this.quietSince = this.busy ? undefined : (this.quietSince ?? now);
+    // A short query can finish between samples. Its state change still
+    // resets the quiet minute, even when the pooled connection is idle.
+    this.quietSince = this.busy
+      ? undefined
+      : Math.max(this.quietSince ?? now, this.lastInput);
     if (
       cu > range.min &&
       this.quietSince !== undefined &&

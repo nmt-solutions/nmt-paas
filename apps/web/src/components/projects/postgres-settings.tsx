@@ -320,8 +320,8 @@ function ComputeSettings({
           />
         )}
         <p className="text-xs text-muted-foreground">
-          Only verified sizes are available. Resizing disconnects clients.
-          Reconnect at the same address.
+          Resizing disconnects clients and turns off external access. The
+          private address stays the same.
         </p>
         {error && <p role="alert">{error}</p>}
         <Button
@@ -421,7 +421,7 @@ function DatabaseStatus({ target, refresh }: DatabaseProps) {
           )}
           <p className="text-xs text-muted-foreground">
             TLS required. Separate individual addresses with commas. Access ends
-            when you stop the database.
+            when you stop or resize the database.
           </p>
           {policy.externalHost && !policy.sleeping && (
             <label className="grid gap-1">

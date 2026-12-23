@@ -189,6 +189,33 @@ test("resize replaces one private writer, retains SQL data and settles each gues
   await reconnect();
   await expect(range).toBeVisible();
   await expect(dialog.getByText("Always on")).toBeVisible();
+
+  // Short statements can finish between observations. They still interrupt
+  // the quiet minute, even on an existing pooled connection.
+  const pooled = await sql.client("private", password);
+  await sql.advanceIdle(32);
+  await pooled.query("SELECT quantity FROM stock");
+  await sql.advanceIdle(32);
+  const policy = await page.request.post(
+    `${origin}/api/projects/${third.projectId}/services/${third.serviceId}/postgres`,
+    {
+      headers: { Origin: origin },
+      data: {
+        action: "read",
+        requestId: third.requestId,
+        executionId: third.executionId,
+        environmentId: third.environmentId,
+      },
+    },
+  );
+  await pooled.end();
+  expect(policy.ok()).toBe(true);
+  expect((await policy.json()).compute).toMatchObject({
+    cu: 1,
+    waiting: false,
+  });
+  expect(writers()).toEqual([third]);
+
   await sql.advanceIdle(65);
   await expect(dialog.getByText(/Saved size · 0.5 vCPU · 2 GB/)).toBeVisible({
     timeout: 15000,

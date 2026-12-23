@@ -43,9 +43,11 @@ The private broker samples authenticated customer activity alongside
 the storage check. A five-second window with at least eight samples and
 at least 80% showing one runnable customer statement per allocated CU
 requests one step up. Waiting statements and management probes do not
-supply demand. A quiet minute with no busy sessions or open transactions
-requests one step down. Fresh observations, the current sizing revision
-and the same healthy writer are required. The coordinator checks requests
+supply demand. A quiet minute with no customer activity or open transactions
+requests one step down. Short queries that finish between samples reset
+that minute, including on pooled connections. Scaling requires fresh
+observations, the current sizing revision and the same healthy writer.
+The coordinator checks requests
 independently of lease renewal. An unavailable size leaves the writer
 in place. A later observation can request it again.
 
