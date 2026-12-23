@@ -824,6 +824,83 @@ async function leasedService(t: TestContext) {
   return { ...context, app, transport, execute };
 }
 
+test("a database holds one admitted writer and cannot switch its retained disk after a lost reply", async (t) => {
+  const { service, run, node, refresh } = await leasedService(t);
+  await refresh({ cpuMillicores: 8000 });
+  const owner = randomUUID();
+  const pg = await service(owner, "database");
+  const { checkExecution } = await import("../src/services/bounded-executions");
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  const act = (action: "start" | "stop", requestId = pg.input.requestId) =>
+    run(
+      checkExecution(owner, { ...pg.target, requestId, action }).pipe(
+        Effect.provideService(PostgresAdmission, {
+          image: "sha256:" + "8".repeat(64),
+        }),
+      ),
+    );
+  assert.equal((await pg.start()).state, "reserved");
+  await assert.rejects(
+    run(checkExecution(owner, { ...pg.input, action: "start" })),
+  );
+  // A reservation cannot spend more than the shared grant still covers.
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-1 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  await assert.rejects(act("start"), { _tag: "SizeUnavailable" });
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  const race = await Promise.allSettled([act("start"), act("start")]);
+  assert.equal(
+    race.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  const first = (await pg.read())?.execution;
+  assert.ok(first);
+  assert.equal(first.state, "unknown");
+  assert.equal(node.vms.get(first.executionId)?.postgres?.version, "18.6");
+  await assert.rejects(
+    run(requestStart(owner, { ...pg.input, requestId: randomUUID() })),
+  );
+  await act("stop");
+  assert.equal((await pg.read())?.state, "released");
+  const elapsed = node.durations.get(first.executionId);
+  assert.ok(elapsed);
+  const { rows } = await db.query(
+    `SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1`,
+    [owner],
+  );
+  assert.equal(Number(rows[0].usedMilliCuMs), 250 * elapsed);
+  const next = randomUUID();
+  assert.equal(
+    (await run(requestStart(owner, { ...pg.input, requestId: next }))).state,
+    "reserved",
+  );
+  // A restored receipt for the wrong volume cannot authorize a fresh disk.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{retainedVolumeId}',to_jsonb($2::text))
+     WHERE "requestId"=$1`,
+    [pg.input.requestId, randomUUID()],
+  );
+  await assert.rejects(act("start", next), { _tag: "SizeUnavailable" });
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{retainedVolumeId}',to_jsonb($2::text))
+     WHERE "requestId"=$1`,
+    [pg.input.requestId, first.volumeId],
+  );
+  await act("start", next);
+  const second = (await pg.read())?.execution;
+  assert.ok(second);
+  assert.notEqual(second.executionId, first.executionId);
+  assert.equal(second.volumeId, first.volumeId);
+  assert.equal(node.vms.get(second.executionId)?.postgres?.initialize, false);
+  await assert.rejects(act("stop"));
+});
+
 test("service retirement returns unissued hardware and blocks delayed starts without reserving unused storage", async () => {
   const { retireService } = await import("../src/services/service-retirement");
   const { service, refresh, retry, run } = await fixture();

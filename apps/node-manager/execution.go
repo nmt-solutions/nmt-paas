@@ -29,27 +29,35 @@ type executionLimits struct {
 	LogBytes   int64  `json:"logBytes"`
 }
 
+type postgresScope struct {
+	Version    string `json:"version"`
+	Image      string `json:"image"`
+	Initialize bool   `json:"initialize"`
+	Protected  int64  `json:"protectedBytes"`
+}
+
 type executionCommand struct {
-	Release        *releaseScope `json:"release,omitempty"`
-	Action         string        `json:"action"`
-	OperationID    string        `json:"operationId"`
-	NodeID         string        `json:"nodeId"`
-	OperatorID     string        `json:"operatorId"`
-	HostID         string        `json:"hostId"`
-	BundleDigest   string        `json:"bundleDigest"`
-	OwnerID        string        `json:"ownerId"`
-	ProjectID      int64         `json:"projectId"`
-	ServiceID      string        `json:"serviceId"`
-	EnvironmentID  string        `json:"environmentId"`
-	RequestID      string        `json:"requestId"`
-	ExecutionID    string        `json:"executionId"`
-	VolumeID       string        `json:"volumeId"`
-	Generation     int64         `json:"generation"`
-	Sequence       int64         `json:"sequence"`
-	LeaseIssuedAt  int64         `json:"leaseIssuedAt"`
-	LeaseExpiresAt int64         `json:"leaseExpiresAt"`
-	IssuedAt       int64         `json:"issuedAt"`
-	ExpiresAt      int64         `json:"expiresAt"`
+	Postgres       *postgresScope `json:"postgres,omitempty"`
+	Release        *releaseScope  `json:"release,omitempty"`
+	Action         string         `json:"action"`
+	OperationID    string         `json:"operationId"`
+	NodeID         string         `json:"nodeId"`
+	OperatorID     string         `json:"operatorId"`
+	HostID         string         `json:"hostId"`
+	BundleDigest   string         `json:"bundleDigest"`
+	OwnerID        string         `json:"ownerId"`
+	ProjectID      int64          `json:"projectId"`
+	ServiceID      string         `json:"serviceId"`
+	EnvironmentID  string         `json:"environmentId"`
+	RequestID      string         `json:"requestId"`
+	ExecutionID    string         `json:"executionId"`
+	VolumeID       string         `json:"volumeId"`
+	Generation     int64          `json:"generation"`
+	Sequence       int64          `json:"sequence"`
+	LeaseIssuedAt  int64          `json:"leaseIssuedAt"`
+	LeaseExpiresAt int64          `json:"leaseExpiresAt"`
+	IssuedAt       int64          `json:"issuedAt"`
+	ExpiresAt      int64          `json:"expiresAt"`
 	executionLimits
 }
 
@@ -69,12 +77,19 @@ const serviceStopGrace = 30 * time.Second
 const cleanupTimeout = 30 * time.Second
 
 func (cmd executionCommand) isService() bool {
-	return cmd.Release != nil && cmd.Release.Image != ""
+	return cmd.Postgres != nil || (cmd.Release != nil && cmd.Release.Image != "")
+}
+
+func (cmd executionCommand) stopGrace() time.Duration {
+	if cmd.Postgres != nil {
+		return 60 * time.Second
+	}
+	return serviceStopGrace
 }
 
 func (cmd executionCommand) commandTimeout() time.Duration {
 	if cmd.Action == "stop" && cmd.isService() {
-		return serviceStopGrace + cleanupTimeout
+		return cmd.stopGrace() + cleanupTimeout
 	}
 	return cleanupTimeout
 }
@@ -111,16 +126,21 @@ func (cmd executionCommand) valid(now int64) bool {
 	if cmd.IssuedAt <= 0 || cmd.ExpiresAt <= cmd.IssuedAt || !cmd.validPayload() {
 		return false
 	}
+	validResources := cmd.CPU >= 500 && cmd.CPU <= 4000 && cmd.Memory >= 256000000 && cmd.Memory <= 8000000000 &&
+		cmd.Storage >= 256000000 && cmd.Storage <= 20000000000 && cmd.HostMemory <= 128<<30
 	switch cmd.Workload {
+	case "database":
+		validResources = (cmd.CPU == 250 || cmd.CPU == 500 || (cmd.CPU >= 1000 && cmd.CPU <= 16000 && cmd.CPU%1000 == 0) ||
+			(cmd.CPU >= 18000 && cmd.CPU <= 56000 && cmd.CPU%2000 == 0)) &&
+			cmd.Memory == cmd.CPU*4000000 && cmd.Storage >= 1000000000 && cmd.Storage <= 200000000000 && cmd.HostMemory <= 256<<30
 	case "frontend", "backend", "build", "task-attempt", "customer-hook-attempt":
 	default:
 		return false
 	}
 	return cmd.OwnerID != "" && len(cmd.OwnerID) <= 128 && cmd.OperatorID != "" && cmd.ProjectID > 0 &&
 		digestPattern.MatchString(cmd.HostID) && digestPattern.MatchString(cmd.BundleDigest) &&
-		cmd.CPU >= 500 && cmd.CPU <= 4000 && cmd.Memory >= 256000000 && cmd.Memory <= 8000000000 &&
-		cmd.HostCPU >= cmd.CPU+250 && cmd.HostCPU <= 64000 && cmd.HostMemory >= cmd.Memory+(1<<30) && cmd.HostMemory <= 128<<30 &&
-		cmd.Filesystem >= 64<<20 && cmd.Filesystem <= 4<<30 && cmd.Storage >= 256000000 && cmd.Storage <= 20000000000 &&
+		validResources &&
+		cmd.HostCPU >= cmd.CPU+250 && cmd.HostCPU <= 64000 && cmd.HostMemory >= cmd.Memory+(1<<30) && cmd.Filesystem >= 64<<20 && cmd.Filesystem <= 4<<30 &&
 		cmd.Pids > 0 && cmd.Pids <= 512 && cmd.Files > 0 && cmd.Files <= 8192 &&
 		cmd.LogBytes > 0 && cmd.LogBytes <= 250000000 && cmd.LogRate > 0 && cmd.LogRate <= 1000000
 }

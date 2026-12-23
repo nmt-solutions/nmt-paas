@@ -234,6 +234,9 @@ function owned(scope: Scope, table: typeof secrets | typeof config = secrets) {
     eq(table.projectId, scope.projectId),
     eq(table.serviceId, scope.serviceId),
     eq(table.environmentId, scope.environmentId),
+    // Managed database roles never participate in user secret operations,
+    // even for a caller who knows the exact internal UUID.
+    sql`${table.name} not like '@postgres/%'`,
   );
 }
 
@@ -456,6 +459,121 @@ export const removeExposedArtifact = Effect.fnUntraced(function* (
     await custody.removed(approval.id);
   });
 });
+
+// A stale restore must also close existing SQL sessions. Compare the
+// envelopes without recovering a password on the connection path.
+export async function currentPostgresAccess(
+  tx: Transaction,
+  scope: Scope,
+  run: { volumeId: string; executionId: string },
+  custody: SecretCustody["Service"],
+  change?: { version: number; addresses: readonly string[] },
+) {
+  const [consumer] = await tx
+    .select({
+      id: secrets.id,
+      digest: sql<string>`encode(sha256(convert_to(${versions.ciphertext}, 'UTF8')), 'hex')`,
+    })
+    .from(secrets)
+    .innerJoin(
+      versions,
+      and(
+        eq(versions.secretId, secrets.id),
+        eq(versions.version, secrets.version),
+      ),
+    )
+    .where(
+      and(
+        eq(secrets.projectId, scope.projectId),
+        eq(secrets.ownerId, scope.ownerId),
+        eq(secrets.serviceId, scope.serviceId),
+        eq(secrets.environmentId, scope.environmentId),
+        eq(secrets.name, `@postgres/${run.volumeId}/consumer`),
+        eq(secrets.version, 1),
+        eq(versions.keyVersion, 1),
+        isNull(secrets.revokedAt),
+        isNull(versions.consumer),
+      ),
+    );
+  if (!consumer) throw new SecretError({ status: 404 });
+  return custody.postgresAccess(
+    scope,
+    run.volumeId,
+    run.executionId,
+    consumer,
+    change,
+  );
+}
+
+// PostgreSQL identities are separate envelopes in the same custody and
+// retirement inventory. Their names cannot be created by the secret editor.
+export async function postgresPassword(
+  tx: Transaction,
+  scope: Scope,
+  volumeId: string,
+  role: "admin" | "consumer",
+  root: Roots,
+  custody: SecretCustody["Service"],
+  initialize = false,
+) {
+  const name = `@postgres/${volumeId}/${role}`;
+  const [row] = await tx
+    .select({ secret: secrets, version: versions })
+    .from(secrets)
+    .innerJoin(
+      versions,
+      and(
+        eq(versions.secretId, secrets.id),
+        eq(versions.version, secrets.version),
+      ),
+    )
+    .where(
+      and(
+        eq(secrets.projectId, scope.projectId),
+        eq(secrets.ownerId, scope.ownerId),
+        eq(secrets.serviceId, scope.serviceId),
+        eq(secrets.environmentId, scope.environmentId),
+        eq(secrets.name, name),
+        isNull(secrets.revokedAt),
+        isNull(versions.consumer),
+      ),
+    );
+  if (!row && initialize) {
+    const material = Redacted.make(
+      Buffer.from(randomBytes(32).toString("hex")),
+    );
+    try {
+      const [created] = await tx
+        .insert(secrets)
+        .values({ ...scope, name })
+        .returning();
+      if (!created) throw new SecretError({ status: 503 });
+      const secret = { ...created, keyVersion: 1, consumer: null };
+      const ciphertext = seal(secret, root, material);
+      await tx.insert(versions).values({
+        secretId: secret.id,
+        version: 1,
+        keyVersion: 1,
+        ciphertext,
+      });
+      const event = await audit(tx, scope, "create", secret);
+      await custody.save(secret, event, ciphertext);
+      return material;
+    } catch (error) {
+      dispose(material);
+      throw error;
+    }
+  }
+  if (!row) throw new SecretError({ status: 409 });
+  const secret = {
+    ...row.secret,
+    consumer: null,
+    keyVersion: row.version.keyVersion,
+  };
+  await custody.requireCurrent(secret, row.version.ciphertext);
+  await audit(tx, scope, "verify", secret);
+  return recover(secret, root, row.version.ciphertext);
+}
 
 async function currentVersion(
   tx: Transaction,

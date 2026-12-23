@@ -1,0 +1,228 @@
+import { execFileSync, fork } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { resolve, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Client } from "pg";
+import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
+import type { testNode } from "../../../../tests/preflight-fixture";
+import { domainTLS } from "./domain-tls";
+
+async function freePort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  server.close();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  return address.port;
+}
+
+// This fixture needs a local PostgreSQL 18.6 distribution on PATH. It has
+// no connection to a developer's cluster, configuration or credentials.
+export async function postgresFixture(
+  node: ReturnType<typeof testNode>,
+  dir: string,
+  env: Record<string, string>,
+) {
+  const port = await freePort();
+  const { image } = JSON.parse(
+    await readFile(join(dir, "src/config/postgresql.json"), "utf8"),
+  );
+  await writeFile(
+    join(dir, "src/config/postgresql.json"),
+    JSON.stringify({
+      enabled: true,
+      image,
+      externalDomain: "sql.example.invalid",
+      passed: [
+        "P02",
+        "P03",
+        "P04",
+        "P07",
+        "P08",
+        "P09",
+        "P11",
+        "P12",
+        "P13",
+        "P15",
+      ],
+    }),
+  );
+  const manager = fork(
+    new URL("./postgres-manager.fixture.ts", import.meta.url),
+    [],
+    {
+      cwd: dir,
+      execArgv: [
+        "--import",
+        pathToFileURL(resolve("tests/server-only.mjs")).href,
+        "--import",
+        "tsx",
+      ],
+      env: { ...env, NODE_ENV: "test", TEMP: dir, HOME: dir },
+    },
+  );
+  const sourceId = randomUUID();
+  const ports = { private: 0, external: 0, service: 0, unrelated: 0 };
+  let cluster: string | undefined;
+  let writer: string | undefined;
+  let serviceId: string | undefined;
+  // Inherit executable lookup only, never a local PG connection or key.
+  const system = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) =>
+      ["path", "systemroot"].includes(name.toLowerCase()),
+    ),
+  );
+  const command = (binary: string, args: string[]) =>
+    execFileSync(binary, args, {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 20_000,
+      env: {
+        NODE_ENV: "test",
+        ...system,
+        TEMP: dir,
+        HOME: dir,
+        USERPROFILE: dir,
+      },
+    });
+  const stop = () => {
+    if (cluster && writer) {
+      command("pg_ctl", ["-D", cluster, "-m", "fast", "-w", "stop"]);
+      writer = undefined;
+    }
+  };
+  return {
+    sourceId,
+    async close() {
+      if (manager.connected) {
+        const exited = once(manager, "exit");
+        manager.disconnect();
+        await exited;
+      }
+      stop();
+    },
+    async execute(scope: ExecutionCommand) {
+      if (!scope.postgres || scope.postgres.image !== image) return null;
+      if (scope.action === "start") {
+        if (writer) return null;
+        const volume = join(dir, "volumes", scope.volumeId);
+        const data = join(volume, "data");
+        const bootstrap = randomBytes(30).toString("hex");
+        if (scope.postgres.initialize) {
+          await mkdir(join(dir, "volumes"), { recursive: true });
+          await mkdir(volume);
+          const password = join(volume, "bootstrap");
+          await writeFile(password, bootstrap + "\n", { mode: 0o600 });
+          try {
+            command("initdb", [
+              "-D",
+              data,
+              "-U",
+              "postgres",
+              "-A",
+              "scram-sha-256",
+              "--no-locale",
+              "-E",
+              "UTF8",
+              "--pwfile=" + password,
+            ]);
+          } finally {
+            await rm(password);
+          }
+          const { cert, key } = domainTLS(
+            [
+              `${scope.serviceId}.postgres.internal`,
+              `${scope.serviceId}.sql.example.invalid`,
+            ],
+            dir,
+          );
+          await writeFile(join(data, "server.key"), key, { mode: 0o600 });
+          await writeFile(join(data, "server.crt"), cert);
+          await writeFile(
+            join(data, "pg_hba.conf"),
+            "hostssl postgres postgres ::1/128 scram-sha-256\n" +
+              "hostssl postgres nmt_consumer 127.0.0.1/32 scram-sha-256\n",
+          );
+        } else if (
+          data !== cluster ||
+          !(await readFile(join(data, "PG_VERSION"), "utf8")).startsWith("18")
+        )
+          return null;
+        cluster = data;
+        command("pg_ctl", [
+          "-D",
+          data,
+          "-l",
+          join(volume, "log"),
+          "-o",
+          `-h 127.0.0.1,::1 -p ${port} -c ssl=on -c unix_socket_directories= -c log_min_error_statement=panic`,
+          "-w",
+          "start",
+        ]);
+        writer = scope.executionId;
+        serviceId = scope.serviceId;
+        const id = randomUUID();
+        const response = once(manager, "message");
+        manager.send({
+          scope,
+          id,
+          sourceId,
+          port,
+          bootstrap,
+          ca: await readFile(join(data, "server.crt"), "utf8"),
+        });
+        const [reply] = await response;
+        if (reply.id !== id || !reply.ready) return null;
+        Object.assign(ports, reply.ports);
+      }
+      if (scope.action === "stop" && writer === scope.executionId) stop();
+      const receipt = node.execute(scope);
+      const guest = node.vms.get(scope.executionId);
+      if (!guest || !receipt) return receipt;
+      if (writer !== guest.executionId) return null;
+      return node.attest(scope, {
+        state: "running",
+        bootId: guest.bootId,
+        credentialId: guest.credentialId,
+        image,
+        stage: "ready",
+      });
+    },
+    async denied(channel: keyof typeof ports, password: string, tls = true) {
+      try {
+        const client = await this.client(channel, password, tls);
+        await client.end();
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    async client(channel: keyof typeof ports, password: string, tls = true) {
+      if (!ports[channel] || !serviceId || !cluster)
+        throw new Error("Missing fixture attachment");
+      const domain =
+        channel === "external" ? "sql.example.invalid" : "postgres.internal";
+      const client = new Client({
+        host: "127.0.0.1",
+        port: ports[channel],
+        user: "nmt_consumer",
+        database: "postgres",
+        ssl: tls
+          ? {
+              ca: await readFile(join(cluster, "server.crt")),
+              servername: `${serviceId}.${domain}`,
+            }
+          : false,
+        password,
+        connectionTimeoutMillis: 3000,
+      });
+      client.on("error", () => {});
+      await client.connect();
+      return client;
+    },
+  };
+}

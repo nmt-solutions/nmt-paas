@@ -1,0 +1,50 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { consoleSession } from "@/services/console-session";
+import {
+  PostgresCommand,
+  postgresAccess,
+  consumerPassword,
+} from "@/services/postgres";
+import { SecretRoot, SecretTarget } from "@/services/scoped-secrets";
+import { SecretCustody } from "@/services/secret-custody";
+
+type Context =
+  RouteContext<"/api/projects/[projectId]/services/[serviceId]/postgres">;
+
+export async function POST(request: Request, context: Context) {
+  const program = Effect.gen(function* () {
+    const session = yield* Effect.tryPromise(consoleSession);
+    if (!session || request.headers.has("authorization")) {
+      return new Response(null, { status: 401 });
+    }
+    const target = yield* Schema.decodeUnknownEffect(SecretTarget)(
+      yield* Effect.promise(() => context.params),
+    );
+    const body = yield* Effect.tryPromise(() => request.json());
+    const input = yield* Schema.decodeUnknownEffect(PostgresCommand)(body, {
+      onExcessProperty: "error",
+    });
+    const scope = { ...target, ...input, ownerId: session.user.id };
+    if (input.action === "password") return yield* consumerPassword(scope);
+    return Response.json(yield* postgresAccess(scope, input), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  });
+  return Effect.runPromise(
+    program.pipe(
+      Effect.scoped,
+      Effect.provide(SecretRoot.layer),
+      Effect.provide(SecretCustody.layer),
+      Effect.catch((error) =>
+        Effect.succeed(
+          new Response(null, {
+            status: error._tag === "SecretError" ? error.status : 400,
+            headers: { "Cache-Control": "private, no-store" },
+          }),
+        ),
+      ),
+    ),
+    { signal: request.signal },
+  );
+}

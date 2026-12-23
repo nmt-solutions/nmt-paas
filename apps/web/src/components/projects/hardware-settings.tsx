@@ -8,6 +8,7 @@ import { useState } from "react";
 import type { ProjectServices, ServiceHardware } from "@repo/database/schema";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
+import { PostgresSettings } from "./postgres-settings";
 import activation from "@/config/activation.json";
 import {
   Dialog,
@@ -183,6 +184,7 @@ function HardwareForm({
           start?.state === "recovery" ||
           (activation.publicWorkloads && available && !editing)) && (
           <StartControls
+            database={service.kind === "database"}
             allowCheck={
               service.kind !== "database" && activation.publicWorkloads
             }
@@ -298,12 +300,14 @@ function HardwareForm({
 }
 
 function StartControls({
+  database,
   allowCheck,
   target,
   selection,
   start,
   refresh,
 }: {
+  database: boolean;
   allowCheck: boolean;
   target: { projectId: number; serviceId: string; hook: boolean };
   selection: ServiceHardware;
@@ -338,26 +342,30 @@ function StartControls({
           <>
             <p role="status">
               {execution.state === "running"
-                ? "VM running · Check only"
+                ? database
+                  ? "PostgreSQL 18.6 running"
+                  : "VM running · Check only"
                 : "Recovery required · Hardware held"}
             </p>
             <div className="flex gap-2">
-              <Button
-                size="sm"
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => act("inspect")}
-              >
-                Inspect
-              </Button>
+              {(!database || execution.state !== "running") && (
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => act("inspect")}
+                >
+                  Inspect
+                </Button>
+              )}
               <Button
                 size="sm"
                 type="button"
                 disabled={busy}
                 onClick={() => act("stop")}
               >
-                Stop VM
+                {database ? "Stop database" : "Stop VM"}
               </Button>
             </div>
           </>
@@ -381,6 +389,20 @@ function StartControls({
                 </p>
               )}
             </div>
+            {database &&
+              start.canProvisionDatabase &&
+              start.state === "reserved" && (
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => act("start")}
+                >
+                  {start.retainedDatabase
+                    ? "Start database"
+                    : "Provision PostgreSQL"}
+                </Button>
+              )}
             {allowCheck && start.state === "reserved" && (
               <Button
                 size="sm"
@@ -413,8 +435,13 @@ function StartControls({
               {start?.reason === "size" && "Size unavailable · "}
               {start?.state === "expired" && "Wait expired · "}
               {execution?.state === "failed" &&
-                "VM check failed · Cleaned up · "}
-              {execution?.state === "stopped" && "VM stopped · "}
+                (database
+                  ? "Database failed · Data retained · "
+                  : "VM check failed · Cleaned up · ")}
+              {execution?.state === "stopped" &&
+                (database
+                  ? "Database stopped · Data retained · "
+                  : "VM stopped · ")}
               {start?.state === "released" &&
                 !execution &&
                 "Reservation released · "}
@@ -451,6 +478,18 @@ function StartControls({
           untouched.
         </p>
       )}
+      {held && execution?.postgres && execution.state === "running" && (
+        <PostgresSettings
+          key={execution.executionId}
+          target={{
+            projectId: target.projectId,
+            serviceId: target.serviceId,
+            environmentId: start.environmentId,
+            executionId: execution.executionId,
+            requestId: start.requestId,
+          }}
+        />
+      )}
       {execution && (
         <details className="min-w-0 text-xs text-muted-foreground">
           <summary className="cursor-pointer">Execution details</summary>
@@ -475,7 +514,7 @@ function StartControls({
                 <dd className="break-all font-mono">{execution.bootId}</dd>
               </>
             )}
-            <dt>Temporary volume</dt>
+            <dt>{database ? "Persistent volume" : "Temporary volume"}</dt>
             <dd className="break-all font-mono">{execution.volumeId}</dd>
             <dt>Time limit</dt>
             <dd>{new Date(execution.expiresAt).toLocaleString()}</dd>

@@ -64,6 +64,7 @@ interface ConsoleFixture {
 type ConsoleWorker = {
   consoleApp: ConsoleFixture;
   integrations:
+    | "postgres"
     | "pending"
     | "identity"
     | "import"
@@ -92,15 +93,17 @@ export const test = base.extend<object, ConsoleWorker>({
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
       const integrations =
-        suite === "apply" ||
-        suite === "push" ||
-        suite === "replacement" ||
-        suite === "lifecycle" ||
-        suite === "retirement" ||
-        suite === "apps" ||
-        suite === "resize"
-          ? "release"
-          : suite;
+        suite === "postgres"
+          ? "capacity"
+          : suite === "apply" ||
+              suite === "push" ||
+              suite === "replacement" ||
+              suite === "lifecycle" ||
+              suite === "retirement" ||
+              suite === "apps" ||
+              suite === "resize"
+            ? "release"
+            : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
       // Match apps/web's depth so the same reviewed catalog resolves in both.
       const root = await mkdtemp(resolve("../../.console-e2e-"));
@@ -241,7 +244,11 @@ export const test = base.extend<object, ConsoleWorker>({
         const databaseURL = `postgres://postgres@${postgres.getServerConn()}/postgres`;
         let custodyURL: string | undefined;
         let custody: PGlite | undefined;
-        if (integrations === "secrets" || integrations === "release") {
+        if (
+          integrations === "secrets" ||
+          integrations === "release" ||
+          suite === "postgres"
+        ) {
           custody = await PGlite.create(join(root, "custody"));
           cleanup.defer(() => custody!.close());
           await custody.exec(
@@ -295,9 +302,13 @@ export const test = base.extend<object, ConsoleWorker>({
 
         const encryptionKey = randomBytes(32).toString("hex");
         const serviceKey = randomBytes(32).toString("hex");
-        if (integrations === "release") {
+        if (integrations === "release" || suite === "postgres") {
+          const connect =
+            suite === "postgres"
+              ? host.setupPostgres
+              : host.releases.connect.bind(host.releases);
           cleanup.defer(
-            await host.releases.connect(dir, {
+            await connect(dir, {
               DEV_DATABASE_URL: databaseURL,
               PROD_DATABASE_URL: databaseURL,
               BASE_DOMAIN: "example.invalid",

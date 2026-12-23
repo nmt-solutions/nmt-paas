@@ -109,6 +109,43 @@ function authority(client: ReturnType<typeof session>) {
       );
       if (!result.rows[0]?.complete) throw new SecretError({ status: 409 });
     },
+    async postgresAccess(
+      scope: Scope,
+      volumeId: string,
+      executionId: string,
+      consumer: { id: string; digest: string },
+      change?: { version: number; addresses: readonly string[] },
+    ) {
+      const values: unknown[] = [
+        ...identity(scope),
+        `@postgres/${volumeId}/consumer`,
+        executionId,
+        consumer.id,
+        consumer.digest,
+      ];
+      const active = `SELECT id FROM "SecretAuthority" WHERE ${scopeWhere}
+        AND name=$5 AND "revokedAt" IS NULL AND version=1 AND consumer IS NULL
+        AND id=$7 AND "keyVersion"=1 AND encode(sha256(convert_to(ciphertext,'UTF8')), 'hex')=$8`;
+      let statement = `SELECT coalesce(version,0) AS version, coalesce(addresses,'{}') AS addresses
+        FROM (${active}) a LEFT JOIN "PostgresAccess" p ON p."secretId"=a.id AND p."executionId"=$6`;
+      if (change) {
+        values.push(change.addresses);
+        if (change.version === 0) {
+          statement = `INSERT INTO "PostgresAccess" ("secretId","executionId",version,addresses)
+            SELECT id,$6,1,$9 FROM (${active}) a ON CONFLICT DO NOTHING RETURNING version,addresses`;
+        } else {
+          values.push(change.version);
+          statement = `UPDATE "PostgresAccess" SET version=version+1,addresses=$9,"changedAt"=statement_timestamp()
+            WHERE "secretId"=(${active}) AND "executionId"=$6 AND version=$10 RETURNING version,addresses`;
+        }
+      }
+      const result = await client.query<{
+        version: number;
+        addresses: string[];
+      }>(statement, values);
+      if (result.rows.length !== 1) throw new SecretError({ status: 409 });
+      return result.rows[0]!;
+    },
     async exposure(
       scope: Scope,
       secretId: string,

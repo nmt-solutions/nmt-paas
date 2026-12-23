@@ -7,6 +7,9 @@ import {
   ListChecks,
   Server,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useTRPC } from "@/trpc/client";
+import postgres from "@/config/postgresql.json";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectServices } from "@repo/database/schema";
@@ -113,6 +116,33 @@ export function ServiceFields({
   );
 }
 
+function DatabaseStatus({
+  projectId,
+  serviceId,
+}: {
+  projectId: number;
+  serviceId: string;
+}) {
+  const trpc = useTRPC();
+  const { data } = useQuery(
+    trpc.project.startStatus.queryOptions(
+      { projectId, serviceId, hook: false },
+      {
+        enabled: postgres.enabled,
+        retry: false,
+        gcTime: 0,
+        refetchInterval: 5000,
+      },
+    ),
+  );
+  if (data?.state === "recovery") {
+    return data.execution?.state === "running"
+      ? "PostgreSQL 18.6 running"
+      : "Recovery required";
+  }
+  return "Not running";
+}
+
 export function ServiceRow({
   service,
   projectId,
@@ -149,7 +179,11 @@ export function ServiceRow({
           <span
             className={status?.serving ? "font-medium text-success" : undefined}
           >
-            {status?.state ?? "Not running"}
+            {service.kind === "database" ? (
+              <DatabaseStatus projectId={projectId} serviceId={service.id} />
+            ) : (
+              (status?.state ?? "Not running")
+            )}
           </span>
         </p>
         {service.source && (

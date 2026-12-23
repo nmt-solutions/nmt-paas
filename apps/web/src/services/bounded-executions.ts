@@ -30,6 +30,7 @@ import { lockAccountPlan, recordAppUsage } from "./account";
 import { admitQueuedPushes } from "./automatic-releases";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { fresh } from "./node-enrollment";
+import { PostgresAdmission } from "./postgres-admission";
 import { catalog, planTerms } from "./platform-catalog";
 import {
   observeProduction,
@@ -93,11 +94,14 @@ const leaseMs = limits.executionLeaseSeconds * 1000;
 const heartbeatMs = limits.heartbeatSeconds * 1000;
 const renewalMs = limits.leaseRenewalSeconds * 1000;
 const confirmationMs = limits.hardKillConfirmationTimeoutSeconds * 1000;
+const databaseGraceMs = limits.databaseStopGraceSeconds * 1000;
 const serviceGraceMs = limits.serviceStopGraceSeconds * 1000;
 
 function confirmationDeadline(run: Execution) {
   return (
-    run.operationAt + confirmationMs + (run.serviceStop ? serviceGraceMs : 0)
+    run.operationAt +
+    confirmationMs +
+    (run.serviceStop ? (run.postgres ? databaseGraceMs : serviceGraceMs) : 0)
   );
 }
 
@@ -208,6 +212,10 @@ function executionIdentity(request: Start, run: Execution) {
     run.issuedAt,
     run.expiresAt,
   ];
+  if (run.postgres) {
+    const { version, image, initialize, protectedBytes } = run.postgres;
+    scope.push(version, image, String(initialize), protectedBytes);
+  }
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
@@ -544,6 +552,7 @@ async function claim(
   input: Operation,
   build: boolean,
   evidence: unknown,
+  approval: { image: string } | null,
 ) {
   const scope = await authorize(tx, ownerId, input, build);
   const { account, service, key, request } = scope;
@@ -569,7 +578,8 @@ async function claim(
   if (
     !nodeId ||
     !allocation ||
-    workload === "database" ||
+    (workload === "database" &&
+      (request.release || service.kind !== "database")) ||
     workload === "maintenance"
   )
     throw new ProjectUnavailable();
@@ -593,6 +603,50 @@ async function claim(
         );
     if (!isDeepStrictEqual(eligible, hardware)) throw new SizeUnavailable();
 
+    let postgres: Execution["postgres"];
+    let retained: string | undefined;
+    if (workload === "database") {
+      if (!approval) throw new SizeUnavailable();
+      // A failed attempt may already have created durable data. Only a
+      // signed detach for this exact writer can authorize another mount.
+      const [previous] = await tx
+        .select()
+        .from(starts)
+        .where(
+          and(
+            eq(starts.serviceId, service.id),
+            eq(starts.workload, "database"),
+            isNotNull(starts.execution),
+          ),
+        )
+        .orderBy(desc(sql`(${starts.execution}->>'generation')::bigint`))
+        .limit(1);
+      if (previous) {
+        const run = previous.execution;
+        if (
+          !run?.postgres ||
+          !run.cleanupReceipt ||
+          previous.state !== "released" ||
+          previous.ownerId !== ownerId ||
+          previous.projectId !== request.projectId ||
+          previous.environmentId !== request.environmentId ||
+          previous.nodeId !== nodeId ||
+          previous.hardware.storageBytes !== hardware.storageBytes ||
+          run.postgres.image !== approval.image ||
+          run.retainedVolumeId !== run.volumeId ||
+          run.issuedIdentity !== executionIdentity(previous, run)
+        )
+          throw new SizeUnavailable();
+        retained = run.volumeId;
+      }
+      postgres = {
+        version: "18.6",
+        image: approval.image,
+        initialize: !retained,
+        protectedBytes: allocation.protectedBytes,
+      };
+    }
+
     if (request.release) await validateRelease(tx, request, service);
     // The diagnostic still has a hard two-minute cap. Reserve the whole
     // build, or a renewable lease of the service's monthly allocation.
@@ -607,6 +661,8 @@ async function claim(
       )?.[1];
       if (!profile) throw new SizeUnavailable();
       duration = profile.timeoutSeconds * 1000;
+    } else if (postgres) {
+      duration = leaseMs;
     } else if (request.release) {
       duration = overlapMs;
     }
@@ -650,11 +706,13 @@ async function claim(
         : {}),
       operationId,
       executionId: randomUUID(),
-      volumeId: request.release?.resume?.volumeId ?? randomUUID(),
+      ...(postgres && { postgres }),
+      volumeId: retained ?? request.release?.resume?.volumeId ?? randomUUID(),
       issuedAt: clock.now,
-      expiresAt: request.release?.image
-        ? clock.periodEnd
-        : clock.now + duration,
+      expiresAt:
+        postgres || request.release?.image
+          ? clock.periodEnd
+          : clock.now + duration,
       state: "unknown",
     };
     guard = and(
@@ -676,7 +734,7 @@ async function claim(
     if (!clock) throw new DefinitionUnavailable();
     const now = clock.now;
     if (
-      request.release &&
+      (request.release || previous.postgres) &&
       action === "inspect" &&
       !incidentReason(previous, now)
     )
@@ -705,7 +763,8 @@ async function claim(
       sequence: previous.sequence + 1,
       operationId,
       operationAt: now,
-      serviceStop: action === "stop" && !!request.release?.image,
+      serviceStop:
+        action === "stop" && !!(previous.postgres || request.release?.image),
       pending: true,
       state: "unknown",
     };
@@ -751,6 +810,7 @@ async function claim(
       if (renew) {
         if (
           account.plan !== request.plan ||
+          (previous.postgres && approval?.image !== previous.postgres.image) ||
           (request.release && !releasesEnabled)
         )
           throw new SizeUnavailable();
@@ -809,10 +869,12 @@ async function claim(
     maxOpenFiles: terms.maxOpenFiles,
     logRate: terms.maxLogBytesPerSecondPerExecution,
     logBytes: terms.maxLogBytesPerExecution,
+    ...(execution.postgres && { postgres: execution.postgres }),
     ...(request.release ? { release: releasePayload(request.release) } : {}),
   };
   if (action === "start") {
     execution.issuedIdentity = executionIdentity(request, execution);
+    if (execution.postgres) execution.postgresGrant = buildGrant(command);
   }
   if (action === "start" && build && request.release) {
     if (request.release.provenance?.outcome !== "staged")
@@ -835,9 +897,10 @@ function budget(item: Start, leaseEnd?: number) {
       ? item.hardware.milliCu * overlapMs
       : 0;
   }
-  const end = item.release?.image
-    ? Math.min(run.expiresAt, leaseEnd ?? run.leaseExpiresAt)
-    : run.expiresAt;
+  const end =
+    run.postgres || item.release?.image
+      ? Math.min(run.expiresAt, leaseEnd ?? run.leaseExpiresAt)
+      : run.expiresAt;
   const successor = (run.resizeHold?.milliCu ?? 0) * overlapMs;
   return item.hardware.milliCu * (end - run.issuedAt) + successor;
 }
@@ -862,8 +925,9 @@ const execute = Effect.fn("execute")(function* (
   build: boolean,
 ) {
   const evidence = yield* RuntimeEvidence;
+  const approval = yield* PostgresAdmission;
   const claimed = yield* transaction((tx) =>
-    claim(tx, ownerId, input, build, evidence),
+    claim(tx, ownerId, input, build, evidence, approval),
   );
   if (!claimed) return;
   const { command, publicKey } = claimed;
@@ -875,8 +939,11 @@ const execute = Effect.fn("execute")(function* (
     Effect.timeoutOrElse({
       duration:
         confirmationMs +
-        (command.action === "stop" && command.release?.image
-          ? serviceGraceMs
+        (command.action === "stop" &&
+        (command.postgres || command.release?.image)
+          ? command.postgres
+            ? databaseGraceMs
+            : serviceGraceMs
           : 0),
       orElse: () => Effect.succeed(null),
     }),
@@ -931,6 +998,9 @@ const execute = Effect.fn("execute")(function* (
       !result ||
       late ||
       differentGuest ||
+      (run.postgres &&
+        result.state === "running" &&
+        (result.stage !== "ready" || !run.postgresReady)) ||
       (result.state === "running" && (run.stopRequested || expired))
     ) {
       await rollback(tx, request, service, run);
@@ -1021,7 +1091,11 @@ const execute = Effect.fn("execute")(function* (
       })
       .where(key)
       .returning();
-    if (released && result.runningMs !== undefined && request.release?.image) {
+    if (
+      released &&
+      result.runningMs !== undefined &&
+      (run.postgres || request.release?.image)
+    ) {
       await recordAppUsage(
         tx,
         ownerId,

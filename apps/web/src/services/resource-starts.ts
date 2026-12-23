@@ -30,6 +30,7 @@ import {
 } from "./capacity-policy";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { capacity, fresh, inspectNode } from "./node-enrollment";
+import { postgresEnabled } from "./postgres-admission";
 import { catalog, planTerms } from "./platform-catalog";
 import {
   DefinitionUnavailable,
@@ -83,8 +84,21 @@ export const checkStatus = {
 };
 
 function status(
-  { requestId, state, reason, deadline, execution, release }: Start,
-  checkState?: { expiredCheck: boolean; unavailable: boolean },
+  {
+    requestId,
+    state,
+    reason,
+    deadline,
+    execution,
+    release,
+    workload,
+    environmentId,
+  }: Start,
+  checkState?: {
+    expiredCheck: boolean;
+    unavailable: boolean;
+    retainedDatabase?: boolean;
+  },
 ) {
   const check = execution && {
     executionId: execution.executionId,
@@ -92,6 +106,7 @@ function status(
     heartbeatAt: execution.heartbeatAt,
     leaseExpiresAt: execution.leaseExpiresAt,
     volumeId: execution.volumeId,
+    postgres: execution.postgres?.version,
     state: checkState?.unavailable
       ? ("unavailable" as const)
       : checkState?.expiredCheck && execution.state === "running"
@@ -102,11 +117,14 @@ function status(
   };
   return {
     requestId,
+    environmentId,
     state,
     reason,
     deadline,
     execution: check,
     isRelease: !!release,
+    canProvisionDatabase: workload === "database" && postgresEnabled,
+    retainedDatabase: !!checkState?.retainedDatabase,
   };
 }
 
@@ -120,6 +138,10 @@ export const startStatus = Effect.fn("startStatus")(function* (
         .select({
           start: starts,
           expired: sql<boolean>`${expiredWait}`,
+          retainedDatabase: sql<boolean>`${starts.workload}='database' and exists(
+            select 1 from "ResourceStarts" prior where prior."serviceId"=${starts.serviceId}
+            and prior.workload='database' and prior.state='released'
+            and prior.execution->>'retainedVolumeId' is not null)`,
           ...checkStatus,
         })
         .from(starts)
@@ -295,6 +317,7 @@ export async function assessCapacity(
   const retained = await tx
     .selectDistinctOn([volumeId], {
       id: volumeId,
+      serviceId: starts.serviceId,
       allocation: starts.allocation,
       plan: starts.plan,
       workload: starts.workload,
@@ -305,18 +328,25 @@ export async function assessCapacity(
         eq(starts.nodeId, node.id),
         eq(starts.state, "released"),
         sql`${volumeId} is not null and (
-          ${starts.execution}->>'production'='serving' or exists (
+          ${starts.workload}='database' or ${starts.execution}->>'production'='serving' or exists (
             select 1 from ${ProjectServices}
             where ${ProjectServices.id}=${starts.serviceId}
               and ${ProjectServices.retirement} is not null
           ))`,
         sql`not exists (select 1 from "ResourceStarts" active
       where active."nodeId"=${node.id} and active.state in ('reserved','recovery')
-        and active.release->'resume'->>'volumeId'=${volumeId})`,
+        and (active.release->'resume'->>'volumeId'=${volumeId}
+          or (active.workload='database' and active."serviceId"=${starts.serviceId})))`,
       ),
     );
   for (const volume of retained) {
     if (volume.id === request.release?.resume?.volumeId) continue;
+    if (
+      request.workload === "database" &&
+      volume.workload === "database" &&
+      volume.serviceId === request.serviceId
+    )
+      continue;
     if (!volume.allocation) return "host" as const;
     heldOnNode.push({
       plan: volume.plan,
