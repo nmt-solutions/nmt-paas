@@ -147,6 +147,7 @@ test("local setup distributes only node connections and verification material to
       "API_APP_PORT=8080",
       "NODE_VERIFICATION_KEY=public",
       "NODE_SIGNING_KEY=private",
+      "NODE_RECEIPT_SIGNING_KEY=node-only",
       "WORKOS_API_KEY=private",
       "SECRET_AUTHORITY_DATABASE_URL=private",
       "SERVICE_SECRET_KEY=private",
@@ -164,6 +165,7 @@ test("local setup distributes only node connections and verification material to
   for (const workspace of workspaces) {
     const file = path.join(directory, workspace, ".env");
     const settings = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    assert.ok(!settings.includes("node-only"));
     if (workspace === "apps/web") {
       assert.ok(settings.includes("NODE_SIGNING_KEY"));
     } else {

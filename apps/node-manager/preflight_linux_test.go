@@ -7,7 +7,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -125,6 +127,23 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 	}
 }
 
+func TestPrivateNetworkPeer(t *testing.T) {
+	local := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("10.0.0.4"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.ParseIP("fd00::4"), Mask: net.CIDRMask(64, 128)},
+	}
+	for _, peer := range []string{"10.0.0.4:443", "[fd00::4]:443", "127.0.0.1:443", "192.0.2.1:443", "10.0.0.5:80"} {
+		if _, ok := privateNetworkPeer(peer, local); ok {
+			t.Fatalf("accepted invalid network peer %s", peer)
+		}
+	}
+	for _, peer := range []string{"10.0.0.5:443", "[fd00::5]:443"} {
+		if _, ok := privateNetworkPeer(peer, local); !ok {
+			t.Fatalf("rejected separate private network peer %s", peer)
+		}
+	}
+}
+
 func TestInstalledNodePreflight(t *testing.T) {
 	// Fixture root contains no devices or runtime. Never read the test machine.
 	root := t.TempDir()
@@ -140,8 +159,17 @@ func TestInstalledNodePreflight(t *testing.T) {
 	machine := strings.Repeat("a", 32)
 	write("/etc/machine-id", []byte(machine+"\n"))
 	write("/etc/nmt/preflight.json", []byte(`{"nodeId":"977aec51-b5bb-4189-8efa-65e26f128c41","ownerId":"user_owner","networkPeer":"127.0.0.1:443"}`))
-	pub, key, _ := ed25519.GenerateKey(rand.Reader)
-	write("/etc/nmt/preflight.key", key.Seed())
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", "invalid", base64.StdEncoding.EncodeToString(key)} {
+		t.Setenv("NODE_RECEIPT_SIGNING_KEY", invalid)
+		if _, err := readPreflightIdentity(root); err == nil {
+			t.Fatal("accepted missing or malformed receipt credentials")
+		}
+	}
+	t.Setenv("NODE_RECEIPT_SIGNING_KEY", base64.StdEncoding.EncodeToString(key.Seed()))
 	node, err := readPreflightIdentity(root)
 	if err != nil || node.HostID != fmt.Sprintf("%x", sha256.Sum256([]byte(machine))) || !node.Key.Public().(ed25519.PublicKey).Equal(pub) {
 		t.Fatal("unexpected node binding")
@@ -160,11 +188,5 @@ func TestInstalledNodePreflight(t *testing.T) {
 	}
 	if verifyStorageIO(filepath.Join(storage, "absent")) {
 		t.Fatal("missing mount was created")
-	}
-	if err := os.Chmod(filepath.Join(root, "etc/nmt/preflight.key"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readPreflightIdentity(root); err == nil {
-		t.Fatal("accepted a readable key")
 	}
 }

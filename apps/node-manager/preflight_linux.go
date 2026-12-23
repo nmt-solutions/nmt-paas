@@ -9,8 +9,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -65,12 +67,9 @@ func readPreflightIdentity(root string) (preflightIdentity, error) {
 	if err != nil || !machineID.MatchString(machine) || machine == strings.Repeat("0", 32) {
 		return preflightIdentity{}, unavailable
 	}
-	path := filepath.Join(root, "etc/nmt/preflight.key")
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return preflightIdentity{}, unavailable
-	}
-	seed, err := os.ReadFile(path)
+	// Each native manager receives its own signing credential at runtime.
+	// The shared setup process must never distribute this secret.
+	seed, err := base64.StdEncoding.Strict().DecodeString(os.Getenv("NODE_RECEIPT_SIGNING_KEY"))
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return preflightIdentity{}, unavailable
 	}
@@ -83,9 +82,29 @@ func readPreflightIdentity(root string) (preflightIdentity, error) {
 	}, nil
 }
 
-func networkHealthy(ctx context.Context, peer string) bool {
+func privateNetworkPeer(peer string, local []net.Addr) (netip.AddrPort, bool) {
 	target, err := netip.ParseAddrPort(peer)
-	if err != nil || !target.Addr().IsPrivate() || target.Port() != 443 || target.Addr().Zone() != "" {
+	if err != nil || !target.Addr().IsPrivate() || target.Port() != 443 || target.Addr().Zone() != "" || len(local) == 0 {
+		return netip.AddrPort{}, false
+	}
+	// A successful connection back to this host says nothing about the
+	// private network, even if the listener uses a private address.
+	for _, address := range local {
+		network, ok := address.(*net.IPNet)
+		if !ok || network.IP.Equal(net.IP(target.Addr().AsSlice())) {
+			return netip.AddrPort{}, false
+		}
+	}
+	return target, true
+}
+
+func networkHealthy(ctx context.Context, peer string) bool {
+	local, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	target, ok := privateNetworkPeer(peer, local)
+	if !ok {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

@@ -4,17 +4,20 @@
 
 - The primary [browser journey](console-status-and-logs.md) signs an operator
   into Admin, checks the owned inventory, verifies identity, enrolls a node,
-  rechecks failed and recovered capacity and reloads after revocation. Its
-  private provider and database cannot establish real machine readiness.
+  checks what happens when status updates stall, rechecks failed and
+  recovered capacity and reloads after revocation. Its private provider
+  and database cannot establish real machine readiness.
 - The operator API and disposable PostgreSQL exercise current ownership,
   concurrent bootstrap, lost responses, stale evidence and in-flight
   revocation. They cannot establish how the result is presented.
 - The SDK and private HTTP contract exercise scoped signatures, invalid
   claims, replay and transport failure against a loopback node. They do
   not prove private network deployment or measured hardware limits.
-- The Go adapter contracts exercise a restricted request and observable
-  effects on disposable probe resources. They cannot prove real KVM,
-  guest isolation, quota enforcement, or provider activation.
+- The Go adapter contracts exercise the node's local credential, a
+  restricted request, private peer selection and disposable probe resources.
+  Setup tests check that no shared workspace receives the node's signing
+  key. These checks cannot prove real KVM, guest isolation, quota
+  enforcement or provider activation.
 
 ## Enroll and withdraw capacity
 
@@ -37,8 +40,9 @@ requires [recent verification](console-sessions.md).
    available bytes. The display rounds down to hundredths of a decimal GB.
    Every new probe immediately withdraws the old advertisement. Reports
    expire two minutes after the request started, using database time. An
-   active Admin view polls every 2.5 seconds for changes. Refreshing the
-   page reads the last result without contacting the host.
+   active Admin view polls every 2.5 seconds for changes. If status updates
+   stall for ten seconds, the console hides capacity until it can refresh.
+   Refreshing the page reads the last result without contacting the host.
 4. **Revoke** permanently withdraws this identity, including pending approval.
    It wins against in-flight probes without waiting for the remote machine.
    Close the private tunnel and retire the key separately. This action
@@ -66,12 +70,15 @@ bundle and operator account. Protect provisioning files and parent directories
 from workloads and ordinary console writes. Keep working copies of private
 keys out of databases, logs and images.
 
-- Set `/etc/nmt/preflight.key` to the 32 raw bytes of the node's Ed25519 seed
-  in a regular owner-only file. Never provision the same seed twice.
+- Supply `NODE_RECEIPT_SIGNING_KEY` only to the native node manager at
+  runtime. It is the standard base64 encoding of the node's 32-byte Ed25519
+  seed. Keep it out of the shared workspace environment. Never reuse
+  a seed across nodes or supply the management signing key to a node.
 - Supply `/etc/nmt/preflight.json` with exactly three strings. `nodeId` is a
   fresh lowercase UUID. `ownerId` is the owning operator's WorkOS user ID.
   `networkPeer` is an approved **separate** private IP and port 443, with
-  brackets for IPv6. The peer must complete a TLS 1.3 handshake with an
+  brackets for IPv6. Addresses assigned to the node itself are rejected.
+  The peer must complete a TLS 1.3 handshake with an
   IP certificate trusted by the host. No URL, DNS lookup, redirect or
   application request is involved.
 - Register one row in `WorkloadNodes` with `id` and `ownerId` matching the

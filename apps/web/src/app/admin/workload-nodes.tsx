@@ -11,11 +11,13 @@ import type { AppRouter } from "@/trpc/routers/_app";
 
 type NodeInfo = inferRouterOutputs<AppRouter>["admin"]["nodes"][number];
 
+const refreshInterval = 2_500;
+
 function gigabytes(bytes: number) {
   return Math.floor(bytes / 1e7) / 100;
 }
 
-function NodeRow({ node }: { node: NodeInfo }) {
+function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
   const trpc = useTRPC();
   const client = useQueryClient();
   const [confirm, setConfirm] = useState(false);
@@ -29,14 +31,17 @@ function NodeRow({ node }: { node: NodeInfo }) {
   const selection = operation.variables;
   const { id, name, revision, capacity } = node;
   const pending = selection?.action === "revoke" ? "Revoking…" : "Checking…";
+  const unavailable =
+    stale && !node.revoked && (node.checking || node.enrolled);
+  const status = unavailable ? "Node status is unavailable." : node.status;
 
   return (
     <div className="space-y-3 border-t pt-4 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h3 className="font-semibold">{name}</h3>
-          <p role="status">{operation.isPending ? pending : node.status}</p>
-          {capacity && !operation.isPending && (
+          <p role="status">{operation.isPending ? pending : status}</p>
+          {capacity && !operation.isPending && !unavailable && (
             <p className="text-muted-foreground">
               {capacity.cpuMillicores / 1000} vCPU ·{" "}
               {gigabytes(capacity.memoryBytes)} GB memory ·{" "}
@@ -104,12 +109,14 @@ export function WorkloadNodes() {
   const nodes = useQuery(
     trpc.admin.nodes.queryOptions(undefined, {
       retry: false,
-      staleTime: 0,
+      // A paused or stalled poll must not keep advertising cached headroom.
+      staleTime: 4 * refreshInterval,
+      refetchOnMount: "always",
       refetchInterval: (query) =>
         query.state.data?.some(
           (node) => !node.revoked && (node.checking || node.enrolled),
         )
-          ? 2500
+          ? refreshInterval
           : false,
     }),
   );
@@ -128,7 +135,9 @@ export function WorkloadNodes() {
         )
       )}
       {nodes.isSuccess &&
-        nodes.data.map((node) => <NodeRow key={node.id} node={node} />)}
+        nodes.data.map((node) => (
+          <NodeRow key={node.id} node={node} stale={nodes.isStale} />
+        ))}
     </section>
   );
 }

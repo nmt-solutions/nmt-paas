@@ -42,6 +42,31 @@ test("Admin enrolls only the operator's approved host and reloads verified capac
   await expect(nodes).toContainText("16 GB memory");
   await expect(nodes).toContainText("65 GB storage");
   await expect(nodes).not.toContainText(host.workload.publicKey);
+
+  // A stalled status request must not leave old capacity on screen forever.
+  let resume!: () => void;
+  const stalled = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route(
+    "**/api/trpc/admin.nodes**",
+    async (route) => {
+      await stalled;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await expect(nodes).toContainText("Node status is unavailable.", {
+      timeout: 15_000,
+    });
+    await expect(nodes).not.toContainText("vCPU");
+    await expect(nodes).not.toContainText("Preflight passed");
+  } finally {
+    resume();
+  }
+  await expect(nodes).toContainText("6.4 vCPU");
+
   host.workload.evidence.kvm = false;
   await nodes.getByRole("button", { name: "Check again" }).click();
   await expect(nodes).toContainText("KVM unavailable");
