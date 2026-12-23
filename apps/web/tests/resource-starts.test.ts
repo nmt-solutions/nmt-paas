@@ -901,6 +901,60 @@ test("a database holds one admitted writer and cannot switch its retained disk a
   await assert.rejects(act("stop"));
 });
 
+test("a lost administrative database stop holds capacity until proof and an owner retry cannot convert it to an idle stop", async (t) => {
+  const { service, run, node, scope, transport, refresh } =
+    await leasedService(t);
+  const { checkExecution, recoverExecution, executionIncidents } =
+    await import("../src/services/bounded-executions");
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  const { accountPlan } = await import("../src/services/account");
+  await refresh({ cpuMillicores: 8000 });
+  const owner = randomUUID();
+  const pg = await service(owner, "database");
+  await pg.start();
+  await run(
+    checkExecution(owner, { ...pg.input, action: "start" }).pipe(
+      Effect.provideService(PostgresAdmission, {
+        image: "sha256:" + "8".repeat(64),
+      }),
+    ),
+  );
+  // This node has no private broker. A real guest was allocated but it has
+  // never supplied SQL readiness, so recovery is the only safe action.
+  const initial = (await pg.read())!.execution!;
+  const incident = (await run(executionIncidents(scope.ownerId))).find(
+    (item) => item.executionId === initial.executionId,
+  )!;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await run(
+    recoverExecution(scope.ownerId, {
+      executionId: incident.executionId,
+      generation: incident.generation,
+      sequence: incident.sequence,
+    }),
+  );
+  assert.equal((await pg.read())?.state, "recovery");
+  assert.equal((await run(accountPlan(owner))).usedCuHours, 0);
+  await assert.rejects(
+    run(requestStart(owner, { ...pg.input, requestId: randomUUID() })),
+  );
+  transport.send = (command) => node.execute(command);
+  await run(checkExecution(owner, { ...pg.input, action: "stop" }));
+  const final = await pg.read();
+  assert.equal(final?.state, "released");
+  assert.equal(final.execution?.postgresStopReason, "administrative");
+  const duration = node.durations.get(initial.executionId)!;
+  assert.ok(duration > 0);
+  assert.equal(
+    (await run(accountPlan(owner))).usedCuHours,
+    (250 * duration) / 3_600_000_000,
+  );
+});
+
 test("service retirement returns unissued hardware and blocks delayed starts without reserving unused storage", async () => {
   const { retireService } = await import("../src/services/service-retirement");
   const { service, refresh, retry, run } = await fixture();

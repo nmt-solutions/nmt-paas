@@ -14,6 +14,14 @@ type Target = {
 };
 
 type Policy = {
+  sleeping: boolean;
+  idle: {
+    version: number;
+    seconds: number | null;
+    minimum: number;
+    canDisable: boolean;
+    alwaysOn: boolean;
+  };
   storage: {
     limit: number;
     reserve: number;
@@ -89,6 +97,91 @@ function Storage({ limit, reserve, usage }: Policy["storage"]) {
   );
 }
 
+function IdleSettings({
+  target,
+  idle,
+  refresh,
+}: {
+  target: Target;
+  idle: Policy["idle"];
+  refresh: () => Promise<unknown>;
+}) {
+  const [always, setAlways] = useState(idle.seconds === null);
+  const [seconds, setSeconds] = useState(String(idle.seconds ?? idle.minimum));
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const label =
+    idle.seconds === null
+      ? "Always on"
+      : `Suspend after ${idle.seconds} seconds`;
+  if (idle.alwaysOn || !idle.canDisable) {
+    return <p className="text-xs text-muted-foreground">{label} · Required</p>;
+  }
+
+  async function save() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await request(target, {
+        action: "idle",
+        version: idle.version,
+        seconds: always ? null : Number(seconds),
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="min-w-0 border-t pt-2">
+      <summary className="cursor-pointer font-medium">{label}</summary>
+      <div className="mt-2 grid gap-2">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={always}
+            onChange={(event) => setAlways(event.target.checked)}
+          />
+          Keep running
+        </label>
+        {!always && (
+          <label className="grid gap-1">
+            Idle seconds (minimum {idle.minimum})
+            <Input
+              type="number"
+              min={idle.minimum}
+              value={seconds}
+              onChange={(event) => setSeconds(event.target.value)}
+            />
+          </label>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Idle connections close. Reconnect to wake the database.
+        </p>
+        {failed && (
+          <p role="alert">Check the latest idle settings and try again.</p>
+        )}
+        <Button
+          size="sm"
+          type="button"
+          variant="outline"
+          disabled={
+            busy ||
+            (!always &&
+              (!Number.isSafeInteger(Number(seconds)) ||
+                Number(seconds) < idle.minimum))
+          }
+          onClick={() => void save()}
+        >
+          Save idle settings
+        </Button>
+      </div>
+    </details>
+  );
+}
+
 function DatabaseStatus({ target }: { target: Target }) {
   const { data, refetch, isError } = useQuery<Policy>({
     queryKey: ["postgresAccess", target],
@@ -137,7 +230,17 @@ function DatabaseStatus({ target }: { target: Target }) {
   }
   return (
     <>
-      <Storage {...policy.storage} />
+      {!policy.sleeping && (
+        <>
+          <Storage {...policy.storage} />
+          <IdleSettings
+            key={policy.idle.version}
+            target={target}
+            idle={policy.idle}
+            refresh={refetch}
+          />
+        </>
+      )}
       <details className="min-w-0 border-t pt-2">
         <summary className="cursor-pointer font-medium">
           {enabled ? "External access on" : "External access off"}
@@ -153,9 +256,9 @@ function DatabaseStatus({ target }: { target: Target }) {
           )}
           <p className="text-xs text-muted-foreground">
             TLS required. Separate individual addresses with commas. Access ends
-            when the database stops.
+            when you stop the database.
           </p>
-          {policy.externalHost && (
+          {policy.externalHost && !policy.sleeping && (
             <label className="grid gap-1">
               Allowed IP addresses
               <Input
@@ -188,6 +291,7 @@ function DatabaseStatus({ target }: { target: Target }) {
               </Button>
             )}
             {policy.externalHost &&
+              !policy.sleeping &&
               policy.storage.usage &&
               policy.storage.usage.pressure !== "suspended" && (
                 <Button

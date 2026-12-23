@@ -149,6 +149,9 @@ function HardwareForm({
   const { choices, selection } = data;
   const start = current.data;
   const active = start?.state === "reserved" || start?.state === "waiting";
+  const sleeping =
+    start?.execution?.postgresStopReason === "idle" &&
+    start.execution.state === "stopped";
   const editing =
     (profileId !== undefined && profileId !== selection?.profileId) ||
     (storageBytes !== undefined && storageBytes !== selection?.storageBytes);
@@ -181,6 +184,7 @@ function HardwareForm({
       ) : (
         current.isSuccess &&
         (active ||
+          sleeping ||
           start?.state === "recovery" ||
           (activation.publicWorkloads && available && !editing)) && (
           <StartControls
@@ -199,7 +203,7 @@ function HardwareForm({
       )}
     </>
   );
-  if (active || start?.state === "recovery") return saved;
+  if (active || sleeping || start?.state === "recovery") return saved;
   if (!choices.length) {
     return (
       <>
@@ -328,6 +332,8 @@ function StartControls({
   const error = request.error ?? cancel.error ?? check.error;
   const execution = start?.execution;
   const held = start?.state === "recovery";
+  const sleeping =
+    execution?.postgresStopReason === "idle" && execution.state === "stopped";
   function act(action: "start" | "inspect" | "stop") {
     if (start) check.mutate({ ...target, requestId: start.requestId, action });
   }
@@ -368,6 +374,19 @@ function StartControls({
                 {database ? "Stop database" : "Stop VM"}
               </Button>
             </div>
+          </>
+        ) : sleeping ? (
+          <>
+            <p role="status">Suspended after inactivity · Reconnect to wake</p>
+            <Button
+              size="sm"
+              variant="outline"
+              type="button"
+              disabled={busy}
+              onClick={() => act("stop")}
+            >
+              Stop database
+            </Button>
           </>
         ) : active ? (
           <>
@@ -430,8 +449,11 @@ function StartControls({
         ) : (
           <>
             <p role="status">
-              {start?.reason === "allowance" &&
+              {(start?.reason === "allowance" ||
+                execution?.postgresStopReason === "quota") &&
                 "Compute allowance exhausted · "}
+              {execution?.postgresStopReason === "administrative" &&
+                "Stopped by an administrator · "}
               {start?.reason === "size" && "Size unavailable · "}
               {start?.state === "expired" && "Wait expired · "}
               {execution?.state === "failed" &&
@@ -447,7 +469,8 @@ function StartControls({
                 "Reservation released · "}
               Not running
             </p>
-            {start?.reason === "allowance" && (
+            {(start?.reason === "allowance" ||
+              execution?.postgresStopReason === "quota") && (
               <Link className="text-primary hover:underline" href="/account">
                 View allowance
               </Link>
@@ -478,18 +501,20 @@ function StartControls({
           untouched.
         </p>
       )}
-      {held && execution?.postgres && execution.state === "running" && (
-        <PostgresSettings
-          key={execution.executionId}
-          target={{
-            projectId: target.projectId,
-            serviceId: target.serviceId,
-            environmentId: start.environmentId,
-            executionId: execution.executionId,
-            requestId: start.requestId,
-          }}
-        />
-      )}
+      {start &&
+        execution?.postgres &&
+        (sleeping || (held && execution.state === "running")) && (
+          <PostgresSettings
+            key={execution.executionId}
+            target={{
+              projectId: target.projectId,
+              serviceId: target.serviceId,
+              environmentId: start.environmentId,
+              executionId: execution.executionId,
+              requestId: start.requestId,
+            }}
+          />
+        )}
       {execution && (
         <details className="min-w-0 text-xs text-muted-foreground">
           <summary className="cursor-pointer">Execution details</summary>

@@ -38,6 +38,22 @@ export type Execution = {
   };
   postgresGrant?: string;
   postgresReady?: boolean;
+  postgresStopReason?:
+    | "idle"
+    | "manual"
+    | "administrative"
+    | "retirement"
+    | "lease"
+    | "quota"
+    | "pressure";
+  postgresWakeFrom?: string;
+  postgresIdle?: {
+    version: number;
+    seconds: number | null;
+    minimum: number;
+    canDisable: boolean;
+    alwaysOn: boolean;
+  };
   postgresQuota?: { projectBytes: number; volumeBytes: number };
   postgresStorage?: {
     pressure: "normal" | "warning" | "suspended";

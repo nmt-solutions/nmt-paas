@@ -35,7 +35,9 @@ its prerequisites on the separate approved Linux host.
    wildcard addresses are rejected. Use the displayed external hostname
    with certificate verification. Changing the list or disabling access ends
    existing external sessions. Stale edits require a refresh.
-4. Stop database retains its volume. Request another start and choose Start
+4. [Idle suspension](postgresql-idle.md) closes idle clients. Reconnect on
+   the same endpoint using the same credentials to wake the database.
+5. Stop database retains its volume. Request another start and choose Start
    database to use the same disk and credentials with a fresh execution and
    external access off again. A lost reply holds hardware and blocks access.
    Inspect the original execution before taking further action. Retirement
@@ -75,14 +77,16 @@ its prerequisites on the separate approved Linux host.
   requires signed guest observations.
   Keep the management connection, private keys and bootstrap material out of
   guest application configuration, logs, command arguments and customer APIs.
-- Run `postgresGateway` outside the guest. Bind an authenticated owner or
-  service attachment to one current target and abort it when either endpoint
-  disappears. Only the consumer socket can be opened. The private name is
+- Run `postgresGateway` outside the guest. Bind the endpoint to the owner,
+  production environment, service and retained volume. Revoke each writer
+  capability on detach. Only the consumer socket can be opened. The private name is
   `<service-id>.postgres.internal`. The optional external name is
   `<service-id>.<approved-domain>`. Use the direct TCP peer address. An HTTP
   route, forwarded header or client-supplied identity cannot grant SQL access.
-  The gateway forwards PostgreSQL TLS end to end, rechecks authority every
-  500 ms and drops sessions on denial, lost authority or failed checks.
+  The gateway forwards TLS end to end for running databases. A connection
+  that wakes the database uses [two verified TLS connections](postgresql-idle.md).
+  The gateway rechecks authority every 500 ms and drops sessions on denial,
+  lost authority or failed checks.
 
 ## Disposable verification
 

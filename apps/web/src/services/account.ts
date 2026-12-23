@@ -87,8 +87,11 @@ export async function recordAppUsage(
     .update(grants)
     .set({ usedMilliCuMs: sql`${grants.usedMilliCuMs} + ${usage}::bigint` })
     .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, period)))
-    .returning({ owner: grants.ownerId });
+    .returning({
+      exhausted: sql<boolean>`${grants.usedMilliCuMs} >= ${grants.includedMilliCuMs}`,
+    });
   if (!updated) throw new AccountUnavailable();
+  return updated.exhausted;
 }
 
 function currentGrant(ownerId: string, monthStart: string) {

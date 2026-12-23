@@ -62,10 +62,8 @@ export async function postgresFixture(
       ],
     }),
   );
-  const manager = fork(
-    new URL("./postgres-manager.fixture.ts", import.meta.url),
-    [],
-    {
+  const startManager = () =>
+    fork(new URL("./postgres-manager.fixture.ts", import.meta.url), [], {
       cwd: dir,
       execArgv: [
         "--import",
@@ -74,13 +72,14 @@ export async function postgresFixture(
         "tsx",
       ],
       env: { ...env, NODE_ENV: "test", TEMP: dir, HOME: dir },
-    },
-  );
+    });
+  let manager = startManager();
   const sourceId = randomUUID();
   const ports = { private: 0, external: 0, service: 0, unrelated: 0 };
   let cluster: string | undefined;
   let writer: string | undefined;
   let serviceId: string | undefined;
+  let loseStart = false;
   // Inherit executable lookup only, never a local PG connection or key.
   const system = Object.fromEntries(
     Object.entries(process.env).filter(([name]) =>
@@ -108,6 +107,40 @@ export async function postgresFixture(
   };
   return {
     sourceId,
+    loseNextStart() {
+      loseStart = true;
+    },
+    privatePort: () => ports.private,
+    async restartGateway({
+      ownerId,
+      projectId,
+      environmentId,
+      serviceId,
+      volumeId,
+    }: ExecutionCommand) {
+      if (!cluster || writer) throw new Error("Expected a stopped fixture");
+      const exit = once(manager, "exit");
+      manager.disconnect();
+      await exit;
+      manager = startManager();
+      const ready = once(manager, "message");
+      manager.send({
+        scope: { ownerId, projectId, environmentId, serviceId, volumeId },
+        data: cluster,
+        ca: await readFile(join(cluster, "server.crt"), "utf8"),
+        sourceId,
+        ports,
+      });
+      const [reply] = await ready;
+      if (!reply.ready) throw new Error("Gateway restart failed");
+    },
+    async advanceIdle(seconds: number) {
+      const id = randomUUID();
+      const response = once(manager, "message");
+      manager.send({ id, seconds });
+      const [reply] = await response;
+      if (reply.id !== id) throw new Error("Missing clock response");
+    },
     async recovery(action: "retain" | "warn" | "suspend" | "release") {
       if (!cluster || !writer) throw new Error("Expected a running fixture");
       const id = randomUUID();
@@ -216,6 +249,10 @@ export async function postgresFixture(
       }
       if (scope.action === "stop" && writer === scope.executionId) stop();
       const receipt = node.execute(scope);
+      if (scope.action === "start" && loseStart) {
+        loseStart = false;
+        return null;
+      }
       const guest = node.vms.get(scope.executionId);
       if (!guest || !receipt) return receipt;
       if (writer !== guest.executionId) return null;
@@ -259,7 +296,7 @@ export async function postgresFixture(
             }
           : false,
         password,
-        connectionTimeoutMillis: 3000,
+        connectionTimeoutMillis: 10_000,
       });
       client.on("error", () => {});
       await client.connect();

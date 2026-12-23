@@ -140,6 +140,11 @@ function DatabaseStatus({
       ? "PostgreSQL 18.6 running"
       : "Recovery required";
   }
+  if (
+    data?.execution?.state === "stopped" &&
+    data.execution.postgresStopReason === "idle"
+  )
+    return "Suspended after inactivity";
   return "Not running";
 }
 
