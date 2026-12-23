@@ -109,6 +109,8 @@ export type SourceRelease = {
   provenance?: {
     repository: string;
     branch: string;
+    // The selected guest port stays in management during the offline build.
+    port?: number;
     archive?: string;
     outcome:
       | "selected"

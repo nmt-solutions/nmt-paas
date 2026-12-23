@@ -27,6 +27,7 @@ import { ProjectRetirementPanel } from "@/components/projects/project-retirement
 import { ServiceRow } from "@/components/projects/service-fields";
 import { AddServices } from "@/components/projects/add-services";
 import { ServiceRetirements } from "@/components/projects/service-retirement";
+import releases from "@/config/releases.json";
 
 const ProjectsPage = () => {
   const trpc = useTRPC();
@@ -44,6 +45,21 @@ const ProjectsPage = () => {
         )
           ? 5000
           : false,
+    }),
+  );
+  const statuses = useQuery(
+    trpc.project.appStatuses.queryOptions(undefined, {
+      enabled:
+        projects?.some((project) =>
+          project.services.some(
+            (service) =>
+              service.source &&
+              (service.kind === "frontend" || service.kind === "backend"),
+          ),
+        ) ?? false,
+      retry: false,
+      gcTime: 0,
+      refetchInterval: releases.enabled ? 5000 : false,
     }),
   );
   const [selectedId, setSelectedId] = useState<number>();
@@ -149,6 +165,13 @@ const ProjectsPage = () => {
                     projectId={project.id}
                     environmentId={project.productionEnvironmentId}
                     service={service}
+                    appStatus={
+                      statuses.isError
+                        ? { state: "Status unavailable" }
+                        : statuses.isPending
+                          ? { state: "Checking…" }
+                          : statuses.data[service.id]
+                    }
                   />
                 ))}
                 {project.apps.map((app) => {

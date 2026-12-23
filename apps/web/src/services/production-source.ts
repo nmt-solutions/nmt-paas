@@ -49,6 +49,9 @@ export const ProductionSource = Schema.Struct({
   installCommand: command,
   buildCommand: command,
   startCommand: command,
+  port: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65535 })),
+  ),
 });
 
 type SourceInput = typeof ProductionSource.Type;
@@ -124,6 +127,7 @@ export async function resolveSource(userId: string, input: SourceInput) {
       installCommand: input.installCommand,
       buildCommand: input.buildCommand,
       startCommand: input.startCommand,
+      ...(input.port !== undefined && { port: input.port }),
     },
   };
 }
@@ -136,6 +140,7 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
       eq(ProjectServices.createdBy, userId),
       isNull(ProjectServices.retirement),
       ne(ProjectServices.kind, "database"),
+      input.port !== undefined ? ne(ProjectServices.kind, "job") : undefined,
     );
     const selection = {
       source: ProjectServices.source,
@@ -163,7 +168,11 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
     // Keep GitHub requests outside the transaction. Both ownership and the
     // owner's current GitHub connection can change while they are in flight.
     const resolved = yield* Effect.tryPromise({
-      try: () => resolveSource(userId, input),
+      try: () =>
+        resolveSource(userId, {
+          ...input,
+          port: input.port ?? owned.source?.port,
+        }),
       catch: () => new SourceUnavailable(),
     }).pipe(
       Effect.timeoutOrElse({

@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ProjectServices } from "@repo/database/schema";
 import type { Repository } from "@/models/repositories";
 import { useTRPC } from "@/trpc/client";
+import { ports } from "@/config/domains.json";
 import ConnectGithub from "@/components/github/connect-github";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,10 @@ const commands = [
 
 type SourceProps = {
   projectId: number;
-  service: Pick<typeof ProjectServices.$inferSelect, "id" | "name" | "source">;
+  service: Pick<
+    typeof ProjectServices.$inferSelect,
+    "id" | "kind" | "name" | "source"
+  >;
   onClose: () => void;
 };
 
@@ -44,7 +48,7 @@ export function SourceSettings(props: SourceProps) {
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="max-h-[92dvh] gap-3 overflow-y-auto p-5 sm:p-6">
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold">
+          <DialogTitle className="wrap-anywhere text-xl font-semibold">
             {service.name} source
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
@@ -105,7 +109,8 @@ function SourceForm({
     ...trpc.project.list.queryOptions(),
     refetchOnMount: "always",
   });
-  const { source } = service;
+  const { kind, source } = service;
+  const app = kind === "frontend" || kind === "backend";
   const [repoId, setRepoId] = useState(source?.repoId);
   const [useDefault, setUseDefault] = useState(source?.branch == null);
   const selected = options.find((repo) => repo.id === repoId);
@@ -135,6 +140,7 @@ function SourceForm({
       installCommand: String(data.get("installCommand")),
       buildCommand: String(data.get("buildCommand")),
       startCommand: String(data.get("startCommand")),
+      ...(app && { port: Number(data.get("port")) }),
     });
   }
 
@@ -185,15 +191,31 @@ function SourceForm({
           />
         </label>
       )}
-      <label className="grid gap-1">
-        Source root
-        <Input
-          required
-          name="rootDirectory"
-          maxLength={512}
-          defaultValue={source?.rootDirectory ?? "."}
-        />
-      </label>
+      <div className="flex gap-3">
+        <label className="grid min-w-0 flex-1 gap-1">
+          Source root
+          <Input
+            required
+            name="rootDirectory"
+            maxLength={512}
+            defaultValue={source?.rootDirectory ?? "."}
+          />
+        </label>
+        {app && (
+          <label className="grid w-24 gap-1">
+            App port
+            <Input
+              required
+              type="number"
+              inputMode="numeric"
+              name="port"
+              min={1024}
+              max={65535}
+              defaultValue={source?.port ?? ports[kind]}
+            />
+          </label>
+        )}
+      </div>
       {commands.map(([name, label, placeholder]) => (
         <label className="grid gap-1" key={name}>
           {label}
@@ -208,7 +230,7 @@ function SourceForm({
       {save.isError && (
         <p role="alert" className="text-destructive">
           {save.error.data?.code === "BAD_REQUEST"
-            ? "Check the branch, commands and repository-relative source root."
+            ? "Check the branch, commands, source root and app port."
             : save.error.message}
         </p>
       )}

@@ -78,6 +78,7 @@ type ConsoleWorker = {
     | "replacement"
     | "lifecycle"
     | "resize"
+    | "apps"
     | "retirement"
     | "bindings"
     | "domains"
@@ -96,6 +97,7 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "replacement" ||
         suite === "lifecycle" ||
         suite === "retirement" ||
+        suite === "apps" ||
         suite === "resize"
           ? "release"
           : suite;
@@ -154,7 +156,7 @@ export const test = base.extend<object, ConsoleWorker>({
               suite === "retirement"
             )
               review.profiles.push({ ...free, workload: "backend" });
-            if (suite === "resize") {
+            if (suite === "resize" || suite === "apps") {
               review.profiles.push({ ...free, storageBytes: 1_000_000_000 });
               review.profiles.push({ ...free, workload: "backend" });
               for (const workload of ["frontend", "backend"]) {

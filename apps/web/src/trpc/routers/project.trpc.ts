@@ -19,6 +19,7 @@ import {
   ServiceCommand,
 } from "@/services/service-lifecycle";
 import {
+  appStatuses,
   ReleaseTarget,
   releasesEnabled,
   ReleaseRequest,
@@ -294,6 +295,13 @@ export const projectRouter = createTRPCRouter({
         { signal },
       ),
     ),
+
+  appStatuses: authenticatedProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(
+      appStatuses(ctx.userInfo.user.id).pipe(Effect.mapError(definitionError)),
+      { signal },
+    ),
+  ),
 
   releaseStatus: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ReleaseTarget, strict))

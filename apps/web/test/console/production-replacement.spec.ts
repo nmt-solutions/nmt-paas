@@ -191,6 +191,13 @@ test("an API replacement must become ready before production or compatibility ch
   await expect(button("Build and replace")).toHaveCount(0);
   await button("Check replacement").click();
   await expect(status).toHaveText("Start cancelled");
+  await dialog.getByText("Service log").click();
+  const serviceLog = dialog.getByRole("list", { name: "Service log" });
+  await expect(serviceLog.getByRole("listitem").first()).toContainText(
+    "bbbbbbbb · Port 8080 · Start cancelled",
+  );
+  await expect(serviceLog).toContainText("aaaaaaaa · Port 8080 · Serving");
+  await dialog.getByText("Service log").click();
   expect(await response()).toBe("Store at aaaaaaaa");
   expect(await review()).toBe(afterRollback);
 

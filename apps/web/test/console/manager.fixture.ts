@@ -107,6 +107,8 @@ const manager = implementation.releaseManager({
     if (url.hostname !== "codeload.github.com" || auth) throw new Error();
     const data = await archive([
       { name: "repo/index", content: "Store at " + commit.slice(0, 8) },
+      { name: "repo/apps/web/index", content: "Web at " + commit.slice(0, 8) },
+      { name: "repo/apps/api/index", content: "API at " + commit.slice(0, 8) },
     ]);
     return new Response(new Uint8Array(gzipSync(data)));
   },

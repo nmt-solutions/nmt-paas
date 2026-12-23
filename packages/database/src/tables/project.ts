@@ -47,6 +47,7 @@ export type ServiceSource = {
   installCommand: string;
   buildCommand: string;
   startCommand: string;
+  port?: number;
 };
 
 export type ServiceHardware = {

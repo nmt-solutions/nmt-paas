@@ -10,6 +10,8 @@ import {
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectServices } from "@repo/database/schema";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@/trpc/routers/_app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
@@ -19,7 +21,6 @@ import { ConnectionSettings } from "./connection-settings";
 import { DomainSettings } from "./domain-settings";
 import { ReleaseSettings } from "./release-settings";
 import { RetireService } from "./service-retirement";
-import releases from "@/config/releases.json";
 
 export type Service = Pick<
   typeof ProjectServices.$inferSelect,
@@ -116,6 +117,7 @@ export function ServiceRow({
   service,
   projectId,
   environmentId,
+  appStatus,
 }: {
   service: Pick<
     typeof ProjectServices.$inferSelect,
@@ -123,30 +125,44 @@ export function ServiceRow({
   >;
   projectId: number;
   environmentId: string;
+  appStatus?: inferRouterOutputs<AppRouter>["project"]["appStatuses"][string];
 }) {
   const router = useRouter();
   const resumeSource = useSearchParams().get("source") === service.id;
   const [editing, setEditing] = useState(false);
   const option = options.find(({ kind }) => kind === service.kind);
   if (!option) return null;
+  const status =
+    service.source && service.kind !== "job" ? appStatus : undefined;
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+    <div
+      role="group"
+      aria-label={service.name}
+      className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3"
+    >
       <option.icon className="size-4 shrink-0 text-primary" />
       <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
         <p className="font-brand font-medium">{service.name}</p>
         <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           {service.name !== option.label && <span>{option.label}</span>}
-          <span>
-            {releases.enabled && service.source && service.kind !== "job"
-              ? "Production"
-              : "Not running"}
+          <span
+            className={status?.serving ? "font-medium text-success" : undefined}
+          >
+            {status?.state ?? "Not running"}
           </span>
         </p>
         {service.source && (
           <p className="mt-1 flex items-center gap-1 text-xs">
             <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-            <span>{service.source.resolvedBranch}</span>
+            {status?.serving ? (
+              <span>
+                <code>{status.serving.commit.slice(0, 8)}</code> · Port{" "}
+                {status.serving.port}
+              </span>
+            ) : (
+              <span>{service.source.resolvedBranch}</span>
+            )}
           </p>
         )}
       </div>
