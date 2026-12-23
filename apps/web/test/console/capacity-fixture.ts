@@ -40,4 +40,17 @@ export async function seed(
     VALUES (501, 'Store', 'frontend', 'user_capacity'),
            (502, 'Help', 'frontend', 'user_capacity');
   `);
+
+  // Long journeys can outlive the two-minute operator preflight.
+  return async function refreshCapacity() {
+    const check = { ...scope, action: "check", challenge: randomUUID() };
+    const receipt = host.workload.sign(check);
+    await db.query(
+      `UPDATE "WorkloadNodes"
+       SET action='check', challenge=$2, receipt=$3, revision=revision+1,
+           "startedAt"=now(), "finishedAt"=now()
+       WHERE id=$1 AND "revokedAt" IS NULL`,
+      [scope.nodeId, check.challenge, JSON.stringify(receipt)],
+    );
+  };
 }

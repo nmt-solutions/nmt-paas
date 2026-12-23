@@ -25,8 +25,10 @@ job image never starts an app.
 the attempted release and published digest alongside the serving identity
 when they differ. **Checking readiness** allows cancellation. **Verifying
 release** means traffic can reach the new version. **Roll back** returns to
-the previous version during that check if it is still healthy. A failed
-verification also requests rollback. After a second ready report, the old
+the previous version during that check if it is still healthy. If the
+previous version loses readiness, the action disappears. A delayed request
+is rejected without stopping the new version or changing job reviews.
+A failed verification also requests rollback. After a second ready report, the old
 guest is removed. There is no automatic restart of a stopped version.
 
 **Recovery required** keeps the allocation. Check the affected execution or

@@ -48,6 +48,7 @@ import {
   releaseAction,
   releasePayload,
   releasesEnabled,
+  ReviewChanged,
   stageSource,
   validateRelease,
 } from "./source-releases";
@@ -397,7 +398,8 @@ async function claim(
       state: "unknown",
     };
     if (action === "stop") {
-      await rollback(tx, request, service, execution);
+      const reason = input.intent === "rollback" ? "owner" : "recovery";
+      await rollback(tx, request, service, execution, reason);
       if (previous.production === "checking") {
         execution.production =
           now >= Math.min(previous.readyBy!, previous.issuedAt + readinessMs)
@@ -524,7 +526,9 @@ function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
   return Effect.tryPromise({
     try: () => database.transaction(apply),
     catch: (cause) =>
-      cause instanceof ProjectUnavailable || cause instanceof SizeUnavailable
+      cause instanceof ProjectUnavailable ||
+      cause instanceof SizeUnavailable ||
+      cause instanceof ReviewChanged
         ? cause
         : new DefinitionUnavailable(),
   });

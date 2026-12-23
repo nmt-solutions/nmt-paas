@@ -15,6 +15,8 @@ import {
   healthy,
   productionApps,
   releasesEnabled,
+  ReviewChanged,
+  rollbackStandby,
   servingApp,
 } from "./source-releases";
 
@@ -137,20 +139,19 @@ export async function rollback(
   item: Start,
   service: Service,
   run: Execution,
+  reason: "owner" | "recovery" = "recovery",
 ) {
   if (run.production !== "verifying") return;
   const apps = await productionApps(tx, service, item.environmentId);
-  const standby = apps.find(
-    (row) =>
-      row.item.execution?.production === "standby" &&
-      row.item.release?.id === item.release?.replaces,
-  );
+  const standby = rollbackStandby(apps, item);
   if (standby && healthy(standby)) {
     run.production = "rolledBack";
     await setProduction(tx, item, run.production);
     await setProduction(tx, standby.item, "serving");
     await holdDependents(tx, standby.item);
   } else {
+    // The owner asked to restore a version, not to stop the only healthy guest.
+    if (reason === "owner") throw new ReviewChanged();
     run.production = "failed";
     if (standby) await setProduction(tx, standby.item, "retiring");
   }

@@ -265,6 +265,19 @@ export function servingApp(apps: Awaited<ReturnType<typeof productionApps>>) {
   });
 }
 
+export function rollbackStandby(
+  apps: Awaited<ReturnType<typeof productionApps>>,
+  item: Start,
+) {
+  const previousId = item.release?.replaces;
+  if (!previousId) return;
+  return apps.find(
+    (row) =>
+      row.item.execution?.production === "standby" &&
+      row.item.release?.id === previousId,
+  );
+}
+
 // The action is part of what the owner saw. A delayed cancellation must
 // never be interpreted as a request to stop a newly promoted service.
 export function releaseAction(item: Start) {
@@ -1014,9 +1027,14 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           )
             return null;
           if (intent === "service" && apps.length > 1) return null;
+          const check = needsRecovery(row);
+          const canStop =
+            intent !== "rollback" || healthy(rollbackStandby(apps, row.item));
+          if (!check && !canStop) return null;
           return {
             intent,
-            check: needsRecovery(row),
+            check,
+            canStop,
             requestId: row.item.requestId,
             releaseId: row.item.release!.id,
             build: row.item.workload === "build",

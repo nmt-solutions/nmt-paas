@@ -231,7 +231,7 @@ export function ReleaseSettings({
             {request.isError && request.variables.requestId === requestId && (
               <p role="alert">{request.error.message}</p>
             )}
-            {data.controls.map(({ check, ...item }) => (
+            {data.controls.map(({ check, canStop, ...item }) => (
               <div key={item.requestId} className="flex flex-wrap gap-2">
                 {check && (
                   <Button
@@ -243,15 +243,17 @@ export function ReleaseSettings({
                     {actions[item.intent][0]}
                   </Button>
                 )}
-                <Button
-                  variant="outline"
-                  disabled={control.isPending}
-                  onClick={() =>
-                    control.mutate({ ...target, ...item, action: "stop" })
-                  }
-                >
-                  {actions[item.intent][1]}
-                </Button>
+                {canStop && (
+                  <Button
+                    variant="outline"
+                    disabled={control.isPending}
+                    onClick={() =>
+                      control.mutate({ ...target, ...item, action: "stop" })
+                    }
+                  >
+                    {actions[item.intent][1]}
+                  </Button>
+                )}
               </div>
             ))}
             {control.isError && (

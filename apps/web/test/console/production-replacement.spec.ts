@@ -14,9 +14,9 @@ test("an API replacement must become ready before production or compatibility ch
   page,
   consoleApp,
 }) => {
-  test.setTimeout(150000);
+  test.setTimeout(210000);
   const { db, host, origin } = consoleApp;
-  await seed(db, host, 8000);
+  const refreshCapacity = await seed(db, host, 8000);
   const api = randomUUID();
   const job = randomUUID();
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
@@ -120,6 +120,7 @@ test("an API replacement must become ready before production or compatibility ch
   }
   host.releases.starting = "b".repeat(40);
   const replace = async () => {
+    await refreshCapacity();
     await dialog.getByRole("checkbox", { name: "Force apply" }).check();
     await expect(button("Build only")).toBeEnabled();
     await button("Build and replace").click({ timeout: 4000 });
@@ -192,4 +193,55 @@ test("an API replacement must become ready before production or compatibility ch
   await expect(status).toHaveText("Start cancelled");
   expect(await response()).toBe("Store at aaaaaaaa");
   expect(await review()).toBe(afterRollback);
+
+  host.releases.beforeReady = undefined;
+  host.releases.starting = "";
+  host.workload.failure = null;
+  await replace();
+  await expect(status).toHaveText("Verifying release", { timeout: 30000 });
+  expect(await response()).toBe("Store at bbbbbbbb");
+  const beforeManualRollback = await review();
+  await button("Roll back").click();
+  await expect(status).toHaveText("Rolled back", { timeout: 15000 });
+  expect(await response()).toBe("Store at aaaaaaaa");
+  expect(await review()).not.toBe(beforeManualRollback);
+
+  // The standby can lose its heartbeat while the dialog is still open.
+  await replace();
+  await expect(status).toHaveText("Verifying release", { timeout: 30000 });
+  await expect(button("Roll back")).toBeVisible();
+  const current = Array.from(host.workload.vms.values()).find(
+    (vm) => vm.executionId !== original!.executionId,
+  )!;
+  expect(await response()).toBe("Store at bbbbbbbb");
+  const duringVerification = await review();
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}','1')
+    WHERE execution->>'executionId'=$1`,
+    [original!.executionId],
+  );
+  const staleRollback = await page.request.post(
+    origin + "/api/trpc/project.controlRelease",
+    {
+      headers: { Origin: origin },
+      data: {
+        json: {
+          projectId: 501,
+          serviceId: api,
+          requestId: current.requestId,
+          releaseId: current.release!.id,
+          build: false,
+          action: "stop",
+          intent: "rollback",
+        },
+      },
+    },
+  );
+  expect(staleRollback.status()).toBe(409);
+  await expect(button("Roll back")).toHaveCount(0);
+  expect(await response()).toBe("Store at bbbbbbbb");
+  await expect(status).toHaveText("Running", { timeout: 20000 });
+  expect([...host.workload.vms.keys()]).toEqual([current.executionId]);
+  expect(await response()).toBe("Store at bbbbbbbb");
+  expect(await review()).toBe(duringVerification);
 });
