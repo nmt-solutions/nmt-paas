@@ -171,6 +171,13 @@ test(
       return deployment;
     };
 
+    await t.test("a clone source supplies credentials only once", async () => {
+      const source = await getCloneSource(userId, 123);
+      const credential = source.authorization();
+      credential.fill(0);
+      assert.throws(() => source.authorization(), /already used/);
+    });
+
     await t.test(
       "app and repository renames retain access to the recorded repository",
       async (t) => {
@@ -206,6 +213,7 @@ test(
         assert.deepEqual(fixture.cloneAccess(), {
           credentialInMetadata: false,
           cloneAuthenticated: true,
+          checkoutDuringClone: false,
         });
         const view = await getUserApp(app.id, userId);
         assert.equal(view.deployments[0].status, "success");

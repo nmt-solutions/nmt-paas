@@ -58,6 +58,34 @@ const accessLabels = {
   job: "Job tasks",
 };
 
+// Native inputs silently drop line breaks and truncate long pastes.
+function validatePaste(event: ClipboardEvent<HTMLInputElement>) {
+  const field = event.currentTarget;
+  const text = event.clipboardData.getData("text/plain");
+  const start = field.selectionStart ?? field.value.length;
+  const end = field.selectionEnd ?? start;
+  const length = field.value.length - (end - start) + text.length;
+  const multiline = /[\r\n]/.test(text);
+  field.setCustomValidity("");
+  if (length > field.maxLength) {
+    const limit = field.maxLength.toLocaleString("en-US");
+    field.setCustomValidity(`Use up to ${limit} characters.`);
+  } else if (multiline && field.type !== "password") {
+    field.setCustomValidity("Use a single line.");
+  } else if (multiline) {
+    event.preventDefault();
+    return field.value.slice(0, start) + text + field.value.slice(end);
+  } else {
+    return;
+  }
+  event.preventDefault();
+  field.reportValidity();
+}
+
+function clearValidation(event: FormEvent<HTMLInputElement>) {
+  event.currentTarget.setCustomValidity("");
+}
+
 function SecretForm({ url }: { url: string }) {
   const [showPublic, setShowPublic] = useState(false);
   const [pending, setPending] = useState(false);
@@ -104,24 +132,12 @@ function SecretForm({ url }: { url: string }) {
   }
 
   function paste(event: ClipboardEvent<HTMLInputElement>) {
-    const field = event.currentTarget;
-    const text = event.clipboardData.getData("text/plain");
-    const start = field.selectionStart ?? field.value.length;
-    const end = field.selectionEnd ?? start;
-    const length = field.value.length - (end - start) + text.length;
-    if (length > field.maxLength) {
-      event.preventDefault();
-      field.setCustomValidity("Use a value of up to 16,384 characters.");
-      field.reportValidity();
-      return;
-    }
-    if (!/[\r\n]/.test(text)) return;
+    const value = validatePaste(event);
+    if (value === undefined) return;
 
     // Password fields strip newlines. Keep this paste outside the rendered
     // form and discard it on submit, cancellation or a change of secret.
-    event.preventDefault();
-    pastedValue.current =
-      field.value.slice(0, start) + text + field.value.slice(end);
+    pastedValue.current = value;
     setMultiline(true);
   }
 
@@ -311,6 +327,8 @@ function SecretForm({ url }: { url: string }) {
                   disabled={pending}
                   pattern="[A-Za-z_][A-Za-z0-9_]*"
                   maxLength={128}
+                  onPaste={validatePaste}
+                  onInput={clearValidation}
                   placeholder="API_TOKEN"
                   spellCheck={false}
                 />
@@ -362,7 +380,7 @@ function SecretForm({ url }: { url: string }) {
                   autoComplete="new-password"
                   maxLength={16_384}
                   onPaste={paste}
-                  onInput={(event) => event.currentTarget.setCustomValidity("")}
+                  onInput={clearValidation}
                 />
               </label>
             )}
@@ -472,6 +490,8 @@ function PublicForm({
               name="name"
               pattern="[A-Za-z_][A-Za-z0-9_]*"
               maxLength={128}
+              onPaste={validatePaste}
+              onInput={clearValidation}
               disabled={pending}
             />
           </label>
@@ -483,6 +503,8 @@ function PublicForm({
             name="value"
             defaultValue={editing?.value}
             maxLength={16_384}
+            onPaste={validatePaste}
+            onInput={clearValidation}
             disabled={pending}
           />
         </label>

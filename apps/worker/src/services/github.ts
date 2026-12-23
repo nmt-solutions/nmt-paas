@@ -102,12 +102,15 @@ export const getCloneSource = async (userId: string, repositoryId: number) => {
   }
   // Only the clone stream needs the installation token. Never put it in the
   // remote URL, command, Docker configuration or repository metadata.
+  let token: string | undefined = octokitToken;
   return {
     url: cloneUrl.href,
     authorization() {
-      const basic = Buffer.from("x-access-token:" + octokitToken).toString(
-        "base64",
-      );
+      if (!token) {
+        throw new Error("Repository credential already used");
+      }
+      const basic = Buffer.from("x-access-token:" + token).toString("base64");
+      token = undefined;
       registerDiagnosticSecrets(basic);
       return Buffer.from(basic + "\n");
     },

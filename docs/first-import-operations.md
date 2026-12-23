@@ -19,6 +19,10 @@ One transaction creates the project with its single
 framework configuration, any legacy production values and initial deployment
 with the resolved commit. Domain collision selection uses the same transaction.
 
+The app overview puts deployment and application logs before settings.
+The browser check verifies that deletion stays below the logs even on
+wide screens. A fresh import shows no empty list of project values.
+
 A rejected local write, including a deferred constraint rejection at commit,
 rolls the whole setup back. Setup errors return `INTERNAL_SERVER_ERROR` with
 `Unable to initialize project. Check your projects before retrying.` Repository

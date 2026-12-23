@@ -407,114 +407,93 @@ export default function AppDetails({
           value="overview"
           forceMount
           hidden={activeTab !== "overview"}
-          className="mt-0"
+          className="mt-0 min-w-0 space-y-5"
         >
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(20rem,0.9fr)]">
-            <div className="min-w-0 space-y-5">
-              <DeploymentLogPanel
-                key={`history-${selectedDeployment?.id}`}
-                appId={appId}
-                deploymentId={selectedDeployment?.id}
-              />
-              <LogPanel
-                appId={appId}
-                title="Application logs"
-                icon={<Terminal className="size-4" />}
-                logs={[]}
-                empty="Runtime output will appear after the container starts."
-              />
-              {selectedDeployment && (
-                <PublicationPanel
-                  key={`publication-${selectedDeployment.id}`}
-                  deploymentId={selectedDeployment.id}
-                />
-              )}
-              {config && (
-                <ConfigForm
-                  appId={appId}
-                  appName={app.appName}
-                  config={config}
-                  pending={updateConfig.isPending}
-                  onSave={(data) => updateConfig.mutate(data)}
-                />
-              )}
-            </div>
-            <aside className="space-y-6">
-              {needsRedeploy && (
-                <section className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5">
-                  <h2 className="font-semibold text-amber-800 dark:text-amber-200">
-                    Changes are ready
-                  </h2>
-                  <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                    Your saved build changes need a new deployment to take
-                    effect.
-                  </p>
-                  <Button
-                    className="mt-4 w-full"
-                    variant="outline"
-                    disabled={redeploy.isPending || isResolvingSubmission}
-                    onClick={() => void startRedeployment()}
+          <DeploymentLogPanel
+            key={`history-${selectedDeployment?.id}`}
+            appId={appId}
+            deploymentId={selectedDeployment?.id}
+          />
+          <LogPanel
+            appId={appId}
+            title="Application logs"
+            icon={<Terminal className="size-4" />}
+            logs={[]}
+            empty="Runtime output will appear after the container starts."
+          />
+          {selectedDeployment && (
+            <PublicationPanel
+              key={`publication-${selectedDeployment.id}`}
+              deploymentId={selectedDeployment.id}
+            />
+          )}
+          {config && (
+            <ConfigForm
+              appId={appId}
+              appName={app.appName}
+              config={config}
+              pending={updateConfig.isPending}
+              onSave={(data) => updateConfig.mutate(data)}
+            />
+          )}
+          {needsRedeploy && (
+            <section className="glass-panel flex flex-wrap items-center justify-between gap-3 p-5">
+              <p className="text-sm text-muted-foreground">
+                Redeploy to apply your saved changes.
+              </p>
+              <Button
+                variant="outline"
+                disabled={redeploy.isPending || isResolvingSubmission}
+                onClick={() => void startRedeployment()}
+              >
+                {redeploy.isPending ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <RefreshCw />
+                )}
+                Redeploy now
+              </Button>
+            </section>
+          )}
+          {app.envVars.length > 0 && (
+            <section className="glass-panel p-5">
+              <h2 className="font-semibold">Environment variables</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Project values are not delivered to imported apps.
+              </p>
+              <div className="mt-5 space-y-2">
+                {app.envVars.map((item) => (
+                  <div
+                    className="glass-row flex items-center justify-between gap-2 px-3 py-2"
+                    key={item.id}
                   >
-                    {redeploy.isPending ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <RefreshCw />
-                    )}
-                    Redeploy now
-                  </Button>
-                </section>
-              )}
-              <section className="glass-panel p-5">
-                <h2 className="flex items-center gap-2 font-semibold">
-                  Environment variables
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Project values are not delivered to imported apps.
-                </p>
-                <div className="mt-5 space-y-2">
-                  {app.envVars.length ? (
-                    app.envVars.map((item) => (
-                      <div
-                        className="glass-row flex items-center justify-between gap-2 px-3 py-2"
-                        key={item.id}
-                      >
-                        <span className="min-w-0 truncate font-mono text-xs">
-                          {item.key}
-                        </span>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Remove ${item.key}`}
-                          disabled={removeEnv.isPending}
-                          onClick={() =>
-                            removeEnv.mutate({ appId, envVarId: item.id })
-                          }
-                        >
-                          <Trash2 className="size-4 text-destructive" />
-                        </Button>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">
-                      No variables added.
-                    </p>
-                  )}
-                </div>
-              </section>
-              <section className="rounded-3xl border border-destructive/25 bg-destructive/5 p-5">
-                <p className="text-sm leading-6 text-muted-foreground">
-                  Deleting this app keeps the project and its other apps.
-                </p>
-                <Button
-                  className="mt-4"
-                  variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 />
-                  Delete app
-                </Button>
-              </section>
-            </aside>
+                    <span className="min-w-0 truncate font-mono text-xs">
+                      {item.key}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Remove ${item.key}`}
+                      disabled={removeEnv.isPending}
+                      onClick={() =>
+                        removeEnv.mutate({ appId, envVarId: item.id })
+                      }
+                    >
+                      <Trash2 className="size-4 text-destructive" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-5">
+            <p className="text-sm leading-6 text-muted-foreground">
+              Deleting this app keeps the project and its other apps.
+            </p>
+            <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
+              <Trash2 />
+              Delete app
+            </Button>
           </div>
         </TabsContent>
         <TabsContent value="deployments" className="mt-0">

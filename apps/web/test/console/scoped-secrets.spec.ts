@@ -50,6 +50,21 @@ async function pasteSecret(dialog: Locator, oversized = false) {
     }, oversized);
 }
 
+async function expectPasteRejected(input: Locator, value: string) {
+  const rejected = await input.evaluate((field: HTMLInputElement, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    const paste = new ClipboardEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData,
+    });
+    field.dispatchEvent(paste);
+    return paste.defaultPrevented && field.validity.customError;
+  }, value);
+  expect(rejected).toBe(true);
+}
+
 test("only a frontend offers public configuration and keeps edits after reload", async ({
   page,
   consoleApp: { origin, host },
@@ -67,10 +82,27 @@ test("only a frontend offers public configuration and keeps edits after reload",
     const config = dialog.getByRole("button", { name: "Public configuration" });
     await open.click({ timeout: 15_000 });
     await expect(config).toBeVisible({ timeout: 15_000 });
+    await expectPasteRejected(
+      dialog.getByLabel("Secret name"),
+      "A".repeat(129),
+    );
+    await enterSecret(dialog);
     await config.click();
     await expect(dialog).toContainText("visible to visitors");
+    const publicValue = dialog.getByLabel("Public value");
+    expect(
+      await publicValue.evaluate(
+        (field: HTMLInputElement) => field.value === "",
+      ),
+    ).toBe(true);
+    await expectPasteRejected(
+      dialog.getByLabel("Public name"),
+      "BOOKS\n_REGION",
+    );
     await dialog.getByLabel("Public name").fill("BOOKS_REGION");
-    await dialog.getByLabel("Public value").fill("Mumbai");
+    await expectPasteRejected(publicValue, "Mumbai\r\nDelhi");
+    await expectPasteRejected(publicValue, "a".repeat(16_385));
+    await publicValue.fill("Mumbai");
     const save = dialog.getByRole("button", { name: "Save public value" });
     await save.click();
     await expect(dialog.getByText("Mumbai")).toBeVisible();

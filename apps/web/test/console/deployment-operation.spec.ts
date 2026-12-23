@@ -49,8 +49,8 @@ test("an owner can recover the same deployment after a lost reply and inspect an
     const saved = await identity.innerText();
     await expect(operation).toContainText("Generation 1");
     await expect(
-      page.getByText("Project values are not delivered to imported apps."),
-    ).toBeVisible();
+      page.getByRole("heading", { name: "Environment variables" }),
+    ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Add variable" }),
     ).toHaveCount(0);
@@ -68,6 +68,15 @@ test("an owner can recover the same deployment after a lost reply and inspect an
     await expect(operation).toContainText("Waiting to start");
     const firstId = Number(new URL(first).searchParams.get("deployment"));
     expect(host.queue.deployments.has(firstId)).toBe(true);
+    const logs = page.getByRole("region", { name: "Application logs" });
+    const deletion = page.getByRole("button", { name: "Delete app" });
+    const logsBottom = await logs.evaluate(
+      (node) => node.getBoundingClientRect().bottom,
+    );
+    const deleteTop = await deletion.evaluate(
+      (node) => node.getBoundingClientRect().top,
+    );
+    expect(deleteTop).toBeGreaterThan(logsBottom);
     await page.screenshot({ path: test.info().outputPath("operation.png") });
 
     // Simulate worker observations at the persistence boundary. This host

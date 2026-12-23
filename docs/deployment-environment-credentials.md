@@ -2,7 +2,8 @@
 
 Imported numeric apps have no inferred service type, environment instance
 or secret consumer. The console no longer collects project values at import
-or in app settings. Existing names remain visible to their owner for removal.
+or in app settings. Only owners with saved project values see the list
+of names. Removing the last value hides the list.
 Older API submissions still store encrypted project values and retain their
 original dispatch fingerprint and replay behavior. No prefix makes a value
 public. Install, build, runtime and image recovery receive none of these
@@ -17,12 +18,13 @@ The worker never joins the service secrets or frontend configuration tables
 to this path. Changes do not scrub previously published artifacts or alter
 running containers. Review historical exposure separately before reuse.
 
-The installation credential for a repository fetch goes to the temporary
-clone process through a non-terminal input stream. The worker validates the
-GitHub location and supplies a host-scoped HTTP header through transient Git
+Each repository fetch can supply the installation credential once to the
+temporary clone process through a non-terminal input stream. The worker
+validates the GitHub location and supplies a host-scoped HTTP header through transient Git
 configuration. The credential stays out of the URL, command, Docker exec
-metadata and saved Git configuration. The clone process exits before
-checkout, install or build. The worker keeps registry access separate.
+metadata and saved Git configuration. The worker skips the default branch
+checkout during clone. It checks out the recorded revision only after
+the authenticated process exits. The worker keeps registry access separate.
 
 After the recorded revision has been built, the worker removes `/app/.git`,
 including the clone URL, repository config, reflogs, and nested metadata, before

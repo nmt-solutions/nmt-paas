@@ -16,7 +16,7 @@ const clone = [
   "export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1",
   "export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
   'export GIT_CONFIG_VALUE_0="Authorization: Basic $authorization"',
-  'exec git clone -- "$1" .',
+  'exec git clone --no-checkout -- "$1" .',
 ].join("\n");
 
 export function cloneRepository(
@@ -131,17 +131,19 @@ export const createDockerCommandAdapter = ({
         stream.once("end", () => decoded.end());
         stream.once("error", (error) => decoded.destroy(error));
         messages = decoded;
-        const bytes = authorization();
+        let bytes: Buffer | undefined;
         try {
-          stream.end(bytes, () => bytes.fill(0));
+          bytes = authorization();
           stream.once("close", () => {
-            bytes.fill(0);
+            bytes?.fill(0);
             if (!stream.readableEnded) {
               decoded.destroy(new Error("Repository stream closed"));
             }
           });
+          stream.end(bytes, () => bytes?.fill(0));
         } catch (error) {
-          bytes.fill(0);
+          bytes?.fill(0);
+          decoded.destroy();
           stream.destroy();
           throw error;
         }

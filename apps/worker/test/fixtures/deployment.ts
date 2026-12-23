@@ -85,6 +85,7 @@ export async function deploymentFixture({
   const files: Record<string, string> = {};
   const sockets = new Set<Socket>();
   let cloneAuthenticated = false;
+  let checkoutDuringClone = false;
   let credentialInMetadata = false;
   const authorization = source?.cloneToken
     ? Buffer.from("x-access-token:" + source.cloneToken).toString("base64")
@@ -149,7 +150,8 @@ export async function deploymentFixture({
         const cloneUrl = body.Cmd[4];
         files["/app/.git/config"] = `[remote "origin"]\nurl = ${cloneUrl}`;
         files["/app/.git/logs/HEAD"] = `clone: from ${cloneUrl}`;
-        Object.assign(files, source?.files);
+        checkoutDuringClone = !command.includes("--no-checkout");
+        if (checkoutDuringClone) Object.assign(files, source?.files);
       } else if (command.startsWith("cat > .env")) {
         files[`${workDir}/.env`] = command.split("\n").slice(1, -1).join("\n");
       } else if (body.Cmd[0] === "rm") {
@@ -170,16 +172,18 @@ export async function deploymentFixture({
       if (source) {
         if (command.includes("git clone ")) {
           const cloneUrl = new URL(body.Cmd[4]);
-          if (!source.cloneUrl || cloneUrl.href === source.cloneUrl)
-            revision = source.head;
-          else {
+          if (!source.cloneUrl || cloneUrl.href === source.cloneUrl) {
+            if (checkoutDuringClone) revision = source.head;
+          } else {
             exitCode = 128;
             output = "fatal: repository not found";
           }
         } else if (command.startsWith("git checkout --detach ")) {
           const target = command.slice("git checkout --detach ".length);
-          if (source.commits[target]) revision = target;
-          else {
+          if (source.commits[target]) {
+            revision = target;
+            Object.assign(files, source.files);
+          } else {
             exitCode = 128;
             output = "fatal: recorded commit is not available";
           }
@@ -504,7 +508,11 @@ export async function deploymentFixture({
   };
 
   return {
-    cloneAccess: () => ({ cloneAuthenticated, credentialInMetadata }),
+    cloneAccess: () => ({
+      cloneAuthenticated,
+      credentialInMetadata,
+      checkoutDuringClone,
+    }),
     denyStart: (id: string) => {
       failStart = id;
     },

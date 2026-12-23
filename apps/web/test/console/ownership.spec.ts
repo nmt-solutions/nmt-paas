@@ -72,7 +72,13 @@ test("a stale app form cannot remove another owner's environment variable", asyn
     await page.clock.resume();
     await expect(page.getByText("Could not remove variable")).toBeVisible();
     await page.reload();
-    await expect(page.getByText("No variables added.")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Delete app" }),
+    ).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Environment variables" }),
+    ).toHaveCount(0);
 
     // Restore the variable to its owner's project and verify it through their UI.
     await db.exec(
@@ -85,10 +91,24 @@ test("a stale app form cannot remove another owner's environment variable", asyn
       other.getByRole("heading", { name: "Private service" }),
     ).toBeVisible();
     await other.reload();
+    const ownerRemove = other.getByRole("button", {
+      name: "Remove SHIPPING_REGION",
+    });
+    await expect(ownerRemove).toBeVisible();
     await expect(
-      other.getByRole("button", { name: "Remove SHIPPING_REGION" }),
+      other.getByText("Project values are not delivered to imported apps."),
     ).toBeVisible();
     await expect(other.getByText("Private output")).toBeVisible();
+    await ownerRemove.click();
+    await expect(other.getByText("Environment variable removed")).toBeVisible();
+    await expect(
+      other.getByRole("heading", { name: "Environment variables" }),
+    ).toHaveCount(0);
+    await other.reload();
+    await expect(
+      other.getByRole("button", { name: "Delete app" }),
+    ).toBeVisible();
+    await expect(ownerRemove).toHaveCount(0);
   } finally {
     host.identity.id = "user_owner";
     await other.close();

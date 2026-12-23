@@ -6,7 +6,8 @@
   A synthetic owner saves and edits public frontend configuration and
   private bindings, reloads, checks access and sees denials for a sibling
   service and after losing ownership. Check desktop and phone layouts,
-  masked entry and exact multiline paste. Disable traces, screenshots and
+  masked entry, exact private multiline paste and rejection of pastes that
+  would be truncated or joined in a single-line field. Disable traces, screenshots and
   video. This cannot establish encryption, lock ordering or disposal.
 - The authenticated HTTP route checks session, scope, service kind, command
   validation, metadata-only private reads and safe errors. It cannot prove
@@ -25,7 +26,8 @@
 In **Projects**, choose **Secrets** on a production service. A frontend
 also offers **Public configuration**. Only values entered in that editor
 are intended for visitors. Public values are single lines, editable and
-readable by the current owner. No private value can be converted into
+readable by the current owner. The console rejects multiline or oversized
+pastes into names and public values. No private value can be converted into
 a public one. Names such as `NEXT_PUBLIC_TOKEN` and `VITE_TOKEN` grant
 no access. A public and private name cannot coincide on the same service.
 
