@@ -1,0 +1,401 @@
+import "server-only";
+import {
+  createPublicKey,
+  randomBytes,
+  sign,
+  type KeyObject,
+} from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { database } from "@repo/database";
+import type { ServiceSource, Execution } from "@repo/database/schema";
+import {
+  BuildContext,
+  decodeExecution,
+  publicationMessage,
+  type ExecutionCommand,
+} from "@repo/api-sdk/node-execution";
+import settings from "../../config/releases.json";
+import { releasePayload, releasesEnabled } from "../source-releases";
+import { SecretRoot, withBuildInputs } from "../scoped-secrets";
+import { SecretCustody } from "../secret-custody";
+import { currentBuild, type Target, type Provenance } from "./authority";
+import { extractSource } from "./archive";
+import { inspectOutput, SecretDetected, sha256 } from "./inspection";
+import { publishManifest, registryClient } from "./registry";
+import { fetchCommit } from "./source";
+import { scanRelease } from "./scanner";
+
+type Receipt = NonNullable<Execution["publication"]>;
+export type BuildHandoff = {
+  scope: ExecutionCommand;
+  context: string;
+  secrets: string;
+  output: string;
+  signal: AbortSignal;
+};
+export type ManagementAdapters = {
+  directory: string;
+  sourceKey: KeyObject;
+  publisherKey: KeyObject;
+  baseImage: string;
+  githubAppJwt: () => Promise<string>;
+  registryBearer: (repository: string, signal: AbortSignal) => Promise<string>;
+  request?: typeof fetch;
+  runScanner?: Parameters<typeof scanRelease>[3];
+  // Only the authenticated execution bridge can receive files or seal output.
+  solve: (handoff: BuildHandoff) => Promise<void>;
+};
+
+function pin(key: KeyObject) {
+  return createPublicKey(key)
+    .export({ format: "der", type: "spki" })
+    .subarray(-32)
+    .toString("hex");
+}
+
+function signature(key: KeyObject, message: string) {
+  return sign(null, Buffer.from(message), key).toString("base64url");
+}
+
+function keyFor(target: Target) {
+  return sha256(
+    Buffer.from(
+      JSON.stringify([
+        target.ownerId,
+        target.projectId,
+        target.environmentId,
+        target.serviceId,
+      ]),
+    ),
+  ).slice(7);
+}
+
+function contextKey(target: Target) {
+  return keyFor(target) + ":" + target.requestId;
+}
+
+async function recipe(
+  directory: string,
+  source: ServiceSource,
+  base: string,
+  names: string[],
+) {
+  const mounts = names
+    .map((name) => "--mount=type=secret,required=true,id=" + name)
+    .join(" ");
+  const run = (command: string) =>
+    "RUN " + mounts + " " + JSON.stringify(["/bin/sh", "-ec", command]);
+  const lines = [
+    "FROM " + base,
+    "WORKDIR /app",
+    "COPY source/ /app/",
+    run(source.installCommand || "npm ci --offline"),
+    run(source.buildCommand || "npm run build"),
+    "COPY --chmod=0555 entry /nmt/entry",
+    'ENTRYPOINT ["/nmt/entry"]',
+  ];
+  await writeFile(join(directory, "Dockerfile"), lines.join("\n") + "\n", {
+    flag: "wx",
+  });
+  await writeFile(
+    join(directory, "entry"),
+    "#!/bin/sh\ncd /app || exit 1\n" +
+      (source.startCommand || "npm start") +
+      "\n",
+    { flag: "wx" },
+  );
+}
+
+// Install only in the private management process. The context endpoint is
+// behind the SDK's one-use request verifier. Never expose a browser route.
+export function releaseManager(adapters: ManagementAdapters) {
+  if (
+    !releasesEnabled ||
+    adapters.sourceKey.asymmetricKeyType !== "ed25519" ||
+    adapters.publisherKey.asymmetricKeyType !== "ed25519" ||
+    pin(adapters.sourceKey) !== settings.sourcePublicKey ||
+    pin(adapters.publisherKey) !== settings.publisherPublicKey ||
+    !/^[a-z0-9./_-]+@sha256:[a-f0-9]{64}$/.test(adapters.baseImage)
+  )
+    throw new Error("Publication unavailable");
+  const contexts = new Map<
+    string,
+    {
+      directory: string;
+      source: ServiceSource;
+      archive: string;
+      timer: NodeJS.Timeout;
+    }
+  >();
+  const staging = new Map<string, Promise<void>>();
+  const discard = (directory: string) =>
+    rm(directory, { recursive: true, force: true, maxRetries: 3 });
+
+  async function stage(
+    target: Target,
+    source: ServiceSource,
+    installationId: number,
+    signal: AbortSignal,
+  ) {
+    const id = contextKey(target);
+    const directory = await mkdtemp(join(adapters.directory, "stage-"));
+    let outcome: Provenance["outcome"] = "access";
+    try {
+      const bytes = await fetchCommit(
+        { ...source, installationId },
+        await adapters.githubAppJwt(),
+        adapters.request ?? fetch,
+        signal,
+      );
+      const archive = sha256(bytes);
+      const selected = join(directory, "context", "source");
+      outcome = "source";
+      await extractSource(bytes, source.rootDirectory, selected);
+      outcome = "dependencies";
+      if (
+        !(await scanRelease(
+          "dependencies",
+          selected,
+          signal,
+          adapters.runScanner,
+        ))
+      )
+        throw new Error();
+      signal.throwIfAborted();
+      await database.transaction(async (tx) => {
+        const build = await currentBuild(tx, target);
+        if (build.proof.archive && build.proof.archive !== archive)
+          throw new Error();
+        await build.save("staged", { archive });
+      });
+      const timer = setTimeout(() => {
+        contexts.delete(id);
+        void discard(directory).catch(() => undefined);
+      }, 60000).unref();
+      contexts.set(id, { directory, source, archive, timer });
+    } catch {
+      await discard(directory);
+      await database.transaction(async (tx) => {
+        const build = await currentBuild(tx, target);
+        if (build.proof.outcome === "selected") await build.save(outcome);
+      });
+      throw new Error("Source unavailable");
+    }
+  }
+
+  const context = Effect.fnUntraced(
+    function* (request: typeof BuildContext.Type) {
+      return yield* Effect.tryPromise({
+        try: async (signal) => {
+          const { ownerId, projectId, serviceId, environmentId, challenge } =
+            request;
+          Schema.decodeUnknownSync(BuildContext)(request, {
+            onExcessProperty: "error",
+          });
+          const target = {
+            ownerId,
+            projectId,
+            serviceId,
+            environmentId,
+            requestId: request.release.id,
+          };
+          const { release, source } = await database.transaction((tx) =>
+            currentBuild(tx, target),
+          );
+          const { rootDirectory, installCommand, buildCommand, startCommand } =
+            source;
+          if (
+            !isDeepStrictEqual(request, {
+              ownerId,
+              projectId,
+              serviceId,
+              environmentId,
+              challenge,
+              release: releasePayload(release),
+              installationId: release.installationId,
+              rootDirectory,
+              installCommand,
+              buildCommand,
+              startCommand,
+            })
+          )
+            throw new Error();
+          const id = contextKey(target);
+          if (!contexts.has(id)) {
+            let work = staging.get(id);
+            if (!work) {
+              work = stage(
+                target,
+                source,
+                release.installationId,
+                signal,
+              ).finally(() => staging.delete(id));
+              staging.set(id, work);
+            }
+            await work;
+          }
+          return {
+            signature: signature(
+              adapters.sourceKey,
+              "nmt-build-context-v1\n" + JSON.stringify(request),
+            ),
+          };
+        },
+        catch: () => new Error("Source unavailable"),
+      });
+    },
+    Effect.catch(() => Effect.succeed(null)),
+  );
+
+  const build = Effect.fnUntraced(function* (input: ExecutionCommand) {
+    const scope = yield* Effect.try(() => decodeExecution(input)).pipe(
+      Effect.catch(() => Effect.succeed(null)),
+    );
+    if (!scope) return null;
+    const id = contextKey(scope);
+    const staged = contexts.get(id);
+    const release = scope.release;
+    if (!release) return null;
+    if (!staged) {
+      // A lost reply may be recovered without another solve or upload.
+      return yield* Effect.tryPromise(() =>
+        database.transaction(async (tx) => {
+          const { proof } = await currentBuild(tx, scope, scope);
+          return proof.outcome === "published" ? (proof.receipt ?? null) : null;
+        }),
+      ).pipe(Effect.catch(() => Effect.succeed(null)));
+    }
+    let delivered = false;
+    let failure: Provenance["outcome"] = "access";
+    const run = withBuildInputs(
+      scope,
+      async (inputs, signal, verifyCustody) => {
+        delivered = true;
+        contexts.delete(id);
+        clearTimeout(staged.timer);
+        const { directory, source } = staged;
+        const canary = Buffer.from(randomBytes(32).toString("hex"));
+        const context = join(directory, "context");
+        const secrets = join(directory, "secrets");
+        const output = join(directory, "output");
+        const markers = [canary, ...inputs.values()];
+        try {
+          await mkdir(secrets, { mode: 0o700 });
+          await mkdir(output, { mode: 0o700 });
+          if (inputs.has("NMT_CANARY")) throw new Error();
+          const mounts = new Map(inputs);
+          mounts.set("NMT_CANARY", canary);
+          await recipe(context, source, adapters.baseImage, [...mounts.keys()]);
+          for (const [name, value] of mounts) {
+            await writeFile(join(secrets, name), value, {
+              mode: 0o400,
+              flag: "wx",
+            });
+          }
+          failure = "failed";
+          const deadline = AbortSignal.timeout(
+            Math.max(1, scope.expiresAt - Date.now()),
+          );
+          const bounded = AbortSignal.any([signal, deadline]);
+          await adapters.solve({
+            scope,
+            context,
+            secrets,
+            output,
+            signal: bounded,
+          });
+          await discard(secrets);
+          failure = "invalid";
+          const inspected = await inspectOutput(output, release, markers).catch(
+            (error) => {
+              if (error instanceof SecretDetected) failure = "secret";
+              throw error;
+            },
+          );
+          failure = "image";
+          if (
+            !(await scanRelease(
+              "image",
+              join(output, "export.oci"),
+              bounded,
+              adapters.runScanner,
+            ))
+          )
+            throw new Error();
+          bounded.throwIfAborted();
+          failure = "access";
+          await database.transaction(async (tx) => {
+            const current = await currentBuild(tx, scope, scope);
+            if (
+              current.proof.outcome !== "building" ||
+              current.proof.archive !== staged.archive
+            )
+              throw new Error();
+            await current.inputs();
+            await verifyCustody();
+            await current.save("publishing");
+          });
+          failure = "unconfirmed";
+          const partition = keyFor(scope);
+          await publishManifest(
+            registryClient(
+              await adapters.registryBearer(
+                "nmt-solutions/service-" + partition,
+                bounded,
+              ),
+              bounded,
+              adapters.request,
+            ),
+            partition,
+            inspected,
+          );
+          bounded.throwIfAborted();
+          const { image, bytes, unpacked } = inspected;
+          const receipt: Receipt = {
+            image,
+            bytes,
+            unpacked,
+            signature: signature(
+              adapters.publisherKey,
+              publicationMessage(scope, { image, bytes, unpacked }),
+            ),
+          };
+          await database.transaction(async (tx) => {
+            const current = await currentBuild(tx, scope, scope);
+            if (current.proof.outcome !== "publishing") throw new Error();
+            await current.inputs();
+            await verifyCustody();
+            await current.save("published", { receipt });
+          });
+          return receipt;
+        } finally {
+          canary.fill(0);
+          await discard(directory);
+        }
+      },
+    );
+    return yield* run.pipe(
+      Effect.provide(SecretRoot.layer),
+      Effect.provide(SecretCustody.layer),
+      Effect.catch(() =>
+        Effect.tryPromise(async () => {
+          if (!delivered) return null;
+          await database.transaction(async (tx) => {
+            const current = await currentBuild(tx, scope, scope);
+            if (
+              current.proof.outcome === "building" ||
+              current.proof.outcome === "publishing"
+            )
+              await current.save(failure);
+          });
+          return null;
+        }).pipe(Effect.catch(() => Effect.succeed(null))),
+      ),
+    );
+  });
+  return { context, build };
+}

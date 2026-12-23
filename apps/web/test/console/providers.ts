@@ -1,6 +1,7 @@
 import express from "express";
 import { nodeAuth } from "../../../api/src/controllers/v1/authentication/node-auth";
 import { nodeRouter } from "../../../api/src/router/v1/node.router";
+import { releaseBrokerRouter } from "../../../api/src/router/v1/release-broker.router";
 import { retirementDockerFixture } from "../../../api/test/fixtures/retirement-docker";
 import {
   fixtureChallenge,
@@ -41,11 +42,9 @@ export async function providers() {
   const workload = testNode();
   const releases = releaseFixture(workload);
   node.use(
-    "/releases/context",
-    nodeAuth(releases.verificationKey),
-    (req: express.Request, res: express.Response) => {
-      res.json(releases.context(req.body));
-    },
+    releaseBrokerRouter(releases.verificationKey, (input) =>
+      releases.context(input),
+    ),
   );
   const rogue = testNode();
   const tunnel = { misdirected: false, partitioned: false };
@@ -60,13 +59,13 @@ export async function providers() {
   node.use(
     "/node/executions",
     nodeAuth(verificationKey),
-    (req: express.Request, res: express.Response) => {
+    async (req: express.Request, res: express.Response) => {
       if (tunnel.partitioned) {
         res.destroy();
         return;
       }
       const reply = req.body.release
-        ? releases.execute(req.body)
+        ? await releases.execute(req.body)
         : workload.execute(req.body);
       if (req.body.action === "start") {
         // The synthetic VM has its own watchdog. A partition blocks every

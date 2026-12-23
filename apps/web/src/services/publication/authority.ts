@@ -1,0 +1,154 @@
+import "server-only";
+import { isDeepStrictEqual } from "node:util";
+import {
+  buildGrant,
+  type ExecutionCommand,
+} from "@repo/api-sdk/node-execution";
+import settings from "../../config/releases.json";
+import { database } from "@repo/database";
+import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
+import {
+  ProjectServices,
+  ResourceStarts as starts,
+  WorkloadNodes,
+  type SourceRelease,
+} from "@repo/database/schema";
+import { lockProject } from "../project-definitions";
+import { releasePayload, validateRelease } from "../source-releases";
+import { buildInputs } from "../scoped-secrets";
+
+type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+export type Provenance = NonNullable<SourceRelease["provenance"]>;
+export type Target = Pick<
+  ExecutionCommand,
+  "ownerId" | "projectId" | "environmentId" | "serviceId" | "requestId"
+>;
+const denied = () => new Error("Release unavailable");
+
+export async function currentBuild(
+  tx: Tx,
+  target: Target,
+  command?: ExecutionCommand,
+) {
+  const project = await lockProject(tx, target.ownerId, target.projectId);
+  if (project.environmentId !== target.environmentId) throw denied();
+  const [service] = await tx
+    .select()
+    .from(ProjectServices)
+    .where(
+      and(
+        eq(ProjectServices.id, target.serviceId),
+        eq(ProjectServices.projectId, project.id),
+        eq(ProjectServices.createdBy, target.ownerId),
+      ),
+    )
+    .for("share");
+  const key = and(
+    eq(starts.ownerId, target.ownerId),
+    eq(starts.requestId, target.requestId),
+    eq(starts.projectId, project.id),
+    eq(starts.serviceId, target.serviceId),
+    eq(starts.environmentId, project.environmentId),
+    eq(starts.workload, "build"),
+  );
+  const [row] = await tx.select().from(starts).where(key).for("update");
+  const release = row?.release;
+  const proof = release?.provenance;
+  if (
+    !service?.source ||
+    !row ||
+    !release ||
+    !proof ||
+    !row.nodeId ||
+    !row.allocation ||
+    !release.buildInputs
+  )
+    throw denied();
+  await validateRelease(tx, row, service);
+  const [node] = await tx
+    .select()
+    .from(WorkloadNodes)
+    .where(
+      and(eq(WorkloadNodes.id, row.nodeId), isNull(WorkloadNodes.revokedAt)),
+    )
+    .for("share");
+  if (
+    !node?.enrolledAt ||
+    node.publicKey === settings.publisherPublicKey ||
+    node.publicKey === settings.sourcePublicKey
+  )
+    throw denied();
+  const run = row.execution;
+  if (command) {
+    if (
+      row.state !== "recovery" ||
+      !run ||
+      run.buildGrant !== buildGrant(command) ||
+      run.stopRequested ||
+      run.executionId !== command.executionId ||
+      run.generation !== command.generation ||
+      run.volumeId !== command.volumeId ||
+      command.workload !== "build" ||
+      command.action !== "start" ||
+      command.sequence !== 1 ||
+      command.nodeId !== node.id ||
+      command.hostId !== node.hostId ||
+      command.bundleDigest !== node.bundleDigest ||
+      command.operatorId !== node.ownerId ||
+      command.expiresAt !== run.expiresAt ||
+      command.issuedAt !== run.issuedAt ||
+      !isDeepStrictEqual(command.release, releasePayload(release))
+    )
+      throw denied();
+  } else if (row.state !== "reserved" || run) throw denied();
+  const deadline = run
+    ? Math.min(run.expiresAt, run.leaseExpiresAt)
+    : row.deadline.getTime();
+  const [timing] = await tx
+    .select({
+      valid: sql<boolean>`clock_timestamp() < to_timestamp(${deadline}::double precision/1000)`,
+    })
+    .from(starts)
+    .where(key);
+  if (!timing?.valid) throw denied();
+
+  return {
+    source: service.source,
+    release,
+    proof,
+    run,
+    async inputs() {
+      const actual = await buildInputs(tx, target);
+      if (!isDeepStrictEqual(actual, release.buildInputs)) throw denied();
+      return actual;
+    },
+    async save(
+      outcome: Provenance["outcome"],
+      extra?: Pick<Provenance, "archive" | "receipt">,
+    ) {
+      await tx
+        .update(starts)
+        .set({
+          release: { ...release, provenance: { ...proof, ...extra, outcome } },
+        })
+        .where(key);
+    },
+  };
+}
+
+export async function claimBuild(
+  tx: Tx,
+  scope: ExecutionCommand,
+  initial: boolean,
+) {
+  const build = await currentBuild(tx, scope, scope);
+  if (
+    !build.run?.pending ||
+    build.run.sequence !== 1 ||
+    build.run.operationId !== scope.operationId ||
+    build.proof.outcome !== (initial ? "staged" : "building")
+  )
+    throw denied();
+  if (initial) await build.save("building");
+  return build.inputs();
+}

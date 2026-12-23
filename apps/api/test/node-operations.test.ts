@@ -178,3 +178,35 @@ test("even signed requests cannot select host resources or change a runtime spec
     true,
   );
 });
+
+test("the private release broker rejects unsigned, malformed and replayed requests without reflecting their contents", async (t) => {
+  const { releaseBrokerRouter } =
+    await import("../src/router/v1/release-broker.router.js");
+  const app = express();
+  app.use(releaseBrokerRouter(verificationKey, async () => null));
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port + "/releases/context";
+  const body = JSON.stringify({
+    repository: "private-source",
+    token: crypto.randomUUID(),
+  });
+  const send = (authorization: string) =>
+    fetch(url, {
+      method: "POST",
+      headers: { authorization, "content-type": "application/json" },
+      body,
+    });
+  assert.equal((await send("Bearer legacy")).status, 401);
+  const grant = await authorize(url, body);
+  const response = await send(grant);
+  assert.equal(response.status, 400);
+  assert.equal(await response.text(), "");
+  assert.equal((await send(grant)).status, 401);
+});

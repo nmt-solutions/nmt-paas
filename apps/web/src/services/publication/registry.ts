@@ -1,0 +1,108 @@
+import { sha256, type inspectOutput } from "./inspection";
+
+// Management supplies a short-lived, repository-scoped Distribution client.
+// No authorization header, upload location or provider error leaves this adapter.
+export type RegistryRequest = (
+  url: URL,
+  method: string,
+  bytes?: Buffer,
+  contentType?: string,
+) => Promise<Response>;
+const registry = "https://ghcr.io";
+const invalid = () => new Error("Publication unconfirmed");
+
+export function registryClient(
+  bearer: string,
+  signal: AbortSignal,
+  request: typeof fetch = fetch,
+): RegistryRequest {
+  return (url, method, bytes, contentType) =>
+    request(url, {
+      method,
+      body: bytes ? new Uint8Array(bytes) : undefined,
+      headers: {
+        Authorization: "Bearer " + bearer,
+        Accept: "application/vnd.oci.image.manifest.v1+json",
+        ...(contentType ? { "Content-Type": contentType } : {}),
+      },
+      redirect: "error",
+      cache: "no-store",
+      signal,
+    });
+}
+
+export async function publishManifest(
+  request: RegistryRequest,
+  partition: string,
+  output: Awaited<ReturnType<typeof inspectOutput>>,
+) {
+  if (!/^[0-9a-f]{64}$/.test(partition)) throw invalid();
+  const base = new URL(
+    "/v2/nmt-solutions/service-" + partition + "/",
+    registry,
+  );
+  const uploads = new URL("blobs/uploads/", base);
+  for (const [digest, bytes] of output.blobs) {
+    const existing = await request(new URL("blobs/" + digest, base), "HEAD");
+    if (
+      existing.status === 200 &&
+      existing.headers.get("docker-content-digest") === digest
+    )
+      continue;
+    if (existing.status !== 404) throw invalid();
+    const start = await request(uploads, "POST");
+    const location = start.headers.get("location");
+    if (start.status !== 202 || !location) throw invalid();
+    const url = new URL(location, uploads);
+    if (
+      url.origin !== registry ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !url.pathname.startsWith(uploads.pathname) ||
+      !/^[a-zA-Z0-9._-]+$/.test(url.pathname.slice(uploads.pathname.length))
+    )
+      throw invalid();
+    url.searchParams.set("digest", digest);
+    const uploaded = await request(
+      url,
+      "PUT",
+      bytes,
+      "application/octet-stream",
+    );
+    if (
+      uploaded.status !== 201 ||
+      uploaded.headers.get("docker-content-digest") !== digest
+    )
+      throw invalid();
+  }
+  const target = new URL("manifests/" + output.image, base);
+  const published = await request(
+    target,
+    "PUT",
+    output.manifest,
+    "application/vnd.oci.image.manifest.v1+json",
+  );
+  if (
+    published.status !== 201 ||
+    published.headers.get("docker-content-digest") !== output.image
+  )
+    throw invalid();
+  const read = await request(target, "GET");
+  if (read.status !== 200 || !read.body) throw invalid();
+  const parts: Buffer[] = [];
+  let size = 0;
+  const reader = read.body.getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > output.manifest.length) throw invalid();
+      parts.push(Buffer.from(value));
+    }
+    if (sha256(Buffer.concat(parts)) !== output.image) throw invalid();
+  } finally {
+    await reader.cancel();
+  }
+}
