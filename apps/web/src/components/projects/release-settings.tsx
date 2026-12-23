@@ -104,6 +104,11 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.queued && (
+              <p className="-mt-2 text-muted-foreground">
+                Queued <code>{data.queued.slice(0, 8)}</code>
+              </p>
+            )}
             {data.proposal.held > 0 && (
               <p className="-mt-2 text-muted-foreground">
                 {data.proposal.held} job{" "}
@@ -231,6 +236,24 @@ export function ReleaseSettings({
                 Couldn’t confirm the request. Check the current status.
               </p>
             )}
+            {data.pushes.length > 0 && (
+              <details className="min-w-0 border-t pt-3">
+                <summary className="cursor-pointer font-medium">
+                  Push history
+                </summary>
+                <ol className="mt-2 grid gap-2 text-xs text-muted-foreground">
+                  {data.pushes.map((item) => (
+                    <li
+                      key={item.requestId}
+                      className="flex flex-wrap justify-between gap-2"
+                    >
+                      <code title={item.commit}>{item.commit.slice(0, 8)}</code>
+                      {item.label}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
             {data.provenance && (
               <details className="min-w-0 border-t pt-3">
                 <summary className="cursor-pointer font-medium">
@@ -240,6 +263,7 @@ export function ReleaseSettings({
                   <span>
                     Release <code>{data.provenance.releaseId}</code>
                   </span>
+                  {data.provenance.automatic && <span>Automatic release</span>}
                   {data.provenance.apply?.decision === "apply" && (
                     <span>Applied without warnings</span>
                   )}

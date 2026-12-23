@@ -56,6 +56,7 @@ export const copyEnvFiles = () => {
       "GITHUB_APP_SLUG",
       "GITHUB_APP_CLIENT_ID",
       "GITHUB_APP_CLIENT_SECRET",
+      "GITHUB_APP_WEBHOOK_SECRET",
       "GITHUB_APP_PRIVATE_KEY",
     ],
   };

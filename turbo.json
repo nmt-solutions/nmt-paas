@@ -71,6 +71,7 @@
       "cache": false,
       "persistent": true,
       "passThroughEnv": [
+        "GITHUB_APP_WEBHOOK_SECRET",
         "NODE_SIGNING_KEY",
         "API_BASE_URL",
         "RELEASE_BROKER_SIGNING_KEY",

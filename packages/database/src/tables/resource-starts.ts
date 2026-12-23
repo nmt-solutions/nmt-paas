@@ -60,6 +60,8 @@ export type Execution = {
 };
 
 export type SourceRelease = {
+  push?: { delivery: string; digest: string; previousSelection: string };
+  supersededBy?: string;
   // Set on a published job version by compatibility management. An apply
   // decision belongs to the new request and never changes this hold.
   compatibilityHold?: {
@@ -132,6 +134,7 @@ export const ResourceStarts = pgTable(
     hardware: jsonb().$type<ServiceHardware>().notNull(),
     state: text({
       enum: [
+        "queued",
         "waiting",
         "reserved",
         "expired",
@@ -179,9 +182,19 @@ export const ResourceStarts = pgTable(
     uniqueIndex("active_start")
       .on(start.serviceId, start.workload)
       .where(sql`${start.state} in ('waiting','reserved','recovery')`),
+    uniqueIndex("queued_push")
+      .on(start.serviceId)
+      .where(sql`${start.state} = 'queued'`),
+    check(
+      "unissued_push",
+      sql`${start.state} <> 'queued' or (
+        ${start.workload} = 'build' and ${start.release}->'push' is not null and
+        ${start.execution} is null and ${start.nodeId} is null and ${start.allocation} is null
+      )`,
+    ),
     check(
       "start_state",
-      sql`${start.state} in ('waiting','reserved','expired','released','rejected','recovery')`,
+      sql`${start.state} in ('queued','waiting','reserved','expired','released','rejected','recovery')`,
     ),
     check(
       "start_workload",

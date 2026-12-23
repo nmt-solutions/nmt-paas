@@ -97,6 +97,7 @@ export async function getUserGithubOctokitByInstallationId(
   app: App;
   octokit: Octokit;
   installedApp: GithubApp;
+  verifiedApp: boolean;
   user: GithubUser;
 }> {
   const app = new App({
@@ -183,6 +184,10 @@ export async function getUserGithubOctokitByInstallationId(
   return {
     app,
     octokit,
+    verifiedApp:
+      installation.data.id === installationId &&
+      installation.data.app_id === env.variables.GITHUB_APP_ID &&
+      installedApp.data.id === env.variables.GITHUB_APP_ID,
     installedApp: {
       id: installedApp.data.id,
       appName: installedApp.data.name,
@@ -198,23 +203,25 @@ export async function getUserGithubOctokit(userId: string): Promise<{
   octokit: Octokit;
   installationId: number;
   installedApp: GithubApp;
+  verifiedApp: boolean;
   user: GithubUser;
 }> {
   const installationId = await getUserGithubAppInstallationId(userId);
 
-  const { app, octokit, installedApp, user } =
+  const { app, octokit, installedApp, user, verifiedApp } =
     await getUserGithubOctokitByInstallationId(installationId);
 
-  return { app, octokit, installationId, installedApp, user };
+  return { app, octokit, installationId, installedApp, user, verifiedApp };
 }
 
 export async function installationRepositories(userId: string) {
-  const { octokit, installationId, user } = await getUserGithubOctokit(userId);
+  const { octokit, installationId, user, verifiedApp } =
+    await getUserGithubOctokit(userId);
   const accessible = await octokit.paginate("GET /installation/repositories", {
     per_page: 100,
   });
   const repositories = accessible.filter((repo) => repo.owner.id === user.id);
-  return { octokit, installationId, repositories };
+  return { octokit, installationId, repositories, verifiedApp };
 }
 
 export async function getGithubRepositories(userId: string) {

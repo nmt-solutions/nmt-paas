@@ -58,7 +58,7 @@ export class SourceUnavailable extends Schema.TaggedError<SourceUnavailable>()(
 ) {}
 
 // Git uses the all-zero object ID to signal a deleted ref.
-const commitId = Schema.String.check(
+export const commitId = Schema.String.check(
   Schema.isPattern(/^(?!0{40})[a-f0-9]{40}$/),
 );
 const decodeBranch = Schema.decodeUnknownSync(
@@ -69,7 +69,7 @@ export async function resolveSource(userId: string, input: SourceInput) {
   // Listing or retiring a project does not require GitHub configuration.
   const { installationRepositories } = await import("./github");
   // An installation token may also read public repositories outside the installation.
-  const { octokit, installationId, repositories } =
+  const { octokit, installationId, repositories, verifiedApp } =
     await installationRepositories(userId);
   const repository = repositories.find((item) => item.id === input.repoId);
   if (!repository) {
@@ -106,6 +106,7 @@ export async function resolveSource(userId: string, input: SourceInput) {
   }
 
   return {
+    verifiedApp,
     installationId,
     source: {
       repoId: repository.id,

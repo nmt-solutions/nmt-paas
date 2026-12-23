@@ -103,7 +103,7 @@ export async function deactivateOwnedProject(
                   ),
                 ),
             ),
-            inArray(ResourceStarts.state, ["waiting", "reserved"]),
+            inArray(ResourceStarts.state, ["queued", "waiting", "reserved"]),
           ),
         );
       const apps = await tx

@@ -56,7 +56,7 @@ type Start = typeof starts.$inferSelect;
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 const expiredWait = and(
-  eq(starts.state, "waiting"),
+  inArray(starts.state, ["queued", "waiting"]),
   sql`${starts.deadline} <= clock_timestamp()`,
 );
 
