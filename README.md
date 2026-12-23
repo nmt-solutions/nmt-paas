@@ -50,23 +50,24 @@ PostgreSQL ◀── API service (apps/api) ──▶ Redis / BullMQ
    npm install
    ```
 
-2. Create a root `.env` file. The Docker setup command copies it into the workspaces before starting services. Do not commit it.
+2. Create a root `.env` file. The Docker setup command copies selected settings to their workspaces. Keep the management file off the node. Do not commit it.
 
 3. Configure the required variables.
 
-   | Variable                                                       | Purpose                                           |
-   | -------------------------------------------------------------- | ------------------------------------------------- |
-   | `DB_ENV`                                                       | Selects `DEV_DATABASE_URL` or `PROD_DATABASE_URL` |
-   | `DEV_DATABASE_URL` / `PROD_DATABASE_URL`                       | PostgreSQL connection strings                     |
-   | `BASE_DOMAIN`                                                  | Base domain for generated application domains     |
-   | `ENV_ENCRYPTION_KEY`                                           | Encrypts application environment values           |
-   | `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD` | WorkOS authentication                             |
-   | `NEXT_PUBLIC_WORKOS_REDIRECT_URI`                              | WorkOS callback URL                               |
-   | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`   | GitHub App credentials                            |
-   | `GITHUB_PAT`, `GITHUB_USER_NAME`                               | Container-registry publishing credentials         |
-   | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`                   | Redis connection                                  |
-   | `API_APP_PORT`, `API_KEY`                                      | Control-plane API configuration                   |
-   | `CLOUDFLARE_TUNNEL_TOKEN`                                      | Cloudflare Tunnel token, when used                |
+   | Variable                                                       | Purpose                                                                 |
+   | -------------------------------------------------------------- | ----------------------------------------------------------------------- |
+   | `DB_ENV`                                                       | Selects `DEV_DATABASE_URL` or `PROD_DATABASE_URL`                       |
+   | `DEV_DATABASE_URL` / `PROD_DATABASE_URL`                       | PostgreSQL connection strings                                           |
+   | `BASE_DOMAIN`                                                  | Base domain for generated application domains                           |
+   | `ENV_ENCRYPTION_KEY`                                           | Encrypts application environment values                                 |
+   | `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD` | WorkOS authentication                                                   |
+   | `NEXT_PUBLIC_WORKOS_REDIRECT_URI`                              | WorkOS callback URL                                                     |
+   | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`   | GitHub App credentials                                                  |
+   | `GITHUB_PAT`, `GITHUB_USER_NAME`                               | Container-registry publishing credentials                               |
+   | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`                   | Redis connection                                                        |
+   | `API_APP_PORT`, `NODE_VERIFICATION_KEY`                        | Private node listener and public verification key                       |
+   | `API_BASE_URL`, `NODE_SIGNING_KEY`                             | [Management connection and signing key](docs/scoped-node-operations.md) |
+   | `CLOUDFLARE_TUNNEL_TOKEN`                                      | Cloudflare Tunnel token, when used                                      |
 
 4. Apply migrations.
 
@@ -137,7 +138,7 @@ cleanup report. The host-wide reset command has been removed.
 ## Security and release checklist
 
 - Never commit `.env` files, database URLs, API keys, GitHub keys, tokens, or `ENV_ENCRYPTION_KEY`.
-- Protect the Docker socket and `API_KEY`; both can control deployment containers.
+- Protect the Docker socket. Keep the node signing key exclusively in management.
 - Scope the GitHub App to the repositories the workspace should deploy.
 - Verify the WorkOS callback URL, GitHub App callback, `BASE_DOMAIN`, database environment, and Cloudflare configuration before release.
 

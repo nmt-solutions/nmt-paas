@@ -11,7 +11,7 @@ services:
       REDIS_PORT: ${REDIS_PORT}
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       API_APP_PORT: ${API_APP_PORT}
-      API_KEY: ${API_KEY}
+      NODE_VERIFICATION_KEY: ${NODE_VERIFICATION_KEY}
 
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

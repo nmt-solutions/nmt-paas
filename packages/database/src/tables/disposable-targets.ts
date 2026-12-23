@@ -4,6 +4,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -28,3 +29,32 @@ export const TargetInitializations = pgTable("TargetInitializations", {
   report: jsonb().notNull(),
   completedAt: timestamp({ withTimezone: true }),
 });
+
+// An intent survives a lost response or a stopped management process.
+// Approval identity outlives disposable project cleanup.
+export const NodeOperations = pgTable(
+  "NodeOperations",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    targetId: uuid()
+      .notNull()
+      .references(() => DisposableTargets.id),
+    runtimeId: text().notNull(),
+    revision: integer().notNull(),
+    operatorId: text().notNull(),
+    action: text({ enum: ["inspect", "stop", "start"] }).notNull(),
+    state: text({ enum: ["unknown", "denied", "running", "stopped"] })
+      .notNull()
+      .default("unknown"),
+    startedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp({ withTimezone: true }),
+  },
+  (table) => [
+    // Claim each observation once, including the first one, before node I/O.
+    unique("NodeOperations_runtime_revision").on(
+      table.targetId,
+      table.runtimeId,
+      table.revision,
+    ),
+  ],
+);

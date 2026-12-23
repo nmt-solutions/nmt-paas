@@ -1,8 +1,8 @@
 # Deployment enqueue acknowledgements
 
 Go and Express use the same deployment-derived BullMQ job ID for
-`POST /api/v1/deployments/queue`. The existing bearer authentication and payload
-remain unchanged:
+`POST /api/v1/deployments/queue`. Use a [single-use signature](scoped-node-operations.md)
+for the existing payload.
 
 ```json
 { "userId": "owner-id", "deploymentId": 42 }
@@ -10,7 +10,7 @@ remain unchanged:
 
 The identity depends only on the numeric deployment ID. A different owner cannot
 create a second job by reusing that deployment ID. Both producers preserve the
-first stored payload; extra request properties are still stripped.
+first stored payload. Both reject host overrides and strip other metadata.
 
 | HTTP result                                                   | Meaning                                                                                    |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |

@@ -8,21 +8,22 @@ additional queue service is required.
 
 ## Request and queue policy
 
-Send the server-held API key as `Authorization: Bearer <API_KEY>` and a JSON body:
+Use a [single-use node signature](scoped-node-operations.md) for the following JSON body.
 
 ```json
 { "userId": "owner-id", "deploymentId": 42 }
 ```
 
 The existing payload schema is preserved: a nonempty string `userId` and a finite,
-nonnegative numeric `deploymentId`. Extra properties are stripped. The schema
+nonnegative numeric `deploymentId`. Explicit host options, including runtime, mount and device overrides, are rejected.
+Other extra metadata is stripped. The schema
 does not tighten numeric values to positive integers. Both producers use a
 stable deployment-derived job ID; see
 [enqueue acknowledgement deduplication](enqueue-acknowledgement-deduplication.md)
 for duplicate acknowledgements, HTTP 409 conflicts, and retention limits.
 Authentication precedes payload parsing. Malformed JSON, trailing JSON, and
 schema errors return a JSON validation envelope with HTTP 400; missing or wrong
-bearer credentials return the matching HTTP 401 envelope.
+signatures return the matching HTTP 401 envelope.
 
 HTTP 201 (`data: true`, message `Deployment Queued`) acknowledges a newly inserted
 or already retained matching job, not deployment completion. The installed
@@ -84,11 +85,9 @@ BullMQ's Lua scripts.
 Each run owns a new Redis process, loopback port, fixture password, and temporary
 data directory, with persistence disabled. It does not connect to configured
 production services, flush an existing Redis database, or require PostgreSQL,
-GitHub credentials, or Docker. The API key and Redis password are test fixtures.
-Go's Linux memory reporting is unchanged; non-Linux hosts report zero memory
-measurements while allowing the same HTTP/queue executable to be exercised.
+GitHub credentials, or Docker. The signing keys and Redis password are test fixtures.
 
-Coverage includes payload delivery, validation, bearer authentication, pause and
+Coverage includes payload delivery, validation, request authentication, pause and
 resume, actual 2/4-second retries, 101 completions and 1,001 failures **per
 producer**, eviction through BullMQ's job lookup, unavailable Redis, an accepted
 TCP connection that never replies, and recovery after a real Redis `CLIENT PAUSE`.

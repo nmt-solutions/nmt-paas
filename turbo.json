@@ -29,7 +29,6 @@
         "ENV_ENCRYPTION_KEY",
         "BASE_DOMAIN",
         "API_APP_PORT",
-        "API_KEY",
         "API_BASE_URL",
         "VERCEL_URL"
       ]
@@ -72,7 +71,12 @@
     "web#dev": {
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["SERVICE_SECRET_KEY", "SECRET_AUTHORITY_DATABASE_URL"]
+      "passThroughEnv": [
+        "NODE_SIGNING_KEY",
+        "API_BASE_URL",
+        "SERVICE_SECRET_KEY",
+        "SECRET_AUTHORITY_DATABASE_URL"
+      ]
     },
     "db-gen": {
       "cache": false,

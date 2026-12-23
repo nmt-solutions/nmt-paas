@@ -53,8 +53,8 @@ closes sockets and the database, and removes the temporary directory.
   projected message and retained browser output. A read failure or a ten-second
   deadline ends the operation with a safe error. The existing driver may
   finish a query after the caller stops waiting.
-- **Console to host.** The SDK uses the existing server-held host key until
-  rotation. Only the selected successful deployment ID crosses this boundary.
+- **Console to host.** The SDK signs a [scoped request](scoped-node-operations.md)
+  for the selected app and successful deployment.
   The response owns the subscription and a check of that same deployment
   every 2.5 seconds. Revocation takes effect on the next check, subject to
   database and identity provider latency. Loss of eligibility, an expired or

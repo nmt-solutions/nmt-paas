@@ -1,3 +1,4 @@
+import { signingKey } from "../../../../tests/node-credentials.mjs";
 import { test as base, chromium, type Page } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
@@ -133,6 +134,7 @@ export const test = base.extend<object, ConsoleWorker>({
         }
 
         const host = await providers();
+        cleanup.defer(host.runtime.close);
         host.server.listen(0, "127.0.0.1");
         await once(host.server, "listening");
         cleanup.defer(async () => {
@@ -176,7 +178,7 @@ export const test = base.extend<object, ConsoleWorker>({
             DEV_DATABASE_URL: databaseURL,
             PROD_DATABASE_URL: databaseURL,
             BASE_DOMAIN: "example.invalid",
-            API_KEY: host.apiKey,
+            NODE_SIGNING_KEY: signingKey,
             API_BASE_URL: `http://127.0.0.1:${address.port}`,
             WORKOS_CLIENT_ID: "client_console",
             WORKOS_API_KEY: "sk_fixture",

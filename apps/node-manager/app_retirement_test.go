@@ -64,11 +64,13 @@ func TestAppRetirementOwnsRuntimeAndRetriesPartialCleanup(t *testing.T) {
 	client.Transport = &retirementTransport{base: docker.URL, inner: http.DefaultTransport}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(requireAPIAuth("owner-host-key"))
+	router.Use(requireAPIAuth(testKey()))
 	router.POST("/api/v1/apps/:appId/retire", appRetirementHandler(client))
 	send := func(key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/v1/apps/7/retire", bytes.NewBufferString(`{"deploymentIds":[41]}`))
-		req.Header.Set("Authorization", "Bearer "+key)
+		if key == "owner-host-key" {
+			authorize(router, req)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		result := httptest.NewRecorder()
 		router.ServeHTTP(result, req)
@@ -155,12 +157,12 @@ func TestAppRetirementVerifiesLegacyOwnership(t *testing.T) {
 	client := docker.Client()
 	client.Transport = &retirementTransport{base: docker.URL, inner: http.DefaultTransport}
 	router := gin.New()
-	router.Use(requireAPIAuth("legacy-key"))
+	router.Use(requireAPIAuth(testKey()))
 	router.POST("/apps/:appId/retire", appRetirementHandler(client))
 	send := func(ids string, complete bool) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/apps/7/retire", strings.NewReader(`{"deploymentIds":`+ids+`}`))
-		req.Header.Set("Authorization", "Bearer legacy-key")
+		authorize(router, req)
 		req.Header.Set("Content-Type", "application/json")
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)
@@ -263,11 +265,11 @@ func TestAppRetirementRealDocker(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(requireAPIAuth("smoke-key"))
+	router.Use(requireAPIAuth(testKey()))
 	router.POST("/apps/:appId/retire", appRetirementHandler(client))
 	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest("POST", "/apps/2000000000/retire", bytes.NewBufferString(`{"deploymentIds":[41]}`))
-		req.Header.Set("Authorization", "Bearer smoke-key")
+		authorize(router, req)
 		req.Header.Set("Content-Type", "application/json")
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)

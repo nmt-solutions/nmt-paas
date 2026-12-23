@@ -33,16 +33,22 @@ export class RuntimeLogProvider extends Context.Service<
   RuntimeLogProvider,
   {
     subscribe: (
-      deploymentId: number,
+      selection: LogSelection,
       emit: (event: RuntimeLogEvent) => void,
     ) => Effect.Effect<void, LogProviderFailed>;
   }
 >()("web/services/RuntimeLogProvider") {
   static readonly layer = Layer.succeed(RuntimeLogProvider, {
-    subscribe: (deploymentId, emit) =>
+    subscribe: ({ appId, deploymentId }, emit) =>
       Effect.tryPromise({
         try: (signal) =>
-          cpApiClient.streamRuntimeLogs(deploymentId, () => {}, signal, emit),
+          cpApiClient.streamRuntimeLogs(
+            appId,
+            deploymentId,
+            () => {},
+            signal,
+            emit,
+          ),
         catch: () => new LogProviderFailed(),
       }),
   });
@@ -73,7 +79,7 @@ export const runtimeLogStream = Effect.fn("runtimeLogStream")(function* (
     (queue) =>
       Effect.gen(function* () {
         let identified = false;
-        const subscription = provider.subscribe(deploymentId, (event) => {
+        const subscription = provider.subscribe(selection, (event) => {
           if (!Queue.offerUnsafe(queue, publicEvent(event))) {
             // A slow reader must reconnect rather than silently lose protocol events.
             throw new LogProviderFailed();

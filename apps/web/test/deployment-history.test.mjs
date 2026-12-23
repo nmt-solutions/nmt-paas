@@ -1,3 +1,4 @@
+import { signingKey } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -40,7 +41,7 @@ before(async () => {
     PROD_DATABASE_URL: url.href,
     DB_ENV: "development",
     BASE_DOMAIN: "fixture.invalid",
-    API_KEY: "history-fixture-server-key",
+    NODE_SIGNING_KEY: signingKey,
     API_BASE_URL: "http://127.0.0.1:1",
     WORKOS_CLIENT_ID: "fixture",
     WORKOS_API_KEY: "fixture",

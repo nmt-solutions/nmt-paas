@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { test, type TestContext } from "node:test";
+import express from "express";
+import {
+  authorize,
+  verificationKey,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
+import { retirementDockerFixture } from "./fixtures/retirement-docker.js";
+
+async function host(t: TestContext) {
+  const fixture = await retirementDockerFixture();
+  t.after(fixture.close);
+  Object.assign(process.env, {
+    API_APP_PORT: "0",
+    API_KEY: "legacy",
+    NODE_VERIFICATION_KEY: verificationKey,
+    REDIS_HOST: "127.0.0.1",
+    REDIS_PORT: "1",
+    REDIS_PASSWORD: "unused",
+    DOCKER_HOST: fixture.host,
+  });
+  const { requireApiAuth } =
+    await import("../src/controllers/v1/authentication/auth.js");
+  const { default: apps } = await import("../src/router/v1/apps.router.js");
+  const app = express();
+  app.use("/api/v1/apps", requireApiAuth, apps);
+  const { nodeRouter } = await import("../src/router/v1/node.router.js");
+  app.use("/api/v1/node", requireApiAuth, nodeRouter(fixture.docker));
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}/api/v1`;
+  return { fixture, origin };
+}
+
+test("a node accepts one fresh grant for exactly the signed resource and body", async (t) => {
+  const { fixture, origin } = await host(t);
+  fixture.seed(7, 41);
+  fixture.seed(8, 42);
+  const path = "/apps/7/retire";
+  const body = JSON.stringify({ deploymentIds: [41] });
+  const send = async (authorization: string, data = body, route = path) =>
+    (
+      await fetch(origin + route, {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: data,
+      })
+    ).status;
+  assert.equal(await send("Bearer legacy"), 401);
+  const grant = await authorize(origin + path, body);
+  assert.equal(await send(grant, body, "/apps/8/retire"), 401);
+  assert.equal(await send(grant, JSON.stringify({ deploymentIds: [42] })), 401);
+  assert.equal(
+    await send("NMT " + crypto.randomUUID() + "." + "x".repeat(86)),
+    401,
+  );
+  assert.deepEqual(
+    (await fixture.docker.listContainers({ all: true })).map((item) => item.Id),
+    ["runtime-41", "runtime-42"],
+  );
+  assert.equal(await send(grant), 200);
+  assert.equal(await send(grant), 401);
+  assert.deepEqual(
+    (await fixture.docker.listContainers({ all: true })).map((item) => item.Id),
+    ["runtime-42"],
+  );
+});
+
+const command = {
+  hostId: "test-host",
+  targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+  ownerId: "user_owner",
+  appId: 7,
+  deploymentId: 41,
+  runtimeId: "a".repeat(64),
+  action: "inspect" as const,
+  operationId: crypto.randomUUID(),
+};
+test("only the approved test runtime can be stopped, inspected and started through the private SDK", async (t) => {
+  const { fixture, origin } = await host(t);
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: origin,
+  });
+  const { operateRuntime, nodeCapabilities } =
+    await import("@repo/api-sdk/node-operation");
+  const { Effect } = await import("effect");
+  const operate = (action: "inspect" | "start" | "stop", overrides = {}) =>
+    Effect.runPromise(
+      operateRuntime({
+        ...command,
+        action,
+        operationId: crypto.randomUUID(),
+        ...overrides,
+      }),
+    );
+  assert.deepEqual(await Effect.runPromise(nodeCapabilities()), {
+    version: 1,
+    operations: ["inspect", "start", "stop", "logs", "maintenance"],
+    publicWorkloads: false,
+  });
+  const id = fixture.seed(7, 41, command.runtimeId);
+  const other = fixture.seed(8, 42, "b".repeat(64));
+  fixture.info.Labels.push(`nmt.test-runtime.${command.targetId}=${id}`);
+  assert.equal(await operate("inspect"), "running");
+  for (const overrides of [
+    { ownerId: "foreign" },
+    { appId: 8 },
+    { hostId: "wrong" },
+    { runtimeId: other },
+    { deploymentId: 42 },
+  ]) {
+    assert.equal(await operate("stop", overrides), "denied");
+  }
+  assert.equal(
+    (await fixture.docker.getContainer(id).inspect()).State.Running,
+    true,
+  );
+  fixture.lostChanges.add(id);
+  assert.equal(await operate("stop"), "unknown");
+  assert.equal(
+    (await fixture.docker.getContainer(id).inspect()).State.Running,
+    false,
+  );
+  assert.equal(await operate("inspect"), "stopped");
+  assert.equal(await operate("start"), "running");
+  assert.equal(await operate("stop"), "stopped");
+  assert.equal(
+    (await fixture.docker.getContainer(id).inspect()).State.Running,
+    false,
+  );
+  assert.equal(
+    (await fixture.docker.getContainer(other).inspect()).State.Running,
+    true,
+  );
+  assert.equal(await operate("start"), "running");
+  assert.equal(
+    (await fixture.docker.getContainer(id).inspect()).State.Running,
+    true,
+  );
+});
+test("even signed requests cannot select host resources or change a runtime specification", async (t) => {
+  const { fixture, origin } = await host(t);
+  const id = fixture.seed(7, 41, command.runtimeId);
+  fixture.info.Labels.push(`nmt.test-runtime.${command.targetId}=${id}`);
+  const url = origin + "/node/operations";
+  for (const override of [
+    { runtime: "runc" },
+    { mounts: [] },
+    { devices: [] },
+    { shell: "id" },
+    { action: "maas" },
+    { action: "remove" },
+    { path: "/" },
+    { action: "exec" },
+  ]) {
+    const body = JSON.stringify({ ...command, action: "stop", ...override });
+    const result = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: await authorize(url, body),
+        "content-type": "application/json",
+      },
+      body,
+    });
+    assert.equal(result.status, 400);
+  }
+  assert.equal(
+    (await fixture.docker.getContainer(id).inspect()).State.Running,
+    true,
+  );
+});

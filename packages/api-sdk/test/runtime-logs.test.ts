@@ -1,3 +1,7 @@
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { EventEmitter, once } from "node:events";
@@ -32,29 +36,30 @@ before(async () => {
     closed = resolve;
   });
   const host = createServer((req, res) => {
-    assert.equal(req.headers.authorization, "Bearer fixture-sdk-key");
+    if (fixtureChallenge(req, res)) return;
+    assert.ok(req.headers.authorization?.startsWith("NMT "));
     res.once("close", closed);
     res.once("close", () => hostEvents.emit(`closed:${req.url}`));
     res.writeHead(200, { "Content-Type": "text/event-stream" });
-    if (req.url === "/logs/stream/10") {
+    if (req.url === "/logs/stream/1/10") {
       res.end(
         'event: runtime\ndata: {"deploymentId":10}\n\ndata: "kept"\n\ndata: "incomplete',
       );
       return;
     }
-    if (req.url === "/logs/stream/11") {
+    if (req.url === "/logs/stream/1/11") {
       res.write(
         'event: runtime\ndata: {"deploymentId":12}\n\ndata: "wrong runtime"\n\n',
       );
       return;
     }
-    if (req.url === "/logs/stream/12") {
+    if (req.url === "/logs/stream/1/12") {
       res.write(
         'event: runtime\ndata: {"deploymentId":12}\n\ndata: "first runtime"\n\nevent: runtime\ndata: {"deploymentId":13}\n\ndata: "replacement"\n\n',
       );
       return;
     }
-    if (req.url === "/logs/stream/8" || req.url === "/logs/stream/9") {
+    if (req.url === "/logs/stream/1/8" || req.url === "/logs/stream/1/9") {
       const bytes = Buffer.from(
         req.url.endsWith("/9")
           ? 'event: runtime\r\ndata: {"deploymentId":9}\r\n\n' +
@@ -82,7 +87,7 @@ before(async () => {
   assert.ok(address && typeof address !== "string");
   Object.assign(process.env, {
     API_BASE_URL: `http://127.0.0.1:${address.port}`,
-    API_KEY: "fixture-sdk-key",
+    NODE_SIGNING_KEY: signingKey,
   });
   const { ControlPanelAPIClient } = await import("../src/client");
   client = new ControlPanelAPIClient();
@@ -97,7 +102,7 @@ after(async () => closeHost());
 test("a log consumer failure releases the upstream HTTP reader", async () => {
   let deliveries = 0;
   await assert.rejects(
-    client.streamRuntimeLogs(7, () => {
+    client.streamRuntimeLogs(1, 7, () => {
       deliveries++;
       throw new Error("consumer closed");
     }),
@@ -125,10 +130,11 @@ test("a log consumer failure releases the upstream HTTP reader", async () => {
 });
 
 test("SDK consumers receive decoded text and typed outcomes through byte-split SSE and CRLF heartbeats", async () => {
-  const closed = once(hostEvents, "closed:/logs/stream/8");
+  const closed = once(hostEvents, "closed:/logs/stream/1/8");
   const logs: string[] = [];
   const events: unknown[] = [];
   await client.streamRuntimeLogs(
+    1,
     8,
     (line) => logs.push(line),
     AbortSignal.timeout(2000),
@@ -148,6 +154,7 @@ test("unexpected EOF reports connection failure without displaying an incomplete
   const logs: string[] = [];
   const events: unknown[] = [];
   await client.streamRuntimeLogs(
+    1,
     10,
     (line) => logs.push(line),
     AbortSignal.timeout(2000),
@@ -169,9 +176,10 @@ test("unexpected EOF reports connection failure without displaying an incomplete
 test("a mismatched or changing runtime is rejected before replacement output can reach the consumer", async () => {
   for (const id of [11, 12]) {
     const logs: string[] = [];
-    const closed = once(hostEvents, `closed:/logs/stream/${id}`);
+    const closed = once(hostEvents, `closed:/logs/stream/1/${id}`);
     await assert.rejects(
       client.streamRuntimeLogs(
+        1,
         id,
         (line) => logs.push(line),
         AbortSignal.timeout(2000),
@@ -186,6 +194,7 @@ test("a mismatched or changing runtime is rejected before replacement output can
 test("mixed SSE line endings split immediately after CRLF do not discard event boundaries", async () => {
   const logs: string[] = [];
   await client.streamRuntimeLogs(
+    1,
     9,
     (line) => logs.push(line),
     AbortSignal.timeout(2000),

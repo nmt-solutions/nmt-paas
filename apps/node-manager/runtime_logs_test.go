@@ -25,7 +25,13 @@ func logFrame(line string) []byte {
 
 func logsHost(t *testing.T, dockerHandler http.HandlerFunc, configure ...func(*httptest.Server)) *httptest.Server {
 	t.Helper()
-	docker := httptest.NewUnstartedServer(dockerHandler)
+	docker := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/containers/deployment-7/json" {
+			io.WriteString(w, `{"Id":"`+strings.Repeat("a", 64)+`","Name":"/deployment-7","Config":{"Labels":{"nmt.app-id":"1","nmt.deployment-id":"7","nmt.artifact":"runtime"}}}`)
+			return
+		}
+		dockerHandler(w, r)
+	}))
 	for _, configureServer := range configure {
 		configureServer(docker)
 	}
@@ -37,8 +43,8 @@ func logsHost(t *testing.T, dockerHandler http.HandlerFunc, configure ...func(*h
 	t.Cleanup(transport.CloseIdleConnections)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(requireAPIAuth("fixture-log-key"))
-	router.GET("/api/v1/logs/stream/:deploymentId", runtimeLogsHandler(&http.Client{Transport: transport}, 10*time.Millisecond))
+	router.Use(requireAPIAuth(testKey()))
+	router.GET("/api/v1/logs/stream/:appId/:deploymentId", runtimeLogsHandler(&http.Client{Transport: transport}, 10*time.Millisecond))
 	host := httptest.NewServer(router)
 	t.Cleanup(host.Close)
 	return host
@@ -46,11 +52,11 @@ func logsHost(t *testing.T, dockerHandler http.HandlerFunc, configure ...func(*h
 
 func openLogs(t *testing.T, host *httptest.Server, ctx context.Context) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, "GET", host.URL+"/api/v1/logs/stream/7", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", host.URL+"/api/v1/logs/stream/1/7", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer fixture-log-key")
+	authorize(host.Config.Handler, req)
 	response, err := host.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +70,7 @@ func openLogs(t *testing.T, host *httptest.Server, ctx context.Context) *http.Re
 
 func TestRuntimeLogsEndAfterDockerEOF(t *testing.T) {
 	host := logsHost(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.String(), "/containers/deployment-7/logs?") {
+		if !strings.HasPrefix(r.URL.String(), "/containers/"+strings.Repeat("a", 64)+"/logs?") {
 			t.Errorf("unexpected Docker request: %s", r.URL)
 		}
 		w.Write(logFrame("hello from runtime\n"))

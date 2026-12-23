@@ -4,6 +4,11 @@
   "license": "ISC",
   "main": "./dist/index.js",
   "exports": {
+    "./node-operation": {
+      "types": "./dist/node-operation.d.ts",
+      "import": "./dist/node-operation.js",
+      "default": "./dist/node-operation.js"
+    },
     "./initialization": {
       "types": "./dist/initialization.d.ts",
       "import": "./dist/initialization.js",
@@ -29,6 +34,7 @@
     "build": "tsc -b",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
+    "test:node": "node --import tsx --test test/node-operation.test.ts",
     "test:runtime-logs": "node --import tsx --test test/runtime-logs.test.ts"
   },
   "devDependencies": {

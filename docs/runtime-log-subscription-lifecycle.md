@@ -1,7 +1,7 @@
 # Runtime log subscription lifecycle
 
 The Go node manager and supported Express host expose
-`GET /api/v1/logs/stream/:deploymentId` behind the existing bearer authentication.
+`GET /api/v1/logs/stream/:appId/:deploymentId` with a [single-use signature](scoped-node-operations.md).
 Active subscriptions retain the `: connected` comment, JSON-encoded log data,
 and a heartbeat comment every 15 seconds. Docker requests still follow stdout
 and stderr with timestamps and `tail=100`.
@@ -21,7 +21,7 @@ cancellation or cancellation of the outgoing response body stops the SDK/host
 subscription. Completion closes the outgoing stream once; late callbacks after
 cancellation cannot write into a closed controller. The SDK always cancels and
 unlocks its HTTP reader when consumption exits, including consumer exceptions.
-The host bearer credential stays in the server-side SDK.
+The node signing key stays in the server-side SDK.
 
 When investigating subscriptions that remain open, check whether the reverse
 proxy forwards disconnects and disables response buffering. An idle subscription

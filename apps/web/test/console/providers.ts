@@ -1,3 +1,11 @@
+import express from "express";
+import { nodeAuth } from "../../../api/src/controllers/v1/authentication/node-auth";
+import { nodeRouter } from "../../../api/src/router/v1/node.router";
+import { retirementDockerFixture } from "../../../api/test/fixtures/retirement-docker";
+import {
+  fixtureChallenge,
+  verificationKey,
+} from "../../../../tests/node-credentials.mjs";
 import { createServer, type ServerResponse } from "node:http";
 import {
   createHash,
@@ -24,6 +32,11 @@ export async function providers() {
     deployments: new Set<number>(),
   };
   const containers = new Set([runtimeId, siblingId]);
+  const runtime = await retirementDockerFixture();
+  runtime.info.Labels.push(`nmt.test-runtime.${targetId}=${runtimeId}`);
+  runtime.seed(1, 11, runtimeId);
+  const node = express();
+  node.use("/node", nodeAuth(verificationKey), nodeRouter(runtime.docker));
   const volumes = new Set(["finance-db"]);
   const loseReply = new Set<string>();
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -239,10 +252,21 @@ export async function providers() {
       return;
     }
 
+    if (url.pathname.startsWith("/node/")) {
+      if (request.method === "POST" && loseReply.delete(runtimeId)) {
+        response.end = () => {
+          response.destroy();
+          return response;
+        };
+      }
+      node(request, response);
+      return;
+    }
+    if (fixtureChallenge(request, response)) return;
     if (
       url.pathname === "/deployments/queue" &&
       request.method === "POST" &&
-      request.headers.authorization === `Bearer ${apiKey}`
+      request.headers.authorization?.startsWith("NMT ")
     ) {
       const input = (await readJson(request)) as { deploymentId: number };
       if (queue.mode !== "available") {
@@ -255,37 +279,9 @@ export async function providers() {
       return;
     }
 
-    if (request.headers.authorization === `Bearer ${apiKey}`) {
-      if (url.pathname === "/admin/host") {
-        json({
-          data: {
-            docker: {
-              containers: containers.size,
-              runningContainers: containers.size,
-              images: 0,
-              volumes: volumes.size,
-            },
-            memory: { used: 10, total: 100 },
-          },
-        });
-        return;
-      }
-      if (url.pathname === "/admin/docker/containers") {
-        json({ data: [...containers].map((Id) => ({ Id })) });
-        return;
-      }
-      if (
-        request.method === "DELETE" &&
-        url.pathname === "/admin/docker/containers/test-container"
-      ) {
-        json({ data: containers.delete("test-container") });
-        return;
-      }
-    }
-
     if (
-      url.pathname === "/logs/stream/11" &&
-      request.headers.authorization === `Bearer ${apiKey}`
+      url.pathname === "/logs/stream/1/11" &&
+      request.headers.authorization?.startsWith("NMT ")
     ) {
       subscriptions.add(response);
       response.once("close", () => subscriptions.delete(response));
@@ -296,7 +292,7 @@ export async function providers() {
     }
 
     if (
-      request.headers.authorization === `Bearer ${apiKey}` &&
+      request.headers.authorization?.startsWith("NMT ") &&
       request.method === "POST" &&
       ["/initialization/inspect", "/initialization/remove"].includes(
         url.pathname,
@@ -345,6 +341,7 @@ export async function providers() {
   });
   return {
     server,
+    runtime,
     queue,
     identity,
     sessions,

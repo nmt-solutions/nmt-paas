@@ -1,3 +1,4 @@
+import { signingKey } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -48,7 +49,7 @@ test(
       PROD_DATABASE_URL: url.href,
       DB_ENV: "development",
       BASE_DOMAIN: "fixture.invalid",
-      API_KEY: "fixture-api-key",
+      NODE_SIGNING_KEY: signingKey,
       API_BASE_URL: "http://127.0.0.1:1",
       WORKOS_CLIENT_ID: "fixture",
       WORKOS_API_KEY: "cleanup-workos-api-key",

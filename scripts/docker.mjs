@@ -43,7 +43,7 @@ function redact(message, extraEnv = {}) {
   for (const [key, value] of Object.entries({ ...process.env, ...extraEnv })) {
     if (
       value &&
-      /secret|token|password|private_key|api_key|database_url|encryption_key|(?:^|_)pat$/i.test(
+      /secret|token|password|private_key|signing_key|verification_key|api_key|database_url|encryption_key|(?:^|_)pat$/i.test(
         key,
       )
     ) {
@@ -181,7 +181,7 @@ function checkApiEnv() {
 
   const required = [
     "API_APP_PORT",
-    "API_KEY",
+    "NODE_VERIFICATION_KEY",
     "REDIS_HOST",
     "REDIS_PORT",
     "REDIS_PASSWORD",
@@ -279,7 +279,7 @@ function setup() {
 
   checkRequiredEnv([
     "API_APP_PORT",
-    "API_KEY",
+    "NODE_VERIFICATION_KEY",
     "BASE_DOMAIN",
     "REDIS_HOST",
     "REDIS_PORT",

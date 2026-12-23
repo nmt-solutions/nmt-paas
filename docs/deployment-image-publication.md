@@ -61,7 +61,7 @@ user with the existing `admin` permission can inspect/retry. Inactive deployment
 app, or project records and foreign owners receive a generic not-found response.
 Recovery requires an already started deployment and a recorded image. An
 administrator's request still delivers the deployment owner's ID to the worker.
-The host bearer key remains server-side.
+The node signing key remains server-side.
 
 Both Go and Express expose the server-authenticated
 `POST /api/v1/deployments/publication` endpoint with the existing

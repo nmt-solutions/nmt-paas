@@ -1,3 +1,7 @@
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
@@ -28,7 +32,8 @@ async function observeTransactions(boundary: string) {
   networkTransactions.push({ boundary, count: rows[0]!.count });
 }
 const host = createServer(async (request, response) => {
-  assert.equal(request.headers.authorization, "Bearer fixture-host-key");
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   assert.equal(request.url, "/deployments/queue");
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
@@ -70,7 +75,7 @@ Object.assign(process.env, {
   DEV_DATABASE_URL: process.env.IMPORT_TEST_DATABASE_URL,
   PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "fixture-host-key",
+  NODE_SIGNING_KEY: signingKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
 });
 const { appRouter } = await import("../src/trpc/routers/_app");

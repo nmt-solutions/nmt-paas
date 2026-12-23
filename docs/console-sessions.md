@@ -59,8 +59,8 @@ An administrator must have both the signed `admin` permission and a signed
 `amr` array containing `mfa`. A missing assertion denies administrator
 sign-in. Ordinary owners can still use their own account without this role.
 
-Initializing a disposable target, retrying cleanup, deleting a host
-resource or recovering another owner's publication requires a fresh
+Initializing a disposable target, retrying cleanup, operating an approved
+test runtime or recovering another owner's publication requires a fresh
 authenticator code. Without verification the mutation stops with HTTP 428
 before any resource change. The console asks WorkOS to challenge the
 administrator's enrolled TOTP factor and verifies the response against that

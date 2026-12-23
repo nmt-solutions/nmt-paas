@@ -1,3 +1,7 @@
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
@@ -12,7 +16,8 @@ assert.ok(
 );
 const hostRequests: string[] = [];
 const host = createServer((request, response) => {
-  assert.equal(request.headers.authorization, "Bearer fixture-host-key");
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   hostRequests.push(`${request.method} ${request.url}`);
   response.setHeader("content-type", "application/json");
   response.end(
@@ -44,7 +49,7 @@ Object.assign(process.env, {
     "postgres://fixture:fixture@127.0.0.1:1/fixture",
   PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "fixture-host-key",
+  NODE_SIGNING_KEY: signingKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
 });
 
@@ -236,9 +241,14 @@ test("an AuthKit context without a user cannot enter protected workflows", async
         repo: "fixture",
         owner: "fixture",
       }),
-    () => caller.admin.host(),
+    () => caller.admin.runtimes(),
     () =>
-      caller.admin.deleteResource({ resource: "containers", id: "fixture" }),
+      caller.admin.operate({
+        targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+        runtimeId: "a".repeat(64),
+        action: "inspect" as const,
+        previous: null,
+      }),
   ];
   for (const workflow of workflows)
     await assert.rejects(workflow(), { code: "UNAUTHORIZED" });
@@ -1049,41 +1059,27 @@ test("app and project requests preserve a foreign owner's resources", async () =
   assert.equal((await alice.project.list())[0]?.name, "Private project");
 });
 
-test("host administration requires admin permission and a fresh verification for deletion", async () => {
+test("only verified operators can control a runtime", async () => {
   const ordinary = owner("ordinary-owner");
   const requestsBefore = hostRequests.length;
-  await assert.rejects(ordinary.admin.host(), { code: "FORBIDDEN" });
-  await assert.rejects(ordinary.admin.resources({ resource: "images" }), {
-    code: "FORBIDDEN",
-  });
-  await assert.rejects(
-    ordinary.admin.deleteResource({
-      resource: "containers",
-      id: "fixture-container",
-    }),
-    { code: "FORBIDDEN" },
-  );
-  assert.equal(hostRequests.length, requestsBefore);
+  const input = {
+    targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+    runtimeId: "a".repeat(64),
+    action: "inspect" as const,
+    previous: null,
+  };
+  await assert.rejects(ordinary.admin.runtimes(), { code: "FORBIDDEN" });
+  await assert.rejects(ordinary.admin.operate(input), { code: "FORBIDDEN" });
   const admin = owner("administrator", ["admin"]);
-  assert.equal((await admin.admin.host()).data.health, "fixture-ok");
-  await admin.admin.resources({ resource: "volumes" });
-  await assert.rejects(
-    admin.admin.deleteResource({
-      resource: "containers",
-      id: "fixture-container",
-    }),
-    { code: "PRECONDITION_REQUIRED" },
-  );
-  const verified = owner("administrator", ["admin"], true);
-  await verified.admin.deleteResource({
-    resource: "containers",
-    id: "fixture-container",
+  assert.deepEqual(await admin.admin.runtimes(), []);
+  await assert.rejects(admin.admin.operate(input), {
+    code: "PRECONDITION_REQUIRED",
   });
-  assert.deepEqual(hostRequests.slice(requestsBefore), [
-    "GET /admin/host",
-    "GET /admin/docker/volumes",
-    "DELETE /admin/docker/containers/fixture-container",
-  ]);
+  const verified = owner("administrator", ["admin"], true);
+  await assert.rejects(verified.admin.operate(input), {
+    code: "PRECONDITION_FAILED",
+  });
+  assert.equal(hostRequests.length, requestsBefore);
 });
 
 test("a completed callback cannot be reused to replace the connected installation", async () => {
@@ -1172,4 +1168,62 @@ test("a new connection remains usable when legacy duplicate installation rows ex
   assert.deepEqual(await caller.github.getGithubConnected(), {
     connected: true,
   });
+});
+
+test("a failed receipt write leaves one unknown operation across concurrent callers and a fresh read", async () => {
+  const targetId = "d4a83121-b261-4b53-a07c-2ee082413c68";
+  const runtimeId = "a".repeat(64);
+  const operator = () => owner("runtime-owner", ["admin"], true).admin;
+  await fixtures.query(`
+    INSERT INTO "Projects" (id, name, "userId", "createdBy")
+    VALUES (490, 'Node test', 'runtime-owner', 'runtime-owner');
+    INSERT INTO "Apps" (id, "appName", "projectId", "gitProvider", "repoId", "createdBy")
+    VALUES (490, 'Controlled runtime', 490, 'github', 490, 'runtime-owner');
+    INSERT INTO "Deployments" (id, "appId", "repoId", branch, commit, status, env, "userId", "createdBy")
+    VALUES (491, 490, 490, 'main', 'fixture', 'success', 'production', 'runtime-owner', 'runtime-owner');
+    INSERT INTO "DisposableTargets" (id, "databaseName","clusterId","hostId","projectId","ownerId",inventory)
+    SELECT '${targetId}', current_database(), system_identifier::text, 'fixture-host', 490, 'runtime-owner',
+      '{"apps":[{"id":490,"deployments":[491]}],"artifacts":[{"kind":"runtime","id":"${runtimeId}","deploymentId":491}]}'
+    FROM pg_control_system();
+    ALTER TABLE "NodeOperations" ADD CONSTRAINT fail_receipt CHECK ("finishedAt" IS NULL);
+  `);
+  const input = {
+    targetId,
+    runtimeId,
+    action: "inspect" as const,
+    previous: null,
+  };
+  const outcomes = await Promise.allSettled([
+    operator().operate(input),
+    operator().operate(input),
+  ]);
+  for (const result of outcomes) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.code, "PRECONDITION_FAILED");
+  }
+  const [runtime] = await operator().runtimes();
+  assert.ok(runtime?.last);
+  assert.equal(runtime.last.state, "unknown");
+  assert.equal(runtime.last.finishedAt, null);
+  assert.equal(runtime.last.revision, 1);
+  await fixtures.query(
+    'ALTER TABLE "NodeOperations" DROP CONSTRAINT fail_receipt',
+  );
+  const previous = runtime.last.id;
+  await assert.rejects(
+    operator().operate({ ...input, action: "start", previous }),
+    { code: "PRECONDITION_FAILED" },
+  );
+  await operator().operate({ ...input, previous });
+  const [rechecked] = await operator().runtimes();
+  assert.equal(rechecked?.last?.revision, 2);
+  assert.ok(rechecked?.last?.finishedAt);
+  // An unrelated response from this fixture is never a runtime receipt.
+  assert.equal(rechecked.last.state, "unknown");
+  await fixtures.query('UPDATE "Apps" SET "desiredGeneration"=1 WHERE id=490');
+  assert.deepEqual(await operator().runtimes(), []);
+  await assert.rejects(
+    operator().operate({ ...input, previous: rechecked.last.id }),
+    { code: "PRECONDITION_FAILED" },
+  );
 });
