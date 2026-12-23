@@ -108,8 +108,11 @@ test(
         ...database,
         getDocker: async () => docker,
       }),
-      getCloneUrl: async () => `/ticket-9-missing-fixture-${deploymentId}`,
-      fetchEnvVars: async () => [],
+      getCloneSource: async () => ({
+        url: `/ticket-9-missing-fixture-${deploymentId}`,
+        authorization: () => Buffer.from("\n"),
+      }),
+      registerLegacyDiagnostics: async () => {},
       registry: { username: "fixture", password: "fixture-only" },
     };
 
@@ -218,10 +221,10 @@ test(
         ...database,
         getDocker: async () => docker,
       }),
-      getCloneUrl: async () => {
+      getCloneSource: async () => {
         throw new Error("Preparation should fail before cloning");
       },
-      fetchEnvVars: async () => [],
+      registerLegacyDiagnostics: async () => {},
       registry: { username: "fixture", password: "fixture-only" },
     };
 
@@ -344,8 +347,8 @@ test(
       getDocker: async () => docker,
       createBuilderContainer: unavailableRepository,
       executeCommand: unavailableRepository,
-      getCloneUrl: unavailableRepository,
-      fetchEnvVars: async () => [],
+      getCloneSource: unavailableRepository,
+      registerLegacyDiagnostics: async () => {},
       registry: { username: "fixture", password: "fixture-only" },
     };
     await createDeploymentExecutor(dependencies)({

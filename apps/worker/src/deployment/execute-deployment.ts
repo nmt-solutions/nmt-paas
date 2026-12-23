@@ -1,5 +1,6 @@
 import { PassThrough } from "node:stream";
 import { publishImage } from "./publish-image.js";
+import { cloneRepository } from "./docker-command-adapter.js";
 import type Docker from "dockerode";
 import type {
   DeploymentCleanup,
@@ -132,14 +133,17 @@ export type DeploymentExecutionDependencies = {
     scope: DeploymentScope,
     workingDirectory?: string,
     stage?: string,
-    environment?: string[],
+    authorization?: () => Buffer,
   ) => Promise<void>;
-  getCloneUrl: (userId: string, repositoryId: number) => Promise<string>;
-  fetchEnvVars: (
+  getCloneSource: (
+    userId: string,
+    repositoryId: number,
+  ) => Promise<{ url: string; authorization: () => Buffer }>;
+  registerLegacyDiagnostics: (
     projectId: number,
     env: "production" | "preview",
     userId: string,
-  ) => Promise<{ key: string; value: string }[]>;
+  ) => Promise<void>;
   registry: { username: string; password: string };
 };
 
@@ -170,8 +174,8 @@ export const createDeploymentExecutor = ({
   getCleanupDocker = getDocker,
   createBuilderContainer,
   executeCommand,
-  getCloneUrl,
-  fetchEnvVars,
+  getCloneSource,
+  registerLegacyDiagnostics,
   registry,
 }: DeploymentExecutionDependencies) => {
   const deploymentContainerName = (deploymentId: number) =>
@@ -654,25 +658,15 @@ export const createDeploymentExecutor = ({
     // Once a start is recorded, recovery may confirm it and finish cleanup.
     // A stopped or missing replacement needs a new owner operation.
     let deploymentContainerStarted = deployment.status === "success";
-    let environment: string[] | undefined;
-
-    const loadEnvironment = async () => {
-      if (!environment) {
-        const envVars = await fetchEnvVars(
-          deployment.app!.projectId,
-          deployment.env,
-          userId,
-        );
-        registerDiagnosticSecrets(...envVars.map(({ value }) => value));
-        environment = envVars.map(({ key, value }) => `${key}=${value}`);
-      }
-      return environment;
-    };
+    // Numeric imports predate service bindings. An old image or runtime may
+    // still print a project value, so redact it without granting it to code.
+    await registerLegacyDiagnostics(
+      deployment.app.projectId,
+      deployment.env,
+      userId,
+    );
 
     const finishRuntime = async (container: Docker.Container) => {
-      // Recovered attempts have a fresh diagnostic scope. Load configured
-      // secrets before attaching runtime output even when no build was needed.
-      await loadEnvironment();
       await updateDeployment({ id: deploymentId, status: "success" }, userId);
       const startMessage = `Container started for ${appName} at ${appDomain}. Application readiness has not been checked.`;
       await createDeploymentLogs({
@@ -795,7 +789,6 @@ export const createDeploymentExecutor = ({
           throw new Error("Image name belongs to an unidentified deployment");
         }
         committedImageId = image.Id;
-        await loadEnvironment();
       } catch (error) {
         if (
           !(
@@ -838,22 +831,8 @@ export const createDeploymentExecutor = ({
 
         console.log(`Cloning repository for ${appName}...`);
 
-        const cloneUrl = await getCloneUrl(userId, deployment.repoId);
-        if (URL.canParse(cloneUrl)) {
-          const credentials = new URL(cloneUrl);
-          registerDiagnosticSecrets(
-            decodeURIComponent(credentials.username),
-            decodeURIComponent(credentials.password),
-          );
-        }
-
-        await executeCommand(
-          builderContainer,
-          ["sh", "-c", `git clone ${cloneUrl} .`],
-          scope,
-          undefined,
-          "Clone repository",
-        );
+        const source = await getCloneSource(userId, deployment.repoId);
+        await cloneRepository(executeCommand, builderContainer, scope, source);
 
         await createDeploymentLogs({
           deploymentId,
@@ -883,10 +862,6 @@ export const createDeploymentExecutor = ({
          */
         const rootDirectory = getRootDirectory(frameworkConfig.rootDirectory);
 
-        // Supply values without storing them in builder configuration or
-        // generating a secret file.
-        await loadEnvironment();
-
         /*
          * Install.
          */
@@ -912,7 +887,6 @@ export const createDeploymentExecutor = ({
           scope,
           rootDirectory,
           "Install dependencies",
-          environment,
         );
 
         await createDeploymentLogs({
@@ -946,7 +920,6 @@ export const createDeploymentExecutor = ({
           scope,
           rootDirectory,
           "Build application",
-          environment,
         );
 
         await createDeploymentLogs({
@@ -1010,8 +983,6 @@ export const createDeploymentExecutor = ({
         name: deploymentContainerName(deploymentId),
 
         Image: imageName,
-
-        Env: environment,
 
         Labels: {
           "traefik.enable": "true",

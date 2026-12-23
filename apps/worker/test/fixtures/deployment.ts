@@ -29,7 +29,8 @@ export async function deploymentFixture({
     head: string;
     commits: Record<string, string>;
     cloneUrl?: string;
-    environmentKeys?: { install: string; build: string; runtime: string };
+    cloneToken?: string;
+    requireEmptyEnvironment?: boolean;
     files?: Record<string, string>;
   };
   failStart?: string;
@@ -70,7 +71,6 @@ export async function deploymentFixture({
       changes: string[];
       artifact?: string;
       labels?: Record<string, string>;
-      publicAsset?: string;
       files: Record<string, string>;
       environment: string[];
     }
@@ -82,21 +82,24 @@ export async function deploymentFixture({
   let revision: string | undefined;
   let installed = false;
   let artifact: string | undefined;
-  let publicAsset: string | undefined;
   const files: Record<string, string> = {};
-  const environment = (entries: string[] = []) =>
-    Object.fromEntries(
-      entries.map((entry) => {
-        const separator = entry.indexOf("=");
-        return [entry.slice(0, separator), entry.slice(separator + 1)];
-      }),
-    );
   const sockets = new Set<Socket>();
+  let cloneAuthenticated = false;
+  let credentialInMetadata = false;
+  const authorization = source?.cloneToken
+    ? Buffer.from("x-access-token:" + source.cloneToken).toString("base64")
+    : undefined;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://fixture");
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+    if (source?.cloneToken && authorization) {
+      const metadata = JSON.stringify([request.url, body]);
+      credentialInMetadata ||=
+        metadata.includes(source.cloneToken) ||
+        metadata.includes(authorization);
+    }
     const send = (status: number, value?: unknown) => {
       response.writeHead(status, { "Content-Type": "application/json" });
       response.end(value === undefined ? undefined : JSON.stringify(value));
@@ -142,8 +145,8 @@ export async function deploymentFixture({
       let output: string | undefined;
       const workDir =
         body.WorkingDir || configurations.get(execMatch[1]!)?.WorkingDir;
-      if (command.startsWith("git clone ")) {
-        const cloneUrl = command.slice("git clone ".length).split(" ")[0];
+      if (command.includes("git clone ")) {
+        const cloneUrl = body.Cmd[4];
         files["/app/.git/config"] = `[remote "origin"]\nurl = ${cloneUrl}`;
         files["/app/.git/logs/HEAD"] = `clone: from ${cloneUrl}`;
         Object.assign(files, source?.files);
@@ -165,12 +168,8 @@ export async function deploymentFixture({
         }
       }
       if (source) {
-        if (command.startsWith("git clone ")) {
-          const cloneUrl = new URL(
-            command.slice("git clone ".length).split(" ")[0],
-          );
-          cloneUrl.username = "";
-          cloneUrl.password = "";
+        if (command.includes("git clone ")) {
+          const cloneUrl = new URL(body.Cmd[4]);
           if (!source.cloneUrl || cloneUrl.href === source.cloneUrl)
             revision = source.head;
           else {
@@ -190,12 +189,9 @@ export async function deploymentFixture({
             exitCode = 1;
             output = "package.json not found in working directory";
           }
-          if (source.environmentKeys) {
-            const value = environment(body.Env)[source.environmentKeys.install];
-            if (value === undefined) {
-              exitCode = 1;
-              output = "Install configuration missing";
-            } else output = `Install configuration: ${value}`;
+          if (source.requireEmptyEnvironment && body.Env?.length) {
+            exitCode = 1;
+            output = "Unexpected install configuration";
           }
           if (exitCode === 0)
             files[`${workDir}/node_modules/fixture-dependency/index.js`] =
@@ -207,17 +203,12 @@ export async function deploymentFixture({
             exitCode = 1;
             output = "build dependencies not found in working directory";
           }
-          if (source.environmentKeys) {
-            publicAsset = environment(body.Env)[source.environmentKeys.build];
-            if (publicAsset === undefined) {
-              exitCode = 1;
-              output = "Build configuration missing";
-            } else output = `Build configuration: ${publicAsset}`;
+          if (source.requireEmptyEnvironment && body.Env?.length) {
+            exitCode = 1;
+            output = "Unexpected build configuration";
           }
           if (exitCode === 0) {
             files[`${workDir}/dist/server.js`] = `// release: ${artifact}`;
-            if (publicAsset !== undefined)
-              files[`${workDir}/dist/public.txt`] = publicAsset;
           }
         }
       }
@@ -247,7 +238,6 @@ export async function deploymentFixture({
               .map((change) => change.slice(6).split("=")),
           ),
         },
-        publicAsset,
         files: { ...files },
         environment:
           configurations.get(url.searchParams.get("container")!)?.Env ?? [],
@@ -350,15 +340,7 @@ export async function deploymentFixture({
         });
         const config = configurations.get(id);
         const image = config ? images.get(config.Image!) : undefined;
-        const output = source?.environmentKeys
-          ? JSON.stringify({
-              release: image?.artifact,
-              publicAsset: image?.publicAsset,
-              runtimeValue: environment(config?.Env)[
-                source.environmentKeys.runtime
-              ],
-            })
-          : image?.artifact;
+        const output = image?.artifact;
         if (output) {
           const payload = Buffer.from(`${output}\n`);
           const header = Buffer.alloc(8);
@@ -387,6 +369,20 @@ export async function deploymentFixture({
     socket.write(
       "HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
     );
+    if (exec.command[2]?.includes("git clone")) {
+      const received: Buffer[] = [];
+      socket.on("data", (input: Buffer) => received.push(input));
+      socket.once("end", () => {
+        cloneAuthenticated =
+          Buffer.concat(received).toString() === authorization + "\n";
+        const output = Buffer.from(`Fetching ${exec.command[4]}\n`);
+        const header = Buffer.alloc(8);
+        header[0] = 1;
+        header.writeUInt32BE(output.length, 4);
+        socket.end(Buffer.concat([header, output]));
+      });
+      return;
+    }
     socket.end(`${exec.output ?? `fixture output: ${exec.command[2]}`}\n`);
   });
   server.listen(0, "127.0.0.1");
@@ -499,12 +495,16 @@ export async function deploymentFixture({
       ...database,
       getDocker: async () => docker,
     }),
-    getCloneUrl: async () => "https://fixture.invalid/repo.git",
-    fetchEnvVars: async () => [{ key: "FIXTURE_VALUE", value: "local-only" }],
+    getCloneSource: async () => ({
+      url: "https://fixture.invalid/repo.git",
+      authorization: () => Buffer.from("\n"),
+    }),
+    registerLegacyDiagnostics: async () => {},
     registry: { username: "Fixture", password: "fixture-pat" },
   };
 
   return {
+    cloneAccess: () => ({ cloneAuthenticated, credentialInMetadata }),
     denyStart: (id: string) => {
       failStart = id;
     },

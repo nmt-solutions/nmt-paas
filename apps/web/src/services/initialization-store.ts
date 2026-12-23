@@ -24,6 +24,7 @@ import {
   DisposableTargets as targets,
   EnvVars,
   FrameworkConfig,
+  FrontendConfiguration,
   Projects,
   ProjectServices,
   ServiceClientCredentials,
@@ -256,6 +257,14 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
       serviceId: ServiceSecrets.serviceId,
       environmentId: ServiceSecrets.environmentId,
     });
+  const configuration = await tx
+    .delete(FrontendConfiguration)
+    .where(eq(FrontendConfiguration.projectId, projectId))
+    .returning({
+      owner: FrontendConfiguration.ownerId,
+      serviceId: FrontendConfiguration.serviceId,
+      environmentId: FrontendConfiguration.environmentId,
+    });
   const definitions = await tx
     .delete(ProjectServices)
     .where(eq(ProjectServices.projectId, projectId))
@@ -263,7 +272,7 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
   requireMatch(definitions.every((item) => item.creator === ownerId));
   const ids = new Set(definitions.map((item) => item.id));
   requireMatch(
-    scoped.every(
+    [...scoped, ...configuration].every(
       (secret) =>
         secret.owner === ownerId &&
         secret.environmentId === environmentId &&

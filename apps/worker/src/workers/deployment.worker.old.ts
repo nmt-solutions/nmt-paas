@@ -12,9 +12,9 @@ import {
   getDocker,
 } from "../services/docker.js";
 import { tryCatch } from "../utils/try-catch.js";
-import { getCloneUrl } from "../services/github.js";
+import { getCloneSource } from "../services/github.js";
+import { cloneRepository } from "../deployment/docker-command-adapter.js";
 import env from "../env/vars.js";
-import { fetchEnvVars } from "../services/env-vars.js";
 
 const deploy = async (userId: string, deploymentId: number) => {
   const deployment = await getDeployment(deploymentId, userId);
@@ -62,13 +62,8 @@ const deploy = async (userId: string, deploymentId: number) => {
     createdBy: userId,
   });
 
-  const cloneUrl = await getCloneUrl(userId, deployment.repoId);
-
-  await executeCommand(
-    container,
-    ["sh", "-c", `git clone ${cloneUrl} .`],
-    scope,
-  );
+  const source = await getCloneSource(userId, deployment.repoId);
+  await cloneRepository(executeCommand, container, scope, source);
 
   await createDeploymentLogs({
     deploymentId,
@@ -126,26 +121,6 @@ const deploy = async (userId: string, deploymentId: number) => {
       status: "building",
     },
     userId,
-  );
-
-  const envVars = await fetchEnvVars(
-    deployment.app?.projectId ?? 0,
-    deployment.env,
-    userId,
-  );
-
-  await executeCommand(
-    container,
-    [
-      "sh",
-      "-c",
-      `cat > .env << 'EOF'
-       ${envVars}
-       EOF
-      `,
-    ],
-    scope,
-    rootDirectory,
   );
 
   await createDeploymentLogs({

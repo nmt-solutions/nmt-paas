@@ -11,9 +11,9 @@ import {
   getDocker,
 } from "../services/docker.js";
 import { tryCatch } from "../utils/try-catch.js";
-import { getCloneUrl } from "../services/github.js";
+import { getCloneSource } from "../services/github.js";
+import { cloneRepository } from "../deployment/docker-command-adapter.js";
 import env from "../env/vars.js";
-import { fetchEnvVars } from "../services/env-vars.js";
 import { PassThrough } from "node:stream";
 
 const deploymentContainerName = (deploymentId: number) =>
@@ -132,13 +132,8 @@ const deploy = async (userId: string, deploymentId: number) => {
 
     console.log(`Cloning repository for ${deployment.app?.appName}...`);
 
-    const cloneUrl = await getCloneUrl(userId, deployment.repoId);
-
-    await executeCommand(
-      builderContainer,
-      ["sh", "-c", `git clone ${cloneUrl} .`],
-      scope,
-    );
+    const source = await getCloneSource(userId, deployment.repoId);
+    await cloneRepository(executeCommand, builderContainer, scope, source);
 
     await createDeploymentLogs({
       deploymentId,
@@ -201,19 +196,6 @@ const deploy = async (userId: string, deploymentId: number) => {
         status: "building",
       },
       userId,
-    );
-
-    const envVars = await fetchEnvVars(
-      deployment.app?.projectId ?? 0,
-      deployment.env,
-      userId,
-    );
-
-    await executeCommand(
-      builderContainer,
-      ["sh", "-c", `cat > .env << 'EOF'\n${envVars}\nEOF`],
-      scope,
-      rootDirectory,
     );
 
     await createDeploymentLogs({

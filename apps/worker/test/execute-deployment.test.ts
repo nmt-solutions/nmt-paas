@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { createDeploymentExecutor } from "../src/deployment/execute-deployment.js";
+import { registerDiagnosticSecrets } from "../src/services/diagnostics.js";
 import {
   deploymentFixture,
   deploymentId,
@@ -630,7 +631,7 @@ test("a runtime survives unavailable post-start persistence and a fresh executor
   // Simulate worker restart and restored persistence, with repository access gone.
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneUrl: async () => {
+    getCloneSource: async () => {
       throw new Error("Repository temporarily unavailable");
     },
   })({ userId, deploymentId });
@@ -774,10 +775,10 @@ test(
     await fixture.database.createDeployment(45);
     const dependencies = {
       ...fixture.dependencies,
-      getCloneUrl: async (owner: string, repoId: number) => {
+      getCloneSource: async (owner: string, repoId: number) => {
         if (owner === "failing-owner")
           throw new Error("fixture repository unavailable");
-        return fixture.dependencies.getCloneUrl(owner, repoId);
+        return fixture.dependencies.getCloneSource(owner, repoId);
       },
     };
     const execute = createDeploymentExecutor(dependencies);
@@ -825,7 +826,7 @@ test("repeated successful delivery adopts the running runtime and a created owne
   });
   const execute = createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneUrl: async () => {
+    getCloneSource: async () => {
       throw new Error("Repository temporarily unavailable");
     },
   });
@@ -883,11 +884,10 @@ test("a delivery resumes its committed image when the worker stopped before runt
 
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    fetchEnvVars: async () => [
-      { key: "APP_SECRET", value: "merge-16-image-secret=$HOME\nsecond=line" },
-      { key: "EMPTY_VALUE", value: "" },
-    ],
-    getCloneUrl: async () => {
+    registerLegacyDiagnostics: async () => {
+      registerDiagnosticSecrets("merge-16-image-secret=$HOME\nsecond=line");
+    },
+    getCloneSource: async () => {
       throw new Error("Repository temporarily unavailable");
     },
   })({ userId, deploymentId });
@@ -896,10 +896,8 @@ test("a delivery resumes its committed image when the worker stopped before runt
       .Running,
     true,
   );
-  assert.deepEqual(
-    (await fixture.docker.getContainer("deployment-42").inspect()).Config.Env,
-    ["APP_SECRET=merge-16-image-secret=$HOME\nsecond=line", "EMPTY_VALUE="],
-  );
+  const runtime = await fixture.docker.getContainer("deployment-42").inspect();
+  assert.equal(runtime.Config.Env?.length ?? 0, 0);
   assert.equal(
     (await fixture.database.getDeployment(deploymentId))?.status,
     "success",
@@ -920,9 +918,9 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   t.after(fixture.close);
   const dependencies = {
     ...fixture.dependencies,
-    fetchEnvVars: async () => [
-      { key: "APP_SECRET", value: "merge-16-adoption-secret" },
-    ],
+    registerLegacyDiagnostics: async () => {
+      registerDiagnosticSecrets("merge-16-adoption-secret");
+    },
   };
   const waitForOutput = async (offset: number) => {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -941,7 +939,7 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   const image = fixture.images.get("ghcr.io/fixture/42:42");
   await createDeploymentExecutor({
     ...dependencies,
-    getCloneUrl: async () => {
+    getCloneSource: async () => {
       throw new Error("Repository temporarily unavailable");
     },
     createBuilderContainer: async () => {

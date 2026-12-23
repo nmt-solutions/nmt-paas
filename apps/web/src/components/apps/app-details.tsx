@@ -8,7 +8,6 @@ import {
   ChevronDown,
   Loader2,
   Maximize2,
-  Plus,
   RefreshCw,
   Save,
   Terminal,
@@ -109,41 +108,18 @@ export default function AppDetails({
       setInitialSelection({ appId, deploymentId: newestDeploymentId });
     }
   }, [appId, newestDeploymentId, initialSelection?.appId]);
-  const [envKey, setEnvKey] = useState("");
-  const [envValue, setEnvValue] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [needsRedeploy, setNeedsRedeploy] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
   const refresh = () =>
     client.invalidateQueries({ queryKey: trpc.app.get.queryKey({ appId }) });
-  const addEnv = useMutation({
-    ...trpc.app.addEnvVar.mutationOptions(),
-    onSuccess: () => {
-      setEnvKey("");
-      setEnvValue("");
-      setNeedsRedeploy(true);
-      refresh();
-      toast({
-        title: "Environment variable saved",
-        description: "Redeploy to apply it to the running application.",
-        variant: "success",
-      });
-    },
-    onError: (error) =>
-      toast({
-        title: "Could not save variable",
-        description: error.message,
-        variant: "error",
-      }),
-  });
   const removeEnv = useMutation({
     ...trpc.app.deleteEnvVar.mutationOptions(),
     onSuccess: () => {
-      setNeedsRedeploy(true);
       refresh();
       toast({
         title: "Environment variable removed",
-        description: "Redeploy to update the running application.",
+        description: "Existing deployments are unchanged.",
         variant: "success",
       });
     },
@@ -470,8 +446,8 @@ export default function AppDetails({
                     Changes are ready
                   </h2>
                   <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                    Your saved environment or build changes need a new
-                    deployment to take effect.
+                    Your saved build changes need a new deployment to take
+                    effect.
                   </p>
                   <Button
                     className="mt-4 w-full"
@@ -490,11 +466,10 @@ export default function AppDetails({
               )}
               <section className="glass-panel p-5">
                 <h2 className="flex items-center gap-2 font-semibold">
-                  <Plus className="size-4 text-primary" />
                   Environment variables
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Values stay hidden after saving.
+                  Project values are not delivered to imported apps.
                 </p>
                 <div className="mt-5 space-y-2">
                   {app.envVars.length ? (
@@ -524,37 +499,6 @@ export default function AppDetails({
                       No variables added.
                     </p>
                   )}
-                </div>
-                <div className="mt-4 space-y-2">
-                  <Input
-                    value={envKey}
-                    onChange={(event) =>
-                      setEnvKey(
-                        event.target.value
-                          .toUpperCase()
-                          .replace(/[^A-Z0-9_]/g, ""),
-                      )
-                    }
-                    placeholder="VARIABLE_NAME"
-                    autoCapitalize="characters"
-                  />
-                  <Input
-                    value={envValue}
-                    onChange={(event) => setEnvValue(event.target.value)}
-                    placeholder="Value"
-                    type="password"
-                  />
-                  <Button
-                    className="w-full"
-                    size="sm"
-                    disabled={!envKey || addEnv.isPending}
-                    onClick={() =>
-                      addEnv.mutate({ appId, key: envKey, value: envValue })
-                    }
-                  >
-                    {addEnv.isPending && <Loader2 className="animate-spin" />}
-                    Add variable
-                  </Button>
                 </div>
               </section>
               <section className="rounded-3xl border border-destructive/25 bg-destructive/5 p-5">

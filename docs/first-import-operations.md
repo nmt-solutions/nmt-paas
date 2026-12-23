@@ -10,11 +10,13 @@ GitHub commit from the previous deployment's branch; it does not reuse its old S
 
 The repository ID, owner and name must match a repository listed by the
 owner's GitHub installation. The console resolves the selected branch's
-current commit before opening a PostgreSQL transaction. Environment values are
+current commit before opening a PostgreSQL transaction. The console no longer
+collects project-wide variables. Values from legacy API clients are
 encrypted using the existing AES-256-GCM `iv:authTag:ciphertext` format and the
-existing encryption key. One transaction creates the project with its single
+existing encryption key. They have [no workload binding](deployment-environment-credentials.md).
+One transaction creates the project with its single
 [production environment](project-services.md), app, production domain,
-framework configuration, production environment values and initial deployment
+framework configuration, any legacy production values and initial deployment
 with the resolved commit. Domain collision selection uses the same transaction.
 
 A rejected local write, including a deferred constraint rejection at commit,

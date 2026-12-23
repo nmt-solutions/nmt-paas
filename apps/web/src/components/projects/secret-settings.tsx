@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { SecretList } from "@/services/scoped-secrets";
+import { allowedConsumers } from "@/utils/secret-consumers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,7 +39,7 @@ export function SecretSettings({
             {service.name} secrets
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            Production · You can replace a saved value, but you can’t view it.
+            Production · Saved secrets stay hidden.
           </DialogDescription>
         </DialogHeader>
         <SecretForm
@@ -50,12 +51,20 @@ export function SecretSettings({
 }
 
 type Item = SecretList["items"][number];
+const accessLabels = {
+  none: "No access",
+  build: "Build only",
+  runtime: "Server runtime",
+  job: "Job tasks",
+};
 
 function SecretForm({ url }: { url: string }) {
+  const [showPublic, setShowPublic] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [verified, setVerified] = useState<Item>();
   const [editing, setEditing] = useState<Item>();
+  const [binding, setBinding] = useState(false);
   const pastedValue = useRef<string | null>(null);
   const [multiline, setMultiline] = useState(false);
   const { data, isError, refetch } = useQuery({
@@ -84,9 +93,12 @@ function SecretForm({ url }: { url: string }) {
     setMultiline(false);
   }
 
-  function edit(item?: Item) {
+  const options = allowedConsumers(data.kind);
+
+  function edit(item?: Item, access = false) {
     clearPaste();
     setEditing(item);
+    setBinding(access);
     setError("");
     setVerified(undefined);
   }
@@ -113,7 +125,11 @@ function SecretForm({ url }: { url: string }) {
     setMultiline(true);
   }
 
-  async function submit(body: string, check?: Item) {
+  async function submit(
+    body: string,
+    check?: Item,
+    updating = Boolean(editing),
+  ) {
     setPending(true);
     setError("");
     setVerified(undefined);
@@ -130,12 +146,12 @@ function SecretForm({ url }: { url: string }) {
         setError("Could not verify this version. Check access and try again.");
       } else if (response.status === 409) {
         setError(
-          editing
+          updating
             ? "This version changed. Review the latest version before updating."
             : "That name is already in use.",
         );
       } else {
-        setError("Could not save this secret.");
+        setError("Could not save this value.");
       }
     } catch {
       setError(
@@ -144,7 +160,10 @@ function SecretForm({ url }: { url: string }) {
           : "Could not confirm the save. Check the version before retrying.",
       );
     } finally {
-      if (!check) setEditing(undefined);
+      if (!check) {
+        setEditing(undefined);
+        setBinding(false);
+      }
       await refetch();
       setPending(false);
     }
@@ -155,14 +174,21 @@ function SecretForm({ url }: { url: string }) {
     if (!data || pending) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
+    const selected = fields.get("consumer");
+    const consumer = selected === "none" ? null : selected;
     const action = editing
-      ? { action: "update", id: editing.id, version: editing.version }
+      ? {
+          action: binding ? "bind" : "update",
+          id: editing.id,
+          version: editing.version,
+        }
       : { action: "create", name: fields.get("name") };
     // Send directly without putting the value in React state or a mutation cache.
     const body = JSON.stringify({
       ...action,
       environmentId: data.environmentId,
-      value: pastedValue.current ?? fields.get("value"),
+      consumer: binding ? consumer : (consumer ?? undefined),
+      value: binding ? undefined : (pastedValue.current ?? fields.get("value")),
     });
     clearPaste();
     form.reset();
@@ -171,131 +197,310 @@ function SecretForm({ url }: { url: string }) {
 
   return (
     <div className="min-w-0 space-y-4 text-sm">
-      {data.items.length === 0 ? (
-        <p>No secrets yet</p>
-      ) : (
-        <ul className="divide-y">
-          {data.items.map((item) => (
-            <li
-              key={item.id}
-              className="flex flex-wrap items-center gap-2 py-2"
+      {data.kind === "frontend" && (
+        <div className="flex flex-wrap gap-1">
+          {[
+            { label: "Private secrets", isPublic: false },
+            { label: "Public configuration", isPublic: true },
+          ].map(({ label, isPublic }) => (
+            <Button
+              key={label}
+              aria-pressed={showPublic === isPublic}
+              variant={showPublic === isPublic ? "secondary" : "ghost"}
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                edit();
+                setShowPublic(isPublic);
+              }}
             >
-              <div className="min-w-0 flex-1">
-                <p className="font-medium wrap-anywhere">{item.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  Version {item.version}
-                </p>
-                {verified?.id === item.id &&
-                  verified.version === item.version && (
-                    <p role="status" className="text-xs text-success">
-                      Version {item.version} verified
-                    </p>
-                  )}
-              </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={pending}
-                aria-label={`Check ${item.name}`}
-                onClick={() =>
-                  submit(
-                    JSON.stringify({
-                      action: "verify",
-                      id: item.id,
-                      version: item.version,
-                      environmentId: data.environmentId,
-                    }),
-                    item,
-                  )
-                }
-              >
-                Check
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={pending}
-                aria-label={`Update ${item.name}`}
-                onClick={() => edit(item)}
-              >
-                Update
-              </Button>
-            </li>
+              {label}
+            </Button>
           ))}
-        </ul>
+        </div>
       )}
+      {showPublic && data.kind === "frontend" ? (
+        <PublicForm data={data} pending={pending} submit={submit} />
+      ) : (
+        <>
+          {data.items.length === 0 ? (
+            <p>No secrets yet</p>
+          ) : (
+            <ul className="divide-y">
+              {data.items.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center gap-2 py-2"
+                >
+                  <div className="min-w-0 basis-full sm:flex-1">
+                    <p className="font-medium wrap-anywhere">{item.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Version {item.version}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {accessLabels[item.consumer ?? "none"]}
+                    </p>
+                    {verified?.id === item.id &&
+                      verified.version === item.version && (
+                        <p role="status" className="text-xs text-success">
+                          Version {item.version} verified
+                        </p>
+                      )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    aria-label={`Check ${item.name}`}
+                    onClick={() =>
+                      submit(
+                        JSON.stringify({
+                          action: item.consumer ? "check" : "verify",
+                          consumer: item.consumer ?? undefined,
+                          id: item.id,
+                          version: item.version,
+                          environmentId: data.environmentId,
+                        }),
+                        item,
+                      )
+                    }
+                  >
+                    Check
+                  </Button>
+                  {options.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={pending}
+                      aria-label={`Access for ${item.name}`}
+                      onClick={() => edit(item, true)}
+                    >
+                      Access
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    aria-label={`Update ${item.name}`}
+                    onClick={() => edit(item)}
+                  >
+                    Update
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form
+            key={binding ? "access-" + editing?.id : (editing?.id ?? "create")}
+            method="post"
+            autoComplete="off"
+            className="grid gap-3 border-t pt-4"
+            onSubmit={save}
+          >
+            {editing ? (
+              <p className="font-medium wrap-anywhere">
+                {binding ? "Access for" : "Update"} {editing.name}
+              </p>
+            ) : (
+              <label className="grid min-w-0 gap-1">
+                Secret name
+                <Input
+                  name="name"
+                  required
+                  disabled={pending}
+                  pattern="[A-Za-z_][A-Za-z0-9_]*"
+                  maxLength={128}
+                  placeholder="API_TOKEN"
+                  spellCheck={false}
+                />
+              </label>
+            )}
+            {options.length > 0 && (binding || !editing) && (
+              <label className="grid min-w-0 gap-1">
+                Used by
+                <select
+                  name="consumer"
+                  disabled={pending}
+                  defaultValue={editing?.consumer ?? "none"}
+                  className="h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm"
+                >
+                  <option value="none">No access</option>
+                  {options.map((key) => (
+                    <option key={key} value={key}>
+                      {accessLabels[key]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {binding ? (
+              <p className="text-muted-foreground">
+                Saving access creates a new version with the same private value.
+              </p>
+            ) : multiline ? (
+              <div className="flex items-center justify-between gap-2">
+                <p role="status">Multiline value pasted</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={clearPaste}
+                >
+                  Clear
+                </Button>
+              </div>
+            ) : (
+              <label className="grid min-w-0 gap-1">
+                Secret value
+                <Input
+                  name="value"
+                  required
+                  disabled={pending}
+                  type="password"
+                  autoComplete="new-password"
+                  maxLength={16_384}
+                  onPaste={paste}
+                  onInput={(event) => event.currentTarget.setCustomValidity("")}
+                />
+              </label>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Access is limited to this service. NMT credentials stay separate.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              {editing && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={() => edit()}
+                >
+                  Cancel
+                </Button>
+              )}
+              <Button type="submit" disabled={pending}>
+                {binding
+                  ? "Save access"
+                  : editing
+                    ? "Save new version"
+                    : "Save secret"}
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PublicForm({
+  data,
+  pending,
+  submit,
+}: {
+  data: SecretList;
+  pending: boolean;
+  submit: (body: string, check?: Item, updating?: boolean) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<SecretList["publicValues"][number]>();
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const action = editing
+      ? { action: "updatePublic", id: editing.id, version: editing.version }
+      : { action: "createPublic", name: fields.get("name") };
+    void submit(
+      JSON.stringify({
+        ...action,
+        environmentId: data.environmentId,
+        value: fields.get("value"),
+      }),
+      undefined,
+      Boolean(editing),
+    );
+    form.reset();
+    setEditing(undefined);
+  }
+
+  return (
+    <>
+      <p className="text-muted-foreground">
+        These values can be visible to visitors. Keep credentials private.
+      </p>
+      <ul className="divide-y">
+        {data.publicValues.map((item) => (
+          <li key={item.id} className="flex items-center gap-2 py-2">
+            <div className="min-w-0 flex-1 wrap-anywhere">
+              <p className="font-medium">{item.name}</p>
+              <p className="text-muted-foreground">{item.value}</p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              aria-label={`Edit ${item.name}`}
+              onClick={() => setEditing(item)}
+            >
+              Edit
+            </Button>
+          </li>
+        ))}
+      </ul>
       <form
-        key={editing?.id ?? "create"}
+        key={editing?.id ?? "new"}
         method="post"
-        autoComplete="off"
         className="grid gap-3 border-t pt-4"
         onSubmit={save}
       >
         {editing ? (
-          <p className="font-medium wrap-anywhere">Update {editing.name}</p>
+          <p className="font-medium wrap-anywhere">Edit {editing.name}</p>
         ) : (
           <label className="grid min-w-0 gap-1">
-            Secret name
+            Public name
             <Input
-              name="name"
               required
-              disabled={pending}
+              name="name"
               pattern="[A-Za-z_][A-Za-z0-9_]*"
               maxLength={128}
-              placeholder="API_TOKEN"
-              spellCheck={false}
+              disabled={pending}
             />
           </label>
         )}
-        {multiline ? (
-          <div className="flex items-center justify-between gap-2">
-            <p role="status">Multiline value pasted</p>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={pending}
-              onClick={clearPaste}
-            >
-              Clear
-            </Button>
-          </div>
-        ) : (
-          <label className="grid min-w-0 gap-1">
-            Secret value
-            <Input
-              name="value"
-              required
-              disabled={pending}
-              type="password"
-              autoComplete="new-password"
-              maxLength={16_384}
-              onPaste={paste}
-              onInput={(event) => event.currentTarget.setCustomValidity("")}
-            />
-          </label>
-        )}
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
+        <label className="grid min-w-0 gap-1">
+          Public value
+          <Input
+            required
+            name="value"
+            defaultValue={editing?.value}
+            maxLength={16_384}
+            disabled={pending}
+          />
+        </label>
         <div className="flex flex-wrap justify-end gap-2">
           {editing && (
             <Button
               type="button"
               variant="ghost"
-              disabled={pending}
-              onClick={() => edit()}
+              onClick={() => setEditing(undefined)}
             >
               Cancel
             </Button>
           )}
           <Button type="submit" disabled={pending}>
-            {editing ? "Save new version" : "Save secret"}
+            Save public value
           </Button>
         </div>
       </form>
-    </div>
+    </>
   );
 }

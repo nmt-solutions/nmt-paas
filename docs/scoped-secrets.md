@@ -3,65 +3,100 @@
 ## Approved acceptance boundaries
 
 - The [console browser journey](console-status-and-logs.md) is primary.
-  A synthetic owner creates and updates a secret from Projects, reloads,
-  checks access and sees a safe denial after losing access. Check phone
-  layout, masked entry, exact multiline paste and metadata-only responses.
-  Disable traces, video and screenshots. The browser cannot establish
-  encryption or lock ordering.
-- The console HTTP boundary checks session, service and input policy,
-  including foreign IDs and attempts to request a value. It cannot establish
-  durability or key custody.
-- The server secrets adapter and disposable loopback PostgreSQL check
-  authenticated recovery by the authorized consumer, isolation from project
-  environment variables, copied ciphertext, wrong context and key, concurrent
-  saves, audit rollback, retirement and disposable cleanup. Use synthetic
-  material and compare results without printing values. These tests give no
-  evidence of live key custody, provider activation or workload isolation.
+  A synthetic owner saves and edits public frontend configuration and
+  private bindings, reloads, checks access and sees denials for a sibling
+  service and after losing ownership. Check desktop and phone layouts,
+  masked entry and exact multiline paste. Disable traces, screenshots and
+  video. This cannot establish encryption, lock ordering or disposal.
+- The authenticated HTTP route checks session, scope, service kind, command
+  validation, metadata-only private reads and safe errors. It cannot prove
+  persistence or key custody.
+- The server delivery adapter with disposable loopback PostgreSQL checks
+  environment, version, consumer and operation authority, concurrent writes,
+  copied ciphertext, audit rollback, retirement and disposal on success,
+  failure and cancellation. Compare synthetic values without printing them.
+  These checks do not run customer code or verify live key custody.
+- Import and worker workflows check replay and observe the temporary builder,
+  committed image, runtime and diagnostics through the Docker fixture. This
+  covers accidental inheritance but cannot validate a real sandbox or image.
 
 ## Owner workflow
 
-In **Projects**, choose **Secrets** on a production service. Enter a public
-name and a private value, then choose **Save secret**. Names use letters,
-digits and underscores, start with a letter or underscore and have at most
-128 characters. Values are nonempty and limited to 16,384 UTF-16 code units.
-Paste a multiline value directly into **Secret value**. The form preserves
-line breaks, including a final newline, and keeps the value hidden. Choose
-**Clear** to discard the paste. An oversized paste is rejected in full.
-Use **Update** and **Save new version** to replace a value. A concurrent
-edit requires reviewing the latest version before trying again. If the
-reply is lost, reopen the dialog to inspect the saved version.
+In **Projects**, choose **Secrets** on a production service. A frontend
+also offers **Public configuration**. Only values entered in that editor
+are intended for visitors. Public values are single lines, editable and
+readable by the current owner. No private value can be converted into
+a public one. Names such as `NEXT_PUBLIC_TOKEN` and `VITE_TOKEN` grant
+no access. A public and private name cannot coincide on the same service.
 
-**Check** confirms that the server can authenticate and recover the selected
-version for this service. It never shows the value or contacts a provider.
-The only consumer in Story 13 is this service-specific verifier. No workload
-or client credential has access. Classification, explicit operation bindings
-and delivery belong to #47. Rotation, revocation and recovery belong to #48.
+Enter a private value under **Secret value**. Names use letters, digits and
+underscores, start with a letter or underscore and have at most 128
+characters. Values are nonempty and limited to 16,384 UTF-16 code units.
+Paste a multiline value directly into the masked field. The form preserves
+line breaks, including a final newline. Choose **Clear** to discard the
+paste. An oversized paste is rejected in full.
+
+Choose **Used by** and **Save secret**. Each private version has one
+access setting. Use a separate credential for each purpose.
+
+| Setting        | Available on           | Intended use                                                              |
+| -------------- | ---------------------- | ------------------------------------------------------------------------- |
+| No access      | All services           | Owner verification only. This is the default for existing and new values. |
+| Build only     | Frontend, backend, job | Private build input, excluded from public configuration                   |
+| Server runtime | Frontend, backend      | Server process only                                                       |
+| Job tasks      | Job                    | Task execution only                                                       |
+
+**Access** creates a new version with the same value and a different
+consumer. **Update** replaces the value and keeps its binding. A concurrent
+edit requires reviewing the latest version before retrying. If a reply is
+lost, reopen the dialog to inspect the saved version. Neither action starts
+or changes a workload. NMT credentials for identity, source access, image
+publication and encryption are managed separately. They are never available
+as service bindings.
+
+**Check** exercises a temporary delivery to the management verifier for
+the saved consumer and version. Only that operation is currently available
+for these service definitions. It cannot run a build, start a server,
+execute a task, contact a provider or reveal a value. Workload admission
+and isolated publication remain separate gates. Future workload adapters
+must establish execution authority from an admitted operation of their own.
+A saved binding, submitted operation ID or client credential is insufficient.
 
 ## Access and storage
 
-The console route accepts an authenticated WorkOS session, rejects bearer
-credentials and uses the existing management origin policy. GET returns the
-production environment ID and names, IDs and current versions. POST accepts
-only create, update or verify. It has no response body. A password input is
-cleared on submission. Values stay out of query strings, query caches,
-deployment requests, service credentials and ordinary views.
+Apply the additive `service_secrets` and `service_configuration` migrations.
+There is no import, backfill or re-encryption of existing values. The
+server takes the shared project lifecycle lock, locks the active owner
+and checks membership, creator, kind and production environment before
+each operation. The project row lock serializes claims across the private
+and public namespaces. The separate `FrontendConfiguration` table stores
+public values. Each secret has a stable ID in `ServiceSecrets` and one
+immutable `ServiceSecretVersions` row per accepted version. Retirement
+blocks access. [Disposable initialization](disposable-targets.md) checks
+both parents, removes public rows, counts each secret once and removes
+all its versions.
 
-Apply the additive `service_secrets` migration. No import, re-encryption
-or backfill is needed. The server takes the shared project lifecycle lock,
-locks the current active owner and checks the service membership and creator.
-Each secret has a stable ID in `ServiceSecrets` and one immutable
-`ServiceSecretVersions` row per accepted value. Replacement checks the
-current version and authenticates it before advancing. Stale, foreign,
-unreadable or copied versions grant no access. Retirement blocks access.
-[Disposable initialization](disposable-targets.md) checks ownership and both
-parents, counts one credential per secret and removes all its versions.
+The HTTP route requires an authenticated management session and rejects
+bearer credentials. GET returns service kind, production environment ID,
+public configuration and private metadata. POST uses a strict command
+schema and an empty response. Private inputs bypass query and mutation
+caches. Both replies prohibit caching.
 
-The same transaction writes `SecretAccessEvents` for successful lists,
-creates, updates and verifier reads. A failed audit prevents a committed
-change or release of a value. Events retain the actor, operation, time and
-scope, plus the secret and key versions where applicable. They survive
-disposable cleanup. Protect them against mutation and retain them for the
-catalog's 365-day security audit period.
+A check compares the requested purpose with the current stored binding
+and the service kind. A mismatched owner, scope, version or purpose cannot
+obtain material. A committed `SecretAccessEvents` ID identifies the
+operation. A server-selected receiver may take the exact version once
+during that check. The scope clears the buffer and invalidates the
+redacted handle on completion, failure or cancellation. A receiver
+deliberately copying its input can still disclose it. JavaScript cannot
+guarantee erasure of strings in request parsing or external libraries.
+
+Lists, private creates, updates, access changes and checks require a
+transactional audit. A failed audit prevents a committed change or release.
+Events record the actor, operation, time and scope, plus the secret version,
+key version and consumer when applicable. They survive disposable cleanup.
+Protect events against mutation and retain them for the catalog's 365-day
+security audit period.
 
 ## Key custody
 
@@ -72,9 +107,11 @@ backups, logs and workload credentials. Disable request body capture on the
 console path. The existing import and worker key and dispatch fingerprint
 must remain stable. Version 1 derives a separate AES-256-GCM key with
 HKDF-SHA-256. Each version gets a fresh 12-byte nonce and a full 16-byte
-tag. Authenticated data includes the verifier purpose, owner, project,
+tag. Authenticated data includes the private consumer purpose, owner, project,
 service, production environment, secret ID, name, version and key version.
-The separate project-wide `EnvVars` path has no access to these rows.
+Unbound versions retain the original verifier purpose. The separate
+[legacy import path](deployment-environment-credentials.md) has no access
+to these rows.
 
 Verify real custody, restore controls and execution isolation separately
 before activation. The loopback tests use disposable credentials only.

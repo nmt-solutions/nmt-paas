@@ -1,4 +1,5 @@
 import type Docker from "dockerode";
+import { PassThrough } from "node:stream";
 import {
   DiagnosticOutput,
   safeDiagnosticError,
@@ -7,6 +8,34 @@ import type {
   DeploymentExecutionDependencies,
   DeploymentScope,
 } from "./execute-deployment.js";
+
+// The shell reads one line without a terminal. Git's transient config ends
+// with this process, before any repository commands can run.
+const clone = [
+  "IFS= read -r authorization || exit 1",
+  "export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1",
+  "export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+  'export GIT_CONFIG_VALUE_0="Authorization: Basic $authorization"',
+  'exec git clone -- "$1" .',
+].join("\n");
+
+export function cloneRepository(
+  executeCommand: DeploymentExecutionDependencies["executeCommand"],
+  container: Docker.Container,
+  scope: DeploymentScope,
+  source: Awaited<
+    ReturnType<DeploymentExecutionDependencies["getCloneSource"]>
+  >,
+) {
+  return executeCommand(
+    container,
+    ["sh", "-c", clone, "clone", source.url],
+    scope,
+    undefined,
+    "Clone repository",
+    source.authorization,
+  );
+}
 
 /** Production Docker commands with only Docker and log storage as dependencies. */
 export const createDockerCommandAdapter = ({
@@ -75,22 +104,48 @@ export const createDockerCommandAdapter = ({
     scope: DeploymentScope,
     workingDir?: string,
     stage = "Container command",
-    environment?: string[],
+    authorization?: () => Buffer,
   ) {
     try {
       const exec = await container.exec({
         Cmd: command,
         AttachStdout: true,
         AttachStderr: true,
-        Tty: true,
+        AttachStdin: Boolean(authorization),
+        Tty: !authorization,
         WorkingDir: workingDir,
-        Env: environment,
       });
 
       const stream = await exec.start({
         hijack: true,
-        Tty: true,
+        stdin: Boolean(authorization),
+        Tty: !authorization,
       });
+
+      let messages = stream;
+      if (authorization) {
+        // Non-TTY exec streams have Docker frame headers. Strip them before
+        // redacting output, including values split across frames.
+        const decoded = new PassThrough();
+        exec.modem.demuxStream(stream, decoded, decoded);
+        stream.once("end", () => decoded.end());
+        stream.once("error", (error) => decoded.destroy(error));
+        messages = decoded;
+        const bytes = authorization();
+        try {
+          stream.end(bytes, () => bytes.fill(0));
+          stream.once("close", () => {
+            bytes.fill(0);
+            if (!stream.readableEnded) {
+              decoded.destroy(new Error("Repository stream closed"));
+            }
+          });
+        } catch (error) {
+          bytes.fill(0);
+          stream.destroy();
+          throw error;
+        }
+      }
 
       // A builder name describes provenance. The admitted operation selects
       // the log destination, which persistence rechecks on each write.
@@ -108,7 +163,7 @@ export const createDockerCommandAdapter = ({
           ownerId: userId,
         });
       };
-      for await (const chunk of stream) {
+      for await (const chunk of messages) {
         await saveOutput(output.write(Buffer.from(chunk)).replace(/\0/g, ""));
       }
       await saveOutput(output.end().replace(/\0/g, ""));

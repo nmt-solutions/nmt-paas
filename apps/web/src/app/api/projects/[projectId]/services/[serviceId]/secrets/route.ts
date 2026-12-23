@@ -5,6 +5,7 @@ import { consoleSession } from "@/services/console-session";
 import {
   listSecrets,
   manageSecret,
+  SecretChecks,
   SecretCommand,
   SecretError,
   SecretRoot,
@@ -47,6 +48,7 @@ async function handle(request: Request, context: Context) {
   return Effect.runPromise(
     program.pipe(
       Effect.provide(SecretRoot.layer),
+      Effect.provide(SecretChecks.layer),
       Effect.catch((error) =>
         Effect.succeed(
           new Response(null, {
