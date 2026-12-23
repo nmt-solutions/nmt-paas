@@ -1,8 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { Client } from "pg";
 import { database } from "..";
 import env from "../env/vars";
-import { Apps, Projects } from "../schema";
+import { Apps, Projects, ProjectServices, ResourceStarts } from "../schema";
 import { retireAppVisibility } from "./retirement-visibility";
 
 const retirementSelection = {
@@ -67,6 +67,31 @@ export async function deactivateOwnedProject(
         )
         .for("update");
       if (!project) return undefined;
+      // These holds have never issued execution authority. Keep uncertain
+      // reservations and retained volumes, even after project retirement.
+      await tx
+        .update(ResourceStarts)
+        .set({ state: "released", reason: null })
+        .where(
+          and(
+            eq(ResourceStarts.ownerId, userId),
+            eq(ResourceStarts.projectId, project.id),
+            eq(ResourceStarts.environmentId, project.productionEnvironmentId),
+            inArray(
+              ResourceStarts.serviceId,
+              tx
+                .select({ id: ProjectServices.id })
+                .from(ProjectServices)
+                .where(
+                  and(
+                    eq(ProjectServices.projectId, project.id),
+                    eq(ProjectServices.createdBy, userId),
+                  ),
+                ),
+            ),
+            inArray(ResourceStarts.state, ["waiting", "reserved"]),
+          ),
+        );
       const apps = await tx
         .select()
         .from(Apps)

@@ -6,6 +6,7 @@ import { appRouter } from "@/trpc/routers/_app";
 
 // Hosted sign-in (P15) and public workload admission (#122) are independent.
 const workloadRequests = new Set([
+  "project.requestStart",
   "deployment.deploy",
   "deployment.retryPublication",
   "app.redeploy",

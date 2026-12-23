@@ -1,0 +1,231 @@
+import "server-only";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type {
+  PhysicalReservation,
+  ResourceStarts,
+  NodeOccupancy,
+} from "@repo/database/schema";
+import { decodeEvidence } from "./hardware-profiles";
+import { catalog, planTerms } from "./platform-catalog";
+import { SizeUnavailable } from "./service-hardware";
+
+type Start = typeof ResourceStarts.$inferSelect;
+type Inventory = typeof NodeOccupancy.$inferSelect;
+
+const defaults = catalog.admissionDefaults;
+const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const readAllocation = Schema.decodeUnknownSync(
+  Schema.Struct({
+    cpuMillicores: amount,
+    memoryBytes: amount,
+    dataBytes: amount,
+    scratchBytes: amount,
+    filesystemBytes: amount,
+    protectedBytes: amount,
+    imageBytes: amount,
+    cacheBytes: amount,
+  }),
+);
+function margin(value: number, floor = 0) {
+  return Math.max(
+    floor,
+    Math.ceil((value * (100 + defaults.measuredOverheadSafetyPercent)) / 100),
+  );
+}
+
+function totals(items: PhysicalReservation[]) {
+  let cpu = 0;
+  let memory = 0;
+  let persistent = 0;
+  let scratch = 0;
+  let images = 0;
+  let cache = 0;
+  for (const item of items) {
+    cpu += item.cpuMillicores;
+    memory += item.memoryBytes;
+    persistent += item.dataBytes + item.protectedBytes + item.filesystemBytes;
+    images += item.imageBytes;
+    cache += item.cacheBytes;
+    scratch += item.scratchBytes;
+  }
+  return {
+    cpu,
+    memory,
+    persistent,
+    cache,
+    disk: persistent + images + scratch,
+  };
+}
+
+export function accountFits(held: Start[], request: Start) {
+  const terms = planTerms(request.plan);
+  let active = 0;
+  let steady = 0;
+  let scratch = 0;
+  let builds = 0;
+  let attempts = 0;
+  let maintenance = 0;
+  for (const item of [...held, request]) {
+    if (item.workload === "maintenance") {
+      maintenance++;
+      continue;
+    }
+    active += item.hardware.milliCu;
+    switch (item.workload) {
+      case "build":
+        builds++;
+        scratch += item.hardware.storageBytes;
+        break;
+      case "task-attempt":
+      case "customer-hook-attempt":
+        attempts++;
+        scratch += item.hardware.storageBytes;
+        break;
+      default:
+        steady += item.hardware.milliCu;
+    }
+  }
+  return (
+    active <= terms.maxActiveCu * 1000 &&
+    steady <= terms.maxSteadyLongLivedCu * 1000 &&
+    scratch <= terms.maxActiveScratchBytes &&
+    builds <= terms.maxConcurrentBuilds &&
+    attempts <= terms.maxConcurrentTasksAndHooks &&
+    maintenance <= catalog.executionDefaults.maxConcurrentMaintenancePerOwner
+  );
+}
+
+export function startDemand(request: Start, evidence: unknown) {
+  const terms = planTerms(request.plan);
+  const { hardware, workload } = request;
+  const profiles = Option.getOrUndefined(decodeEvidence(evidence))?.profiles;
+  const measurements = profiles?.find(
+    (item) =>
+      item.workload === workload &&
+      item.profileId === hardware.profileId &&
+      item.storageBytes === hardware.storageBytes,
+  )?.measurements;
+  if (!measurements) throw new SizeUnavailable();
+
+  const { p99 } = measurements;
+  // Platform work is shared. A light profile must not lower the safety
+  // reserve measured for the same node during a heavier workload mix.
+  const platform = { cpuMillicores: 0, memoryBytes: 0, diskBytes: 0 };
+  for (const profile of profiles ?? []) {
+    const sample = profile.measurements;
+    if (
+      sample?.hostId !== measurements.hostId ||
+      sample.bundleDigest !== measurements.bundleDigest
+    )
+      continue;
+    platform.cpuMillicores = Math.max(
+      platform.cpuMillicores,
+      margin(sample.p99.platformCpuMillicores),
+    );
+    platform.memoryBytes = Math.max(
+      platform.memoryBytes,
+      margin(sample.p99.platformMemoryBytes),
+    );
+    platform.diskBytes = Math.max(
+      platform.diskBytes,
+      margin(sample.p99.platformDiskBytes),
+    );
+  }
+
+  const temporary =
+    workload === "task-attempt" ||
+    workload === "customer-hook-attempt" ||
+    workload === "build" ||
+    workload === "maintenance";
+  const allocation = {
+    cpuMillicores:
+      hardware.cpuMillicores +
+      margin(p99.cpuMillicores, defaults.perSandboxCpuOverheadFloorMillicores),
+    memoryBytes:
+      hardware.memoryBytes +
+      margin(p99.memoryBytes, defaults.perSandboxMemoryOverheadFloorBytes),
+    dataBytes: temporary ? 0 : hardware.storageBytes,
+    scratchBytes: temporary ? hardware.storageBytes : 0,
+    filesystemBytes: margin(
+      p99.filesystemBytes,
+      defaults.instanceFilesystemOverheadFloorBytes,
+    ),
+    protectedBytes: margin(
+      p99.protectedBytes,
+      workload === "database" ? defaults.databaseProtectedStorageFloorBytes : 0,
+    ),
+    // No digest is pinned yet. Budget simultaneous compressed and expanded
+    // copies plus measured staging overhead until publication can bound them.
+    imageBytes:
+      terms.maxOciArchiveBytes +
+      terms.maxUnpackedImageBytes +
+      margin(p99.imageBytes),
+    // This subset of the image allocation also counts against the cache cap.
+    cacheBytes: terms.maxUnpackedImageBytes,
+  };
+
+  return {
+    hostId: measurements.hostId,
+    bundleDigest: measurements.bundleDigest,
+    platform,
+    allocation,
+  };
+}
+
+export function nodeFits(
+  available: {
+    cpuMillicores: number;
+    memoryBytes: number;
+    storageBytes: number;
+  },
+  request: Start,
+  allocation: PhysicalReservation,
+  heldOnNode: Pick<Start, "allocation" | "plan" | "workload">[],
+  inventory: Inventory[],
+) {
+  const { workload } = request;
+  const all = [allocation];
+  const free =
+    request.plan === "Free" && workload !== "maintenance" ? [allocation] : [];
+  for (const held of heldOnNode) {
+    const allocation = readAllocation(held.allocation);
+    all.push(allocation);
+    if (held.plan === "Free" && held.workload !== "maintenance")
+      free.push(allocation);
+  }
+
+  for (const item of inventory) {
+    const hold = {
+      cpuMillicores: item.cpuMillicores,
+      memoryBytes: item.memoryBytes,
+      dataBytes: item.dataBytes,
+      protectedBytes: item.systemBytes,
+      filesystemBytes: 0,
+      scratchBytes: 0,
+      imageBytes: item.cacheBytes,
+      cacheBytes: item.cacheBytes,
+    };
+    all.push(hold);
+    if (item.freePool) free.push(hold);
+  }
+  const used = totals(all);
+  const pooled = totals(free);
+  const freeShare = defaults.freePoolCpuAndMemoryPercentMaximum / 100;
+  if (
+    used.cpu > available.cpuMillicores ||
+    used.memory > available.memoryBytes ||
+    used.disk > available.storageBytes ||
+    used.cache > defaults.nodeImageCacheMaximumBytes ||
+    pooled.cpu > available.cpuMillicores * freeShare ||
+    pooled.memory > available.memoryBytes * freeShare ||
+    pooled.persistent >
+      (available.storageBytes *
+        defaults.freePoolPersistentStoragePercentMaximum) /
+        100
+  ) {
+    return false;
+  }
+
+  return true;
+}

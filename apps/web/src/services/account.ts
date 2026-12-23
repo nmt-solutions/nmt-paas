@@ -36,34 +36,49 @@ export async function lockAccountPlan(tx: Transaction, ownerId: string) {
   return { plan: account.plan, terms: planTerms(account.plan) };
 }
 
+// Call only after lockAccountPlan, including when opening a new UTC month.
+export async function lockGrant(
+  tx: Transaction,
+  ownerId: string,
+  monthStart: string,
+  monthlyCuHours: number,
+) {
+  await tx
+    .insert(grants)
+    .values({
+      ownerId,
+      monthStart,
+      catalogVersion: catalog.catalogVersion,
+      includedMilliCuMs: monthlyCuHours * milliCuMsPerCuHour,
+    })
+    .onConflictDoNothing();
+
+  // A separate statement sees the winner of a concurrent insert under
+  // READ COMMITTED. Never update a grant just to return its usage.
+  const [grant] = await tx
+    .select({
+      included: grants.includedMilliCuMs,
+      used: grants.usedMilliCuMs,
+    })
+    .from(grants)
+    .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)))
+    .for("update");
+
+  if (!grant) {
+    throw new AccountUnavailable();
+  }
+  return grant;
+}
+
 function currentGrant(ownerId: string, monthStart: string) {
   return database.transaction(async (tx) => {
     const account = await lockAccountPlan(tx, ownerId);
-    await tx
-      .insert(grants)
-      .values({
-        ownerId,
-        monthStart,
-        catalogVersion: catalog.catalogVersion,
-        includedMilliCuMs: account.terms.monthlyCuHours * milliCuMsPerCuHour,
-      })
-      .onConflictDoNothing();
-
-    // A separate statement sees the winner of a concurrent insert under
-    // READ COMMITTED. Never update a grant just to return its usage.
-    const [grant] = await tx
-      .select({
-        included: grants.includedMilliCuMs,
-        used: grants.usedMilliCuMs,
-      })
-      .from(grants)
-      .where(
-        and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)),
-      );
-
-    if (!grant) {
-      throw new AccountUnavailable();
-    }
+    const grant = await lockGrant(
+      tx,
+      ownerId,
+      monthStart,
+      account.terms.monthlyCuHours,
+    );
     return { ...account, ...grant };
   });
 }

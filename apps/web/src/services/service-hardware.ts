@@ -7,6 +7,8 @@ import { and, eq, ne, sql } from "@repo/database/drizzle-orm";
 import {
   Projects,
   ProjectServices as services,
+  NodeOccupancy,
+  ResourceStarts as starts,
   UserAccounts,
 } from "@repo/database/schema";
 import reports from "../config/hardware-evidence.json";
@@ -49,6 +51,88 @@ export class StorageLimit extends Schema.TaggedError<StorageLimit>()(
   "StorageLimit",
   { limitBytes: Schema.Int },
 ) {}
+
+export class StartInProgress extends Schema.TaggedError<StartInProgress>()(
+  "StartInProgress",
+  {},
+) {}
+
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+export async function persistentBytes(
+  tx: Transaction,
+  ownerId: string,
+  excludeService?: string,
+) {
+  // Active choices already include stopped services. Count separate retained
+  // volumes as well as any quarantined data on retired projects.
+  const [choices] = await tx
+    .select({
+      bytes: sql<string>`coalesce(sum((${services.hardware}->>'storageBytes')::bigint),0)`,
+    })
+    .from(services)
+    .innerJoin(Projects, eq(Projects.id, services.projectId))
+    .where(
+      and(
+        eq(Projects.userId, ownerId),
+        eq(Projects.resourceStatus, "active"),
+        eq(services.createdBy, ownerId),
+        excludeService ? ne(services.id, excludeService) : undefined,
+        ne(services.kind, "job"),
+      ),
+    );
+  const [retained] = await tx
+    .select({ bytes: sql<string>`coalesce(sum(${NodeOccupancy.dataBytes}),0)` })
+    .from(NodeOccupancy)
+    .where(eq(NodeOccupancy.ownerId, ownerId));
+  const [uncertain] = await tx
+    .select({
+      bytes: sql<string>`coalesce(sum((${starts.allocation}->>'dataBytes')::bigint),0)`,
+    })
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, ownerId),
+        eq(starts.state, "recovery"),
+        sql`not exists (select 1 from ${Projects} where ${Projects.id} = ${starts.projectId}
+        and ${Projects.userId} = ${ownerId} and ${Projects.resourceStatus} = 'active')`,
+      ),
+    );
+  if (!choices || !retained || !uncertain) throw new DefinitionUnavailable();
+  return (
+    BigInt(choices.bytes) + BigInt(retained.bytes) + BigInt(uncertain.bytes)
+  );
+}
+
+// Call after locking the service. A lost response or stale dialog must never
+// replace a live reservation or change its selected size.
+export async function requireIdle(
+  tx: Transaction,
+  serviceId: string,
+  workload: typeof starts.$inferSelect.workload,
+) {
+  const [active] = await tx
+    .select({ id: starts.requestId })
+    .from(starts)
+    .where(
+      and(
+        eq(starts.serviceId, serviceId),
+        eq(starts.workload, workload),
+        sql`(${starts.state} in ('reserved','recovery') or
+        (${starts.state} = 'waiting' and ${starts.deadline} > clock_timestamp()))`,
+      ),
+    )
+    .limit(1);
+  if (active) throw new StartInProgress();
+}
+
+export function workload(
+  kind: typeof services.$inferSelect.kind,
+  hook?: boolean,
+) {
+  if (kind !== "job") return kind;
+  return hook ? "customer-hook-attempt" : "task-attempt";
+}
 
 function ownedService(ownerId: string, input: typeof HardwareTarget.Type) {
   return and(
@@ -114,6 +198,11 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
         if (!service) {
           throw new ProjectUnavailable();
         }
+        await requireIdle(
+          tx,
+          input.serviceId,
+          workload(service.kind, input.hook),
+        );
 
         const choices = hardwareChoices(
           terms,
@@ -135,25 +224,10 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
         // services. Retired definitions have no allocation of their own.
         // Retained physical volumes must be accounted for until reclaimed.
         if (service.kind !== "job") {
-          const [other] = await tx
-            .select({
-              bytes: sql<string>`coalesce(sum((${services.hardware}->>'storageBytes')::bigint), 0)`,
-            })
-            .from(services)
-            .innerJoin(Projects, eq(Projects.id, services.projectId))
-            .where(
-              and(
-                eq(Projects.userId, ownerId),
-                eq(Projects.resourceStatus, "active"),
-                eq(services.createdBy, ownerId),
-                ne(services.id, input.serviceId),
-                ne(services.kind, "job"),
-              ),
-            );
+          const other = await persistentBytes(tx, ownerId, input.serviceId);
           if (
-            !other ||
-            BigInt(other.bytes) + BigInt(hardware.storageBytes) >
-              BigInt(terms.maxPersistentDataBytes)
+            other + BigInt(hardware.storageBytes) >
+            BigInt(terms.maxPersistentDataBytes)
           ) {
             throw new StorageLimit({
               limitBytes: terms.maxPersistentDataBytes,
@@ -167,6 +241,7 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
       }),
     catch: (cause) =>
       cause instanceof ProjectUnavailable ||
+      cause instanceof StartInProgress ||
       cause instanceof SizeUnavailable ||
       cause instanceof StorageLimit
         ? cause

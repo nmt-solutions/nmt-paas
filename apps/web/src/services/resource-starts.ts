@@ -1,0 +1,435 @@
+import "server-only";
+import { isDeepStrictEqual } from "node:util";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { database } from "@repo/database";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from "@repo/database/drizzle-orm";
+import {
+  Projects,
+  ProjectServices,
+  ResourceStarts as starts,
+  NodeOccupancy,
+  WorkloadNodes as nodes,
+} from "@repo/database/schema";
+import { lockAccountPlan, lockGrant } from "./account";
+import { accountFits, nodeFits, startDemand } from "./capacity-policy";
+import { hardwareChoices, platformHardware } from "./hardware-profiles";
+import { capacity, fresh, inspectNode } from "./node-enrollment";
+import { catalog, planTerms } from "./platform-catalog";
+import {
+  DefinitionUnavailable,
+  lockProject,
+  ProjectUnavailable,
+} from "./project-definitions";
+import {
+  HardwareSelection,
+  HardwareTarget,
+  RuntimeEvidence,
+  SizeUnavailable,
+  StartInProgress,
+  requireIdle,
+  workload,
+  persistentBytes,
+} from "./service-hardware";
+
+export const StartRequest = Schema.Struct({
+  ...HardwareSelection.fields,
+  requestId: Schema.String.check(Schema.isUUID()),
+});
+
+export const CancelRequest = Schema.Struct({
+  ...HardwareTarget.fields,
+  requestId: Schema.String.check(Schema.isUUID()),
+});
+
+type Target = typeof HardwareTarget.Type;
+type Start = typeof starts.$inferSelect;
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+const expiredWait = and(
+  eq(starts.state, "waiting"),
+  sql`${starts.deadline} <= clock_timestamp()`,
+);
+
+function status({ requestId, state, reason, deadline }: Start) {
+  return { requestId, state, reason, deadline };
+}
+
+export const startStatus = Effect.fn("startStatus")(function* (
+  ownerId: string,
+  input: Target,
+) {
+  const [current] = yield* Effect.tryPromise({
+    try: () =>
+      database
+        .select({ start: starts, expired: sql<boolean>`${expiredWait}` })
+        .from(starts)
+        .innerJoin(Projects, eq(Projects.id, starts.projectId))
+        .innerJoin(ProjectServices, eq(ProjectServices.id, starts.serviceId))
+        .where(
+          and(
+            eq(starts.ownerId, ownerId),
+            eq(starts.projectId, input.projectId),
+            eq(starts.serviceId, input.serviceId),
+            eq(Projects.productionEnvironmentId, starts.environmentId),
+            eq(Projects.resourceStatus, "active"),
+            eq(Projects.userId, ownerId),
+            eq(ProjectServices.projectId, Projects.id),
+            eq(ProjectServices.createdBy, ownerId),
+            input.hook
+              ? eq(starts.workload, "customer-hook-attempt")
+              : sql`${starts.workload} in ('frontend','backend','database','task-attempt')`,
+          ),
+        )
+        .orderBy(desc(starts.createdAt))
+        .limit(1),
+    catch: () => new DefinitionUnavailable(),
+  });
+  if (!current) return null;
+  return status(
+    current.expired
+      ? { ...current.start, state: "expired", reason: null }
+      : current.start,
+  );
+});
+
+async function outcome(
+  tx: Transaction,
+  request: Start,
+  state: Start["state"],
+  reason: Start["reason"],
+) {
+  const [result] = await tx
+    .update(starts)
+    // Keep the locked plan when moving between account and host waits.
+    .set({ state, reason, plan: request.plan })
+    .where(
+      and(
+        eq(starts.ownerId, request.ownerId),
+        eq(starts.requestId, request.requestId),
+        eq(starts.state, "waiting"),
+      ),
+    )
+    .returning();
+  if (!result) throw new DefinitionUnavailable();
+  return result;
+}
+
+const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
+
+async function reserve(tx: Transaction, request: Start, evidence: unknown) {
+  const { workload } = request;
+  const { hostId, bundleDigest, platform, allocation } = startDemand(
+    request,
+    evidence,
+  );
+
+  const [node] = await tx
+    .select()
+    .from(nodes)
+    .where(
+      and(
+        eq(nodes.hostId, hostId),
+        eq(nodes.bundleDigest, bundleDigest),
+        isNull(nodes.revokedAt),
+        isNotNull(nodes.enrolledAt),
+      ),
+    )
+    .for("update");
+  const [clock] = await tx
+    .select({ month: utcMonth })
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, request.ownerId),
+        eq(starts.requestId, request.requestId),
+      ),
+    );
+  if (!clock) throw new DefinitionUnavailable();
+  const terms = planTerms(request.plan);
+  const grant = await lockGrant(
+    tx,
+    request.ownerId,
+    clock.month,
+    terms.monthlyCuHours,
+  );
+  if (workload !== "maintenance" && grant.used >= grant.included)
+    return outcome(tx, request, "rejected", "allowance");
+  const heldByOwner = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, request.ownerId),
+        inArray(starts.state, ["reserved", "recovery"]),
+      ),
+    );
+  if (!accountFits(heldByOwner, request))
+    return outcome(tx, request, "waiting", "account");
+  if (
+    ["frontend", "backend", "database"].includes(request.workload) &&
+    (await persistentBytes(tx, request.ownerId)) >
+      BigInt(terms.maxPersistentDataBytes)
+  ) {
+    return outcome(tx, request, "waiting", "account");
+  }
+  if (request.reason !== "host")
+    request = await outcome(tx, request, "waiting", "host");
+  if (!node) return request;
+  const verified = Effect.runSync(inspectNode(node));
+  if (!verified.evidence) return request;
+
+  const available = capacity(verified.evidence, platform);
+  if (!available) return request;
+
+  // Read in a new statement after the node lock. A competing owner's
+  // transaction might have committed while this request was waiting.
+  const heldOnNode = await tx
+    .select({
+      allocation: starts.allocation,
+      plan: starts.plan,
+      workload: starts.workload,
+    })
+    .from(starts)
+    .where(
+      and(
+        eq(starts.nodeId, node.id),
+        inArray(starts.state, ["reserved", "recovery"]),
+      ),
+    );
+  const inventory = await tx
+    .select()
+    .from(NodeOccupancy)
+    .where(eq(NodeOccupancy.nodeId, node.id));
+  if (!nodeFits(available, request, allocation, heldOnNode, inventory))
+    return request;
+
+  const [held] = await tx
+    .update(starts)
+    .set({
+      state: "reserved",
+      plan: request.plan,
+      reason: null,
+      nodeId: node.id,
+      nodeRevision: node.revision,
+      allocation,
+    })
+    .where(
+      and(
+        eq(starts.ownerId, request.ownerId),
+        eq(starts.requestId, request.requestId),
+        eq(starts.state, "waiting"),
+        sql`${starts.deadline} > clock_timestamp()`,
+        eq(utcMonth, clock.month),
+        sql`exists (select 1 from ${nodes} where ${nodes.id} = ${node.id} and ${fresh})`,
+      ),
+    )
+    .returning();
+  return held ?? request;
+}
+
+type PlatformWork = "maintenance" | "build";
+const changeStart = Effect.fn("changeStart")(function* (
+  ownerId: string,
+  input: typeof StartRequest.Type | typeof CancelRequest.Type,
+  action: "request" | "cancel" | "retry",
+  platform?: PlatformWork,
+) {
+  const evidence = yield* RuntimeEvidence;
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+        const project = await lockProject(tx, ownerId, input.projectId);
+        const { plan, terms } = await lockAccountPlan(tx, ownerId);
+        const [service] = await tx
+          .select()
+          .from(ProjectServices)
+          .where(
+            and(
+              eq(ProjectServices.id, input.serviceId),
+              eq(ProjectServices.projectId, project.id),
+              eq(ProjectServices.createdBy, ownerId),
+            ),
+          )
+          .for("update");
+        if (!service || (input.hook && service.kind !== "job"))
+          throw new ProjectUnavailable();
+
+        const target = platform ?? workload(service.kind, input.hook);
+        await tx
+          .update(starts)
+          .set({ state: "expired", reason: null })
+          .where(
+            and(
+              eq(starts.ownerId, ownerId),
+              eq(starts.serviceId, service.id),
+              expiredWait,
+            ),
+          );
+        const key = and(
+          eq(starts.ownerId, ownerId),
+          eq(starts.requestId, input.requestId),
+        );
+        const [existing] = await tx
+          .select()
+          .from(starts)
+          .where(key)
+          .for("update");
+        if (
+          existing &&
+          (existing.projectId !== project.id ||
+            existing.environmentId !== project.environmentId ||
+            existing.serviceId !== service.id ||
+            existing.workload !== target)
+        )
+          throw new ProjectUnavailable();
+        if (action === "cancel") {
+          if (!existing) throw new ProjectUnavailable();
+          if (existing.state !== "reserved" && existing.state !== "waiting")
+            return status(existing);
+          const [released] = await tx
+            .update(starts)
+            .set({ state: "released", reason: null })
+            .where(key)
+            .returning();
+          if (!released) throw new DefinitionUnavailable();
+          return status(released);
+        }
+        if (existing) {
+          if (
+            "profileId" in input &&
+            (existing.hardware.profileId !== input.profileId ||
+              existing.hardware.catalogVersion !== input.catalogVersion ||
+              existing.hardware.storageBytes !== input.storageBytes)
+          )
+            throw new SizeUnavailable();
+          if (action !== "retry" || existing.state !== "waiting")
+            return status(existing);
+        }
+        if (action === "retry" && !existing) throw new ProjectUnavailable();
+
+        const saved = input.hook ? service.hookHardware : service.hardware;
+        const hardware = platform
+          ? platformHardware(terms, service.kind, platform, evidence)
+          : hardwareChoices(terms, service.kind, evidence, input.hook).find(
+              (item) =>
+                "profileId" in input &&
+                isDeepStrictEqual(item, saved) &&
+                item.catalogVersion === input.catalogVersion &&
+                item.profileId === input.profileId &&
+                item.storageBytes === input.storageBytes,
+            );
+        if (existing && !isDeepStrictEqual(hardware, existing.hardware)) {
+          return status(await outcome(tx, existing, "rejected", "size"));
+        }
+        if (!hardware) throw new SizeUnavailable();
+        if (existing) {
+          return status(await reserve(tx, { ...existing, plan }, evidence));
+        }
+
+        await requireIdle(tx, service.id, target);
+        const [request] = await tx
+          .insert(starts)
+          .values({
+            ownerId,
+            requestId: input.requestId,
+            projectId: project.id,
+            environmentId: project.environmentId,
+            serviceId: service.id,
+            workload: target,
+            hardware,
+            plan,
+            state: "waiting",
+            reason: "host",
+            deadline: sql`clock_timestamp() + ${catalog.executionDefaults.pendingCapacityDeadlineSeconds} * interval '1 second'`,
+          })
+          .returning();
+        if (!request) throw new DefinitionUnavailable();
+        return status(await reserve(tx, request, evidence));
+      }),
+    catch: (cause) =>
+      cause instanceof ProjectUnavailable ||
+      cause instanceof SizeUnavailable ||
+      cause instanceof StartInProgress
+        ? cause
+        : new DefinitionUnavailable(),
+  });
+});
+
+export function requestStart(ownerId: string, input: typeof StartRequest.Type) {
+  return changeStart(ownerId, input, "request");
+}
+
+export function cancelStart(ownerId: string, input: typeof CancelRequest.Type) {
+  return changeStart(ownerId, input, "cancel");
+}
+
+// Only trusted coordinators may select a platform operation. Customer input
+// cannot select this path or remove its reservations.
+export function reservePlatformWork(
+  ownerId: string,
+  input: typeof CancelRequest.Type,
+  kind: PlatformWork,
+) {
+  return changeStart(ownerId, input, "request", kind);
+}
+
+export function releasePlatformWork(
+  ownerId: string,
+  input: typeof CancelRequest.Type,
+  kind: PlatformWork,
+) {
+  return changeStart(ownerId, input, "cancel", kind);
+}
+
+export const retryWaitingStarts = Effect.fn("retryWaitingStarts")(function* () {
+  yield* Effect.tryPromise({
+    try: () =>
+      database
+        .update(starts)
+        .set({ state: "expired", reason: null })
+        .where(expiredWait),
+    catch: () => new DefinitionUnavailable(),
+  });
+  const waiting = yield* Effect.tryPromise({
+    try: () =>
+      database
+        .select()
+        .from(starts)
+        .where(eq(starts.state, "waiting"))
+        .orderBy(starts.deadline),
+    catch: () => new DefinitionUnavailable(),
+  });
+  for (const item of waiting) {
+    const { projectId, serviceId, requestId, hardware } = item;
+    const { catalogVersion, profileId, storageBytes } = hardware;
+    // A retired or unavailable project must not delay other owners.
+    const platform =
+      item.workload === "build" || item.workload === "maintenance"
+        ? item.workload
+        : undefined;
+    yield* changeStart(
+      item.ownerId,
+      {
+        projectId,
+        serviceId,
+        requestId,
+        catalogVersion,
+        profileId,
+        storageBytes,
+        hook: item.workload === "customer-hook-attempt",
+      },
+      "retry",
+      platform,
+    ).pipe(Effect.ignore);
+  }
+});

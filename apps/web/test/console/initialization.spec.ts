@@ -66,6 +66,17 @@ test("an operator initializes the approved project and sees the saved result and
   consoleApp: { host, db, origin },
 }) => {
   await register(db);
+  await db.exec(`
+    INSERT INTO "UserAccounts" ("ownerId", plan) VALUES ('user_owner','Free')
+      ON CONFLICT DO NOTHING;
+    INSERT INTO "ProjectServices" ("projectId",name,kind,"createdBy")
+      VALUES (3,'Test service','frontend','user_owner');
+    INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","serviceId",
+      "environmentId",workload,hardware,state,deadline,plan)
+    SELECT s."createdBy",gen_random_uuid(),p.id,s.id,p."productionEnvironmentId",
+      'frontend','{}','waiting',now()+interval '15 minutes','Free'
+    FROM "Projects" p JOIN "ProjectServices" s ON s."projectId"=p.id WHERE p.id=3;
+  `);
   host.permissions.add("admin");
   await openConsole(page, origin);
   await page.getByRole("link", { name: "Admin" }).click();

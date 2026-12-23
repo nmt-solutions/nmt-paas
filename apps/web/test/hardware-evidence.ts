@@ -18,6 +18,21 @@ export function fixtureEvidence() {
       status: "VALIDATED",
       report: "fixture-only",
       passed: ["P02", "P03", "P07", "P08", "P09"],
+      measurements: {
+        hostId: "1".repeat(64),
+        bundleDigest: "3".repeat(64),
+        samples: 100,
+        p99: {
+          cpuMillicores: 100,
+          memoryBytes: 500000000,
+          filesystemBytes: 30000000,
+          protectedBytes: workload === "database" ? 1000000000 : 0,
+          imageBytes: 320000000,
+          platformCpuMillicores: 400,
+          platformMemoryBytes: 1000000000,
+          platformDiskBytes: 1000000000,
+        },
+      },
     };
   }
 
