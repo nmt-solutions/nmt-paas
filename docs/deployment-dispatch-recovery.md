@@ -164,7 +164,7 @@ WHERE state IN ('pending', 'rejected')
 ORDER BY "nextAttemptAt";
 ```
 
-For pending records, restore the web-to-host connection, bearer configuration,
+For pending records, restore the [private connection and node keys](scoped-node-operations.md),
 Redis availability and database access, then allow the normal poll/lease delay.
 Restarting the web process also starts a pass; it does not discard intent or
 reset active leases. Database failures produce a fixed, scrubbed recovery warning.

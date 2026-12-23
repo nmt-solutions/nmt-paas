@@ -1,6 +1,15 @@
 import { expect } from "@playwright/test";
 import { openConsole, signIn, test, verifyAdmin } from "./fixture";
-import { targetId } from "./providers";
+import { targetId, runtimeId } from "./providers";
+
+import type { PGlite } from "@electric-sql/pglite";
+
+async function registerRuntime(db: PGlite) {
+  await db.exec(`INSERT INTO "DisposableTargets" (id, "databaseName","clusterId","hostId","projectId","ownerId",inventory)
+ SELECT '${targetId}', current_database(), system_identifier::text, 'test-host', 1, 'user_owner',
+ '{"apps":[{"id":1,"deployments":[11]}],"artifacts":[{"kind":"runtime","id":"${runtimeId}","deploymentId":11}]}'
+ FROM pg_control_system() ON CONFLICT DO NOTHING`);
+}
 
 test.setTimeout(120_000);
 
@@ -10,7 +19,6 @@ test.afterEach(({ consoleApp: { host } }) => {
   host.identity.hasAuthenticator = true;
   host.identity.tokenAgeSeconds = 0;
   host.permissions.clear();
-  host.containers.delete("test-container");
 });
 
 test("a signed-out owner returning from GitHub can log in before reconnecting", async ({
@@ -79,12 +87,12 @@ test("identity provider failure leaves a clean sign-in page with a retry", async
   await expect(page.getByRole("link", { name: "Open console" })).toBeVisible();
 });
 
-test("host resource deletion needs a new verification on a new session", async ({
+test("an operator verifies a new session, inspects and stops an owned test runtime", async ({
   page,
-  consoleApp: { origin, host },
+  consoleApp: { origin, host, db },
 }) => {
   host.permissions.add("admin");
-  host.containers.add("test-container");
+  await registerRuntime(db);
   await openConsole(page, origin);
   const started = Date.now() / 1000;
   await verifyAdmin(page, origin);
@@ -99,13 +107,12 @@ test("host resource deletion needs a new verification on a new session", async (
   await page.context().clearCookies({ name: "__Host-nmt-session" });
   await openConsole(page, origin);
   await page.getByRole("link", { name: "Admin" }).click();
-  const remove = page.getByRole("button", { name: "Delete test-container" });
-  await remove.click();
-  await page
-    .getByRole("button", { name: "Delete container", exact: true })
-    .click();
+  await expect(page.getByText("Docker resources")).toHaveCount(0);
+  await page.getByRole("button", { name: "Inspect", exact: true }).click();
   await expect(page.getByLabel("Authenticator code")).toBeVisible();
-  expect(host.containers.has("test-container")).toBe(true);
+  expect(
+    (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,
+  ).toBe(true);
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole("button", { name: "Verify" })).toBeInViewport({
     ratio: 1,
@@ -117,14 +124,22 @@ test("host resource deletion needs a new verification on a new session", async (
   await expect(
     page.getByText("Set up an authenticator app in WorkOS, then try again."),
   ).toBeVisible();
-  expect(host.containers.has("test-container")).toBe(true);
+  expect(
+    (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,
+  ).toBe(true);
   host.identity.hasAuthenticator = true;
   await page.getByLabel("Authenticator code").fill("235711");
   await page.getByRole("button", { name: "Verify" }).click();
-  await expect.poll(() => host.containers.has("test-container")).toBe(false);
+  await expect(page.getByText("Running", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+  expect(
+    (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,
+  ).toBe(false);
   await page.reload();
-  await expect(page.getByText("Docker resources")).toBeVisible();
-  await expect(remove).toHaveCount(0);
+  await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+  expect(host.containers.has(runtimeId)).toBe(true);
+  await expect(page.getByRole("button", { name: "Verify" })).toHaveCount(0);
 });
 
 test("an administrator needs MFA to sign in, while a regular owner can use password sign-in", async ({
@@ -311,3 +326,99 @@ for (const reason of ["expired", "revoked"]) {
     ).toBeVisible();
   });
 }
+
+test("a foreign runtime is denied and a lost stop response stays unknown until inspection", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  await registerRuntime(db);
+  host.permissions.add("admin");
+  host.runtime.seed(1, 11, runtimeId);
+  host.runtime.changedOwnership.add(runtimeId);
+  await openConsole(page, origin);
+  await verifyAdmin(page, origin);
+  await page.getByRole("link", { name: "Admin" }).click();
+  const inspect = page.getByRole("button", { name: "Inspect", exact: true });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await inspect.click();
+  await expect(page.getByText(/Access denied/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Access denied/)).toBeVisible();
+  await expect(stop).toHaveCount(0);
+  expect(
+    (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,
+  ).toBe(true);
+  host.runtime.changedOwnership.delete(runtimeId);
+  await inspect.click();
+  await expect(stop).toBeVisible();
+  host.loseReply.add(runtimeId);
+  await stop.click();
+  await expect(page.getByText(/Outcome unknown/)).toBeVisible();
+  expect(
+    (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,
+  ).toBe(false);
+  await page.reload();
+  await expect(page.getByText(/Outcome unknown/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Start", exact: true }),
+  ).toHaveCount(0);
+  await inspect.click();
+  await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(stop).toBeVisible();
+  expect(
+    (await host.runtime.docker.getContainer(runtimeId).inspect()).State.Running,
+  ).toBe(true);
+});
+
+test("the management API refuses stale, concurrent, overridden and foreign runtime selections", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  await registerRuntime(db);
+  host.permissions.add("admin");
+  await openConsole(page, origin);
+  await verifyAdmin(page, origin);
+  const endpoint = origin + "/api/trpc/admin";
+  const list = async () =>
+    (await (await page.request.get(endpoint + ".runtimes")).json()).result.data
+      .json;
+  const selected = {
+    targetId,
+    runtimeId,
+    action: "inspect",
+    previous: (await list())[0].last?.id ?? null,
+  };
+  const operate = async (input: object) =>
+    (
+      await page.request.post(endpoint + ".operate", {
+        headers: { Origin: origin },
+        data: { json: input },
+      })
+    ).status();
+  expect(await operate({ ...selected, mounts: [] })).toBe(400);
+  expect(await operate({ ...selected, runtimeId: "b".repeat(64) })).toBe(412);
+  // Competing requests must observe exactly one new persisted revision.
+  let observation = (await list())[0].last;
+  for (let round = 0; round < 4; round++) {
+    const current = { ...selected, previous: observation?.id ?? null };
+    expect(
+      (await Promise.all([operate(current), operate(current)])).sort(),
+    ).toEqual([200, 412]);
+    expect(await operate(current)).toBe(412);
+    const next = (await list())[0].last;
+    expect(next.revision).toBe((observation?.revision ?? 0) + 1);
+    observation = next;
+  }
+  const previous = observation.id;
+  await db.exec(`UPDATE "Deployments" SET "userId"='user_other' WHERE id=11`);
+  try {
+    expect(await list()).toEqual([]);
+    expect(await operate({ ...selected, previous })).toBe(412);
+  } finally {
+    await db.exec(`UPDATE "Deployments" SET "userId"='user_owner' WHERE id=11`);
+  }
+  for (const path of ["host", "resources", "deleteResource"]) {
+    expect((await page.request.get(endpoint + "." + path)).status()).toBe(404);
+  }
+});

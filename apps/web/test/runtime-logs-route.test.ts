@@ -1,3 +1,7 @@
+import {
+  signingKey,
+  verificationKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { after, before, mock, test } from "node:test";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -47,8 +51,29 @@ async function within<T>(promise: Promise<T>): Promise<T> {
 
 before(async () => {
   docker = createServer((req, res) => {
-    assert.match(req.url ?? "", /^\/containers\/deployment-\d+\/logs\?/);
-    const deploymentId = Number(/deployment-(\d+)/.exec(req.url ?? "")?.[1]);
+    const inspect = /^\/containers\/deployment-(\d+)\/json$/.exec(
+      req.url ?? "",
+    );
+    if (inspect) {
+      const deployment = inspect[1]!;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          Id: deployment.padStart(64, "0"),
+          Name: "/deployment-" + deployment,
+          Config: {
+            Labels: {
+              "nmt.artifact": "runtime",
+              "nmt.deployment-id": deployment,
+              "nmt.app-id": "1",
+            },
+          },
+        }),
+      );
+      return;
+    }
+    assert.match(req.url ?? "", /^\/containers\/\d{64}\/logs\?/);
+    const deploymentId = Number(/containers\/(\d+)/.exec(req.url ?? "")?.[1]);
     subscriptions.set(deploymentId, res);
     res.once("close", () => subscriptions.delete(deploymentId));
     res.once("close", () => hostEvents.emit("closed"));
@@ -79,7 +104,7 @@ before(async () => {
   Object.assign(process.env, {
     DOCKER_HOST: `http://127.0.0.1:${dockerAddress.port}`,
     API_APP_PORT: "0",
-    API_KEY: "fixture-server-key",
+    NODE_VERIFICATION_KEY: verificationKey,
     REDIS_HOST: "127.0.0.1",
     REDIS_PORT: "1",
     REDIS_PASSWORD: "fixture-unused",
@@ -96,7 +121,7 @@ before(async () => {
   const address = host.address();
   assert.ok(address && typeof address !== "string");
   Object.assign(process.env, {
-    API_KEY: "fixture-server-key",
+    NODE_SIGNING_KEY: signingKey,
     API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
     DEV_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
     PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
@@ -235,7 +260,13 @@ test("repeated browser request aborts terminate their upstream subscriptions", a
       { params: Promise.resolve({ appId: "1" }) },
     );
     const reader = response.body!.getReader();
-    assert.equal((await within(reader.read())).done, false);
+    // Identity can arrive while the node is still checking Docker ownership.
+    let output = "";
+    while (!output.includes("runtime output")) {
+      const chunk = await within(reader.read());
+      assert.equal(chunk.done, false);
+      output += new TextDecoder().decode(chunk.value);
+    }
     controller.abort();
     assert.equal((await within(reader.read())).done, true);
     await within(closed);

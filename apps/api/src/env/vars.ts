@@ -6,10 +6,7 @@ const EnvVarsSchema = z.object({
   API_APP_PORT: z
     .string({ error: "API_APP_PORT is required." })
     .transform((val) => Number.parseInt(val, 10)),
-  API_KEY: z
-    .string()
-    .nonempty({ error: "API_KEY is required." })
-    .nonoptional({ error: "API_KEY is required." }),
+  NODE_VERIFICATION_KEY: z.string().nonempty(),
   REDIS_HOST: z
     .string()
     .nonempty({ error: "REDIS_HOST is required." })

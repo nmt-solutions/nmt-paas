@@ -71,6 +71,8 @@ test("an operator initializes the approved project and sees the saved result and
   await page.getByRole("link", { name: "Admin" }).click();
   const target = page.getByRole("region", { name: "Project #3" });
   await expect(target).toContainText("test-host");
+  const inspect = page.getByRole("button", { name: "Inspect", exact: true });
+  await expect(inspect).toBeVisible();
   await target.getByRole("button", { name: "Initialize" }).click();
   await page
     .getByRole("dialog")
@@ -90,6 +92,7 @@ test("an operator initializes the approved project and sees the saved result and
   await code.fill("235711");
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(target).toContainText("Initialization complete");
+  await expect(inspect).toHaveCount(0);
   await page.reload();
   await expect(target).toContainText("Initialization complete");
   await expect(target).toContainText("2 projects");

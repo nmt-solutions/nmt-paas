@@ -3,6 +3,6 @@ import { streamRuntimeLogs } from "../../controllers/v1/logs/stream-runtime-logs
 
 const logsRouter = Router();
 
-logsRouter.get("/stream/:deploymentId", streamRuntimeLogs);
+logsRouter.get("/stream/:appId/:deploymentId", streamRuntimeLogs);
 
 export default logsRouter;

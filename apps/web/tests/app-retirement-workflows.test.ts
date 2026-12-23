@@ -1,3 +1,8 @@
+import {
+  fixtureChallenge,
+  signingKey,
+  verificationKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -30,7 +35,10 @@ const dockerFixture = await deploymentFixture({
 });
 
 const host = createServer((request, response) => {
-  assert.equal(request.headers.authorization, "Bearer fixture-host-key");
+  if (request.method === "HEAD" && request.url?.startsWith("/apps/"))
+    return retirementHost(request, response);
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   hostRequests.push(`${request.method} ${request.url}`);
   if (request.url?.startsWith("/apps/")) {
     if (lostRetirementAcknowledgements.has(request.url))
@@ -82,7 +90,8 @@ Object.assign(process.env, {
   DEV_DATABASE_URL: process.env.AUTH_TEST_DATABASE_URL,
   PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "fixture-host-key",
+  NODE_SIGNING_KEY: signingKey,
+  NODE_VERIFICATION_KEY: verificationKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
 });
 
@@ -91,7 +100,7 @@ const { default: hostRouter } =
 const { requireApiAuth } =
   await import("../../api/src/controllers/v1/authentication/auth");
 const hostApp = express();
-hostApp.use(express.json());
+
 hostApp.use("/apps", requireApiAuth, hostRouter);
 const retirementHost: RequestListener = hostApp;
 
@@ -1027,7 +1036,7 @@ test("lost host acknowledgement and failed per-app outcome writes remain recover
 test("project outcome discovery and retry deny foreign and anonymous users while administration stays separate", async () => {
   const userId = "project-permission-owner";
   const resource = await resourceFixture(userId);
-  const runtime = await seedRuntime(resource.appId, resource.deploymentId);
+  await seedRuntime(resource.appId, resource.deploymentId);
   const foreign = owner("project-permission-foreign");
   const anonymous = appRouter.createCaller({ userInfo: { user: null } });
   const beforeHost = hostRequests.length;
@@ -1046,9 +1055,11 @@ test("project outcome discovery and retry deny foreign and anonymous users while
   }
   await assert.rejects(anonymous.project.retired(), { code: "UNAUTHORIZED" });
   await assert.rejects(
-    owner(userId).admin.deleteResource({
-      resource: "containers",
-      id: runtime.id,
+    owner(userId).admin.operate({
+      targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+      runtimeId: "a".repeat(64),
+      action: "inspect" as const,
+      previous: null,
     }),
     { code: "FORBIDDEN" },
   );
@@ -1693,9 +1704,11 @@ test("foreign and anonymous identities cannot retire, inspect recovery, or use h
     );
   }
   await assert.rejects(
-    owner("denied-retirement-owner").admin.deleteResource({
-      resource: "containers",
-      id: `deployment-${resource.deploymentId}`,
+    owner("denied-retirement-owner").admin.operate({
+      targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+      runtimeId: "a".repeat(64),
+      action: "inspect" as const,
+      previous: null,
     }),
     { code: "FORBIDDEN" },
   );

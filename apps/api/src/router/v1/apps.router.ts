@@ -3,7 +3,7 @@ import z from "zod";
 import { docker } from "../../docker/docker.js";
 
 const appsRouter = Router();
-const retirementInput = z.object({
+const retirementInput = z.strictObject({
   deploymentIds: z.array(
     z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   ),
@@ -15,7 +15,7 @@ const missing = (error: unknown) =>
   error.statusCode === 404;
 
 // Owner authorization and durable retirement happen in the web application.
-// This bearer-authenticated host action accepts app/deployment identities only.
+// This signed host action accepts app/deployment identities only.
 appsRouter.post("/:appId/retire", async (req, res) => {
   const appId = z.coerce
     .number()

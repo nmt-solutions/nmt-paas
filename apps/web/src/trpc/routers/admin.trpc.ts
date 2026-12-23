@@ -1,4 +1,4 @@
-import z from "zod";
+import { RuntimeSelection } from "@repo/api-sdk/models/node-operation";
 import * as Effect from "effect/Effect";
 import { TRPCError } from "@trpc/server";
 import * as Schema from "effect/Schema";
@@ -9,10 +9,8 @@ import {
   type InitializationError,
 } from "@/services/initialization";
 import { TargetStore } from "@/services/initialization-store";
-import cpApiClient from "@/services/cp-api-client";
+import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
-
-const resource = z.enum(["containers", "images", "volumes"]);
 
 function run<A>(
   program: Effect.Effect<A, InitializationError, TargetStore>,
@@ -44,13 +42,16 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ input, ctx, signal }) =>
       run(initialize(input.targetId, ctx.userInfo.user.id), signal),
     ),
-  host: adminProcedure.query(() => cpApiClient.getAdminHost()),
-  resources: adminProcedure
-    .input(z.object({ resource }))
-    .query(({ input }) => cpApiClient.getDockerResources(input.resource)),
-  deleteResource: adminProcedure
-    .input(z.object({ resource, id: z.string().min(1) }))
-    .mutation(({ input }) =>
-      cpApiClient.deleteDockerResource(input.resource, input.id),
+  runtimes: adminProcedure.query(({ ctx, signal }) =>
+    run(listRuntimes(ctx.userInfo.user.id), signal),
+  ),
+  operate: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(RuntimeSelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      run(controlRuntime(input, ctx.userInfo.user.id), signal),
     ),
 });

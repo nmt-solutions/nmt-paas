@@ -17,6 +17,7 @@ export async function retirementDockerFixture() {
     { Id: string; Labels: Record<string, string>; RepoTags: string[] }
   >();
   const volumes = [{ Name: "finance-db" }];
+  const lostChanges = new Set<string>();
   const failures = new Set<string>();
   const changedOwnership = new Set<string>();
   const disappear = new Set<string>();
@@ -52,6 +53,17 @@ export async function retirementDockerFixture() {
     }
     if (request.method === "GET" && url.pathname === "/containers/json")
       return send(200, [...containers.values()]);
+    const action = /^\/containers\/([^/]+)\/(start|stop)$/.exec(url.pathname);
+    if (request.method === "POST" && action) {
+      const item = containers.get(action[1]!);
+      if (!item) return send(404);
+      item.State = action[2] === "start" ? "running" : "exited";
+      if (lostChanges.delete(item.Id)) {
+        response.destroy();
+        return;
+      }
+      return send(204);
+    }
     const match = /^\/containers\/([^/]+)(\/json)?$/.exec(url.pathname);
     if (!match) return send(500, { message: "Unexpected Docker operation" });
     const id = match[1]!;
@@ -61,7 +73,18 @@ export async function retirementDockerFixture() {
       return send(200, {
         Id: id,
         Name: container.Names[0],
-        State: { Running: true },
+        State: {
+          Running: container.State === "running",
+          Status: container.State,
+        },
+        Mounts: [],
+        HostConfig: {
+          Privileged: false,
+          Runtime: "io.containerd.kata.v2",
+          NetworkMode: "none",
+          Devices: [],
+          DeviceRequests: [],
+        },
         Config: {
           Labels: changedOwnership.has(id)
             ? { ...container.Labels, "nmt.app-id": "99999" }
@@ -98,6 +121,7 @@ export async function retirementDockerFixture() {
     volumes,
     docker,
     host,
+    lostChanges,
     failures,
     changedOwnership,
     disappear,
@@ -115,6 +139,7 @@ export async function retirementDockerFixture() {
           "nmt.app-id": String(appId),
           "nmt.deployment-id": String(deploymentId),
           "nmt.artifact": "runtime",
+          "nmt.owner-id": "user_owner",
         },
         ...overrides,
       });

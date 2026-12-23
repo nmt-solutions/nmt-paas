@@ -3,10 +3,7 @@ import z from "zod";
 import "dotenv/config";
 
 const EnvVarsSchema = z.object({
-  API_KEY: z
-    .string()
-    .nonempty({ error: "API_KEY is required." })
-    .nonoptional({ error: "API_KEY is required." }),
+  NODE_SIGNING_KEY: z.string().nonempty(),
   API_BASE_URL: z
     .string()
     .nonempty({ error: "API_BASE_URL is required." })

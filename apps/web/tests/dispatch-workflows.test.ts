@@ -1,3 +1,9 @@
+import {
+  fixtureChallenge,
+  signingKey,
+  nodeProcessSettings,
+  authorize,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
@@ -88,7 +94,8 @@ let hostMode: "available" | "unavailable" | "lost" | "rejected" = "available";
 let hostRequests = 0;
 const transactions: number[] = [];
 const host = createServer(async (request, response) => {
-  assert.equal(request.headers.authorization, "Bearer dispatch-host-fixture");
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   const { rows } = await fixtures.query<{ count: number }>(
     // A caller awaiting this HTTP response with an open transaction is idle
     // in that transaction. Concurrent dispatchers also run autocommit queries
@@ -132,7 +139,10 @@ const host = createServer(async (request, response) => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: "Bearer dispatch-host-fixture",
+        authorization: await authorize(
+          `http://127.0.0.1:${apiPort}/api/v1/deployments/queue`,
+          Buffer.concat(chunks).toString(),
+        ),
       },
       body: Buffer.concat(chunks),
     },
@@ -164,7 +174,7 @@ Object.assign(process.env, {
   DEV_DATABASE_URL: process.env.IMPORT_TEST_DATABASE_URL,
   PROD_DATABASE_URL: "postgresql://fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "dispatch-host-fixture",
+  NODE_SIGNING_KEY: signingKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
   API_APP_PORT: String(apiPort),
   REDIS_HOST: "127.0.0.1",
@@ -199,7 +209,14 @@ await until(
 launch(
   process.execPath,
   ["--import", "tsx", "apps/api/src/index.ts"],
-  process.env,
+  {
+    ...nodeProcessSettings,
+    DOTENV_CONFIG_PATH: "__dispatch_no_dotenv__",
+    API_APP_PORT: String(apiPort),
+    REDIS_HOST: "127.0.0.1",
+    REDIS_PORT: String(redisPort),
+    REDIS_PASSWORD: connection.password,
+  },
   fileURLToPath(root),
 );
 await until(

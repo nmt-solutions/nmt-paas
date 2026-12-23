@@ -9,7 +9,7 @@ import test from "node:test";
 const script = fileURLToPath(new URL("../docker.mjs", import.meta.url));
 const fixtures = {
   API_APP_PORT: "3001",
-  API_KEY: "fixture-api-secret",
+  NODE_VERIFICATION_KEY: "fixture-api-secret",
   BASE_DOMAIN: "example.test",
   REDIS_HOST: "localhost",
   REDIS_PORT: "6379",
@@ -123,4 +123,56 @@ test("successful setup keeps safe child warnings while masking configured values
   assert.match(output, /compose warning: verify limits/);
   assert.match(output, /configured \[REDACTED\]/);
   assert.doesNotMatch(output, /fixture-api-secret/);
+});
+
+test("local setup distributes only node connections and verification material to node workspaces", (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "nmt-node-settings-"),
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const workspaces = [
+    "apps/web",
+    "apps/node-manager",
+    "apps/api",
+    "apps/worker",
+    "packages/api-sdk",
+    "packages/docker",
+    "packages/database",
+  ];
+  for (const workspace of workspaces)
+    fs.mkdirSync(path.join(directory, workspace), { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, ".env"),
+    [
+      "API_APP_PORT=8080",
+      "NODE_VERIFICATION_KEY=public",
+      "NODE_SIGNING_KEY=private",
+      "WORKOS_API_KEY=private",
+      "SECRET_AUTHORITY_DATABASE_URL=private",
+      "SERVICE_SECRET_KEY=private",
+      "REDIS_HOST=local",
+      "API_KEY=retired",
+      "GITHUB_APP_PRIVATE_KEY=worker",
+    ].join("\n"),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("../copy-env.mjs", import.meta.url))],
+    { cwd: directory, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0);
+  for (const workspace of workspaces) {
+    const file = path.join(directory, workspace, ".env");
+    const settings = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    if (workspace === "apps/web") {
+      assert.ok(settings.includes("NODE_SIGNING_KEY"));
+    } else {
+      assert.ok(!settings.includes("private"));
+    }
+    if (workspace === "apps/node-manager" || workspace === "apps/api") {
+      assert.ok(settings.includes("NODE_VERIFICATION_KEY"));
+      assert.ok(settings.includes("REDIS_HOST"));
+      assert.ok(!settings.includes("worker") && !settings.includes("retired"));
+    }
+  }
 });

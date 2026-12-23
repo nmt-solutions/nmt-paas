@@ -26,6 +26,7 @@ function TargetRow({ target }: { target: Target }) {
       if (error?.data?.code === "PRECONDITION_REQUIRED") return;
       await Promise.all([
         client.invalidateQueries(trpc.admin.targets.queryFilter()),
+        client.invalidateQueries(trpc.admin.runtimes.queryFilter()),
         client.invalidateQueries(trpc.project.pathFilter()),
         client.invalidateQueries(trpc.app.pathFilter()),
       ]);

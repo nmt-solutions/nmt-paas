@@ -1,3 +1,7 @@
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
@@ -257,10 +261,8 @@ test(
 
     let recoveryJob;
     const host = createHTTPServer(async (request, response) => {
-      assert.equal(
-        request.headers.authorization,
-        "Bearer publication-host-key",
-      );
+      if (fixtureChallenge(request, response)) return;
+      assert.ok(request.headers.authorization?.startsWith("NMT "));
       assert.equal(request.url, "/deployments/publication");
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -284,7 +286,7 @@ test(
     await once(host, "listening");
     t.after(() => new Promise((resolve) => host.close(resolve)));
     process.env.API_BASE_URL = `http://127.0.0.1:${host.address().port}`;
-    process.env.API_KEY = "publication-host-key";
+    process.env.NODE_SIGNING_KEY = signingKey;
     mock.module("server-only", { namedExports: {} });
     const { deploymentRouter } =
       await import("../src/trpc/routers/deployment.trpcs.ts");

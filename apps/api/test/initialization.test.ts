@@ -1,3 +1,7 @@
+import {
+  authorize,
+  verificationKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test, type TestContext } from "node:test";
@@ -40,7 +44,7 @@ async function isolatedHost(t: TestContext) {
   });
   Object.assign(process.env, {
     API_APP_PORT: "0",
-    API_KEY: "initialization-fixture",
+    NODE_VERIFICATION_KEY: verificationKey,
     REDIS_HOST: "127.0.0.1",
     REDIS_PORT: "1",
     REDIS_PASSWORD: "unused",
@@ -48,7 +52,7 @@ async function isolatedHost(t: TestContext) {
   const { requireApiAuth } =
     await import("../src/controllers/v1/authentication/auth.js");
   const app = express();
-  app.use(express.json(), requireApiAuth, initializationRouter(fixture.docker));
+  app.use(requireApiAuth, initializationRouter(fixture.docker));
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
@@ -58,7 +62,7 @@ async function isolatedHost(t: TestContext) {
   });
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const send = (
+  const send = async (
     action: string,
     body: unknown = scope,
     key = "initialization-fixture",
@@ -66,7 +70,13 @@ async function isolatedHost(t: TestContext) {
     fetch(`http://127.0.0.1:${address.port}/${action}`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${key}`,
+        Authorization:
+          key === "initialization-fixture"
+            ? await authorize(
+                `http://127.0.0.1:${address.port}/${action}`,
+                JSON.stringify(body),
+              )
+            : "Bearer invalid",
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
@@ -155,7 +165,7 @@ test("partial cleanup reports pending IDs, preserves shared images and recovers 
   assert.deepEqual((await repaired.json()).remaining, []);
 });
 
-test("a bearer cannot reuse an approved target ID for another valid NMT inventory", async (t) => {
+test("a signed request cannot reuse an approved target ID for another valid NMT inventory", async (t) => {
   const host = await isolatedHost(t);
   const substituted = {
     ...scope,

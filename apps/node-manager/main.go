@@ -13,9 +13,8 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
-	"runtime"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,7 +27,7 @@ const queuePrefix = "bull:deployment-queue:"
 
 var errDeploymentEnqueueConflict = errors.New("Deployment is already queued with a different payload.")
 
-type config struct{ port, apiKey, redisHost, redisPort, redisPassword string }
+type config struct{ port, verificationKey, redisHost, redisPort, redisPassword string }
 type queuePayload struct {
 	UserID       string  `json:"userId"`
 	DeploymentID float64 `json:"deploymentId"`
@@ -56,21 +55,37 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	router := gin.Default()
+	router := nodeManager(cfg, dockerHTTPClient())
+	if err := router.Run("127.0.0.1:" + cfg.port); err != nil {
+		panic(err)
+	}
+}
+
+func nodeManager(cfg config, client *http.Client) *gin.Engine {
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.RedirectTrailingSlash = false
 	router.GET("/api/v1/health/", health)
 	router.GET("/api/v1/health", health)
 	authenticated := router.Group("/api/v1")
-	authenticated.Use(requireAPIAuth(cfg.apiKey))
+	auth := requireAPIAuth(cfg.verificationKey)
+	authenticated.Use(auth)
+	authenticated.HEAD("/*path", func(c *gin.Context) { c.Status(204) })
 	authenticated.POST("/deployments/queue", queueDeployment(cfg))
 	authenticated.POST("/deployments/publication", queuePublication(cfg))
-	authenticated.POST("/apps/:appId/retire", appRetirementHandler(dockerHTTPClient()))
-	authenticated.GET("/admin/host", adminHost)
-	authenticated.GET("/admin/docker/:resource", dockerResources)
-	authenticated.DELETE("/admin/docker/:resource/:id", deleteDockerResource)
-	authenticated.GET("/logs/stream/:deploymentId", streamRuntimeLogs)
-	if err := router.Run("0.0.0.0:" + cfg.port); err != nil {
-		panic(err)
-	}
+	authenticated.POST("/apps/:appId/retire", appRetirementHandler(client))
+	authenticated.GET("/logs/stream/:appId/:deploymentId", runtimeLogsHandler(client, 15*time.Second))
+	authenticated.GET("/node/capabilities", func(c *gin.Context) {
+		c.JSON(200, gin.H{
+			"version":         1,
+			"operations":      []string{"inspect", "start", "stop", "logs", "maintenance"},
+			"publicWorkloads": false,
+		})
+	})
+	authenticated.POST("/node/operations", nodeOperationHandler(client))
+	authenticated.POST("/initialization/inspect", initializationHandler(client, false))
+	authenticated.POST("/initialization/remove", initializationHandler(client, true))
+	return router
 }
 
 func loadConfig() (config, error) {
@@ -85,7 +100,7 @@ func loadConfig() (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	key, err := get("API_KEY")
+	key, err := get("NODE_VERIFICATION_KEY")
 	if err != nil {
 		return config{}, err
 	}
@@ -122,7 +137,7 @@ func loadDotEnv(path string) {
 			continue
 		}
 		key, value := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
+		if len(value) >= 2 && value[0] == value[len(value)-1] && strings.ContainsRune("\"'`", rune(value[0])) {
 			value = value[1 : len(value)-1]
 		}
 		_ = os.Setenv(key, value)
@@ -131,20 +146,15 @@ func loadDotEnv(path string) {
 }
 
 func health(c *gin.Context) { c.JSON(200, response(200, 200, "System is healthy.", "OK", nil)) }
-func requireAPIAuth(key string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		authorization := c.GetHeader("Authorization")
-		if !strings.HasPrefix(authorization, "Bearer ") || authorization[len("Bearer "):] != key {
-			c.JSON(401, response(401, 401, "Unauthorized", nil, "Unauthorized"))
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
-}
 
-func queueDeployment(cfg config) gin.HandlerFunc  { return queueHandler(cfg, false) }
+func queueDeployment(cfg config) gin.HandlerFunc { return queueHandler(cfg, false) }
+
 func queuePublication(cfg config) gin.HandlerFunc { return queueHandler(cfg, true) }
+
+// Keep legacy metadata out of the job and reject explicit host options,
+// just like the Express queue and publication routes.
+var hostOption = regexp.MustCompile("(?i)^(runtime|mounts?|binds?|volumes?|devices?|devicerequests?|docker|hostconfig|privileged|shell|command|entrypoint|maas|filesystem|networkmode)$")
+
 func queueHandler(cfg config, publication bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var raw json.RawMessage
@@ -165,6 +175,13 @@ func queueHandler(cfg config, publication bool) gin.HandlerFunc {
 		if json.Unmarshal(raw, &body) != nil || body == nil {
 			validationError(c, []string{"Invalid input: expected object, received " + jsonType(raw)}, nil)
 			return
+		}
+
+		for key := range body {
+			if hostOption.MatchString(key) {
+				validationError(c, []string{"Host options are not allowed."}, nil)
+				return
+			}
 		}
 
 		fields := map[string][]string{}
@@ -218,6 +235,7 @@ func queueHandler(cfg config, publication bool) gin.HandlerFunc {
 		c.JSON(201, response(201, 201, message, true, nil))
 	}
 }
+
 func jsonType(raw json.RawMessage) string {
 	var value any
 	if json.Unmarshal(raw, &value) != nil {
@@ -238,6 +256,7 @@ func jsonType(raw json.RawMessage) string {
 		return "object"
 	}
 }
+
 func validationError(c *gin.Context, formErrors []string, fields map[string][]string) {
 	if fields == nil {
 		fields = map[string][]string{}
@@ -309,6 +328,7 @@ return 1`
 	}
 	return err
 }
+
 func writeRedisCommand(w io.Writer, args ...string) error {
 	if _, err := fmt.Fprintf(w, "*%d\r\n", len(args)); err != nil {
 		return err
@@ -320,6 +340,7 @@ func writeRedisCommand(w io.Writer, args ...string) error {
 	}
 	return nil
 }
+
 func readRedisReply(r *bufio.Reader) (string, error) {
 	prefix, err := r.ReadByte()
 	if err != nil {
@@ -337,13 +358,18 @@ func readRedisReply(r *bufio.Reader) (string, error) {
 }
 
 func dockerHTTPClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
-	}}}
+	return &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
+			},
+		},
+	}
 }
-func dockerRequest(ctx context.Context, method, path string) (*http.Response, error) {
-	return dockerRequestWithClient(dockerHTTPClient(), ctx, method, path)
-}
+
 func dockerRequestWithClient(client *http.Client, ctx context.Context, method, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, nil)
 	if err != nil {
@@ -353,11 +379,11 @@ func dockerRequestWithClient(client *http.Client, ctx context.Context, method, p
 	if err != nil {
 		return nil, err
 	}
-	if result.StatusCode < 400 {
+	if result.StatusCode < 300 {
 		return result, nil
 	}
 	defer result.Body.Close()
-	body, _ := io.ReadAll(result.Body)
+	body, _ := io.ReadAll(io.LimitReader(result.Body, 4096))
 	var payload struct {
 		Message string `json:"message"`
 	}
@@ -366,108 +392,13 @@ func dockerRequestWithClient(client *http.Client, ctx context.Context, method, p
 	}
 	return nil, fmt.Errorf("Docker API returned %s", result.Status)
 }
-func dockerJSON(ctx context.Context, path string, target any) error {
-	result, err := dockerRequest(ctx, "GET", path)
-	if err != nil {
-		return err
-	}
-	defer result.Body.Close()
-	return json.NewDecoder(result.Body).Decode(target)
-}
 
-func adminHost(c *gin.Context) {
-	var info, containers, images, volumes, usage any
-	paths := []struct {
-		path   string
-		target *any
-	}{{"/info", &info}, {"/containers/json?all=true", &containers}, {"/images/json", &images}, {"/volumes", &volumes}, {"/system/df", &usage}}
-	var group sync.WaitGroup
-	errs := make(chan error, len(paths))
-	for _, item := range paths {
-		group.Add(1)
-		go func(item struct {
-			path   string
-			target *any
-		}) {
-			defer group.Done()
-			errs <- dockerJSON(c.Request.Context(), item.path, item.target)
-		}(item)
-	}
-	group.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			c.JSON(503, response(503, 503, err.Error(), nil, nil))
-			return
-		}
-	}
-	containerList, _ := containers.([]any)
-	running := 0
-	for _, value := range containerList {
-		if item, ok := value.(map[string]any); ok && item["State"] == "running" {
-			running++
-		}
-	}
-	imageList, _ := images.([]any)
-	volumeCount := 0
-	if value, ok := volumes.(map[string]any); ok {
-		if list, ok := value["Volumes"].([]any); ok {
-			volumeCount = len(list)
-		}
-	}
-	total, free := hostMemory()
-	c.JSON(200, response(200, 200, "Host status", gin.H{"health": "healthy", "cpuCount": runtime.NumCPU(), "memory": gin.H{"total": total, "used": total - free}, "docker": gin.H{"containers": len(containerList), "runningContainers": running, "images": len(imageList), "volumes": volumeCount, "disk": usage}, "info": info}, nil))
-}
-func dockerResources(c *gin.Context) {
-	resource := c.Param("resource")
-	path := map[string]string{"containers": "/containers/json?all=true", "images": "/images/json", "volumes": "/volumes"}[resource]
-	if path == "" {
-		c.JSON(404, response(404, 404, "Unknown Docker resource", nil, nil))
-		return
-	}
-	var data any
-	if err := dockerJSON(c.Request.Context(), path, &data); err != nil {
-		c.JSON(500, response(500, 500, err.Error(), nil, nil))
-		return
-	}
-	if resource == "volumes" {
-		if result, ok := data.(map[string]any); ok {
-			data = result["Volumes"]
-			if data == nil {
-				data = []any{}
-			}
-		}
-	}
-	c.JSON(200, response(200, 200, "Docker resources", data, nil))
-}
-func deleteDockerResource(c *gin.Context) {
-	resource, id := c.Param("resource"), c.Param("id")
-	base := map[string]string{"containers": "/containers/", "images": "/images/", "volumes": "/volumes/"}[resource]
-	if base == "" {
-		c.JSON(404, response(404, 404, "Unknown Docker resource", nil, nil))
-		return
-	}
-	path := base + url.PathEscape(id)
-	if resource != "volumes" {
-		path += "?force=true"
-	}
-	result, err := dockerRequest(c.Request.Context(), "DELETE", path)
-	if err != nil {
-		c.JSON(400, response(400, 400, err.Error(), nil, nil))
-		return
-	}
-	result.Body.Close()
-	c.JSON(200, response(200, 200, "Docker resource deleted", true, nil))
-}
-
-func streamRuntimeLogs(c *gin.Context) {
-	runtimeLogsHandler(dockerHTTPClient(), 15*time.Second)(c)
-}
 func runtimeLogsHandler(client *http.Client, heartbeatInterval time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer client.CloseIdleConnections()
-		value, err := strconv.ParseFloat(c.Param("deploymentId"), 64)
-		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || math.Trunc(value) != value {
+		value, err := strconv.ParseInt(c.Param("deploymentId"), 10, 32)
+		appID, appErr := strconv.ParseInt(c.Param("appId"), 10, 32)
+		if err != nil || appErr != nil || value <= 0 || appID <= 0 {
 			c.JSON(400, response(400, 400, "Invalid deployment ID.", nil, nil))
 			return
 		}
@@ -497,7 +428,22 @@ func runtimeLogsHandler(client *http.Client, heartbeatInterval time.Duration) gi
 			}
 			write("event: end\ndata: {\"reason\":\"" + reason + "\"}\n\n")
 		}
-		logs, err := dockerRequestWithClient(client, c.Request.Context(), "GET", fmt.Sprintf("/containers/deployment-%d/logs?follow=true&stdout=true&stderr=true&timestamps=true&tail=100", int64(value)))
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+		defer cancel()
+		name := fmt.Sprintf("/containers/deployment-%d/json", value)
+		var item containerDetails
+		err = dockerRead(client, ctx, name, &item)
+		labels := item.Config.Labels
+		role, present := labels["nmt.artifact"]
+		if err != nil || !containerID.MatchString(item.ID) ||
+			item.Name != fmt.Sprintf("/deployment-%d", value) ||
+			labels["nmt.app-id"] != strconv.FormatInt(appID, 10) ||
+			labels["nmt.deployment-id"] != strconv.FormatInt(value, 10) ||
+			present && role != "runtime" {
+			finish(errors.New("unverified runtime"))
+			return
+		}
+		logs, err := dockerRequestWithClient(client, ctx, "GET", "/containers/"+item.ID+"/logs?follow=true&stdout=true&stderr=true&timestamps=true&tail=100")
 		if err != nil {
 			finish(err)
 			return
@@ -519,13 +465,22 @@ func runtimeLogsHandler(client *http.Client, heartbeatInterval time.Duration) gi
 				}
 			}
 		}()
-		defer func() { heartbeat.Stop(); close(stopHeartbeat); <-done }()
-		err = streamDockerLogs(logs.Body, func(line string) { encoded, _ := json.Marshal(line); write("data: " + string(encoded) + "\n\n") })
+		defer func() {
+			heartbeat.Stop()
+			close(stopHeartbeat)
+			<-done
+		}()
+		err = streamDockerLogs(logs.Body, func(line string) {
+			encoded, _ := json.Marshal(line)
+			write("data: " + string(encoded) + "\n\n")
+		})
 		finish(err)
 	}
 }
+
 func streamDockerLogs(reader io.Reader, onLine func(string)) error {
 	pending := map[byte][]byte{}
+	remaining := uint32(1 << 20)
 	for {
 		header := make([]byte, 8)
 		if _, err := io.ReadFull(reader, header); err != nil {
@@ -539,7 +494,12 @@ func streamDockerLogs(reader io.Reader, onLine func(string)) error {
 			}
 			return err
 		}
-		payload := make([]byte, binary.BigEndian.Uint32(header[4:]))
+		size := binary.BigEndian.Uint32(header[4:])
+		if remaining < 8 || size > remaining-8 || header[0] != 1 && header[0] != 2 {
+			return errors.New("invalid or oversized log stream")
+		}
+		remaining -= size + 8
+		payload := make([]byte, size)
 		if _, err := io.ReadFull(reader, payload); err != nil {
 			return err
 		}
