@@ -51,7 +51,12 @@ const check = Effect.fnUntraced(
     return yield* Effect.tryPromise({
       try: () =>
         database.transaction(async (tx) => {
-          const { scope, run } = await writer(tx, target, approval.image);
+          const { scope, run, canConnect } = await writer(
+            tx,
+            target,
+            approval.image,
+          );
+          if (!canConnect) throw new SecretError({ status: 404 });
           const policy = await currentPostgresAccess(tx, scope, run, custody);
           if (peer === "external") {
             const address = remote && addressKey(remote);

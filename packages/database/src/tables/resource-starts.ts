@@ -38,6 +38,13 @@ export type Execution = {
   };
   postgresGrant?: string;
   postgresReady?: boolean;
+  postgresQuota?: { projectBytes: number; volumeBytes: number };
+  postgresStorage?: {
+    pressure: "normal" | "warning" | "suspended";
+    dataBytes: number;
+    protectedBytes: number;
+    observedAt: number;
+  };
   // Bound to the immutable grant before dispatch. Renewals and stops
   // change the operation and lease, never the identity of a cleanup target.
   issuedIdentity?: string;

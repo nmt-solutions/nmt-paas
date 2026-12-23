@@ -65,6 +65,7 @@ type ConsoleWorker = {
   consoleApp: ConsoleFixture;
   integrations:
     | "postgres"
+    | "postgresStorage"
     | "pending"
     | "identity"
     | "import"
@@ -92,18 +93,18 @@ export const test = base.extend<object, ConsoleWorker>({
   consoleApp: [
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
-      const integrations =
-        suite === "postgres"
-          ? "capacity"
-          : suite === "apply" ||
-              suite === "push" ||
-              suite === "replacement" ||
-              suite === "lifecycle" ||
-              suite === "retirement" ||
-              suite === "apps" ||
-              suite === "resize"
-            ? "release"
-            : suite;
+      const postgresSuite = suite === "postgres" || suite === "postgresStorage";
+      const integrations = postgresSuite
+        ? "capacity"
+        : suite === "apply" ||
+            suite === "push" ||
+            suite === "replacement" ||
+            suite === "lifecycle" ||
+            suite === "retirement" ||
+            suite === "apps" ||
+            suite === "resize"
+          ? "release"
+          : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
       // Match apps/web's depth so the same reviewed catalog resolves in both.
       const root = await mkdtemp(resolve("../../.console-e2e-"));
@@ -247,7 +248,7 @@ export const test = base.extend<object, ConsoleWorker>({
         if (
           integrations === "secrets" ||
           integrations === "release" ||
-          suite === "postgres"
+          postgresSuite
         ) {
           custody = await PGlite.create(join(root, "custody"));
           cleanup.defer(() => custody!.close());
@@ -302,11 +303,10 @@ export const test = base.extend<object, ConsoleWorker>({
 
         const encryptionKey = randomBytes(32).toString("hex");
         const serviceKey = randomBytes(32).toString("hex");
-        if (integrations === "release" || suite === "postgres") {
-          const connect =
-            suite === "postgres"
-              ? host.setupPostgres
-              : host.releases.connect.bind(host.releases);
+        if (integrations === "release" || postgresSuite) {
+          const connect = postgresSuite
+            ? host.setupPostgres
+            : host.releases.connect.bind(host.releases);
           cleanup.defer(
             await connect(dir, {
               DEV_DATABASE_URL: databaseURL,

@@ -76,9 +76,10 @@ func TestExecutionGrant(t *testing.T) {
 	router.Use(requireAPIAuth(testKey()))
 	const path = "/api/v1/node/executions"
 	router.HEAD(path, func(c *gin.Context) { c.Status(204) })
+	var quota *postgresQuota
 	router.POST(path, executionHandler(func() (preflightIdentity, error) { return node, nil },
 		func(ctx context.Context, scope executionCommand) (observation, error) {
-			return observation{State: "running", BootID: "777aec51-b5bb-4189-8efa-65e26f128c41", CredentialID: strings.Repeat("a", 64)}, nil
+			return observation{State: "running", BootID: "777aec51-b5bb-4189-8efa-65e26f128c41", CredentialID: strings.Repeat("a", 64), PostgresQuota: quota}, nil
 		}))
 	send := func(signed bool, change map[string]any, want int) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(cmd)
@@ -118,7 +119,17 @@ func TestExecutionGrant(t *testing.T) {
 		"initialize": true, "protectedBytes": 2147483648,
 	}
 	database["postgres"] = pin
+	// A ready guest without an independently checked quota is unconfirmed.
+	send(true, database, 503)
+	quota = &postgresQuota{ProjectBytes: 999972864, VolumeBytes: 3150004224}
+	send(true, database, 503)
+	quota.ProjectBytes = 1001390080
 	send(true, database, 200)
+	quota.VolumeBytes = 3147483648
+	send(true, database, 503)
+	quota.VolumeBytes = 3200000000
+	send(true, database, 503)
+	quota = nil
 	pin["version"] = "18"
 	send(true, database, 403)
 	pin["version"] = "18.6"
