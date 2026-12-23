@@ -103,7 +103,10 @@ export async function lockProject(
   }
 
   const [project] = await tx
-    .select({ id: Projects.id })
+    .select({
+      id: Projects.id,
+      environmentId: Projects.productionEnvironmentId,
+    })
     .from(Projects)
     .where(
       and(
@@ -164,7 +167,7 @@ export const saveDefinitions = Effect.fn("saveDefinitions")(function* (
           }
         }
 
-        return project;
+        return { id: project.id };
       }),
     catch: (cause) =>
       cause instanceof ServiceConflict ||

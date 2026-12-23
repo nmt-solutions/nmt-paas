@@ -5,6 +5,7 @@ export * from "./tables/github";
 export * from "./tables/project";
 export * from "./tables/apps";
 export * from "./tables/service-credentials";
+export * from "./tables/service-secrets";
 export * from "./tables/deployment";
 export * from "./tables/deployment-publication";
 export * from "./tables/deployment-dispatch";
