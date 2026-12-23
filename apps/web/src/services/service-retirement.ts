@@ -160,7 +160,10 @@ async function beginRetirement(tx: Tx, ownerId: string, input: Target) {
         eq(secrets.serviceId, serviceId),
       ),
     );
-  if (credentials.length) pending.unshift({ secrets: credentials });
+  // A restored application can predate a secret that is still in custody.
+  // Even an empty inventory needs independent confirmation.
+  pending.unshift({ secrets: credentials });
+
   // Make the incident visible even if the process exits before sending
   // a stop. Keep any in-flight stop eligible for its original receipt.
   for (const item of held) {

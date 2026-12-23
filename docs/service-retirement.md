@@ -22,9 +22,10 @@ routes, credentials or disk.
   New source, release, publication, start, lease, route and secret access
   checks reject the retired service. No node call precedes this commit.
 - Each private secret is matched by scope, UUID and version against independent
-  custody. A mismatch or outage leaves a retryable item. The independent
-  revocation survives a stale application restore. Credential rotation at
-  an external issuer remains a separate action.
+  custody. An empty list also needs confirmation because the application
+  backup may predate a secret. A mismatch or outage leaves a retryable item.
+  The independent revocation survives a stale application restore. Credential
+  rotation at an external issuer remains a separate action.
 - Cleanup covers each issued build or guest separately, including both
   replacement slots. A fingerprint recorded at issuance binds the owner,
   production scope, request, host enrollment, generation, image or source,
@@ -49,7 +50,9 @@ from a display name or from whichever disk is attached now.
 
 Use [execution recovery](execution-recovery.md) for unconfirmed stops.
 Check [independent custody](scoped-secrets.md) if secret revocation remains
-pending. Restore the correct authority and version before retrying. A pending
+pending. Restore the correct authority and version before retrying. If the
+saved list is empty and custody has a live copy, reconcile that copy under
+the recovery policy. A retry cannot revoke an unlisted copy. A pending
 service also prevents whole-project retirement from hiding the retry action.
 
 ## Approved acceptance boundaries

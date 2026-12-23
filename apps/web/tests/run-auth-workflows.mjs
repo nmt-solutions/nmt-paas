@@ -19,6 +19,7 @@ if (url.search) {
 }
 const client = new Client({ connectionString });
 const schema = `auth_test_${randomUUID().replaceAll("-", "")}`;
+const custodySchema = `${schema}_custody`;
 await client.connect();
 try {
   await client.query(`CREATE SCHEMA "${schema}"`);
@@ -38,6 +39,15 @@ try {
       ),
     );
   }
+  // Retirement also checks independent custody when the app has no secrets.
+  // Keep those tables outside the application schema and any developer database.
+  await client.query(`CREATE SCHEMA "${custodySchema}"`);
+  await client.query(`SET search_path TO "${custodySchema}"`);
+  await client.query(
+    await readFile(new URL("../secret-custody.sql", migrations), "utf8"),
+  );
+  const custodyUrl = new URL(connectionString);
+  custodyUrl.searchParams.set("options", `-c search_path=${custodySchema}`);
   url.searchParams.set("options", `-c search_path=${schema}`);
   const result = spawnSync(
     process.execPath,
@@ -55,13 +65,18 @@ try {
     ],
     {
       cwd: new URL("../", import.meta.url),
-      env: { ...process.env, AUTH_TEST_DATABASE_URL: url.toString() },
+      env: {
+        ...process.env,
+        AUTH_TEST_DATABASE_URL: url.toString(),
+        SECRET_AUTHORITY_DATABASE_URL: custodyUrl.toString(),
+      },
       stdio: "inherit",
     },
   );
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {
+  await client.query(`DROP SCHEMA IF EXISTS "${custodySchema}" CASCADE`);
   await client.query(`DROP SCHEMA "${schema}" CASCADE`);
   await client.end();
 }

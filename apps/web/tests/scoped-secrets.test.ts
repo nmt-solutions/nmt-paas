@@ -233,6 +233,33 @@ test("service retirement persists a custody failure and revokes only its own bac
   assert.equal(unaffected.items[0]?.recovery, "saved");
 });
 
+test("an empty restored inventory cannot confirm retirement while custody still has a live copy", async () => {
+  const { retireService } = await import("../src/services/service-retirement");
+  const { consumer, target, secret, inventory } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const retire = () =>
+    Effect.runPromise(retireService(ownerId, { ...target, environmentId }));
+
+  // Restore the application to before this secret was created. Its independent
+  // backup is outside that restore and has no matching approved version.
+  await db.query('DELETE FROM "ServiceSecrets" WHERE id = $1', [secret.id]);
+  assert.equal((await retire()).pending, 1);
+  await assert.rejects(inventory(), { status: 404 });
+  assert.equal((await retire()).pending, 1);
+  const active = await independent.query(
+    'SELECT id FROM "SecretAuthority" WHERE id = $1 AND "revokedAt" IS NULL',
+    [secret.id],
+  );
+  assert.equal(active.rowCount, 1);
+
+  // After independent reconciliation the same retry can safely complete.
+  await independent.query(
+    'UPDATE "SecretAuthority" SET "revokedAt" = now(), ciphertext = NULL WHERE id = $1',
+    [secret.id],
+  );
+  assert.equal((await retire()).pending, 0);
+});
+
 test("an older application backup cannot reinstate a revoked version or its authority to rotate", async () => {
   const { consumer, target, secret, value, inventory } = await setup();
   const { ownerId, environmentId } = consumer;
