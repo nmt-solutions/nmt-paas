@@ -99,6 +99,8 @@ test("an owner builds a selected production commit and serves only its published
   expect(service!.release!.image).toBe(host.releases.digest);
   await expect(dialog).toContainText(host.releases.digest);
   await dialog.getByText("Provenance").click();
+  await expect(dialog).toContainText("Release " + builder!.requestId);
+  await expect(dialog).toContainText("Applied without warnings");
   await expect(dialog).toContainText("studio/storefront · main");
   await expect(dialog).toContainText("Dependencies, image and cache checked");
   await expect(dialog).toContainText("Source archive");
@@ -119,7 +121,16 @@ test("an owner builds a selected production commit and serves only its published
   await expect(dialog).toContainText("The running version stays in place.", {
     timeout: 3000,
   });
-  await button("Build only").click();
+  await expect(dialog).toContainText("The last published commit was aaaaaaaa.");
+  const acknowledge = dialog.getByRole("checkbox", {
+    name: "I reviewed this change",
+  });
+  const applyChange = async (action: string) => {
+    await expect(button(action)).toBeDisabled();
+    await acknowledge.check();
+    await button(action).click();
+  };
+  await applyChange("Build only");
   await expect(dialog.getByRole("status")).toHaveText("Build failed", {
     timeout: 15000,
   });
@@ -127,6 +138,9 @@ test("an owner builds a selected production commit and serves only its published
   await button("Release Store").click();
   await expect(dialog.getByRole("status")).toHaveText("Build failed");
   await expect(dialog).toContainText("Serving aaaaaaaa");
+  await dialog.getByText("Provenance").click();
+  await expect(dialog).toContainText("Change acknowledged");
+  await dialog.getByText("Provenance").click();
   await dialog.getByText("Build log").click();
   await expect(dialog).toContainText("Build failed");
   await expect(dialog.locator("pre")).toContainText("Build failed");
@@ -138,7 +152,7 @@ test("an owner builds a selected production commit and serves only its published
   expect(Array.from(host.workload.vms.keys())).toEqual([service!.executionId]);
   host.releases.failBuild = false;
   host.releases.failPublication = true;
-  await button("Build only").click();
+  await applyChange("Build only");
   await expect(dialog.getByRole("status")).toHaveText("Publication failed", {
     timeout: 20000,
   });
@@ -160,7 +174,7 @@ test("an owner builds a selected production commit and serves only its published
   );
   host.releases.failPublication = false;
   host.releases.retainInput = true;
-  await button("Build only").click();
+  await applyChange("Build only");
   await expect(dialog).toContainText(
     "Private data found in the image or cache",
     { timeout: 15000 },
@@ -174,13 +188,13 @@ test("an owner builds a selected production commit and serves only its published
   );
   host.releases.retainInput = false;
   host.releases.scanFailure = "dependencies";
-  await button("Build only").click();
+  await applyChange("Build only");
   await expect(dialog).toContainText("Dependency scan failed", {
     timeout: 15000,
   });
   await expect(dialog.getByRole("status")).toHaveText("Build failed");
   host.releases.scanFailure = "image";
-  await button("Build only").click();
+  await applyChange("Build only");
   await expect(dialog).toContainText("Image scan failed", { timeout: 15000 });
   await expect(dialog.getByRole("status")).toHaveText("Publication failed");
   host.releases.scanFailure = null;
@@ -192,7 +206,10 @@ test("an owner builds a selected production commit and serves only its published
   // Losing the start response must not allow a retry to create a new guest.
   host.releases.failBuild = false;
   host.workload.failure = "lost-start";
-  await button("Build and run").click();
+  const submission = page.waitForRequest((request) =>
+    request.url().includes("project.requestRelease"),
+  );
+  await applyChange("Build and run");
   await expect(dialog.getByRole("status")).toHaveText("Recovery required", {
     timeout: 15000,
   });
@@ -203,12 +220,14 @@ test("an owner builds a selected production commit and serves only its published
   await expect(dialog.getByRole("status")).toHaveText("Recovery required");
   await expect(button("Build and run")).toHaveCount(0);
   await expect(button("Check service")).toHaveCount(0);
-  const input = {
+  const input = (await submission).postDataJSON()["0"].json;
+  expect(input).toMatchObject({
     projectId: 501,
     serviceId: uncertain!.serviceId,
     requestId: uncertain!.requestId,
     selection: uncertain!.release!.sourceDigest,
-  };
+    decision: "acknowledge",
+  });
   const request = (data: object) =>
     page.request.post(origin + "/api/trpc/project.requestRelease", {
       headers: { Origin: origin },
@@ -216,6 +235,7 @@ test("an owner builds a selected production commit and serves only its published
     });
   const replay = await Promise.all([request(input), request(input)]);
   expect(replay.map((reply) => reply.status())).toEqual([200, 200]);
+  expect((await request({ ...input, decision: "apply" })).status()).toBe(404);
   expect((await request({ ...input, buildOnly: true })).status()).toBe(404);
   expect((await request({ ...input, projectId: 2 })).status()).toBe(404);
   expect(
@@ -263,6 +283,9 @@ test("an owner builds a selected production commit and serves only its published
   await db.exec(
     `UPDATE "GithubAppInstallations" SET "installationId"=458 WHERE "userId"='user_capacity'`,
   );
+  // Fetch the current selection so this reaches the independent broker check.
+  await page.reload();
+  await button("Release Store").click();
   await button("Build and run").click();
   await expect(
     dialog

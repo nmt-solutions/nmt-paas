@@ -37,16 +37,26 @@ import {
 } from "./service-hardware";
 
 const uuid = Schema.String.check(Schema.isUUID());
+const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 export const ReleaseTarget = Schema.Struct({
   projectId: ProjectId,
   serviceId: uuid,
+  requestId: uuid,
 });
 export const ReleaseRequest = Schema.Struct({
   ...ReleaseTarget.fields,
-  requestId: uuid,
   buildOnly: Schema.optionalKey(Schema.Boolean),
-  selection: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  selection: digest,
+  review: Schema.optionalKey(digest),
+  decision: Schema.optionalKey(
+    Schema.Literals(["apply", "acknowledge", "force"]),
+  ),
 });
+
+export class ReviewChanged extends Schema.TaggedError<ReviewChanged>()(
+  "ReviewChanged",
+  {},
+) {}
 type Target = typeof ReleaseTarget.Type;
 type Start = typeof starts.$inferSelect;
 type Service = typeof services.$inferSelect;
@@ -84,13 +94,16 @@ function owned(ownerId: string, target: Target) {
     eq(services.projectId, target.projectId),
     eq(services.id, target.serviceId),
     eq(services.createdBy, ownerId),
-    sql`${services.kind} in ('frontend','backend')`,
+    sql`${services.kind} in ('frontend','backend','job')`,
   );
 }
 
-async function activeInstallation(tx: Tx, ownerId: string) {
+async function currentInstallation(tx: Tx, ownerId: string) {
   const [current] = await tx
-    .select()
+    .select({
+      installationId: installations.installationId,
+      state: installations.state,
+    })
     .from(installations)
     .where(
       and(
@@ -101,9 +114,13 @@ async function activeInstallation(tx: Tx, ownerId: string) {
     .orderBy(desc(installations.id))
     .limit(1)
     .for("share");
-  if (!current?.installationId || current.state !== "completed")
-    throw new SourceUnavailable();
-  return current.installationId;
+  return current?.state === "completed" ? current.installationId : null;
+}
+
+async function activeInstallation(tx: Tx, ownerId: string) {
+  const id = await currentInstallation(tx, ownerId);
+  if (!id) throw new SourceUnavailable();
+  return id;
 }
 
 function runtimeChoice(service: Service, plan: string, evidence: unknown) {
@@ -144,13 +161,198 @@ async function reserveRelease(
   return reserve(tx, request, evidence);
 }
 
+// Only the compatibility workflow can write holds. Include their identity
+// and dependency versions in the review, without exposing another job's data.
+async function compatibilityHolds(
+  tx: Tx,
+  ownerId: string,
+  environmentId: string,
+  service: Service,
+) {
+  if (service.kind !== "job" && service.kind !== "backend") return [];
+  const hold = sql`${starts.release}->'compatibilityHold'`;
+  return tx
+    .select({ releaseId: starts.requestId, hold })
+    .from(starts)
+    .innerJoin(services, eq(services.id, starts.serviceId))
+    .where(
+      and(
+        eq(starts.ownerId, ownerId),
+        eq(starts.projectId, service.projectId),
+        eq(starts.environmentId, environmentId),
+        eq(starts.workload, "build"),
+        eq(starts.state, "released"),
+        eq(services.kind, "job"),
+        eq(services.createdBy, ownerId),
+        eq(services.projectId, service.projectId),
+        sql`${hold} is not null`,
+        service.kind === "job"
+          ? eq(starts.serviceId, service.id)
+          : sql`${hold}->'dependencies'->>${service.id}::text is not null`,
+      ),
+    )
+    .orderBy(starts.requestId);
+}
+
+async function latestRelease(
+  tx: Tx,
+  scope: ReturnType<typeof and>,
+  workload: Start["workload"],
+) {
+  const [row] = await tx
+    .select({
+      item: starts,
+      ...checkStatus,
+      ageDays:
+        sql<number>`extract(epoch from (clock_timestamp()-coalesce(to_timestamp((${starts.execution}->>'confirmedAt')::double precision/1000),${starts.createdAt})))/86400`.mapWith(
+          Number,
+        ),
+      pending: sql<boolean>`(${starts.execution}->>'pending')::boolean and extract(epoch from clock_timestamp())*1000 < (${starts.execution}->>'operationAt')::bigint + ${catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000}::bigint`,
+    })
+    .from(starts)
+    .where(and(scope, eq(starts.workload, workload)))
+    .orderBy(desc(starts.createdAt))
+    .limit(1);
+  return row;
+}
+
+function active(row: Awaited<ReturnType<typeof latestRelease>>) {
+  return !!row && ["waiting", "reserved", "recovery"].includes(row.item.state);
+}
+
+// Both preview and admission hold the project lock. Recompute the review
+// from current records, never from a client-supplied list of changes.
+async function reviewRelease(
+  tx: Tx,
+  ownerId: string,
+  environmentId: string,
+  service: Service,
+  requestId: string,
+) {
+  const scope = {
+    ownerId,
+    projectId: service.projectId,
+    environmentId,
+    serviceId: service.id,
+  };
+  const target = and(
+    eq(starts.ownerId, ownerId),
+    eq(starts.projectId, scope.projectId),
+    eq(starts.environmentId, environmentId),
+    eq(starts.serviceId, service.id),
+    isNotNull(starts.release),
+  );
+  const [published] = await tx
+    .select({ release: starts.release })
+    .from(starts)
+    .where(
+      and(
+        target,
+        eq(starts.workload, "build"),
+        eq(starts.state, "released"),
+        sql`${starts.execution}->'publication'->>'image' is not null`,
+      ),
+    )
+    .orderBy(desc(starts.createdAt))
+    .limit(1);
+  const app =
+    service.kind === "frontend" || service.kind === "backend"
+      ? await latestRelease(tx, target, service.kind)
+      : undefined;
+  const serving =
+    app &&
+    !app.unavailable &&
+    !app.expiredCheck &&
+    app.item.execution?.state === "running" &&
+    app.item.execution.stage === "ready" &&
+    !app.item.execution.stopRequested
+      ? app.item.release
+      : null;
+  const inputs = await buildInputs(tx, scope);
+  const installationId = await currentInstallation(tx, ownerId);
+  const selected = selection(service);
+  const previous = published?.release;
+  const warnings: string[] = [];
+  if (previous && previous.commit !== service.source?.commit) {
+    warnings.push(
+      `The last published commit was ${previous.commit.slice(0, 8)}.`,
+    );
+  } else if (previous && previous.sourceDigest !== selected) {
+    warnings.push(
+      "Source or hardware settings changed since the last publication.",
+    );
+  }
+  if (previous && !isDeepStrictEqual(previous.buildInputs, inputs)) {
+    warnings.push("Build secrets changed since the last publication.");
+  }
+  const holds = await compatibilityHolds(tx, ownerId, environmentId, service);
+  const job = service.kind === "job";
+  const requiresForce =
+    holds.length > 0 || ((job || service.kind === "backend") && !!previous);
+  if (requiresForce) {
+    warnings.push(
+      job
+        ? "Older jobs may be incompatible with this release. Held jobs stay paused."
+        : "Older jobs may be incompatible with this API. Held jobs stay paused.",
+    );
+  }
+  const decision: NonNullable<SourceRelease["apply"]>["decision"] =
+    requiresForce ? "force" : warnings.length ? "acknowledge" : "apply";
+  const buildOnly = job || !!serving;
+  const review = fingerprint([
+    scope,
+    requestId,
+    selected,
+    inputs,
+    installationId,
+    previous?.id,
+    service.kind,
+    serving?.id,
+    buildOnly,
+    warnings,
+    holds,
+    decision,
+  ]);
+  return {
+    inputs,
+    installationId,
+    target,
+    app,
+    serving,
+    busy: active(app) && !serving,
+    proposal: {
+      review,
+      warnings,
+      buildOnly,
+      decision,
+      job,
+      held: holds.length,
+    },
+  };
+}
+
+function operation(build: Start) {
+  const release = build.release;
+  if (!release || build.workload !== "build") throw new ProjectUnavailable();
+  return {
+    requestId: build.requestId,
+    state: build.state,
+    reason: build.reason,
+    commit: release.commit,
+    buildOnly: release.buildOnly,
+    selection: release.sourceDigest,
+    outcome: release.provenance?.outcome,
+    ...release.apply,
+  };
+}
+
 export const requestRelease = Effect.fn("requestRelease")(function* (
   ownerId: string,
   input: typeof ReleaseRequest.Type,
 ) {
   if (!releasesEnabled) return yield* new SizeUnavailable();
   const evidence = yield* RuntimeEvidence;
-  yield* Effect.tryPromise({
+  return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
         await tx.execute(sql`set local lock_timeout='5s'`);
@@ -173,18 +375,36 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
           );
         if (existing) {
           if (
+            existing.projectId !== project.id ||
             existing.serviceId !== service.id ||
             existing.environmentId !== project.environmentId ||
             existing.workload !== "build" ||
             existing.release?.buildOnly !== (input.buildOnly ?? false) ||
-            existing.release?.sourceDigest !== input.selection
+            existing.release?.sourceDigest !== input.selection ||
+            existing.release.apply?.decision !== input.decision ||
+            existing.release.apply?.review !== input.review
           )
             throw new ProjectUnavailable();
-          return;
+          return operation(existing);
         }
-        if (!service.source || selection(service) !== input.selection)
-          throw new SourceUnavailable();
-        const installationId = await activeInstallation(tx, ownerId);
+        await requireIdle(tx, service.id, "build");
+        const { inputs, installationId, busy, proposal } = await reviewRelease(
+          tx,
+          ownerId,
+          project.environmentId,
+          service,
+          input.requestId,
+        );
+        if (busy) throw new StartInProgress();
+        if (!installationId || !service.source) throw new SourceUnavailable();
+        const { decision } = proposal;
+        if (
+          input.selection !== selection(service) ||
+          input.review !== proposal.review ||
+          input.decision !== decision ||
+          (input.buildOnly ?? false) !== proposal.buildOnly
+        )
+          throw new ReviewChanged();
         const hardware = platformHardware(
           terms,
           service.kind,
@@ -193,8 +413,7 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
         );
         if (!hardware || !runtimeChoice(service, plan, evidence))
           throw new SizeUnavailable();
-        await requireIdle(tx, service.id, "build");
-        await reserveRelease(
+        const reserved = await reserveRelease(
           tx,
           {
             ownerId,
@@ -207,18 +426,18 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
           hardware,
           {
             id: input.requestId,
+            apply: {
+              decision,
+              review: proposal.review,
+              warnings: proposal.warnings,
+            },
             provenance: {
               repository: service.source.repository,
               branch: service.source.resolvedBranch,
               outcome: "selected",
             },
-            buildInputs: await buildInputs(tx, {
-              ownerId,
-              projectId: project.id,
-              environmentId: project.environmentId,
-              serviceId: service.id,
-            }),
-            buildOnly: input.buildOnly ?? false,
+            buildInputs: inputs,
+            buildOnly: proposal.buildOnly,
             repoId: service.source.repoId,
             commit: service.source.commit,
             installationId,
@@ -228,9 +447,11 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
           },
           evidence,
         );
+        return operation(reserved);
       }),
     catch: (cause) =>
       cause instanceof ProjectUnavailable ||
+      cause instanceof ReviewChanged ||
       cause instanceof SourceUnavailable ||
       cause instanceof SizeUnavailable ||
       cause instanceof StartInProgress
@@ -329,6 +550,7 @@ export async function validateRelease(
 
   if (request.workload === "build") {
     if (
+      (service.kind === "job" && !release.buildOnly) ||
       release.image ||
       release.port !== undefined ||
       release.id !== request.requestId
@@ -450,6 +672,8 @@ function publicationStatus(build: Start) {
     build.state === "rejected" &&
     build.reason === "source" &&
     outcome === "selected";
+  const allowanceDenied =
+    build.state === "rejected" && build.reason === "allowance";
   const publicationFailed = [
     "secret",
     "invalid",
@@ -457,16 +681,21 @@ function publicationStatus(build: Start) {
     "unconfirmed",
   ].includes(outcome);
   return {
+    releaseId: source.id,
+    apply: source.apply,
     repository: proof.repository,
     branch: proof.branch,
     commit: source.commit,
     archive: proof.archive,
-    message: sourceDenied
-      ? "Source access could not be verified. Check GitHub and save the branch again."
-      : messages[outcome],
+    message: allowanceDenied
+      ? "Check your allowance in Account before trying again."
+      : sourceDenied
+        ? "Source access could not be verified. Check GitHub and save the branch again."
+        : messages[outcome],
     image: proof.receipt?.image,
     publicationFailed,
     problem:
+      allowanceDenied ||
       sourceDenied ||
       publicationFailed ||
       ["dependencies", "source", "access", "failed"].includes(outcome),
@@ -518,43 +747,24 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           .from(services)
           .where(owned(ownerId, input));
         if (!service) throw new ProjectUnavailable();
-        const scope = and(
-          eq(starts.ownerId, ownerId),
-          eq(starts.projectId, project.id),
-          eq(starts.environmentId, project.environmentId),
-          eq(starts.serviceId, service.id),
-          isNotNull(starts.release),
+        const { proposal, app, serving, busy, target } = await reviewRelease(
+          tx,
+          ownerId,
+          project.environmentId,
+          service,
+          input.requestId,
         );
-        async function last(workload: Start["workload"]) {
-          const [row] = await tx
-            .select({
-              item: starts,
-              ...checkStatus,
-              ageDays:
-                sql<number>`extract(epoch from (clock_timestamp()-coalesce(to_timestamp((${starts.execution}->>'confirmedAt')::double precision/1000),${starts.createdAt})))/86400`.mapWith(
-                  Number,
-                ),
-              pending: sql<boolean>`(${starts.execution}->>'pending')::boolean and extract(epoch from clock_timestamp())*1000 < (${starts.execution}->>'operationAt')::bigint + ${catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000}::bigint`,
-            })
-            .from(starts)
-            .where(and(scope, eq(starts.workload, workload)))
-            .orderBy(desc(starts.createdAt))
-            .limit(1);
-          return row;
-        }
-        const build = await last("build");
-        const app = await last(
-          service.kind === "frontend" ? "frontend" : "backend",
-        );
-        const serving =
-          app &&
-          !app.unavailable &&
-          !app.expiredCheck &&
-          app.item.execution?.state === "running" &&
-          app.item.execution.stage === "ready" &&
-          !app.item.execution.stopRequested
-            ? app.item.release
-            : null;
+        const build = await latestRelease(tx, target, "build");
+        const [requested] = await tx
+          .select()
+          .from(starts)
+          .where(
+            and(
+              target,
+              eq(starts.workload, "build"),
+              eq(starts.requestId, input.requestId),
+            ),
+          );
         const current =
           app && app.item.release?.id === build?.item.release?.id ? app : build;
         function needsRecovery(row: typeof app) {
@@ -566,17 +776,16 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
                 !row.pending))
           );
         }
-        function active(row: typeof app) {
-          return (
-            !!row &&
-            ["waiting", "reserved", "recovery"].includes(row.item.state)
-          );
-        }
         const run = current?.item.execution;
         const provenance = build ? publicationStatus(build.item) : null;
         let status = "Not running";
         if (current) {
           if (current.item.state === "waiting") status = "Waiting for capacity";
+          else if (
+            current.item.state === "rejected" &&
+            current.item.reason === "allowance"
+          )
+            status = "Compute allowance exhausted";
           else if (current.item.state === "reserved")
             status = current === build ? "Checking source" : "Starting";
           else if (current.item.state === "recovery") {
@@ -587,16 +796,23 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             else if (current === build)
               status = run?.stage === "publishing" ? "Publishing" : "Building";
             else status = serving ? "Running" : "Starting";
-          } else if (current === build)
-            status = run?.publication
-              ? "Image ready · Service unchanged"
-              : run?.stopRequested ||
-                  (current.item.state === "released" && !run)
-                ? "Build cancelled"
-                : provenance?.publicationFailed
-                  ? "Publication failed"
-                  : "Build failed";
-          else
+          } else if (current === build) {
+            if (run?.publication) {
+              status =
+                service.kind === "job"
+                  ? "Job image published"
+                  : "Image ready · Service unchanged";
+            } else if (
+              run?.stopRequested ||
+              (current.item.state === "released" && !run)
+            ) {
+              status = "Build cancelled";
+            } else {
+              status = provenance?.publicationFailed
+                ? "Publication failed"
+                : "Build failed";
+            }
+          } else
             status =
               run?.state === "stopped" ? "Service stopped" : "Start failed";
         }
@@ -611,6 +827,10 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         }
         return {
           enabled: releasesEnabled,
+          requested: requested ? operation(requested) : null,
+          proposal,
+          repository: source?.repository,
+          branch: source?.resolvedBranch,
           selection: selection(service),
           commit: source?.commit,
           provenance,
@@ -629,7 +849,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           checkBuild: needsRecovery(build),
           checkService: needsRecovery(app),
           stopped: app?.item.execution?.state === "stopped",
-          busy: active(build) || (active(app) && !serving),
+          busy: active(build) || busy,
         };
       }),
     catch: (cause) =>

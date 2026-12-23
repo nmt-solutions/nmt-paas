@@ -76,21 +76,25 @@ test("a Free grant does not open public workload admission", async ({
     },
   );
   expect(check.status()).toBe(403);
-  const release = await page.request.post(
-    origin + "/api/trpc/project.requestRelease",
-    {
-      headers: { Origin: origin },
-      data: {
-        json: {
-          projectId: 1,
-          serviceId: crypto.randomUUID(),
-          requestId: crypto.randomUUID(),
-          selection: "a".repeat(64),
+  for (const decision of ["apply", "force"]) {
+    const release = await page.request.post(
+      origin + "/api/trpc/project.requestRelease",
+      {
+        headers: { Origin: origin },
+        data: {
+          json: {
+            projectId: 1,
+            serviceId: crypto.randomUUID(),
+            requestId: crypto.randomUUID(),
+            selection: "a".repeat(64),
+            review: "b".repeat(64),
+            decision,
+          },
         },
       },
-    },
-  );
-  expect(release.status()).toBe(403);
+    );
+    expect(release.status()).toBe(403);
+  }
 
   for (const path of [
     "deployment.deploy",

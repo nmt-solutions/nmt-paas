@@ -60,6 +60,17 @@ export type Execution = {
 };
 
 export type SourceRelease = {
+  // Set on a published job version by compatibility management. An apply
+  // decision belongs to the new request and never changes this hold.
+  compatibilityHold?: {
+    id: string;
+    dependencies: Record<string, string>;
+  };
+  apply?: {
+    decision: "apply" | "acknowledge" | "force";
+    review: string;
+    warnings: string[];
+  };
   provenance?: {
     repository: string;
     branch: string;

@@ -177,10 +177,9 @@ export function ServiceRow({
           }}
         />
       )}
-      {service.source &&
-        (service.kind === "frontend" || service.kind === "backend") && (
-          <ReleaseSettings projectId={projectId} service={service} />
-        )}
+      {service.source && service.kind !== "database" && (
+        <ReleaseSettings projectId={projectId} service={service} />
+      )}
     </div>
   );
 }
