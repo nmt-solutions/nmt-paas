@@ -152,6 +152,40 @@ async function verify(
   return matches;
 }
 
+test("the build canary name cannot be assigned to a build, including by changing runtime access", async () => {
+  const { target, consumer, value, inventory } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const change = (command: Parameters<typeof manage>[2]) =>
+    Effect.runPromise(
+      manageSecret(target, ownerId, command).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  const create = {
+    action: "create",
+    environmentId,
+    name: "NMT_CANARY",
+    value,
+  } as const;
+  await assert.rejects(change({ ...create, consumer: "build" }));
+  await change({ ...create, consumer: "runtime" });
+  const find = async () =>
+    (await inventory()).items.find((item) => item.name === create.name);
+  const runtime = await find();
+  assert.ok(runtime);
+  await assert.rejects(
+    change({
+      action: "bind",
+      environmentId,
+      id: runtime.id,
+      version: runtime.version,
+      consumer: "build",
+    }),
+  );
+  assert.deepEqual(await find(), runtime);
+});
+
 test("an older application backup cannot reinstate a revoked version or its authority to rotate", async () => {
   const { consumer, target, secret, value, inventory } = await setup();
   const { ownerId, environmentId } = consumer;

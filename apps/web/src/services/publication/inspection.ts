@@ -116,6 +116,7 @@ export async function inspectOutput(
   markers: Buffer[],
 ) {
   if (!markers.length || markers.some((item) => item.length === 0)) reject();
+  if (!(await lstat(root)).isDirectory()) reject();
   const raw = await sealedFile(join(root, "export.oci"), limits.archiveLimit);
   check(raw, markers);
   const entries = readArchive(raw);

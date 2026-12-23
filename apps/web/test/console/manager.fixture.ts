@@ -39,6 +39,8 @@ let scanFailure: "dependencies" | "image" | null = null;
 let mounted: string[] = [];
 let secretPath = "";
 let resume: (() => void) | undefined;
+let checkedBlob = false;
+let sentManifest = false;
 let digest = "";
 const manager = implementation.releaseManager({
   directory: process.cwd(),
@@ -58,11 +60,22 @@ const manager = implementation.releaseManager({
       url.origin === "https://ghcr.io" &&
       auth === "Bearer synthetic-registry"
     ) {
-      return registry.request(
+      const response = await registry.request(
         url,
         init!.method!,
         init?.body instanceof Uint8Array ? Buffer.from(init.body) : undefined,
       );
+      if (init?.method === "HEAD" && !checkedBlob) {
+        checkedBlob = true;
+        await new Promise<void>((resolve) => {
+          resume = resolve;
+          process.send!("checked-blob");
+        });
+      }
+      if (init?.method === "PUT" && url.pathname.includes("/manifests/")) {
+        sentManifest = true;
+      }
+      return response;
     }
     if (
       url.href ===
@@ -123,10 +136,6 @@ const manager = implementation.releaseManager({
       retainInput ? { target: "layer", value: input } : undefined,
     );
     input.fill(0);
-    await new Promise<void>((resolve) => {
-      resume = resolve;
-      process.send!("sealed");
-    });
   },
 });
 
@@ -162,6 +171,8 @@ process.on(
       return;
     }
     failBuild = message.failBuild;
+    checkedBlob = false;
+    sentManifest = false;
     retainInput = message.retainInput;
     registry.wrongContent = message.failPublication;
     const before = secretPath;
@@ -174,6 +185,7 @@ process.on(
     const replay =
       publication && (await Effect.runPromise(manager.build(scope)));
     const observations = {
+      sentManifest,
       alteredDenied,
       replayed:
         !!replay &&

@@ -8,6 +8,7 @@ import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
 
 type Reply = {
+  sentManifest: boolean;
   alteredDenied: boolean;
   replayed: boolean;
   isolated: boolean;
@@ -51,7 +52,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     failPublication: false,
     scanFailure: null as "dependencies" | "image" | null,
     retainInput: false,
-    afterSolve: undefined as (() => Promise<void>) | undefined,
+    afterBlobCheck: undefined as (() => Promise<void>) | undefined,
+    sentManifest: false,
     removed: false,
     alteredDenied: false,
     replayed: false,
@@ -81,8 +83,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         }),
       ]);
       manager.on("message", async (message) => {
-        if (message !== "sealed") return;
-        await this.afterSolve?.();
+        if (message !== "checked-blob") return;
+        await this.afterBlobCheck?.();
         manager.send("continue");
       });
       return async () => {
@@ -118,6 +120,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
             retainInput: this.retainInput,
           });
           this.mounted = result.mounted;
+          this.sentManifest = result.sentManifest;
           this.alteredDenied = result.alteredDenied;
           this.replayed = result.replayed;
           this.isolated = result.isolated;

@@ -156,9 +156,14 @@ test("an owner chooses a private consumer and cannot use the binding on a siblin
     const access = dialog.getByLabel("Used by");
     await expect(access).toHaveValue("none");
     await expect(dialog).toContainText("NMT credentials");
-    await dialog.getByLabel("Secret name").fill("NEXT_PUBLIC_PRIVATE");
+    await dialog.getByLabel("Secret name").fill("NMT_CANARY");
     await access.selectOption("build");
     const value = await enterSecret(dialog);
+    await dialog.getByRole("button", { name: "Save secret" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "This name is reserved for builds. Choose another name.",
+    );
+    await dialog.getByLabel("Secret name").fill("NEXT_PUBLIC_PRIVATE");
     await dialog.getByRole("button", { name: "Save secret" }).click();
     await expect(
       dialog.getByText("Build only", { exact: true }).filter({ visible: true }),

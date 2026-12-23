@@ -35,6 +35,7 @@ export async function publishManifest(
   request: RegistryRequest,
   partition: string,
   output: Awaited<ReturnType<typeof inspectOutput>>,
+  authorizeManifest: () => Promise<void>,
 ) {
   if (!/^[0-9a-f]{64}$/.test(partition)) throw invalid();
   const base = new URL(
@@ -77,6 +78,9 @@ export async function publishManifest(
       throw invalid();
   }
   const target = new URL("manifests/" + output.image, base);
+  // Uploading layers can outlast the grant. Check again at the operation
+  // that makes a complete image available, even if every blob was cached.
+  await authorizeManifest();
   const published = await request(
     target,
     "PUT",

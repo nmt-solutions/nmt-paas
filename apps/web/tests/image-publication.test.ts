@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
@@ -92,6 +99,21 @@ test("sealed build inspection measures the manifest and unpacked layers, refusin
   );
 });
 
+test("a link in place of the sealed output directory cannot redirect inspection", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nmt-output-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = await mkdtemp(join(root, "original-"));
+  const { bytes, unpacked } = await exportImage(original, "clean");
+  const output = join(root, "output");
+  await symlink(original, output, "junction");
+  await assert.rejects(
+    inspectOutput(output, { archiveLimit: bytes, unpackedLimit: unpacked }, [
+      randomBytes(32),
+    ]),
+    /Invalid build output/,
+  );
+});
+
 test("a later layer cannot write through an earlier link and forged bytes or excess expansion never reach publication", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nmt-oci-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -120,7 +142,15 @@ test("management publishes only the measured digest and rejects a changed read-b
     [randomBytes(32)],
   );
   const store = localRegistry();
-  const publish = () => publishManifest(store.request, "1".repeat(64), image);
+  let authorized = false;
+  const publish = () =>
+    publishManifest(store.request, "1".repeat(64), image, async () => {
+      assert.equal(store.blobs.size, 3);
+      if (!authorized) throw new Error("Access revoked");
+    });
+  await assert.rejects(publish(), /Access revoked/);
+  assert.equal(store.manifests.size, 0);
+  authorized = true;
   await publish();
   assert.equal(store.blobs.size, 3);
   assert.deepEqual(store.manifests.get(limits.image), image.manifest);

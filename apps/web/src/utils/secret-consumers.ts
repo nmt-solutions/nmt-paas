@@ -1,6 +1,7 @@
 import type { ProjectServices } from "@repo/database/schema";
 
 export const consumers = ["build", "runtime", "job"] as const;
+export const buildCanaryName = "NMT_CANARY";
 export type PrivateConsumer = (typeof consumers)[number];
 
 export function allowedConsumers(

@@ -25,6 +25,7 @@ import { SecretCustody, SecretError, type Secret } from "./secret-custody";
 import { removeApprovedCopy } from "./secret-artifacts";
 import {
   allowedConsumers,
+  buildCanaryName,
   consumers,
   type PrivateConsumer,
 } from "../utils/secret-consumers";
@@ -768,7 +769,10 @@ async function manageBackup(
   ) {
     throw new SecretError({ status: 409 });
   }
-  if (backup.consumer && !allowedConsumers(kind).includes(backup.consumer)) {
+  if (
+    (backup.consumer && !allowedConsumers(kind).includes(backup.consumer)) ||
+    (backup.consumer === "build" && backup.name === buildCanaryName)
+  ) {
     throw new SecretError({ status: 409 });
   }
   // Authenticate the exact current backup before repairing any records.
@@ -834,6 +838,9 @@ export const manageSecret = Effect.fnUntraced(function* (
       root,
       custody,
     );
+    if (secret.consumer === "build" && secret.name === buildCanaryName) {
+      throw new SecretError({ status: 400 });
+    }
 
     const [stored] = await tx
       .insert(versions)

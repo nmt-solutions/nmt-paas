@@ -60,7 +60,8 @@ request on the same broker while it has a staged context.
    context and temporary secret directory read-only for the guest builder,
    readable by its UID 1000. BuildKit presents the files at
    `/run/secrets/<name>` for install and build steps. The reserved
-   `NMT_CANARY` is fresh per execution. Runtime values, provider credentials,
+   `NMT_CANARY` is fresh per execution. The console and API reject that name
+   for build access. Runtime values, provider credentials,
    signing keys and registry tokens stay outside the build.
 4. Supply a reviewed, digest-pinned offline base with the required tools and
    dependencies. The trusted `solve` adapter must isolate scratch per execution,
@@ -82,7 +83,8 @@ request on the same broker while it has a staged context.
    scanner failure or high or critical findings block publication.
    Keep scanner diagnostics private.
 7. Recheck the grant, input versions and independent custody before uploading
-   and before recording success. Obtain short-lived registry authority
+   blobs, immediately before sending the manifest and before recording success.
+   Obtain short-lived registry authority
    for the single management-derived repository. Upload measured blobs and
    publish the manifest by digest. Read it back and verify the digest before
    signing and storing a receipt. An uncertain result cannot authorize a

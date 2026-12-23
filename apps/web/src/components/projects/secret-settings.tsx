@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { EllipsisVerticalIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { SecretList } from "@/services/scoped-secrets";
-import { allowedConsumers } from "@/utils/secret-consumers";
+import { allowedConsumers, buildCanaryName } from "@/utils/secret-consumers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -283,13 +283,18 @@ function SecretForm({ url }: { url: string }) {
     const fields = new FormData(form);
     const selected = fields.get("consumer");
     const consumer = selected === "none" ? null : selected;
+    const name = editing?.name ?? fields.get("name");
+    if (consumer === "build" && name === buildCanaryName) {
+      setError("This name is reserved for builds. Choose another name.");
+      return;
+    }
     const action = editing
       ? {
           action: binding ? "bind" : "update",
           id: editing.id,
           version: editing.version,
         }
-      : { action: "create", name: fields.get("name") };
+      : { action: "create", name };
     // Send directly without putting the value in React state or a mutation cache.
     const body = JSON.stringify({
       ...action,

@@ -56,6 +56,7 @@ test("an owner builds a selected production commit and serves only its published
     .poll(() => host.releases.alteredDenied, { timeout: 15000 })
     .toBe(true);
   expect(host.releases.replayed).toBe(true);
+  expect(host.releases.sentManifest).toBe(true);
   await expect(dialog.getByRole("status")).toHaveText("Building", {
     timeout: 15000,
   });
@@ -237,18 +238,22 @@ test("an owner builds a selected production commit and serves only its published
   await expect(dialog).toContainText("Service stopped");
   expect(host.workload.vms.size).toBe(0);
 
-  // A revocation can commit in independent custody while an older application
-  // snapshot still advertises the selected version.
-  host.releases.afterSolve = async () => {
+  // Revoke in independent custody after the registry starts processing blobs.
+  // The application snapshot still advertises the selected version.
+  let revokedDuringUpload = false;
+  host.releases.afterBlobCheck = async () => {
     await custody!.exec(
       `UPDATE "SecretAuthority" SET "revokedAt"=now(),ciphertext=NULL WHERE consumer='build'`,
     );
+    revokedDuringUpload = true;
   };
   await button("Build and run").click();
+  await expect.poll(() => revokedDuringUpload, { timeout: 15000 }).toBe(true);
   await expect(dialog.getByText(/Build access changed/)).toBeVisible({
     timeout: 15000,
   });
   await expect(dialog.getByRole("status")).toHaveText("Build failed");
+  expect(host.releases.sentManifest).toBe(false);
   expect(host.releases.removed).toBe(true);
   expect(host.workload.vms.size).toBe(0);
   expect((await page.request.get(host.releases.url)).status()).toBe(503);

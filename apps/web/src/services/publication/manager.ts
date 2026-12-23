@@ -19,6 +19,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import settings from "../../config/releases.json";
+import { buildCanaryName } from "../../utils/secret-consumers";
 import { releasePayload, releasesEnabled } from "../source-releases";
 import { SecretRoot, withBuildInputs } from "../scoped-secrets";
 import { SecretCustody } from "../secret-custody";
@@ -286,9 +287,9 @@ export function releaseManager(adapters: ManagementAdapters) {
         try {
           await mkdir(secrets, { mode: 0o700 });
           await mkdir(output, { mode: 0o700 });
-          if (inputs.has("NMT_CANARY")) throw new Error();
+          if (inputs.has(buildCanaryName)) throw new Error();
           const mounts = new Map(inputs);
-          mounts.set("NMT_CANARY", canary);
+          mounts.set(buildCanaryName, canary);
           await recipe(context, source, adapters.baseImage, [...mounts.keys()]);
           for (const [name, value] of mounts) {
             await writeFile(join(secrets, name), value, {
@@ -327,19 +328,26 @@ export function releaseManager(adapters: ManagementAdapters) {
           )
             throw new Error();
           bounded.throwIfAborted();
-          failure = "access";
-          await database.transaction(async (tx) => {
-            const current = await currentBuild(tx, scope, scope);
-            if (
-              current.proof.outcome !== "building" ||
-              current.proof.archive !== staged.archive
-            )
-              throw new Error();
-            await current.inputs();
-            await verifyCustody();
-            await current.save("publishing");
-          });
-          failure = "unconfirmed";
+          const authorizeUpload = async (phase: "building" | "publishing") => {
+            failure = "access";
+            await database.transaction(async (tx) => {
+              const current = await currentBuild(tx, scope, scope);
+              if (
+                current.proof.outcome !== phase ||
+                current.proof.archive !== staged.archive
+              ) {
+                throw new Error();
+              }
+              await current.inputs();
+              await verifyCustody();
+              if (phase === "building") {
+                await current.save("publishing");
+              }
+            });
+            bounded.throwIfAborted();
+            failure = "unconfirmed";
+          };
+          await authorizeUpload("building");
           const partition = keyFor(scope);
           await publishManifest(
             registryClient(
@@ -352,6 +360,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             ),
             partition,
             inspected,
+            () => authorizeUpload("publishing"),
           );
           bounded.throwIfAborted();
           const { image, bytes, unpacked } = inspected;
