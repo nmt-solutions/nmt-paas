@@ -3,8 +3,12 @@ import {
   signingKey,
 } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
+import { testNode } from "../../../tests/preflight-fixture";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
 import * as Effect from "effect/Effect";
@@ -15,11 +19,22 @@ assert.ok(
   "Run tests through npm run test:auth",
 );
 const hostRequests: string[] = [];
-const host = createServer((request, response) => {
+const workload = testNode();
+let preflightReply: ((input: unknown) => Promise<unknown>) | undefined;
+const host = createServer(async (request, response) => {
   if (fixtureChallenge(request, response)) return;
   assert.ok(request.headers.authorization?.startsWith("NMT "));
   hostRequests.push(`${request.method} ${request.url}`);
   response.setHeader("content-type", "application/json");
+  if (request.url === "/node/preflight") {
+    const input = await json(request);
+    response.end(
+      JSON.stringify(
+        preflightReply ? await preflightReply(input) : workload.sign(input),
+      ),
+    );
+    return;
+  }
   response.end(
     JSON.stringify({ data: { health: "fixture-ok" }, success: true }),
   );
@@ -1057,6 +1072,175 @@ test("app and project requests preserve a foreign owner's resources", async () =
   });
   assert.equal((await alice.app.get({ appId: app.id })).appName, "Private app");
   assert.equal((await alice.project.list())[0]?.name, "Private project");
+});
+
+test("one operator can consume an approved bootstrap once across concurrent requests and restart", async () => {
+  const id = crypto.randomUUID();
+  const operator = () => owner("node-owner", ["admin"], true).admin;
+  const enroll = { id, revision: 0, action: "enroll" as const };
+  await fixtures.query(
+    `INSERT INTO "WorkloadNodes" (id, "ownerId",name,"hostId","publicKey","bundleDigest")
+    VALUES($1,'node-owner','Private',repeat('a',64),$2,repeat('3',64))`,
+    [id, workload.publicKey],
+  );
+  await assert.rejects(owner("node-owner").admin.nodes(), {
+    code: "FORBIDDEN",
+  });
+  await assert.rejects(
+    owner("node-owner", ["admin"]).admin.manageNode(enroll),
+    { code: "PRECONDITION_REQUIRED" },
+  );
+  const other = owner("foreign", ["admin"], true).admin;
+  assert.deepEqual(await other.nodes(), []);
+  await assert.rejects(other.manageNode(enroll), {
+    code: "PRECONDITION_FAILED",
+  });
+  await assert.rejects(
+    operator().manageNode({
+      ...enroll,
+      ownerId: "node-owner",
+    } as typeof enroll),
+    { code: "BAD_REQUEST" },
+  );
+  const results = await Promise.allSettled([
+    operator().manageNode(enroll),
+    operator().manageNode(enroll),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  await promisify(execFile)(
+    process.execPath,
+    [
+      "--import",
+      "./tests/server-only.mjs",
+      "--import",
+      "tsx",
+      "tests/fixtures/replay-enrollment.mjs",
+      id,
+    ],
+    { timeout: 30000, windowsHide: true },
+  );
+  await assert.rejects(
+    fixtures.query(
+      `UPDATE "WorkloadNodes" SET "ownerId"='foreign' WHERE id=$1`,
+      [id],
+    ),
+    /immutable/,
+  );
+  assert.deepEqual(await other.nodes(), []);
+  const [current] = await operator().nodes();
+  assert.equal(current?.capacity?.cpuMillicores, 6400);
+});
+
+test("only complete current preflight evidence for the approved stack advertises capacity", async (t) => {
+  const id = crypto.randomUUID();
+  const node = testNode();
+  await fixtures.query(
+    `INSERT INTO "WorkloadNodes" (id,"ownerId", name,"hostId","publicKey","bundleDigest")
+    VALUES($1,'evidence-owner','East',repeat('c',64),$2,repeat('3',64))`,
+    [id, node.publicKey],
+  );
+  const operator = owner("evidence-owner", ["admin"], true).admin;
+  const read = async () => (await operator.nodes())[0]!;
+  t.after(() => {
+    preflightReply = undefined;
+  });
+  let previous: unknown;
+  preflightReply = async (input) => (previous = node.sign(input));
+  await operator.manageNode({ id, revision: 0, action: "enroll" });
+  assert.ok((await read()).capacity);
+  // Advance the age of this isolated observation without waiting on a wall clock.
+  await fixtures.query(
+    `UPDATE "WorkloadNodes" SET "startedAt"=now()-interval '3 minutes', "finishedAt"=now()-interval '3 minutes' WHERE id=$1`,
+    [id],
+  );
+  assert.equal((await read()).capacity, null);
+  const recheck = async () => {
+    await operator.manageNode({
+      id,
+      revision: (await read()).revision,
+      action: "check",
+    });
+    return (await read()).capacity;
+  };
+  preflightReply = async () => previous;
+  assert.equal(await recheck(), null);
+  preflightReply = async (input) => node.sign(input);
+  const baseline = { ...node.evidence };
+  for (const change of [
+    { ubuntu: "24.04" },
+    { kernel: "7.0.1" },
+    { architecture: "arm64" },
+    { cgroupV2: false },
+    { kvm: false },
+    { runtime: false },
+    { stack: "runc" },
+    { bundleDigest: "7".repeat(64) },
+    { network: false },
+    { storage: false },
+    { diskAvailableBytes: undefined },
+    { memoryAvailableBytes: 21_000_000_000 },
+    { diskAvailableBytes: 9_000_000_000 },
+    { cpuMillicores: 1000 },
+  ]) {
+    Object.assign(node.evidence, baseline, change);
+    assert.equal(await recheck(), null);
+  }
+  Object.assign(node.evidence, baseline);
+  assert.ok(await recheck());
+  preflightReply = async () => ({ untrusted: "incomplete" });
+  assert.equal(await recheck(), null);
+});
+
+test("revocation fences a delayed preflight and removes capacity before its reply", async (t) => {
+  const id = crypto.randomUUID();
+  const node = testNode();
+  await fixtures.query(
+    `INSERT INTO "WorkloadNodes" (id,"ownerId", name,"hostId","publicKey","bundleDigest")
+    VALUES($1,'revoke-owner','West',repeat('b',64),$2,repeat('3',64))`,
+    [id, node.publicKey],
+  );
+  const operator = () => owner("revoke-owner", ["admin"], true).admin;
+  const read = async () => (await operator().nodes())[0]!;
+  let entered!: () => void;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  t.after(() => {
+    release();
+    preflightReply = undefined;
+  });
+  preflightReply = async (input) => node.sign(input);
+  await operator().manageNode({ id, revision: 0, action: "enroll" });
+  assert.ok((await read()).capacity);
+  preflightReply = async (input) => {
+    entered();
+    await delayed;
+    return node.sign(input);
+  };
+  const check = operator().manageNode({ id, revision: 1, action: "check" });
+  await Promise.race([waiting, check]);
+  const pending = await read();
+  assert.equal(pending.capacity, null);
+  await operator().manageNode({
+    id,
+    revision: pending.revision,
+    action: "revoke",
+  });
+  release();
+  await assert.rejects(check, { code: "PRECONDITION_FAILED" });
+  const revoked = await read();
+  assert.equal(revoked.status, "Revoked");
+  assert.equal(revoked.capacity, null);
+  for (const action of ["enroll", "check"] as const) {
+    await assert.rejects(
+      operator().manageNode({ id, revision: revoked.revision, action }),
+      { code: "PRECONDITION_FAILED" },
+    );
+  }
 });
 
 test("only verified operators can control a runtime", async () => {

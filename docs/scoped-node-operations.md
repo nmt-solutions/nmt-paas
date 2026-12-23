@@ -26,7 +26,8 @@ old listeners before allowing traffic. There is no compatibility fallback.
 
 **Admin → Test runtimes** lists active, current production deployments in
 [registered disposable targets](disposable-targets.md) for the signed-in
-operator's own account. No default target or enrollment route exists.
+operator's own account. There is no default target. [Node enrollment](node-enrollment.md)
+is independent of this approval.
 The worker must finish deployment recovery and cleanup before controls
 become available. A recorded container start alone is insufficient.
 The existing initialization inventory is a necessary condition. A node
@@ -103,7 +104,8 @@ including before it requests a challenge.
 
 GET `/health` is a process liveness check. There is no Docker resource
 browser, generic deletion, host configuration, shell, file or MAAS endpoint.
-Node enrollment and revocation, public isolation evidence and distributed
+The Go manager also accepts the [private preflight request](node-enrollment.md)
+for independently approved hosts. Public isolation evidence and distributed
 fencing remain separate work.
 
 Run `npm run test:console`, `npm run test:auth --workspace web` with a disposable
