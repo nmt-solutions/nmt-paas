@@ -23,6 +23,7 @@ import {
   installStorageGuard,
   mountedPostgresVolume,
   measureStorage,
+  verifyStorageGuard,
   type PostgresVolume,
 } from "./postgres-storage";
 import { lockProject } from "./project-definitions";
@@ -426,6 +427,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
         AND (SELECT oid=5 AND dattablespace=1663 FROM pg_database WHERE datname=current_database())
         AND NOT EXISTS (SELECT FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global'))
         AND current_setting('block_size')='8192'
+        AND current_setting('event_triggers')='on'
         AND current_setting('wal_level')=$1
         AND pg_size_bytes(current_setting('min_wal_size'))=$2
         AND pg_size_bytes(current_setting('max_wal_size'))=$3
@@ -472,33 +474,18 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
             Redacted.value(consumer).toString(),
           );
         }
-        const marker = await client.query(
-          "SELECT 1 FROM nmt_control.identity WHERE volume=$1 AND data_limit=$2",
-          [command.volumeId, command.storageBytes],
-        );
-        if (marker.rowCount !== 1) throw denied();
         return address;
       },
       catch: failure,
     });
-    let monitor = client;
-    if (command.postgres.initialize) {
-      // Prove that the protected credential replaced the one-time bootstrap.
-      const verified = yield* management;
-      monitor = verified;
-      yield* Effect.tryPromise({
-        try: async () => {
-          const marker = await verified.query(
-            "SELECT 1 FROM nmt_control.identity WHERE volume=$1",
-            [command.volumeId],
-          );
-          if (marker.rowCount !== 1) throw denied();
-        },
-        catch: failure,
-      });
-    }
+    // Verify the volume and its guards through the protected login, even
+    // when the one-time bootstrap session just installed them.
+    const monitor = command.postgres.initialize ? yield* management : client;
     const initial = yield* Effect.tryPromise({
-      try: () => measureStorage(monitor, command, volume),
+      try: async () => {
+        await verifyStorageGuard(monitor, command);
+        return measureStorage(monitor, command, volume);
+      },
       catch: failure,
     });
     if (initial.pressure === "suspended") return yield* failure();
@@ -510,6 +497,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
         const result = await probe.query(
           `SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user
         AND host(inet_client_addr())=$1
+        AND current_setting('event_triggers')='on'
         AND rolname='nmt_consumer' AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
         AND rolconnlimit=24 AND has_schema_privilege('app','CREATE')
         AND NOT has_database_privilege('postgres','TEMP')

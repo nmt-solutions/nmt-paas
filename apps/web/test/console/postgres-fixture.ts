@@ -122,6 +122,13 @@ export async function postgresFixture(
       if (!cluster || writer) throw new Error("Expected a stopped fixture");
       await writeAccessRules(cluster, network);
     },
+    async setEventTriggers(enabled: boolean) {
+      if (!cluster || writer) throw new Error("Expected a stopped fixture");
+      await writeFile(
+        join(cluster, "postgresql.auto.conf"),
+        enabled ? "" : "event_triggers = off\n",
+      );
+    },
     async close() {
       if (manager.connected) {
         const exited = once(manager, "exit");

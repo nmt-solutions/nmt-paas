@@ -70,12 +70,12 @@ function Storage({ limit, reserve, usage }: Policy["storage"]) {
           Data usage · {dataPercent}%
         </summary>
         <dl className="mt-2 grid gap-1 text-xs text-muted-foreground">
-          <dt>Tables, indexes and TOAST</dt>
+          <dt>Stored data and indexes</dt>
           <dd>
             {usage.dataBytes.toLocaleString("en-US")} of{" "}
             {limit.toLocaleString("en-US")} bytes
           </dd>
-          <dt>System and recovery reserve · {reservePercent}%</dt>
+          <dt>Recovery space · {reservePercent}%</dt>
           <dd>
             {usage.protectedBytes.toLocaleString("en-US")} of{" "}
             {reserve.toLocaleString("en-US")} bytes

@@ -95,21 +95,29 @@ test("an owner provisions a private database without an application and keeps da
   await stopped;
   expect(await postgres.denied("private", secret)).toBe(true);
 
-  // A restored cluster must authorize only its single consumer attachment.
+  async function expectBlockedRestart() {
+    await click("Request start");
+    await click("Start database");
+    await expect(dialog.getByText(/Recovery required/)).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      dialog.getByRole("button", { name: "Show password" }),
+    ).toHaveCount(0);
+    expect(await postgres.denied("private", secret)).toBe(true);
+    await click("Stop database");
+    await expect(dialog.getByText(/Database stopped/)).toBeVisible();
+  }
+
   // Keep both test listeners on loopback, including the misconfigured case.
   await postgres.setConsumerNetwork("127.0.0.0/24");
-  await click("Request start");
-  await click("Start database");
-  await expect(dialog.getByText(/Recovery required/)).toBeVisible({
-    timeout: 15000,
-  });
-  await expect(
-    dialog.getByRole("button", { name: "Show password" }),
-  ).toHaveCount(0);
-  expect(await postgres.denied("private", secret)).toBe(true);
-  await click("Stop database");
-  await expect(dialog.getByText(/Database stopped/)).toBeVisible();
+  await expectBlockedRestart();
   await postgres.setConsumerNetwork("127.0.0.1/32");
+
+  // A retained marker cannot prove that new tables will get storage guards.
+  await postgres.setEventTriggers(false);
+  await expectBlockedRestart();
+  await postgres.setEventTriggers(true);
 
   await click("Request start");
   await click("Start database");
@@ -124,7 +132,9 @@ test("an owner provisions a private database without an application and keeps da
     "SELECT pg_total_relation_size('ledger') AS bytes",
   );
   await again.end();
+  await page.setViewportSize({ width: 375, height: 812 });
   await dialog.getByText(/Data usage/).click();
+  await expect(dialog.getByText("Stored data and indexes")).toBeVisible();
   await expect(
     dialog.getByText(
       `${Number(retained.rows[0].bytes).toLocaleString("en-US")} of 1,000,000,000 bytes`,
@@ -133,7 +143,6 @@ test("an owner provisions a private database without an application and keeps da
   await dialog.getByText(/Data usage/).click();
   await expect(dialog.getByText("External access off")).toBeVisible();
   expect(await postgres.denied("external", secret)).toBe(true);
-  await page.setViewportSize({ width: 375, height: 812 });
   await dialog.getByText("External access off").click();
   const allow = dialog.getByLabel("Allowed IP addresses");
   await allow.fill("0.0.0.0/0");

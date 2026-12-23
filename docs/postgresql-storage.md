@@ -69,7 +69,11 @@ placement, including explicit `pg_default`. No other customer tablespace,
 temporary tables or large object creation is allowed. The protected SQL
 marker binds the volume and data limit. A retained cluster without this
 marker and the storage guards needs a verified offline upgrade. Never
-reinitialize it. Statement and DDL checks count file segments and forks
+reinitialize it. Startup checks that event triggers are enabled, the
+storage trigger covers the expected commands and existing customer tables
+still have both write guards. If a check fails, keep the volume offline
+until the configuration or missing guards have been repaired.
+Statement and DDL checks count file segments and forks
 once across transactions and reject excess growth. A failed statement
 can leave allocated blocks behind. The filesystem quota independently
 bounds physical allocation even during a statement or rollback.

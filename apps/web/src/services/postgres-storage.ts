@@ -47,6 +47,42 @@ const bytes = Schema.decodeUnknownSync(
   Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 );
 
+// Installation and reattachment must agree on which statements and tables
+// are covered. These are fixed SQL fragments, never customer input.
+const guardedCommands = `
+  'CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE INDEX',
+  'CREATE MATERIALIZED VIEW', 'REFRESH MATERIALIZED VIEW', 'CREATE SEQUENCE',
+  'ALTER TABLE', 'ALTER INDEX', 'REINDEX', 'DROP TRIGGER', 'ALTER TRIGGER', 'CREATE TRIGGER'`;
+
+const unguardedTables = `
+  SELECT FROM pg_catalog.pg_class c
+  WHERE c.relowner = 'nmt_consumer'::regrole AND c.relkind IN ('r','p')
+    AND (
+      SELECT count(*) FROM pg_catalog.pg_trigger t
+      WHERE t.tgrelid = c.oid AND t.tgname IN ('nmt_before','nmt_after')
+        AND t.tgfoid = 'nmt_control.guard_write()'::regprocedure
+        AND t.tgenabled = 'O'
+    ) <> 2`;
+
+export async function verifyStorageGuard(
+  admin: Client,
+  command: ExecutionCommand,
+) {
+  const marker = await admin.query(
+    `SELECT 1 FROM nmt_control.identity
+     WHERE volume = $1 AND data_limit = $2
+       AND EXISTS (
+         SELECT FROM pg_catalog.pg_event_trigger
+         WHERE evtname = 'nmt_storage' AND evtevent = 'ddl_command_end'
+           AND evtenabled = 'O' AND evtfoid = 'nmt_control.guard_ddl()'::regprocedure
+           AND evttags @> ARRAY[${guardedCommands}]
+       )
+       AND NOT EXISTS (${unguardedTables})`,
+    [command.volumeId, command.storageBytes],
+  );
+  if (marker.rowCount !== 1) throw new Error("Unverified PostgreSQL storage");
+}
+
 // Reject growth in SQL as well as at the volume boundary. An error after a
 // statement rolls back rows but can leave allocated pages, so these checks
 // alone cannot isolate recovery space. The kernel must bound allocation too.
@@ -102,13 +138,7 @@ export async function installStorageGuard(admin: Client) {
       IF session_user <> 'nmt_consumer' THEN RETURN; END IF;
       IF TG_TAG IN ('ALTER TABLE', 'DROP TRIGGER', 'ALTER TRIGGER', 'CREATE TRIGGER') THEN
         IF EXISTS (
-          SELECT FROM pg_class c WHERE c.relowner = 'nmt_consumer'::regrole
-          AND c.relkind IN ('r','p') AND (
-            SELECT count(*) FROM pg_trigger t
-            WHERE t.tgrelid = c.oid AND t.tgname IN ('nmt_before','nmt_after')
-              AND t.tgfoid = 'nmt_control.guard_write()'::regprocedure
-              AND t.tgenabled = 'O'
-          ) <> 2
+          ${unguardedTables}
           -- During installation CREATE TRIGGER runs once for each guard.
           AND (TG_TAG <> 'CREATE TRIGGER' OR EXISTS (
             SELECT FROM pg_trigger t WHERE t.tgrelid = c.oid
@@ -135,9 +165,7 @@ export async function installStorageGuard(admin: Client) {
     END $$;
     REVOKE ALL ON ALL FUNCTIONS IN SCHEMA nmt_control FROM PUBLIC;
     CREATE EVENT TRIGGER nmt_storage ON ddl_command_end
-      WHEN TAG IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE INDEX',
-        'CREATE MATERIALIZED VIEW', 'REFRESH MATERIALIZED VIEW', 'CREATE SEQUENCE',
-        'ALTER TABLE', 'ALTER INDEX', 'REINDEX', 'DROP TRIGGER', 'ALTER TRIGGER', 'CREATE TRIGGER')
+      WHEN TAG IN (${guardedCommands})
       EXECUTE FUNCTION nmt_control.guard_ddl();
   `);
 }
