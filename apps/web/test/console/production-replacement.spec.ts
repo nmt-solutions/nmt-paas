@@ -244,4 +244,20 @@ test("an API replacement must become ready before production or compatibility ch
   expect([...host.workload.vms.keys()]).toEqual([current.executionId]);
   expect(await response()).toBe("Store at bbbbbbbb");
   expect(await review()).toBe(duringVerification);
+
+  // Restarting the promoted slot keeps the same release and job holds.
+  await refreshCapacity();
+  await button("Restart service").click();
+  await expect
+    .poll(() => [...host.workload.vms.values()][0]?.generation, {
+      timeout: 15000,
+    })
+    .toBeGreaterThan(current.generation);
+  await expect(status).toHaveText("Running", { timeout: 15000 });
+  const [restarted] = host.workload.vms.values();
+  expect([...host.workload.vms.keys()]).toEqual([restarted!.executionId]);
+  expect(restarted!.release).toEqual(current.release);
+  expect(restarted!.volumeId).toBe(current.volumeId);
+  expect(await response()).toBe("Store at bbbbbbbb");
+  expect(await review()).toBe(duringVerification);
 });

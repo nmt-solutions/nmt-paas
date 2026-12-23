@@ -309,7 +309,13 @@ export async function providers() {
     }
 
     if (url.pathname === "/result") {
-      const body = await releases.result();
+      const marker =
+        request.method === "POST" ? await readJson(request) : undefined;
+      const body = await releases.result(
+        url.searchParams.get("service"),
+        url.searchParams.has("data"),
+        marker,
+      );
       response.writeHead(body ? 200 : 503).end(body);
       return;
     }

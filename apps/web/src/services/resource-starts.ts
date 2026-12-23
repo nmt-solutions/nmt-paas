@@ -192,6 +192,9 @@ export async function assessCapacity(
     .where(
       and(
         eq(nodes.hostId, hostId),
+        request.release?.resume
+          ? eq(nodes.id, request.release.resume.nodeId)
+          : undefined,
         eq(nodes.bundleDigest, bundleDigest),
         isNull(nodes.revokedAt),
         isNotNull(nodes.enrolledAt),
@@ -262,6 +265,43 @@ export async function assessCapacity(
     .select()
     .from(NodeOccupancy)
     .where(eq(NodeOccupancy.nodeId, node.id));
+  // A stop returns CPU, memory and images. Keep the last confirmed volume
+  // and its filesystem overhead until the same disk is covered by a hold.
+  const volumeId = sql<string>`${starts.execution}->>'retainedVolumeId'`;
+  const retained = await tx
+    .selectDistinctOn([volumeId], {
+      id: volumeId,
+      allocation: starts.allocation,
+      plan: starts.plan,
+      workload: starts.workload,
+    })
+    .from(starts)
+    .where(
+      and(
+        eq(starts.nodeId, node.id),
+        eq(starts.state, "released"),
+        sql`${volumeId} is not null and ${starts.execution}->>'production'='serving'`,
+        sql`not exists (select 1 from "ResourceStarts" active
+      where active."nodeId"=${node.id} and active.state in ('reserved','recovery')
+        and active.release->'resume'->>'volumeId'=${volumeId})`,
+      ),
+    );
+  for (const volume of retained) {
+    if (volume.id === request.release?.resume?.volumeId) continue;
+    if (!volume.allocation) return "host" as const;
+    heldOnNode.push({
+      plan: volume.plan,
+      workload: volume.workload,
+      allocation: {
+        ...volume.allocation,
+        cpuMillicores: 0,
+        memoryBytes: 0,
+        imageBytes: 0,
+        cacheBytes: 0,
+        scratchBytes: 0,
+      },
+    });
+  }
   if (!nodeFits(available, request, allocation, heldOnNode, inventory))
     return "host" as const;
 

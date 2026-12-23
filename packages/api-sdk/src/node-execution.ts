@@ -187,6 +187,7 @@ const Observation = Schema.Union([
   Schema.Struct({
     state: Schema.Literals(["failed", "stopped"]),
     cleaned: Schema.Literal(true),
+    retainedVolumeId: Schema.optionalKey(uuid),
     publication: Schema.optionalKey(Publication),
   }),
 ]);
@@ -243,6 +244,9 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     const response = yield* Effect.tryPromise(async (signal) =>
       axios.request<unknown>({
         ...(await nodePost("/node/executions", scope)),
+        ...(scope.action === "stop" && payload?.image
+          ? { timeout: 60_000 }
+          : {}),
         signal,
         maxContentLength: 8192,
       }),
@@ -275,6 +279,11 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     );
     if (!isDeepStrictEqual(report.scope, scope)) return null;
     const result = report.observation;
+    if (
+      result.state !== "running" &&
+      result.retainedVolumeId !== (payload?.image ? scope.volumeId : undefined)
+    )
+      return null;
     if (result.state === "running") {
       if (result.image !== payload?.image) return null;
       if (payload?.image) {

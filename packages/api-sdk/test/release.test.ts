@@ -192,6 +192,35 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
     reply = node.attest(invalid, ready);
     assert.equal(await check(invalid), null);
   }
+
+  // A clean sandbox alone cannot prove the service data was detached
+  // and retained. Rechecks need the same evidence as the original stop.
+  const stop = {
+    ...start,
+    action: "stop" as const,
+    sequence: 2,
+    operationId: randomUUID(),
+  };
+  const absent = { state: "stopped", cleaned: true };
+  reply = node.attest(stop, absent);
+  assert.equal(await check(stop), null);
+  reply = node.attest(stop, { ...absent, retainedVolumeId: randomUUID() });
+  assert.equal(await check(stop), null);
+  const retained = { ...absent, retainedVolumeId: stop.volumeId };
+  reply = node.attest(stop, retained);
+  assert.deepEqual((await check(stop))?.observation, retained);
+  assert.equal(await check({ ...stop, generation: 2 }), null);
+  assert.equal(await check({ ...stop, executionId: randomUUID() }), null);
+  assert.equal(await check({ ...stop, volumeId: randomUUID() }), null);
+  const inspect = {
+    ...stop,
+    action: "inspect" as const,
+    sequence: 3,
+    operationId: randomUUID(),
+  };
+  assert.equal(await check(inspect), null);
+  reply = node.attest(inspect, retained);
+  assert.deepEqual((await check(inspect))?.observation, retained);
 });
 
 test("a source handoff uses separate broker authority and rejects a changed context", async (t) => {

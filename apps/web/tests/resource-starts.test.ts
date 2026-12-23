@@ -875,6 +875,132 @@ function barrier() {
   return { promise, resolve };
 }
 
+test("a service stop stays exclusive through grace and confirmation, and a late receipt cannot release capacity", async (t) => {
+  const { controlService, controlRelease, executionIncidents } =
+    await import("../src/services/bounded-executions");
+  const { app, run, node, scope, transport, service, retry, refresh } =
+    await leasedService(t);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const releaseId = randomUUID();
+  const version = {
+    id: releaseId,
+    repoId: 1,
+    commit: "a".repeat(40),
+    sourceDigest: "f".repeat(64),
+    archiveLimit: 1000000000,
+    unpackedLimit: 2000000000,
+    port: 3000,
+    slot: "a",
+    image: "sha256:" + "b".repeat(64),
+  };
+  // Supply an already serving production guest. Public start admission stays closed.
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=$1,
+    execution=execution || '{"stage":"ready","production":"serving"}'::jsonb ||
+      jsonb_build_object('leaseExpiresAt',(execution->>'issuedAt')::bigint+180000)
+    WHERE "ownerId"=$2 AND "requestId"=$3`,
+    [version, app.ownerId, guest.requestId],
+  );
+  const command = {
+    ...app.target,
+    requestId: guest.requestId,
+    releaseId,
+    version: 0,
+    operationId: randomUUID(),
+    generation: guest.generation,
+    action: "stop" as const,
+  };
+  const stop = () => run(controlService(app.ownerId, command));
+  const incidents = () => run(executionIncidents(scope.ownerId));
+  await assert.rejects(run(controlService(randomUUID(), command)), {
+    _tag: "ProjectUnavailable",
+  });
+  await assert.rejects(
+    run(controlService(app.ownerId, { ...command, generation: 2 })),
+    { _tag: "ProjectUnavailable" },
+  );
+  await assert.rejects(
+    run(controlService(app.ownerId, { ...command, action: "restart" })),
+    { _tag: "SizeUnavailable" },
+  );
+  const stopped = barrier();
+  const response = barrier();
+  transport.send = async (scope) => {
+    const proof = node.execute(scope);
+    stopped.resolve();
+    await response.promise;
+    return proof;
+  };
+  const first = stop();
+  await Promise.race([
+    stopped.promise,
+    first.then(() => assert.fail("no stop")),
+  ]);
+  const advance = async (ms: number) =>
+    db.query(
+      `UPDATE "ResourceStarts"
+    SET execution=jsonb_set(execution,'{operationAt}',to_jsonb((execution->>'operationAt')::bigint-$1::bigint))
+    WHERE "ownerId"=$2 AND "requestId"=$3`,
+      [ms, app.ownerId, guest.requestId],
+    );
+  try {
+    assert.equal((await stop()).operationId, command.operationId);
+    await assert.rejects(
+      run(
+        controlService(app.ownerId, { ...command, operationId: randomUUID() }),
+      ),
+      { _tag: "ReviewChanged" },
+    );
+    await advance(31000);
+    assert.deepEqual(await incidents(), []);
+    await advance(30000);
+    assert.equal((await incidents())[0]?.reason, "Stop unconfirmed");
+  } finally {
+    response.resolve();
+    await first;
+  }
+  const other = await service(randomUUID());
+  assert.equal((await other.start()).state, "waiting");
+  const check = () =>
+    run(
+      controlRelease(app.ownerId, {
+        ...app.target,
+        requestId: guest.requestId,
+        releaseId,
+        build: false,
+        intent: "service",
+        action: "inspect",
+      }),
+    );
+  transport.send = (scope) =>
+    node.execute({ ...scope, volumeId: randomUUID() });
+  await check();
+  assert.equal((await app.read())?.state, "recovery");
+  transport.send = (scope) => node.execute(scope);
+  await check();
+  assert.equal((await app.read())?.state, "released");
+  // The guest is gone. A second service fits the CPU but its disk and the
+  // retained volume together exceed four GB of available node space.
+  await refresh({ diskAvailableBytes: 19_000_000_000 });
+  await retry();
+  assert.equal((await other.read())?.state, "waiting");
+  await refresh({ diskAvailableBytes: 19_200_000_000 });
+  await retry();
+  assert.equal((await other.read())?.state, "reserved");
+
+  // A retained disk still belongs to the original account even when the
+  // project no longer contributes an active hardware choice.
+  await db.query(
+    `UPDATE "Projects" SET "resourceStatus"='inactive' WHERE id=$1`,
+    [app.target.projectId],
+  );
+  for (let index = 0; index < 6; index++) {
+    await service(app.ownerId);
+  }
+  await assert.rejects(service(app.ownerId), { _tag: "StorageLimit" });
+});
+
 test("an owner inspecting during operator recovery cannot discard the pending stop receipt", async (t) => {
   const { executionIncidents, recoverExecution } =
     await import("../src/services/bounded-executions");

@@ -211,3 +211,46 @@ func TestReplacementCannotOutliveUnconfirmedOverlap(t *testing.T) {
 		t.Fatal("old guest could not renew after verified cleanup", err)
 	}
 }
+
+func TestRestartRequiresExactRetainedVolumeAndFreshExecution(t *testing.T) {
+	root := t.TempDir()
+	cmd := sampleCheck()
+	cmd.IssuedAt = 1767225600000
+	cmd.ExpiresAt = cmd.IssuedAt + 3600000
+	cmd.LeaseIssuedAt = cmd.IssuedAt
+	cmd.LeaseExpiresAt = cmd.IssuedAt + 180000
+	cmd.Release = &releaseScope{
+		ID: "877aec51-b5bb-4189-8efa-65e26f128c41", RepoID: 12, Slot: "a", Port: 3000,
+		Commit: strings.Repeat("a", 40), SourceDigest: strings.Repeat("b", 64),
+		ArchiveLimit: 1000000000, UnpackedLimit: 2000000000, Image: "sha256:" + strings.Repeat("c", 64),
+	}
+	vm := disposableVM{active: map[string]string{}}
+	run := func(c executionCommand) (observation, error) {
+		return manageAt(context.Background(), root, vm, c, c.IssuedAt)
+	}
+	if _, err := run(cmd); err != nil {
+		t.Fatal(err)
+	}
+	stop := cmd
+	stop.Action = "stop"
+	stop.Sequence++
+	next := cmd
+	next.ExecutionID = "c77aec51-b5bb-4189-8efa-65e26f128c41"
+	next.RequestID = "b77aec51-b5bb-4189-8efa-65e26f128c41"
+	next.Generation++
+	if _, err := run(next); err == nil {
+		t.Fatal("accepted second writer")
+	}
+	for i := 0; i < 2; i++ {
+		proof, err := run(stop)
+		if err != nil || !proof.Cleaned || proof.RetainedVolumeID != cmd.VolumeID {
+			t.Fatal("missing retained volume proof", err)
+		}
+	}
+	if _, err := run(next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(stop); err == nil || vm.active[next.ExecutionID] != cmd.VolumeID {
+		t.Fatal("stale stop disturbed the new guest")
+	}
+}

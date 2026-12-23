@@ -64,6 +64,38 @@ export function ReleaseSettings({
     }),
   );
   const data = status.isError ? null : status.data;
+  const lifecycle = useMutation(
+    trpc.project.controlService.mutationOptions({
+      onSettled: async () => {
+        await status.refetch();
+      },
+    }),
+  );
+
+  function changeService(action: "start" | "stop" | "restart") {
+    if (!data?.lifecycle) {
+      return;
+    }
+
+    const previous = lifecycle.variables;
+    if (
+      lifecycle.isError &&
+      previous?.action === action &&
+      previous.version === data.lifecycle.target.version &&
+      previous.requestId === data.lifecycle.target.requestId
+    ) {
+      lifecycle.mutate(previous);
+      return;
+    }
+
+    lifecycle.mutate({
+      ...target,
+      ...data.lifecycle.target,
+      operationId: crypto.randomUUID(),
+      action,
+    });
+  }
+
   // Both the reply and the first status check can be lost. A later poll
   // can confirm the same submission. Never advance a different dialog.
   const submitted = request.variables;
@@ -106,6 +138,7 @@ export function ReleaseSettings({
         setReviewed("");
         request.reset();
         control.reset();
+        lifecycle.reset();
       }}
     >
       <DialogTrigger asChild>
@@ -129,6 +162,69 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.lifecycle && (
+              <div className="grid min-w-0 gap-2">
+                <p className="text-muted-foreground">
+                  Desired {data.lifecycle.desired} · Observed{" "}
+                  {data.lifecycle.observed}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {data.lifecycle.canStart && data.enabled && !data.busy && (
+                    <Button
+                      disabled={lifecycle.isPending}
+                      onClick={() => changeService("start")}
+                    >
+                      Start service
+                    </Button>
+                  )}
+                  {data.lifecycle.canStop && (
+                    <Button
+                      variant="outline"
+                      disabled={lifecycle.isPending}
+                      onClick={() => changeService("stop")}
+                    >
+                      Stop service
+                    </Button>
+                  )}
+                  {data.lifecycle.canRestart && data.enabled && !data.busy && (
+                    <Button
+                      variant="outline"
+                      disabled={lifecycle.isPending}
+                      onClick={() => changeService("restart")}
+                    >
+                      Restart service
+                    </Button>
+                  )}
+                </div>
+                {lifecycle.isError &&
+                  lifecycle.variables.operationId !==
+                    data.lifecycle.operationId && (
+                    <p role="alert">
+                      Couldn’t confirm the request. Check the current status.
+                    </p>
+                  )}
+                <details className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+                  <summary className="cursor-pointer">Service details</summary>
+                  <div className="mt-2 grid gap-1">
+                    {data.lifecycle.operationId && (
+                      <span>Operation {data.lifecycle.operationId}</span>
+                    )}
+                    {data.lifecycle.executionId && (
+                      <span>Execution {data.lifecycle.executionId}</span>
+                    )}
+                    {data.lifecycle.volumeId && (
+                      <span>Volume {data.lifecycle.volumeId}</span>
+                    )}
+                    {data.lifecycle.confirmedAt && (
+                      <span>
+                        Stop confirmed{" "}
+                        {new Date(data.lifecycle.confirmedAt).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </details>
+              </div>
+            )}
             {data.queued && (
               <p className="-mt-2 text-muted-foreground">
                 Queued <code>{data.queued.slice(0, 8)}</code>
@@ -148,9 +244,12 @@ export function ReleaseSettings({
             {data.stopped && data.status !== "Service stopped" && (
               <p>Service stopped</p>
             )}
-            {data.checkService && data.status !== "Recovery required" && (
+            {data.checkService && (
               <p role="alert">
-                Service recovery required. Hardware remains held.
+                {data.lifecycle?.retryStop &&
+                  data.lifecycle.action === "restart" &&
+                  "Restart pending. "}
+                Hardware remains held until cleanup is confirmed.
               </p>
             )}
             {data.serving && (
@@ -251,7 +350,9 @@ export function ReleaseSettings({
                       control.mutate({ ...target, ...item, action: "stop" })
                     }
                   >
-                    {actions[item.intent][1]}
+                    {item.intent === "service" && data.lifecycle?.retryStop
+                      ? "Retry stop"
+                      : actions[item.intent][1]}
                   </Button>
                 )}
               </div>

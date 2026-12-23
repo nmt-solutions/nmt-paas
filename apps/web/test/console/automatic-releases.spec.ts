@@ -187,7 +187,8 @@ test("an active build finishes late and only the latest queued commit reaches pr
   consoleApp,
 }) => {
   const { host, db, origin } = consoleApp;
-  await seed(db, host, 8000);
+  const refreshCapacity = await seed(db, host, 8000);
+  test.setTimeout(180000);
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
     VALUES ('user_capacity','user_capacity',456,'completed')`);
   await consoleApp.setBranchHead("a".repeat(40));
@@ -327,6 +328,22 @@ test("an active build finishes late and only the latest queued commit reaches pr
   await expect(history.nth(2)).toHaveText(/dddddddd.*Published/);
   await button("Stop service").click();
   await expect(dialog).toContainText("Service stopped");
+  await refreshCapacity();
+  await advance("1");
+  await expect(history.first()).toHaveText(/11111111.*Published/, {
+    timeout: 25000,
+  });
+  await expect(status).toHaveText("Image ready · Service unchanged");
+  await expect(dialog).toContainText("Desired stopped · Observed stopped");
+  expect((await request.get(host.releases.url)).status()).toBe(503);
+  await button("Start service").click();
+  await expect(dialog).toContainText("Serving eeeeeeee", { timeout: 15000 });
+  expect(await (await request.get(host.releases.url)).text()).toBe(
+    "Store at eeeeeeee",
+  );
+  expect([...host.workload.vms.values()][0]?.volumeId).toBe(serving!.volumeId);
+  await button("Stop service").click();
+  await expect(dialog).toContainText("Desired stopped · Observed stopped");
   await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=501`);
   await expect(dialog).toContainText("Release status unavailable");
   await expect(history).toHaveCount(0);

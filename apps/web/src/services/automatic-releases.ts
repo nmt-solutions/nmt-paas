@@ -23,6 +23,7 @@ import {
 import { DefinitionUnavailable, lockProject } from "./project-definitions";
 import { buildInputs } from "./scoped-secrets";
 import { reserve } from "./resource-starts";
+import { serviceState } from "./service-lifecycle";
 import { RuntimeEvidence } from "./service-hardware";
 import {
   buildSelection,
@@ -146,7 +147,7 @@ async function supersedePending(tx: Tx, scope: Scope, requestId: string) {
       and(
         target,
         inArray(starts.workload, ["frontend", "backend"]),
-        sql`${starts.release} is not null and (${starts.state} in ('waiting','reserved')
+        sql`${starts.release} is not null and ${starts.release}->'resume' is null and (${starts.state} in ('waiting','reserved')
       or (${starts.state}='recovery' and ${starts.execution}->>'production'='checking'))`,
       ),
     )
@@ -183,6 +184,7 @@ async function supersedePending(tx: Tx, scope: Scope, requestId: string) {
       and(
         target,
         inArray(starts.state, ["queued", "waiting", "reserved"]),
+        eq(starts.workload, "build"),
         sql`${starts.release}->'push' is not null`,
       ),
     );
@@ -269,6 +271,7 @@ const verifyService = Effect.fn("verifyService")(function* (
         const requestId = randomUUID();
         const building = await supersedePending(tx, scope, requestId);
         const apps = await productionApps(tx, service, environmentId);
+        const lifecycle = await serviceState(tx, service, environmentId, apps);
         const live = servingApp(apps);
         const queued =
           building ||
@@ -296,7 +299,7 @@ const verifyService = Effect.fn("verifyService")(function* (
           requestId,
           verified.installationId,
           await buildInputs(tx, scope),
-          service.kind === "job",
+          service.kind === "job" || lifecycle?.desired === "stopped",
         );
         release.replaces = live?.item.release?.id;
         release.push = { ...push, previousSelection: selection(service) };

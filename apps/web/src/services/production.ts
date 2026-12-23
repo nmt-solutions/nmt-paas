@@ -185,12 +185,13 @@ export async function observeProduction(
   if (run.stage !== "ready") return;
   if (
     previous !== servingApp(apps) ||
-    previous?.item.release?.id !== item.release?.replaces
+    previous?.item.release?.id !==
+      (item.release?.resume ? undefined : item.release?.replaces)
   ) {
     run.production = "superseded";
     return;
   }
   if (previous) await setProduction(tx, previous.item, "standby");
-  await holdDependents(tx, item);
+  if (!item.release?.resume) await holdDependents(tx, item);
   run.production = previous ? "verifying" : "serving";
 }

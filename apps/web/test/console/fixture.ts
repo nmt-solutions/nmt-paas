@@ -76,6 +76,7 @@ type ConsoleWorker = {
     | "apply"
     | "push"
     | "replacement"
+    | "lifecycle"
     | "bindings"
     | "domains"
     | "capacity";
@@ -88,7 +89,10 @@ export const test = base.extend<object, ConsoleWorker>({
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
       const integrations =
-        suite === "apply" || suite === "push" || suite === "replacement"
+        suite === "apply" ||
+        suite === "push" ||
+        suite === "replacement" ||
+        suite === "lifecycle"
           ? "release"
           : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
@@ -140,7 +144,7 @@ export const test = base.extend<object, ConsoleWorker>({
           const review = fixtureEvidence();
           if (integrations === "release") {
             const free = review.profiles[0]!;
-            if (suite === "replacement")
+            if (suite === "replacement" || suite === "lifecycle")
               review.profiles.push({ ...free, workload: "backend" });
             review.profiles.push({
               ...free,
