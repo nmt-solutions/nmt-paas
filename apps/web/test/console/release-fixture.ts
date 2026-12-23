@@ -49,6 +49,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     url: "",
     digest: "",
     failBuild: false,
+    holdBuild: false,
     failPublication: false,
     scanFailure: null as "dependencies" | "image" | null,
     retainInput: false,
@@ -129,7 +130,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
           if (!result.publication)
             return node.attest(scope, { state: "failed", cleaned: true });
           completed.set(id, result);
-        } else if (node.vms.has(id)) {
+        } else if (node.vms.has(id) && !this.holdBuild) {
           const result = completed.get(id)!;
           node.vms.delete(id);
           this.digest = result.publication!.image;

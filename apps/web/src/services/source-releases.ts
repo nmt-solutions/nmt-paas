@@ -85,7 +85,7 @@ function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function selection(service: Service) {
+export function selection(service: Service) {
   return fingerprint([service.source, service.hardware]);
 }
 
@@ -98,7 +98,7 @@ function owned(ownerId: string, target: Target) {
   );
 }
 
-async function currentInstallation(tx: Tx, ownerId: string) {
+export async function currentInstallation(tx: Tx, ownerId: string) {
   const [current] = await tx
     .select({
       installationId: installations.installationId,
@@ -123,13 +123,17 @@ async function activeInstallation(tx: Tx, ownerId: string) {
   return id;
 }
 
-function runtimeChoice(service: Service, plan: string, evidence: unknown) {
+export function runtimeChoice(
+  service: Service,
+  plan: string,
+  evidence: unknown,
+) {
   return hardwareChoices(planTerms(plan), service.kind, evidence).find((item) =>
     isDeepStrictEqual(item, service.hardware),
   );
 }
 
-async function reserveRelease(
+export async function reserveRelease(
   tx: Tx,
   scope: Pick<
     Start,
@@ -139,6 +143,7 @@ async function reserveRelease(
   hardware: ServiceHardware,
   release: SourceRelease,
   evidence: unknown,
+  queued = false,
 ) {
   const [request] = await tx
     .insert(starts)
@@ -152,13 +157,13 @@ async function reserveRelease(
       workload,
       hardware,
       release,
-      state: "waiting",
-      reason: "host",
+      state: queued ? "queued" : "waiting",
+      reason: queued ? null : "host",
       deadline: sql`clock_timestamp()+${catalog.executionDefaults.pendingCapacityDeadlineSeconds} * interval '1 second'`,
     })
     .returning();
   if (!request) throw new DefinitionUnavailable();
-  return reserve(tx, request, evidence);
+  return queued ? request : reserve(tx, request, evidence);
 }
 
 // Only the compatibility workflow can write holds. Include their identity
@@ -211,13 +216,19 @@ async function latestRelease(
     })
     .from(starts)
     .where(and(scope, eq(starts.workload, workload)))
-    .orderBy(desc(starts.createdAt))
+    .orderBy(
+      desc(sql`${starts.state} in ('waiting','reserved','recovery')`),
+      desc(starts.createdAt),
+    )
     .limit(1);
   return row;
 }
 
 function active(row: Awaited<ReturnType<typeof latestRelease>>) {
-  return !!row && ["waiting", "reserved", "recovery"].includes(row.item.state);
+  return (
+    !!row &&
+    ["queued", "waiting", "reserved", "recovery"].includes(row.item.state)
+  );
 }
 
 // Both preview and admission hold the project lock. Recompute the review
@@ -331,6 +342,31 @@ async function reviewRelease(
   };
 }
 
+export function buildSelection(
+  service: Service,
+  plan: string,
+  id: string,
+  installationId: number,
+  inputs: SourceRelease["buildInputs"],
+  buildOnly: boolean,
+): SourceRelease {
+  if (!service.source) throw new SourceUnavailable();
+  const terms = planTerms(plan);
+  const { repository, resolvedBranch, commit, repoId } = service.source;
+  return {
+    id,
+    provenance: { repository, branch: resolvedBranch, outcome: "selected" },
+    buildInputs: inputs,
+    buildOnly,
+    repoId,
+    commit,
+    installationId,
+    sourceDigest: selection(service),
+    archiveLimit: terms.maxOciArchiveBytes,
+    unpackedLimit: terms.maxUnpackedImageBytes,
+  };
+}
+
 function operation(build: Start) {
   const release = build.release;
   if (!release || build.workload !== "build") throw new ProjectUnavailable();
@@ -379,6 +415,7 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
             existing.serviceId !== service.id ||
             existing.environmentId !== project.environmentId ||
             existing.workload !== "build" ||
+            !existing.release?.apply ||
             existing.release?.buildOnly !== (input.buildOnly ?? false) ||
             existing.release?.sourceDigest !== input.selection ||
             existing.release.apply?.decision !== input.decision ||
@@ -425,25 +462,19 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
           "build",
           hardware,
           {
-            id: input.requestId,
+            ...buildSelection(
+              service,
+              plan,
+              input.requestId,
+              installationId,
+              inputs,
+              proposal.buildOnly,
+            ),
             apply: {
               decision,
               review: proposal.review,
               warnings: proposal.warnings,
             },
-            provenance: {
-              repository: service.source.repository,
-              branch: service.source.resolvedBranch,
-              outcome: "selected",
-            },
-            buildInputs: inputs,
-            buildOnly: proposal.buildOnly,
-            repoId: service.source.repoId,
-            commit: service.source.commit,
-            installationId,
-            sourceDigest: input.selection,
-            archiveLimit: terms.maxOciArchiveBytes,
-            unpackedLimit: terms.maxUnpackedImageBytes,
           },
           evidence,
         );
@@ -504,6 +535,7 @@ export const stageSource = Effect.fn("stageSource")(
       }),
     );
     if (
+      (release.push && !verified.verifiedApp) ||
       verified.installationId !== release.installationId ||
       !isDeepStrictEqual(verified.source, source)
     )
@@ -539,6 +571,7 @@ export async function validateRelease(
     !releasesEnabled ||
     !release ||
     !service.source ||
+    (release.push && !request.execution && service.lastPushId !== release.id) ||
     release.archiveLimit !== terms.maxOciArchiveBytes ||
     release.unpackedLimit !== terms.maxUnpackedImageBytes ||
     selection(service) !== release.sourceDigest ||
@@ -607,6 +640,8 @@ export async function queueImage(
   const hardware = runtimeChoice(service, build.plan, evidence);
   if (
     !release ||
+    release.supersededBy ||
+    (release.push && service.lastPushId !== release.id) ||
     release.buildOnly ||
     release.provenance?.outcome !== "published" ||
     release.provenance.receipt?.image !== image ||
@@ -682,6 +717,7 @@ function publicationStatus(build: Start) {
   ].includes(outcome);
   return {
     releaseId: source.id,
+    automatic: !!source.push,
     apply: source.apply,
     repository: proof.repository,
     branch: proof.branch,
@@ -734,6 +770,55 @@ function logFor(build: Start) {
   return lines;
 }
 
+async function pushHistory(
+  tx: Tx,
+  target: ReturnType<typeof and>,
+  status: string,
+  buildId?: string,
+  servingId?: string,
+) {
+  const rows = await tx
+    .select({
+      requestId: starts.requestId,
+      commit: sql<string>`${starts.release}->>'commit'`,
+      state: starts.state,
+      reason: starts.reason,
+      superseded: sql<boolean>`${starts.release}->>'supersededBy' is not null`,
+      cancelled: sql<boolean>`${starts.execution} is null or ${starts.execution}->>'stopRequested' = 'true'`,
+      published: sql<boolean>`${starts.execution}->'publication'->>'image' is not null`,
+    })
+    .from(starts)
+    .where(
+      and(
+        target,
+        eq(starts.workload, "build"),
+        sql`${starts.release}->'push' is not null`,
+      ),
+    )
+    .orderBy(desc(starts.createdAt))
+    .limit(20);
+
+  return {
+    queued: rows.find((push) => push.state === "queued")?.commit,
+    pushes: rows.map((push) => {
+      let label = "Build failed";
+      if (push.state === "queued") label = "Queued";
+      else if (push.state === "recovery" && buildId === push.requestId)
+        label = status;
+      else if (push.superseded) label = "Superseded";
+      else if (push.requestId === servingId) label = "Serving";
+      else if (push.published) label = "Published";
+      else if (push.state === "reserved") label = "Checking source";
+      else if (push.state === "waiting") label = "Waiting for capacity";
+      else if (push.state === "expired") label = "Wait expired";
+      else if (push.state === "rejected" && push.reason === "allowance")
+        label = "Allowance exhausted";
+      else if (push.state === "released" && push.cancelled) label = "Cancelled";
+      return { requestId: push.requestId, commit: push.commit, label };
+    }),
+  };
+}
+
 export const releaseStatus = Effect.fn("releaseStatus")(function* (
   ownerId: string,
   input: Target,
@@ -780,7 +865,9 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         const provenance = build ? publicationStatus(build.item) : null;
         let status = "Not running";
         if (current) {
-          if (current.item.state === "waiting") status = "Waiting for capacity";
+          if (current.item.state === "queued") status = "Queued";
+          else if (current.item.state === "waiting")
+            status = "Waiting for capacity";
           else if (
             current.item.state === "rejected" &&
             current.item.reason === "allowance"
@@ -817,6 +904,14 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
               run?.state === "stopped" ? "Service stopped" : "Start failed";
         }
         const source = service.source;
+        const history = await pushHistory(
+          tx,
+          target,
+          status,
+          build?.item.requestId,
+          serving?.id,
+        );
+
         function control(row: typeof app) {
           if (!row || row.unavailable || !active(row)) return null;
           return {
@@ -827,6 +922,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         }
         return {
           enabled: releasesEnabled,
+          ...history,
           requested: requested ? operation(requested) : null,
           proposal,
           repository: source?.repository,

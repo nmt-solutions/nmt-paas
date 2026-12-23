@@ -68,6 +68,7 @@ export const ProjectServices = pgTable(
     kind: ServiceKind().notNull(),
     name: text().notNull(),
     source: jsonb().$type<ServiceSource>(),
+    lastPushId: uuid(),
     hardware: jsonb().$type<ServiceHardware>(),
     hookHardware: jsonb().$type<ServiceHardware>(),
     createdAt: timestampDefault("createdAt"),

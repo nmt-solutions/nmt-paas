@@ -24,6 +24,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { lockAccountPlan } from "./account";
+import { admitQueuedPushes } from "./automatic-releases";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { fresh } from "./node-enrollment";
 import { catalog, planTerms } from "./platform-catalog";
@@ -669,7 +670,9 @@ export const controlRelease = Effect.fn("controlRelease")(function* (
     if (request.release?.id !== input.releaseId) throw new ProjectUnavailable();
     if (
       input.action === "stop" &&
-      (request.state === "reserved" || request.state === "waiting")
+      (request.state === "reserved" ||
+        request.state === "waiting" ||
+        request.state === "queued")
     ) {
       await tx
         .update(starts)
@@ -685,6 +688,7 @@ export const controlRelease = Effect.fn("controlRelease")(function* (
 // leaves the issued row in recovery, never eligible for another start.
 export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
   if (!releasesEnabled) return;
+  yield* admitQueuedPushes();
   const pending = yield* Effect.tryPromise({
     try: () =>
       database

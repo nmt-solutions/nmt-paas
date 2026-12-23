@@ -118,7 +118,7 @@ export async function requireIdle(
       and(
         eq(starts.serviceId, serviceId),
         eq(starts.workload, workload),
-        sql`(${starts.state} in ('reserved','recovery') or
+        sql`(${starts.state} in ('queued','reserved','recovery') or
         (${starts.state} = 'waiting' and ${starts.deadline} > clock_timestamp()))`,
       ),
     )

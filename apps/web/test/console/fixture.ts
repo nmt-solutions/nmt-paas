@@ -47,6 +47,11 @@ async function seed(db: PGlite) {
 }
 
 interface ConsoleFixture {
+  webhookSecret: string;
+  setBranchHead: (commit: string) => Promise<void>;
+  delayCommit: (
+    commit: string,
+  ) => Promise<{ checking: Promise<unknown>; resume: () => Promise<void> }>;
   origin: string;
   databaseURL: string;
   activation: { publicWorkloads: boolean };
@@ -69,6 +74,7 @@ type ConsoleWorker = {
     | "recovery"
     | "release"
     | "apply"
+    | "push"
     | "bindings"
     | "domains"
     | "capacity";
@@ -80,7 +86,8 @@ export const test = base.extend<object, ConsoleWorker>({
   consoleApp: [
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
-      const integrations = suite === "apply" ? "release" : suite;
+      const integrations =
+        suite === "apply" || suite === "push" ? "release" : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
       // Match apps/web's depth so the same reviewed catalog resolves in both.
       const root = await mkdtemp(resolve("../../.console-e2e-"));
@@ -259,6 +266,7 @@ export const test = base.extend<object, ConsoleWorker>({
             }),
           );
         }
+        const webhookSecret = randomBytes(32).toString("hex");
         const child = fork(new URL("./next-server.mjs", import.meta.url), [], {
           cwd: dir,
           execArgv: [],
@@ -290,6 +298,7 @@ export const test = base.extend<object, ConsoleWorker>({
             WORKOS_API_KEY: "sk_fixture",
             WORKOS_COOKIE_PASSWORD: randomBytes(32).toString("hex"),
             GITHUB_APP_ID: "1",
+            GITHUB_APP_WEBHOOK_SECRET: webhookSecret,
             GITHUB_APP_SLUG: "console",
             GITHUB_APP_CLIENT_ID: "Iv1.console",
             GITHUB_APP_CLIENT_SECRET: "fixture-oauth-secret",
@@ -321,6 +330,25 @@ export const test = base.extend<object, ConsoleWorker>({
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
         await use({
+          webhookSecret,
+          async delayCommit(commit) {
+            const ready = once(child, "message");
+            child.send({ commit, hold: true });
+            await ready;
+            return {
+              checking: once(child, "message"),
+              async resume() {
+                const resumed = once(child, "message");
+                child.send({ resume: commit });
+                await resumed;
+              },
+            };
+          },
+          async setBranchHead(commit) {
+            const ready = once(child, "message");
+            child.send({ commit });
+            await ready;
+          },
           origin,
           db,
           host,

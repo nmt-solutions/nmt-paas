@@ -1,4 +1,20 @@
 import { Buffer } from "node:buffer";
+import process from "node:process";
+
+let currentHead = "a".repeat(40);
+const pending = new Map();
+process.on("message", ({ commit, hold, resume }) => {
+  if (resume) {
+    pending.get(resume)?.();
+    pending.delete(resume);
+    process.send("resumed");
+    return;
+  }
+  if (!commit) return;
+  currentHead = commit;
+  if (hold) pending.set(commit, null);
+  process.send("updated");
+});
 
 const owner = { id: 99, login: "studio" };
 const repository = {
@@ -26,7 +42,18 @@ export function github(url, headers) {
     return response;
   }
 
-  switch (decodeURIComponent(url.pathname)) {
+  const path = decodeURIComponent(url.pathname);
+  const sha = path.split("/").at(-1);
+  if (
+    path.startsWith("/repos/studio/storefront/commits/") &&
+    pending.has(sha)
+  ) {
+    return new Promise((resolve) => {
+      pending.set(sha, () => resolve(json({ sha })));
+      process.send("checking");
+    });
+  }
+  switch (path) {
     case "/login/oauth/access_token":
       return json({
         access_token: "ghu_fixture",
@@ -77,7 +104,9 @@ export function github(url, headers) {
     case "/repos/studio/storefront/commits/" + "a".repeat(40):
       return json({ sha: "a".repeat(40) });
     case "/repos/studio/storefront/branches/main":
-      return json({ name: "main", commit: { sha: "a".repeat(40) } });
+      return json({ name: "main", commit: { sha: currentHead } });
+    case "/repos/studio/storefront/commits/" + currentHead:
+      return json({ sha: currentHead });
     case "/repos/studio/storefront/branches/release/api":
       return json({ name: "release/api", commit: { sha: "b".repeat(40) } });
     case "/repos/studio/storefront/commits/" + "b".repeat(40):

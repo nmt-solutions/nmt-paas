@@ -25,8 +25,8 @@ The warnings are conservative because the platform cannot infer compatibility
 from a commit. The selected action submits the release directly.
 
 - **Build and run** uses the [signed release path](source-releases.md).
-- **Build only** keeps the serving version in place. Production replacement
-  and automatic branch releases belong to Stories 27 and 26.
+- **Build only** keeps the serving version in place. [Automatic releases](automatic-releases.md)
+  also preserve an occupied slot. Production replacement belongs to Story 27.
 - **Publish job image** ends at verified publication and build cleanup. It
   never starts a task, changes the version of an existing run or resumes a
   held job. Job definitions, scheduling and execution are separate stories.

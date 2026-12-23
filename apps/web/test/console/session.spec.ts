@@ -16,6 +16,25 @@ async function registerRuntime(db: PGlite) {
 
 test.setTimeout(120_000);
 
+test("the console keeps source pushes closed while release checks are pending", async ({
+  request,
+  consoleApp: { origin },
+}) => {
+  const endpoint = origin + "/api/github/push";
+  const unavailable = await request.post(endpoint, { data: {} });
+  expect(unavailable.status()).toBe(503);
+  const browser = await request.post(endpoint, {
+    headers: { Origin: origin },
+    data: {},
+  });
+  expect(browser.status()).toBe(403);
+  const other = await request.post(
+    origin + "/api/trpc/project.requestRelease",
+    { data: {} },
+  );
+  expect(other.status()).toBe(403);
+});
+
 test.afterEach(({ consoleApp: { host } }) => {
   host.identity.mfa = true;
   host.identity.unavailable = false;

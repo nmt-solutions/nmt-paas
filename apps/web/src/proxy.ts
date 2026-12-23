@@ -51,6 +51,11 @@ function acceptsRequest(request: NextRequest) {
     if (type?.trim().toLowerCase() !== "application/json") return false;
   }
   const site = request.headers.get("sec-fetch-site");
+  // GitHub supplies no browser origin. Only this signed, sessionless POST
+  // may omit it. Keep the console host and JSON checks above.
+  if (path === "/api/github/push" && request.method === "POST") {
+    return !site && origin === null && !request.headers.has("cookie");
+  }
   return (
     (reading || origin === consoleUrl.origin) &&
     (!site || site === "same-origin")
