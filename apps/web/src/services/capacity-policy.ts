@@ -8,7 +8,6 @@ import type {
 } from "@repo/database/schema";
 import { decodeEvidence } from "./hardware-profiles";
 import { catalog, planTerms } from "./platform-catalog";
-import { SizeUnavailable } from "./service-hardware";
 
 type Start = typeof ResourceStarts.$inferSelect;
 type Inventory = typeof NodeOccupancy.$inferSelect;
@@ -106,7 +105,7 @@ export function startDemand(request: Start, evidence: unknown) {
       item.profileId === hardware.profileId &&
       item.storageBytes === hardware.storageBytes,
   )?.measurements;
-  if (!measurements) throw new SizeUnavailable();
+  if (!measurements) return null;
 
   const { p99 } = measurements;
   // Platform work is shared. A light profile must not lower the safety

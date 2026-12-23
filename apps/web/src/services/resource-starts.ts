@@ -127,10 +127,11 @@ const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone '
 
 async function reserve(tx: Transaction, request: Start, evidence: unknown) {
   const { workload } = request;
-  const { hostId, bundleDigest, platform, allocation } = startDemand(
-    request,
-    evidence,
-  );
+  const demand = startDemand(request, evidence);
+  if (!demand) {
+    return outcome(tx, request, "rejected", "size");
+  }
+  const { hostId, bundleDigest, platform, allocation } = demand;
 
   const [node] = await tx
     .select()
@@ -392,12 +393,17 @@ export function releasePlatformWork(
 }
 
 export const retryWaitingStarts = Effect.fn("retryWaitingStarts")(function* () {
+  // A cancellation or retirement can hold a row across the deadline. Leave
+  // it for the next pass without delaying unrelated owners' reservations.
   yield* Effect.tryPromise({
     try: () =>
-      database
-        .update(starts)
-        .set({ state: "expired", reason: null })
-        .where(expiredWait),
+      database.update(starts).set({ state: "expired", reason: null })
+        .where(sql`(${starts.ownerId}, ${starts.requestId}) in (
+          select ${starts.ownerId}, ${starts.requestId}
+          from ${starts}
+          where ${expiredWait}
+          for update skip locked
+        )`),
     catch: () => new DefinitionUnavailable(),
   });
   const waiting = yield* Effect.tryPromise({
@@ -405,7 +411,12 @@ export const retryWaitingStarts = Effect.fn("retryWaitingStarts")(function* () {
       database
         .select()
         .from(starts)
-        .where(eq(starts.state, "waiting"))
+        .where(
+          and(
+            eq(starts.state, "waiting"),
+            sql`${starts.deadline} > clock_timestamp()`,
+          ),
+        )
         .orderBy(starts.deadline),
     catch: () => new DefinitionUnavailable(),
   });

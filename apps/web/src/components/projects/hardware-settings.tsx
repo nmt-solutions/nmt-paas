@@ -117,8 +117,14 @@ function HardwareForm({
       retry: false,
       staleTime: 0,
       gcTime: 0,
-      refetchInterval: (query) =>
-        query.state.data?.state === "waiting" ? 2500 : false,
+      refetchInterval: (query) => {
+        // The same owner can release or cancel a request in another tab.
+        const state = query.state.data?.state;
+        const held = state === "reserved" || state === "recovery";
+        return activation.publicWorkloads || held || state === "waiting"
+          ? 2500
+          : false;
+      },
     }),
   );
   const [profileId, setProfileId] = useState<string>();

@@ -3,16 +3,16 @@
 ## Approved acceptance boundaries
 
 - The primary [console journey](console-status-and-logs.md) requests starts
-  for competing production services, reloads status and the deadline, releases
-  capacity and observes another request take it. A separate deadline case
+  for competing production services, reloads status and the deadline, checks
+  release across tabs and observes another request take capacity. A deadline case
   checks expiry. The disposable browser setup cannot establish concurrent
   PostgreSQL locking or physical isolation.
 - The authenticated project API and disposable PostgreSQL exercise ownership,
-  concurrent starts across projects and users, replay, rollback and stale
-  evidence under contention. Observe the resulting reservations, allowance,
+  concurrent starts across projects and users, replay, rollback, locked
+  expirations and stale evidence. Observe the resulting reservations, allowance,
   retained data and ability to admit more work. This cannot verify presentation.
 - The catalog and signed node evidence contracts check physical and account
-  limits, measured overhead, exact boundaries and invalid approvals. Synthetic
+  limits, withdrawn measurements, exact boundaries and invalid approvals. Synthetic
   evidence establishes no real capacity, execution or provider readiness.
 
 ## Requesting a start
@@ -34,9 +34,12 @@ execution, deployment, task submission, lease or usage charge in this step.
   local time. **Cancel request** withdraws it. The server retries waiting
   requests every five seconds while admission is open, including after a
   restart. The open dialog refreshes every 2.5 seconds. After 900 seconds a
-  waiting request expires. Request a fresh start to try again.
+  waiting request expires. A locked, expired request is skipped until the
+  next pass so other owners can proceed. Request a fresh start to try again.
 - Exhausted owners can inspect **View allowance**. A lost size entitlement
-  requires a new eligible selection. Existing data stays intact.
+  requires a new eligible selection. If measurements are withdrawn while a
+  start waits, the request is rejected. Restoring evidence requires a new
+  start request. Existing data stays intact.
 
 ## Admission contract
 

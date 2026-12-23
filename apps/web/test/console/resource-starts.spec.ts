@@ -79,8 +79,29 @@ test("competing starts share capacity, survive reload and never imply a running 
   await expect(dialog.locator("time")).toHaveAttribute("datetime", deadline!);
   await close.click();
   await hardware.click();
-  await dialog.getByRole("button", { name: "Release reservation" }).click();
-  await expect(state).toContainText("Reservation released");
+  const secondTab = await page.context().newPage();
+  try {
+    await secondTab.goto(origin + "/projects");
+    await secondTab.getByRole("button", { name: "Hardware for Store" }).click();
+    const otherDialog = secondTab.getByRole("dialog");
+    await expect(otherDialog.getByRole("status")).toContainText(
+      "Hardware reserved",
+    );
+    await otherDialog
+      .getByRole("button", { name: "Release reservation" })
+      .click();
+    await expect(otherDialog.getByRole("status")).toContainText(
+      "Reservation released",
+    );
+    await expect(state).toContainText("Reservation released", {
+      timeout: 10_000,
+    });
+    await expect(
+      dialog.getByRole("button", { name: "Release reservation" }),
+    ).toHaveCount(0);
+  } finally {
+    await secondTab.close();
+  }
   await close.click();
   await other.click();
   await expect(state).toContainText("Hardware reserved", { timeout: 15_000 });

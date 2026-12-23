@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 import { Client } from "pg";
 import { testNode } from "../../../tests/preflight-fixture";
@@ -241,6 +242,39 @@ test("a blocked start rechecks signed evidence, remaining CU-hours and the origi
   }
 });
 
+test("a locked expired request cannot block another owner's reservation", async () => {
+  const { service, refresh, retry } = await fixture();
+  const expired = await service(randomUUID());
+  const ready = await service(randomUUID());
+  await refresh({ storage: false });
+  assert.equal((await expired.start()).state, "waiting");
+  assert.equal((await ready.start()).state, "waiting");
+  await db.query(
+    `UPDATE "ResourceStarts" SET deadline = now() - interval '1 second'
+     WHERE "ownerId" = $1`,
+    [expired.ownerId],
+  );
+  await refresh({ storage: true });
+
+  await db.query("BEGIN");
+  let sweep: Promise<void> | undefined;
+  try {
+    await db.query(
+      'SELECT "requestId" FROM "ResourceStarts" WHERE "ownerId" = $1 FOR UPDATE',
+      [expired.ownerId],
+    );
+    sweep = retry();
+    await Promise.race([sweep, delay(2000, undefined, { ref: false })]);
+    assert.equal((await ready.read())?.state, "reserved");
+    assert.equal((await expired.read())?.state, "expired");
+  } finally {
+    await db.query("ROLLBACK");
+    await sweep;
+  }
+  await retry();
+  assert.equal((await expired.start()).state, "expired");
+});
+
 test("a replay cannot resize, supersede, cancel or release another start, including one awaiting recovery", async () => {
   const { run, service } = await fixture();
   const customer = await service(randomUUID());
@@ -475,6 +509,31 @@ test("six Free frontends leave build room but cannot overrun steady or total act
   assert.equal((await task.read())?.state, "reserved");
   assert.equal((await denied.read())?.state, "waiting");
   await denied.cancel();
+});
+
+test("withdrawing the measurements rejects a waiting start even when its saved size remains valid", async () => {
+  const { service, refresh, retry, evidence } = await fixture();
+  const app = await service(randomUUID());
+  await refresh({ network: false });
+  const waiting = await app.start();
+  assert.equal(waiting.state, "waiting");
+
+  const profile = evidence.profiles.find(
+    (item) =>
+      item.workload === "frontend" && item.profileId === app.input.profileId,
+  )!;
+  const measurements = profile.measurements;
+  Object.assign(profile, { measurements: undefined });
+  await refresh({ network: true });
+  await retry();
+  const rejected = await app.read();
+  assert.equal(rejected?.state, "rejected");
+  assert.equal(rejected?.reason, "size");
+
+  // Restored evidence needs a fresh request from the customer.
+  profile.measurements = measurements;
+  await retry();
+  assert.deepEqual(await app.start(), rejected);
 });
 
 test("a queued request loses its size on downgrade and never turns into a smaller reservation", async () => {
