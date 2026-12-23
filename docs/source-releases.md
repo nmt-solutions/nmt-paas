@@ -12,7 +12,7 @@ Keep public workloads, release admission and provider activation closed. Issues 
 
 ## Owner workflow
 
-Save the production repository and branch in **Source** and choose a verified size under **Hardware**. The release dialog shows the full selected commit. **Build and run** requests that specific selection. A changed branch head requires saving Source again. A replay of the same owner and request ID retains its original meaning. Credentials, log text, image names, build profiles and runtime options are absent from the customer request.
+Save the production repository and branch in **Source** and choose a verified size under **Hardware**. The release dialog shows the full selected commit. **Build and run** requests that specific selection. See [Apply a production release](apply-releases.md) for warnings, force, job images and the owner CLI. A changed branch head requires saving Source again. A replay of the same owner and request ID retains its original meaning. Credentials, log text, image names, build profiles and runtime options are absent from the customer request.
 
 A release can wait for account or node capacity for up to 900 seconds. **Build log** shows bounded platform events from the durable request and signed observations, including cleanup and the verified digest. It never renders raw repository output. The display expires after the plan's log retention period. The private cleanup proof and immutable identities remain with the reservation.
 

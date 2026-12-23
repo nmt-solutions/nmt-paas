@@ -68,6 +68,7 @@ type ConsoleWorker = {
     | "execution"
     | "recovery"
     | "release"
+    | "apply"
     | "bindings"
     | "domains"
     | "capacity";
@@ -77,7 +78,9 @@ export const test = base.extend<object, ConsoleWorker>({
   channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
   integrations: ["identity", { scope: "worker", option: true }],
   consoleApp: [
-    async ({ integrations }, use) => {
+    async ({ integrations: suite }, use) => {
+      // Apply tests have their own owner, registry and node clock.
+      const integrations = suite === "apply" ? "release" : suite;
       // Only copy application inputs. Next and dotenv must never load a developer's .env.
       // Match apps/web's depth so the same reviewed catalog resolves in both.
       const root = await mkdtemp(resolve("../../.console-e2e-"));

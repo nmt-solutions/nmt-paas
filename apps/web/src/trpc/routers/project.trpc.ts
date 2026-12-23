@@ -13,6 +13,7 @@ import {
   ReleaseTarget,
   releasesEnabled,
   ReleaseRequest,
+  ReviewChanged,
   requestRelease,
   releaseStatus,
 } from "@/services/source-releases";
@@ -81,8 +82,15 @@ function definitionError(
     | SizeUnavailable
     | StartInProgress
     | StorageLimit
+    | ReviewChanged
     | SourceUnavailable,
 ) {
+  if (error._tag === "ReviewChanged") {
+    return new TRPCError({
+      code: "CONFLICT",
+      message: "Review the current release details and try again.",
+    });
+  }
   if (error._tag === "DomainUnavailable") {
     return new TRPCError({
       code: "BAD_REQUEST",

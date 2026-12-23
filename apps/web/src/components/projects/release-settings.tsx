@@ -21,21 +21,36 @@ export function ReleaseSettings({
   service: { id: string; name: string };
 }) {
   const [open, setOpen] = useState(false);
+  const [requestId, setRequestId] = useState("");
+  const [reviewed, setReviewed] = useState("");
   const trpc = useTRPC();
   const target = { projectId, serviceId: service.id };
   const status = useQuery(
-    trpc.project.releaseStatus.queryOptions(target, {
-      enabled: open,
-      retry: false,
-      gcTime: 0,
-      staleTime: 0,
-      refetchInterval: open ? 2000 : false,
-    }),
+    trpc.project.releaseStatus.queryOptions(
+      { ...target, requestId },
+      {
+        enabled: open,
+        retry: false,
+        gcTime: 0,
+        staleTime: 0,
+        refetchInterval: open ? 2000 : false,
+      },
+    ),
   );
   const request = useMutation(
     trpc.project.requestRelease.mutationOptions({
-      onSuccess: async () => {
-        await status.refetch();
+      onSettled: async (result, _error, submitted) => {
+        setReviewed("");
+        // A lost reply can follow a committed reservation. Keep the same
+        // request ID until the console can account for that submission.
+        const saved = result ?? (await status.refetch()).data?.requested;
+        if (
+          saved?.requestId === submitted.requestId &&
+          saved.review === submitted.review &&
+          saved.decision === submitted.decision
+        ) {
+          setRequestId(crypto.randomUUID());
+        }
       },
     }),
   );
@@ -47,11 +62,14 @@ export function ReleaseSettings({
     }),
   );
   const data = status.isError ? null : status.data;
+  const needsReview = !!data?.proposal.warnings.length;
   return (
     <Dialog
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
+        if (value) setRequestId(crypto.randomUUID());
+        setReviewed("");
         request.reset();
         control.reset();
       }}
@@ -77,6 +95,12 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.proposal.held > 0 && (
+              <p className="-mt-2 text-muted-foreground">
+                {data.proposal.held} job{" "}
+                {data.proposal.held === 1 ? "release" : "releases"} on hold
+              </p>
+            )}
             {data.provenance?.problem && (
               <p className="-mt-2 text-muted-foreground">
                 {data.provenance.message}
@@ -105,7 +129,9 @@ export function ReleaseSettings({
               </div>
             )}
             <div className="grid min-w-0 gap-1 border-t pt-3">
-              <span className="text-muted-foreground">Selected commit</span>
+              <span className="wrap-anywhere text-muted-foreground">
+                {data.repository} · {data.branch}
+              </span>
               <code className="wrap-anywhere text-xs">{data.commit}</code>
             </div>
             {!data.enabled ? (
@@ -115,26 +141,58 @@ export function ReleaseSettings({
             ) : (
               !data.busy &&
               data.commit && (
-                <Button
-                  disabled={request.isPending}
-                  onClick={() =>
-                    request.mutate({
-                      ...target,
-                      buildOnly: !!data.serving,
-                      selection: data.selection,
-                      requestId: crypto.randomUUID(),
-                    })
-                  }
-                >
-                  {request.isPending
-                    ? "Requesting…"
-                    : data.serving
-                      ? "Build only"
-                      : "Build and run"}
-                </Button>
+                <>
+                  {needsReview && (
+                    <div className="grid gap-2">
+                      {data.proposal.warnings.map((warning) => (
+                        <p key={warning}>{warning}</p>
+                      ))}
+                      <label className="flex items-center gap-2 font-medium">
+                        <input
+                          type="checkbox"
+                          checked={reviewed === data.proposal.review}
+                          onChange={(event) =>
+                            setReviewed(
+                              event.target.checked ? data.proposal.review : "",
+                            )
+                          }
+                        />
+                        {data.proposal.decision === "force"
+                          ? "Force apply"
+                          : "I reviewed this change"}
+                      </label>
+                    </div>
+                  )}
+                  <Button
+                    disabled={
+                      request.isPending ||
+                      (needsReview && reviewed !== data.proposal.review)
+                    }
+                    onClick={() =>
+                      request.mutate({
+                        ...target,
+                        buildOnly: data.proposal.buildOnly,
+                        selection: data.selection,
+                        requestId,
+                        decision: data.proposal.decision,
+                        review: data.proposal.review,
+                      })
+                    }
+                  >
+                    {request.isPending
+                      ? "Requesting…"
+                      : data.proposal.job
+                        ? "Publish job image"
+                        : data.serving
+                          ? "Build only"
+                          : "Build and run"}
+                  </Button>
+                </>
               )
             )}
-            {request.isError && <p role="alert">{request.error.message}</p>}
+            {request.isError && request.variables.requestId === requestId && (
+              <p role="alert">{request.error.message}</p>
+            )}
             {data.controls.map((item) => (
               <div key={item.requestId} className="flex flex-wrap gap-2">
                 {(item.build ? data.checkBuild : data.checkService) && (
@@ -169,6 +227,18 @@ export function ReleaseSettings({
                   Provenance
                 </summary>
                 <div className="mt-2 grid gap-1 text-xs text-muted-foreground wrap-anywhere">
+                  <span>
+                    Release <code>{data.provenance.releaseId}</code>
+                  </span>
+                  {data.provenance.apply?.decision === "apply" && (
+                    <span>Applied without warnings</span>
+                  )}
+                  {data.provenance.apply?.decision === "acknowledge" && (
+                    <span>Change acknowledged</span>
+                  )}
+                  {data.provenance.apply?.decision === "force" && (
+                    <span>Force applied</span>
+                  )}
                   <span>
                     {data.provenance.repository} · {data.provenance.branch}
                   </span>
