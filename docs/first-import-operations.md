@@ -8,8 +8,9 @@ Older callers that omit the project name or branch retain the repository-derived
 project name and repository default branch. Existing-app redeploy resolves a fresh
 GitHub commit from the previous deployment's branch; it does not reuse its old SHA.
 
-GitHub installation/repository access and the selected branch's current commit
-are resolved before opening a PostgreSQL transaction. Environment values are
+The repository ID, owner and name must match a repository listed by the
+owner's GitHub installation. The console resolves the selected branch's
+current commit before opening a PostgreSQL transaction. Environment values are
 encrypted using the existing AES-256-GCM `iv:authTag:ciphertext` format and the
 existing encryption key. One transaction creates the project with its single
 [production environment](project-services.md), app, production domain,
@@ -59,6 +60,7 @@ authenticated tRPC caller. GitHub HTTP responses and host enqueue acknowledgment
 are fixtures. Coverage includes a nondefault branch with a slash, the submitted
 name and full configuration, the production domain, every other setup write,
 deferred commit rejection, rollback/retry, inaccessible repository/branch, fresh
-redeploy commits, input/auth rejection, legacy defaults, and absence of an open
+redeploy commits, mismatched repository identities, input/auth rejection,
+legacy defaults, and absence of an open
 database transaction at repository/commit/host network boundaries. It is not a
 live WorkOS/GitHub, real Redis/BullMQ, Docker, or browser interaction test.

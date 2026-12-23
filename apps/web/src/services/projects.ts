@@ -8,7 +8,7 @@ import { createProjectImport } from "@repo/database/access-layer/project-import.
 import { TRPCError } from "@trpc/server";
 import { Octokit } from "octokit";
 import { encrypt } from "./env-vars";
-import { getUserGithubOctokit } from "./github";
+import { getUserGithubOctokit, installationRepositories } from "./github";
 import { admissionError } from "./deployment-dispatch";
 
 export const deployProject = async (params: {
@@ -149,24 +149,28 @@ export const initializeNewProjectAndDeploy = async ({
   };
   submission: Submission;
 }) => {
-  const { octokit } = await getUserGithubOctokit(userId);
-
-  const { data: repoData, error: repoError } = await tryCatch(
-    octokit.request("GET /repos/{owner}/{repo}", { owner, repo }),
+  // A public repository can be readable without belonging to this installation.
+  // Bind the ID we persist to the same owner and name used to resolve the commit.
+  const { data: installation } = await tryCatch(
+    installationRepositories(userId),
+  );
+  const repository = installation?.repositories.find(
+    (item) =>
+      item.id === repoId &&
+      item.owner.login.toLowerCase() === owner.toLowerCase() &&
+      item.name.toLowerCase() === repo.toLowerCase(),
   );
 
-  if (repoError) {
+  if (!installation || !repository) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Repository not found",
     });
   }
 
-  const repository = repoData.data;
-
   const selectedBranch = branch ?? repository.default_branch;
   const { data: commitsData, error: commitsError } = await tryCatch(
-    octokit.request("GET /repos/{owner}/{repo}/commits/{ref}", {
+    installation.octokit.request("GET /repos/{owner}/{repo}/commits/{ref}", {
       owner: repository.owner.login,
       repo: repository.name,
       ref: selectedBranch,
@@ -185,7 +189,7 @@ export const initializeNewProjectAndDeploy = async ({
       createProjectImport({
         submission,
         userId,
-        repoId,
+        repoId: repository.id,
         projectName: projectName ?? `${repository.name.toLowerCase()}-project`,
         appName: repository.name.toLowerCase().replace(" ", "-"),
         branch: selectedBranch,

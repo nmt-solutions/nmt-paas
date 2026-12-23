@@ -27,6 +27,17 @@ export function github(url, headers) {
   }
 
   switch (decodeURIComponent(url.pathname)) {
+    case "/login/oauth/access_token":
+      return json({
+        access_token: "ghu_fixture",
+        token_type: "bearer",
+        scope: "",
+      });
+    case "/user/installations":
+      return json({
+        total_count: 1,
+        installations: [{ id: 456, app_id: 1, suspended_at: null }],
+      });
     case "/apps/console":
       return json({ id: 1, name: "Console", slug: "console" });
     case "/app/installations/456":

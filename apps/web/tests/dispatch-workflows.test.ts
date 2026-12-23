@@ -226,16 +226,25 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   else if (url.pathname.endsWith("/commits/main"))
     data = { sha: "a".repeat(40) };
   else if (
-    url.pathname === "/repos/fixture-owner/repo" ||
+    url.pathname === "/installation/repositories" ||
     url.pathname === "/repositories/12345"
-  )
-    data = {
+  ) {
+    const repository = {
       id: 12345,
       name: "repo",
-      owner: { login: "fixture-owner" },
+      owner: { id: 99, login: "fixture-owner" },
       default_branch: "main",
     };
-  else throw new Error(`Unexpected GitHub request ${url.pathname}`);
+    const repositories = [
+      repository,
+      { ...repository, id: 12346, name: "frontend" },
+      { ...repository, id: 12347, name: "backend" },
+    ];
+    data =
+      url.pathname === "/installation/repositories"
+        ? { total_count: repositories.length, repositories }
+        : repository;
+  } else throw new Error(`Unexpected GitHub request ${url.pathname}`);
   const response = Response.json(data);
   Object.defineProperty(response, "url", { value: url.toString() });
   return response;
@@ -689,8 +698,8 @@ test(
     const projectOwner = await owner("project-retired-pending-owner");
     hostMode = "unavailable";
     const requests = [
-      { ...input, repoId: 12346, submissionId: randomUUID() },
-      { ...input, repoId: 12347, submissionId: randomUUID() },
+      { ...input, repoId: 12346, repo: "frontend", submissionId: randomUUID() },
+      { ...input, repoId: 12347, repo: "backend", submissionId: randomUUID() },
     ];
     const admissions = [];
     for (const request of requests) {

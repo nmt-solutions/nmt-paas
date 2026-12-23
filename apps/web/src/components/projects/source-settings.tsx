@@ -72,7 +72,7 @@ export function SourceSettings(props: SourceProps) {
                   Check your GitHub connection.
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <ConnectGithub />
+                  <ConnectGithub serviceId={service.id} />
                   <Button
                     variant="outline"
                     onClick={() => void repositories.refetch()}

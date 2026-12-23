@@ -1,14 +1,12 @@
 "use client";
 
+import { githubReturnPath } from "@/components/github/connect-github";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
 import { useMutation } from "@tanstack/react-query";
 import { GitBranch, Loader2 } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useRef } from "react";
-
-const importPage = "/projects/new?source=github";
 
 const ConnectGithub = ({
   searchParams,
@@ -42,7 +40,7 @@ const ConnectGithub = ({
     submittedCallback.current = callback;
     mutate(
       { installationId, state, code },
-      { onSuccess: () => router.replace(importPage) },
+      { onSuccess: () => router.replace(githubReturnPath()) },
     );
   }, [installationId, state, code, mutate, router]);
 
@@ -56,12 +54,13 @@ const ConnectGithub = ({
           <div className="mt-5">
             <h1 className="text-xl font-semibold">GitHub connection failed</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Return to the import screen and reconnect GitHub.
+              Go back and reconnect GitHub.
             </p>
-            <Button className="mt-5" asChild>
-              <Link href={importPage} replace>
-                Back to import
-              </Link>
+            <Button
+              className="mt-5"
+              onClick={() => router.replace(githubReturnPath())}
+            >
+              Go back
             </Button>
           </div>
         ) : (

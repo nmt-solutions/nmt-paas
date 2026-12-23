@@ -6,7 +6,24 @@ import { useTRPC } from "@/trpc/client";
 import toast from "../toast/toast";
 import { Button } from "../ui/button";
 
-const ConnectGithub = () => {
+// Keep only a navigation hint in this tab. The callback verifies the user
+// and the project list determines which services they may open.
+const sourceKey = "github.sourceService";
+
+export function githubReturnPath() {
+  try {
+    const serviceId = sessionStorage.getItem(sourceKey);
+    sessionStorage.removeItem(sourceKey);
+    if (serviceId) {
+      return `/projects?source=${encodeURIComponent(serviceId)}`;
+    }
+  } catch {
+    // Storage can be unavailable in private browsing.
+  }
+  return "/projects/new?source=github";
+}
+
+const ConnectGithub = ({ serviceId }: { serviceId?: string }) => {
   const trpc = useTRPC();
   const { mutate: connectGithub, isPending } = useMutation(
     trpc.github.connectGithub.mutationOptions(),
@@ -22,6 +39,15 @@ const ConnectGithub = () => {
       },
       onSuccess: (res) => {
         if (res.redirect) {
+          try {
+            if (serviceId) {
+              sessionStorage.setItem(sourceKey, serviceId);
+            } else {
+              sessionStorage.removeItem(sourceKey);
+            }
+          } catch {
+            // GitHub authorization still works without tab storage.
+          }
           window.location.href = res.url;
         }
       },

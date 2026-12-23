@@ -8,6 +8,7 @@ import {
   Server,
 } from "lucide-react";
 import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectServices } from "@repo/database/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -114,6 +115,8 @@ export function ServiceRow({
   >;
   projectId: number;
 }) {
+  const router = useRouter();
+  const resumeSource = useSearchParams().get("source") === service.id;
   const [editing, setEditing] = useState(false);
   const option = options.find(({ kind }) => kind === service.kind);
   if (!option) return null;
@@ -144,11 +147,16 @@ export function ServiceRow({
           Source
         </Button>
       )}
-      {editing && (
+      {service.kind !== "database" && (editing || resumeSource) && (
         <SourceSettings
           projectId={projectId}
           service={service}
-          onClose={() => setEditing(false)}
+          onClose={() => {
+            setEditing(false);
+            if (resumeSource) {
+              router.replace("/projects", { scroll: false });
+            }
+          }}
         />
       )}
     </div>

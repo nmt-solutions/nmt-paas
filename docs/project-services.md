@@ -18,9 +18,9 @@
 
 - The primary browser journey follows an owner from **Projects** to each
   code service, saves different source settings, reloads and checks the
-  deployed branches and retained commands. It covers empty and imported
-  projects, phone layout and denied repository access. It cannot establish
-  transaction ordering.
+  deployed branches and retained commands. It covers returning from GitHub
+  to the same service, empty and imported projects, phone layout and denied
+  repository access. It cannot establish transaction ordering.
 - Authenticated tRPC and disposable PostgreSQL check current ownership,
   production-only writes, rollback and the absence of deployment or compute
   changes from saving settings. These checks cannot assess presentation.
@@ -60,7 +60,9 @@ required production environment ID on the project itself. Its lifetime matches
 the project. This release provides no preview or staging creation.
 
 In **Projects**, choose **Source** on a frontend, backend or job service.
-Connect GitHub if needed and select a repository. Keep **Use default branch**
+Connecting GitHub in the same tab reopens that service's settings. If the
+browser blocks tab storage, return to **Projects** and reopen **Source**.
+Select a repository. Keep **Use default branch**
 checked to follow the repository default or clear it and enter an exact
 branch name. Use `.` for the repository root or a relative directory such
 as `apps/web`. Enter the install, build and start commands you need.

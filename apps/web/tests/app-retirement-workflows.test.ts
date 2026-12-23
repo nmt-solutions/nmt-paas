@@ -72,6 +72,9 @@ Object.assign(process.env, {
   NEXT_PUBLIC_WORKOS_REDIRECT_URI: "http://localhost:3000/api/auth/callback",
   GITHUB_APP_ID: "123",
   GITHUB_APP_SLUG: "fixture-app",
+  // The worker validates registry credentials even for local cleanup.
+  GITHUB_USER_NAME: "fixture-owner",
+  GITHUB_PAT: "unused-registry-credential",
   GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 })
     .privateKey.export({ type: "pkcs8", format: "pem" })
     .toString(),

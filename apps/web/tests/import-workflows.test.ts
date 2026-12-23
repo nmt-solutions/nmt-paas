@@ -103,19 +103,23 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
       201,
     );
   if (
-    url.pathname === "/repos/fixture-owner/fixture-repo" ||
+    url.pathname === "/installation/repositories" ||
     url.pathname === "/repositories/12345"
   ) {
     await observeTransactions("GitHub repository");
     if (repositoryUnavailable)
       return json({ message: "fixture-secret access denied" }, 404);
-    return json({
+    const repository = {
       id: 12345,
       name: "fixture-repo",
-      owner: { login: "fixture-owner" },
+      owner: { id: 99, login: "fixture-owner" },
       html_url: "https://github.com/fixture-owner/fixture-repo",
       default_branch: "main",
-    });
+    };
+    if (url.pathname === "/installation/repositories") {
+      return json({ total_count: 1, repositories: [repository] });
+    }
+    return json(repository);
   }
   if (
     decodeURIComponent(url.pathname) ===
@@ -232,6 +236,26 @@ test("first import preserves the submitted name, nondefault branch, and complete
     { boundary: "GitHub commit", count: 0 },
     { boundary: "deployment host", count: 0 },
   ]);
+});
+
+test("an import requires the selected repository ID, owner and name to match the installation", async () => {
+  const caller = await owner("import-identity");
+  const queuedBefore = queued.length;
+  for (const change of [
+    { repoId: 67890 },
+    { owner: "other-owner" },
+    { repo: "other-repo" },
+  ]) {
+    await assert.rejects(
+      caller.deployment.deploy({ ...importInput, ...change }),
+      {
+        code: "BAD_REQUEST",
+        message: "Repository not found",
+      },
+    );
+  }
+  assert.deepEqual(await caller.project.list(), []);
+  assert.equal(queued.length, queuedBefore);
 });
 
 test("imported apps accept only production environment variables", async () => {

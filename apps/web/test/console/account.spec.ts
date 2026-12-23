@@ -50,7 +50,7 @@ test("an incomplete GitHub connection leads back to the import screen", async ({
   await expect(
     page.getByRole("heading", { name: "GitHub connection failed" }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Back to import" }).click();
+  await page.getByRole("button", { name: "Go back" }).click();
   await expect(
     page.getByRole("button", { name: "Connect GitHub", exact: true }),
   ).toBeVisible();

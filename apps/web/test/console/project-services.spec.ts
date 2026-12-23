@@ -45,6 +45,46 @@ test("an owner can create an empty project without connecting GitHub", async ({
   await expect(project.getByText(/preview|staging/i)).toHaveCount(0);
 });
 
+test("connecting GitHub returns to the chosen service instead of starting a project", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_connect_source";
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "New project" }).click();
+  await page.getByLabel("Project name").fill("Orchard");
+  await page.getByRole("checkbox", { name: "Frontend" }).check();
+  await page.getByRole("checkbox", { name: "Backend" }).check();
+  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("button", { name: "Source for Backend" }).click();
+
+  // Return through the real callback with the state issued by the console.
+  await page.route("https://github.com/**", async (route) => {
+    const start = new URL(route.request().url());
+    const callback = new URL("/connect/github", origin);
+    callback.searchParams.set("state", start.searchParams.get("state") ?? "");
+    callback.searchParams.set("installation_id", "456");
+    callback.searchParams.set("code", "fixture-code");
+    await route.fulfill({
+      status: 302,
+      headers: { location: callback.href },
+    });
+  });
+  const dialog = page.getByRole("dialog", { name: "Backend source" });
+  await dialog.getByRole("button", { name: "Connect GitHub" }).click();
+  await expect(dialog.getByLabel("GitHub repository")).toBeVisible({
+    timeout: 15_000,
+  });
+  await dialog
+    .getByLabel("GitHub repository")
+    .selectOption({ label: "studio/storefront" });
+  await dialog.getByRole("button", { name: "Save source" }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page.getByText("main", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("an owner saves a production source on a phone without starting work", async ({
   page,
   consoleApp: { origin, host, db },

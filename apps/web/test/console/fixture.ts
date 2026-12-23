@@ -152,6 +152,8 @@ export const test = base.extend<object, ConsoleWorker>({
             WORKOS_COOKIE_PASSWORD: randomBytes(32).toString("hex"),
             GITHUB_APP_ID: "1",
             GITHUB_APP_SLUG: "console",
+            GITHUB_APP_CLIENT_ID: "Iv1.console",
+            GITHUB_APP_CLIENT_SECRET: "fixture-oauth-secret",
             GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", {
               modulusLength: 2048,
               privateKeyEncoding: { type: "pkcs8", format: "pem" },
