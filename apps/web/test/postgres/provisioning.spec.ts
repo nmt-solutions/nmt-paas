@@ -185,6 +185,13 @@ test("an owner provisions a private database without an application and keeps da
   );
   const path = `${origin}/api/projects/${projectId}/services/${serviceId}/postgres`;
   const scope = { environmentId, requestId, executionId };
+  // Ordinary PostgreSQL approval alone does not approve private backups.
+  await expect(dialog.getByText(/^Backups ·/)).toHaveCount(0);
+  const snapshot = await page.request.post(path, {
+    headers: { Origin: origin },
+    data: { ...scope, action: "snapshot", submissionId: guest.volumeId },
+  });
+  expect(snapshot.status()).toBe(404);
   expect(guest.volumeId).toBe(first.volumeId);
   expect(guest.executionId).not.toBe(first.executionId);
   for (const target of [

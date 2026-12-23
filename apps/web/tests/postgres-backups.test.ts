@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { backupBucket } from "../test/console/backup-store";
+import { privateBackupStore } from "../src/services/backup-objects";
+import { backupPolicy } from "../src/services/postgres-backup-policy";
+
+test("the owner shares backup bytes and manual slots across databases without shortening protected retention", () => {
+  for (const [plan, gb, slots, hours, days] of [
+    ["Free", 8, 1, 24, 3],
+    ["Starter", 64, 100, 6, 8],
+    ["Pro", 512, 100, 1, 31],
+  ] as const) {
+    const day = 86_400_000;
+    const now = days * day;
+    const bytes = gb * 1_000_000_000;
+    const policy = backupPolicy(plan, now, {
+      bytes: bytes - 10,
+      snapshots: slots,
+    });
+    assert.equal(policy.canStore(10), true);
+    assert.equal(policy.canStore(11), false);
+    assert.equal(policy.canSnapshot, false);
+    assert.equal(
+      backupPolicy(plan, now, { bytes: 0, snapshots: slots - 1 }).canSnapshot,
+      true,
+    );
+    assert.equal(policy.due(now - hours * 3_600_000 + 1), false);
+    assert.equal(policy.due(now - hours * 3_600_000), true);
+    assert.equal(policy.expiresAt, now + days * day);
+    const expired = { expiresAt: now, pinned: false };
+    assert.equal(policy.canExpire(expired, false), false);
+    assert.equal(policy.canExpire({ ...expired, pinned: true }, true), false);
+    assert.equal(
+      policy.canExpire({ ...expired, expiresAt: now + 1 }, true),
+      false,
+    );
+    assert.equal(policy.canExpire(expired, true), true);
+  }
+});
+
+test("a multi-object archive requires private signatures, the exact owner, every byte and separate recovery custody", async (t) => {
+  const bucket = await backupBucket();
+  t.after(bucket.close);
+  const dir = await mkdtemp(join(tmpdir(), "nmt-objects-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const keys = { v1: randomBytes(32).toString("hex") };
+  const store = privateBackupStore(bucket.settings, keys);
+  const scope = {
+    ownerId: "member",
+    projectId: 7,
+    environmentId: randomUUID(),
+    serviceId: randomUUID(),
+    volumeId: randomUUID(),
+    executionId: randomUUID(),
+    requestId: randomUUID(),
+    id: randomUUID(),
+    kind: "manual" as const,
+  };
+  const source = join(dir, "source");
+  const marker = Buffer.from("synthetic customer row");
+  const body = Buffer.alloc(9_000_000, marker);
+  await writeFile(source, body);
+  const manifest = await store.publish(scope, source, "v1", async () => {});
+  const entries = [...bucket.objects.entries()];
+  assert.ok(entries.length > 1);
+  assert.equal(
+    entries.reduce((n, [, value]) => n + value.length, 0),
+    manifest.bytes,
+  );
+  assert.ok(entries.every(([, value]) => !value.includes(marker)));
+  const [path, chunk] = entries[0]!;
+  assert.equal((await fetch(bucket.settings.endpoint + path)).status, 403);
+  const receive = (adapter = store, identity = scope) =>
+    adapter.read(identity, manifest, join(dir, randomUUID()));
+  await assert.rejects(
+    receive(
+      privateBackupStore(bucket.settings, {
+        v1: randomBytes(32).toString("hex"),
+      }),
+    ),
+  );
+  await assert.rejects(receive(store, { ...scope, ownerId: "other" }));
+  bucket.objects.delete(path);
+  await assert.rejects(receive());
+  bucket.objects.set(path, chunk.subarray(1));
+  await assert.rejects(receive());
+  bucket.objects.set(path, Buffer.alloc(chunk.length));
+  await assert.rejects(receive());
+  bucket.objects.set(path, chunk);
+  const output = join(dir, "received");
+  await store.read(scope, manifest, output);
+  assert.ok(body.equals(await readFile(output)));
+  await store.remove({ ...scope, serviceId: randomUUID() }, manifest);
+  assert.equal(bucket.objects.size, entries.length);
+  await store.remove(scope, manifest);
+  assert.equal(bucket.objects.size, 0);
+});
+
+test("a lost PUT reply is distinguishable from a rejected reservation and cannot release storage", async (t) => {
+  const bucket = await backupBucket();
+  t.after(bucket.close);
+  const dir = await mkdtemp(join(tmpdir(), "nmt-reply-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, "archive");
+  await writeFile(source, randomBytes(64));
+  const store = privateBackupStore(bucket.settings, {
+    v1: randomBytes(32).toString("hex"),
+  });
+  const scope = {
+    id: randomUUID(),
+    ownerId: "owner",
+    projectId: 1,
+    environmentId: randomUUID(),
+    serviceId: randomUUID(),
+    volumeId: randomUUID(),
+    requestId: randomUUID(),
+    executionId: randomUUID(),
+    kind: "scheduled" as const,
+  };
+  await assert.rejects(
+    store.publish(scope, source, "v1", async () => {
+      throw new Error("capacity");
+    }),
+    /capacity/,
+  );
+  assert.equal(bucket.objects.size, 0);
+  bucket.failure.losePutReply = true;
+  await assert.rejects(
+    store.publish(scope, source, "v1", async () => {}),
+    /Upload outcome unknown/,
+  );
+  assert.equal(bucket.objects.size, 1);
+});

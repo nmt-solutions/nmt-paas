@@ -18,7 +18,15 @@ import {
   buildGrant,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { confirmedIdleStop, PostgresAdmission } from "./postgres-admission";
+import {
+  confirmedIdleStop,
+  PostgresAdmission,
+  postgresBackupsEnabled,
+} from "./postgres-admission";
+import { lockAccountPlan } from "./account";
+import { backupView, requestBackup, sourceOf } from "./postgres-backups";
+import { monitorBackups } from "./postgres-backup-broker";
+import type { BackupAttachment } from "./postgres-physical";
 import { PostgresActivity } from "./postgres-activity";
 import { resizePostgres, suspendIdlePostgres } from "./bounded-executions";
 import { postgresSizes } from "./hardware-profiles";
@@ -66,12 +74,14 @@ export async function writer(
   image: string,
   grant?: string | { watch: string },
   allowIdle = false,
+  lockOwner = false,
 ) {
   const { ownerId, projectId, serviceId, environmentId } = target;
   const exact = "requestId" in target ? target : undefined;
   if (!exact && (!allowIdle || grant)) throw denied();
   const project = await lockProject(tx, ownerId, projectId);
   if (project.environmentId !== environmentId) throw denied();
+  if (lockOwner) await lockAccountPlan(tx, ownerId);
   // Read current terms without taking the account lock on every connected
   // client's heartbeat. The stop and start claims lock and recheck the plan.
   const [service] = await tx
@@ -254,6 +264,16 @@ const version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PostgresCommand = Schema.Union([
   Schema.Struct({
     ...PostgresTarget.fields,
+    action: Schema.Literal("snapshot"),
+    submissionId: uuid,
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
+    action: Schema.Literal("verify"),
+    backupId: uuid,
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
     action: Schema.Literal("resize"),
     version,
     choice: Schema.Union([
@@ -333,7 +353,14 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
             approval.image,
             undefined,
             input.action === "read" || input.action === "disable",
+            input.action === "snapshot" || input.action === "verify",
           );
+        const ready = !sleeping && usage?.pressure === "normal";
+        const source = sourceOf(target, run.volumeId);
+        if (input.action === "snapshot" || input.action === "verify") {
+          if (!approval.backups || !ready) throw denied();
+          return requestBackup(tx, source, plan, input);
+        }
         if (!canConnect && input.action === "enable") throw denied();
         const policy = await currentPostgresAccess(
           tx,
@@ -369,6 +396,9 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
         }
         return {
           sleeping,
+          backups: approval.backups
+            ? await backupView(tx, source, plan, ready)
+            : undefined,
           idle,
           compute: {
             cu: hardware.milliCu / 1000,
@@ -454,11 +484,11 @@ async function prepare(
 // A successful login alone cannot prove that a wider network is excluded.
 // Count every rule except explicit denials, including unparseable entries.
 async function verifyAttachments(client: Client) {
-  const { rows } = await client.query<{ address: string }>(`
+  const { rows } = await client.query<{ address: string }>(
+    `
     WITH rules AS (
-      SELECT address, user_name,
+      SELECT address, user_name, database,
         error IS NULL AND type = 'hostssl' AND auth_method = 'scram-sha-256'
-        AND database = ARRAY['postgres']
         AND netmask IN ('255.255.255.255', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
           AS single_host
       FROM pg_catalog.pg_hba_file_rules
@@ -466,13 +496,17 @@ async function verifyAttachments(client: Client) {
     )
     SELECT address FROM rules
     WHERE single_host AND user_name = ARRAY['nmt_consumer']
+      AND database = ARRAY['postgres']
       AND address <> host(inet_client_addr())
       AND (SELECT count(*) FROM rules) = 2
       AND EXISTS (
         SELECT FROM rules
         WHERE single_host AND user_name = ARRAY['postgres']
+          AND database = $1::text[]
           AND address = host(inet_client_addr())
-      )`);
+      )`,
+    [postgresBackupsEnabled ? ["postgres", "replication"] : ["postgres"]],
+  );
   const address = rows[0]?.address;
   if (!address || !addressKey(address)) throw denied();
   return address;
@@ -630,6 +664,7 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
   open: Connection,
   activity: PostgresActivity,
   volume: PostgresVolume = mountedPostgresVolume(command),
+  connection?: BackupAttachment,
 ) {
   const lifetime = yield* Effect.scope;
   const { monitor, grant, image, priorSeconds } = yield* authorizePostgres(
@@ -638,6 +673,18 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
     volume,
     lifetime,
   );
+  if (postgresBackupsEnabled) {
+    if (!connection) return yield* failure();
+    yield* Effect.forkScoped(
+      monitorBackups({
+        source: sourceOf(command, command.volumeId),
+        image,
+        grant,
+        monitor,
+        connection,
+      }),
+    );
+  }
   const refresh = Effect.tryPromise({
     try: async () => {
       const storage = await measureStorage(monitor, command, volume);

@@ -901,6 +901,20 @@ test("a database holds one admitted writer and cannot switch its retained disk a
   await assert.rejects(act("stop"));
 });
 
+// The transaction fixture has no SQL broker. Keep its real grants and
+// node identities, and seed only the initial readiness observations.
+async function observeReadyDatabases(...requests: string[]) {
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution ||
+      '{"state":"running","stage":"ready","postgresReady":true,
+      "postgresQuota":{"projectBytes":1001390080,"volumeBytes":3150004224}}'::jsonb ||
+      jsonb_build_object('heartbeatAt',$2::bigint, 'postgresStorage',jsonb_build_object(
+      'pressure','normal','observedAt',$2::bigint))
+      WHERE "requestId"=ANY($1::uuid[])`,
+    [requests, Date.now()],
+  );
+}
+
 async function runningDatabase(t: TestContext) {
   const { service, run, node, evidence, transport, refresh } =
     await leasedService(t);
@@ -930,17 +944,7 @@ async function runningDatabase(t: TestContext) {
   await admitted(checkExecution(owner, { ...pg.input, action: "start" }));
   const first = (await pg.read())!;
   const executionId = first.execution!.executionId;
-  // This isolated transport has no SQL broker. Seed its ready observation
-  // for this transaction test, leaving the actual grant and node intact.
-  await db.query(
-    `UPDATE "ResourceStarts" SET execution=execution ||
-      '{"state":"running","stage":"ready","postgresReady":true,
-      "postgresQuota":{"projectBytes":1001390080,"volumeBytes":3150004224}}'::jsonb ||
-      jsonb_build_object('heartbeatAt',$2::bigint, 'postgresStorage',jsonb_build_object(
-      'pressure','normal','observedAt',$2::bigint))
-      WHERE "requestId"=$1`,
-    [first.requestId, Date.now()],
-  );
+  await observeReadyDatabases(first.requestId);
   const scope = {
     ...pg.target,
     ownerId: owner,
@@ -963,6 +967,59 @@ async function runningDatabase(t: TestContext) {
     resizePostgres,
   };
 }
+
+test("database snapshots racing across two projects can claim only one Free slot", async (t) => {
+  const { scope, owner, service, image, checkExecution, admitted } =
+    await runningDatabase(t);
+  const { postgresAccess } = await import("../src/services/postgres");
+  const { SecretCustody } = await import("../src/services/secret-custody");
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  const sibling = await service(owner, "database");
+  await sibling.start();
+  await admitted(checkExecution(owner, { ...sibling.input, action: "start" }));
+  const status = (await sibling.read())!;
+  const other = {
+    ...sibling.target,
+    ownerId: owner,
+    requestId: status.requestId,
+    environmentId: status.environmentId,
+    executionId: status.execution!.executionId,
+  };
+  await observeReadyDatabases(scope.requestId, other.requestId);
+  const approval = { image, backups: true };
+  const snapshot = (target: typeof scope, submissionId: string) =>
+    Effect.runPromise(
+      postgresAccess(target, {
+        ...target,
+        action: "snapshot",
+        submissionId,
+      }).pipe(
+        Effect.provideService(PostgresAdmission, approval),
+        Effect.provide(SecretCustody.layer),
+        Effect.catchTag("SecretError", (error) => Effect.succeed(error.status)),
+      ),
+    );
+  const requests = [scope, other].map((target) => ({
+    target,
+    submissionId: randomUUID(),
+  }));
+  const results = await Promise.all(
+    requests.map(({ target, submissionId }) => snapshot(target, submissionId)),
+  );
+  assert.equal(results.filter((result) => result === 409).length, 1);
+  const winner = results.findIndex(
+    (result) => typeof result === "object" && "id" in result,
+  );
+  assert.ok(winner >= 0);
+  const { target, submissionId } = requests[winner]!;
+  assert.deepEqual(await snapshot(target, submissionId), results[winner]);
+  assert.equal(await snapshot(requests[1 - winner]!.target, submissionId), 409);
+  assert.equal(
+    await snapshot({ ...target, ownerId: randomUUID() }, submissionId),
+    404,
+  );
+});
 
 test("a database resize cannot confirm a lost start after the range maximum loses approval", async (t) => {
   const {

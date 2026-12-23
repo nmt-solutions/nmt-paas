@@ -9,6 +9,7 @@ import { Client } from "pg";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
 import { domainTLS } from "./domain-tls";
+import { backupBucket } from "./backup-store";
 
 function writeAccessRules(
   data: string,
@@ -37,6 +38,7 @@ export async function postgresFixture(
   node: ReturnType<typeof testNode>,
   dir: string,
   env: Record<string, string>,
+  backups: boolean,
 ) {
   const port = await freePort();
   const { image } = JSON.parse(
@@ -49,6 +51,7 @@ export async function postgresFixture(
       image,
       externalDomain: "sql.example.invalid",
       passed: [
+        ...(backups ? ["P10"] : []),
         "P02",
         "P03",
         "P04",
@@ -62,6 +65,17 @@ export async function postgresFixture(
       ],
     }),
   );
+  const bucket = backups ? await backupBucket() : undefined;
+  if (bucket) {
+    await writeFile(
+      join(dir, "src/config/postgres-backups.json"),
+      JSON.stringify({
+        enabled: true,
+        keyVersion: "v1",
+        bucket: bucket.settings.bucket,
+      }),
+    );
+  }
   const startManager = () =>
     fork(new URL("./postgres-manager.fixture.ts", import.meta.url), [], {
       cwd: dir,
@@ -71,8 +85,28 @@ export async function postgresFixture(
         "--import",
         "tsx",
       ],
-      env: { ...env, NODE_ENV: "test", TEMP: dir, HOME: dir },
+      env: {
+        ...env,
+        NODE_ENV: "test",
+        TEMP: dir,
+        HOME: dir,
+        ...(bucket && {
+          ...system,
+          POSTGRES_BACKUP_ENDPOINT: bucket.settings.endpoint,
+          POSTGRES_BACKUP_ACCESS_KEY: bucket.settings.accessKeyId,
+          POSTGRES_BACKUP_SECRET: bucket.settings.secretAccessKey,
+          POSTGRES_RECOVERY_KEYS: JSON.stringify({
+            v1: randomBytes(32).toString("hex"),
+          }),
+        }),
+      },
     });
+  // Inherit executable lookup only, never a local PG connection or key.
+  const system = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) =>
+      ["path", "systemroot"].includes(name.toLowerCase()),
+    ),
+  );
   let manager = startManager();
   // A clock advance can trigger a resize before its own reply arrives.
   // Match the two independent IPC requests even if they complete out of order.
@@ -81,6 +115,7 @@ export async function postgresFixture(
     return new Promise<{
       id: string;
       ready?: boolean;
+      rows?: number[];
       ports?: Record<string, number>;
     }>((resolve, reject) => {
       function receive(reply: { id: string }) {
@@ -103,12 +138,6 @@ export async function postgresFixture(
   let writer: string | undefined;
   let serviceId: string | undefined;
   let loseStart = false;
-  // Inherit executable lookup only, never a local PG connection or key.
-  const system = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) =>
-      ["path", "systemroot"].includes(name.toLowerCase()),
-    ),
-  );
   const command = (binary: string, args: string[]) =>
     execFileSync(binary, args, {
       stdio: "ignore",
@@ -130,6 +159,15 @@ export async function postgresFixture(
   };
   return {
     sourceId,
+    bucket,
+    async recoveredRows(backupId: string, password: string) {
+      if (!bucket || !writer)
+        throw new Error("Expected a private backup fixture");
+      const id = randomUUID();
+      const reply = replyFor(id);
+      manager.send({ id, backupId, password, port: await freePort() });
+      return (await reply).rows;
+    },
     loseNextStart() {
       loseStart = true;
     },
@@ -185,6 +223,7 @@ export async function postgresFixture(
       );
     },
     async close() {
+      await bucket?.close();
       if (manager.connected) {
         const exited = once(manager, "exit");
         manager.disconnect();
@@ -230,6 +269,16 @@ export async function postgresFixture(
           await writeFile(join(data, "server.key"), key, { mode: 0o600 });
           await writeFile(join(data, "server.crt"), cert);
           await writeAccessRules(data, "127.0.0.1/32");
+          if (backups) {
+            const path = join(data, "pg_hba.conf");
+            await writeFile(
+              path,
+              (await readFile(path, "utf8")).replace(
+                "postgres postgres",
+                "postgres,replication postgres",
+              ),
+            );
+          }
         } else if (
           data !== cluster ||
           !(await readFile(join(data, "PG_VERSION"), "utf8")).startsWith("18")

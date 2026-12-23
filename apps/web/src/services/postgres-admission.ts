@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import type { Execution } from "@repo/database/schema";
 import activation from "../config/activation.json";
 import review from "../config/postgresql.json";
+import backups from "../config/postgres-backups.json";
 import { catalog } from "./platform-catalog";
 
 const required = [
@@ -34,6 +35,11 @@ export function approvedPostgres(settings: {
 export const postgresEnabled =
   activation.publicWorkloads && approvedPostgres(review);
 
+export const postgresBackupsEnabled =
+  postgresEnabled &&
+  backups.enabled &&
+  review.passed.some((gate) => gate === "P10");
+
 // Both the gateway and the locked successor claim need the same evidence.
 // A reason alone cannot prove that a writer detached or relinquished its hold.
 export function confirmedIdleStop(run: Execution) {
@@ -55,9 +61,12 @@ export function confirmedIdleStop(run: Execution) {
   );
 }
 
-export const PostgresAdmission = Context.Reference<{ image: string } | null>(
-  "web/services/PostgresAdmission",
-  {
-    defaultValue: () => (postgresEnabled ? { image: review.image } : null),
-  },
-);
+export const PostgresAdmission = Context.Reference<{
+  image: string;
+  backups?: boolean;
+} | null>("web/services/PostgresAdmission", {
+  defaultValue: () =>
+    postgresEnabled
+      ? { image: review.image, backups: postgresBackupsEnabled }
+      : null,
+});
