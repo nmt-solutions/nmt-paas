@@ -10,6 +10,69 @@ test.beforeAll(async ({ consoleApp: { db } }) => {
   );
 });
 
+test("deleting an unused project releases its storage choice but preserves the hourly creation count", async ({
+  page,
+  consoleApp: { db, host, origin },
+}) => {
+  host.identity.id = "user_unused_sizes";
+  await db.exec(`
+    WITH projects AS (
+      INSERT INTO "Projects" (name, "userId", "createdBy")
+      SELECT name, 'user_unused_sizes', 'user_unused_sizes'
+      FROM (VALUES ('North'), ('South'), ('West')) AS names(name)
+      RETURNING id
+    )
+    INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
+    SELECT id, 'database', 'Database', 'user_unused_sizes' FROM projects;
+
+    INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
+    SELECT id, 'job', 'Daily ' || n, 'user_unused_sizes'
+    FROM "Projects" CROSS JOIN generate_series(1, 7) AS jobs(n)
+    WHERE "userId" = 'user_unused_sizes' AND name = 'North';
+  `);
+  await openConsole(page, origin);
+  await page.goto(origin + "/projects");
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save hardware" });
+  const hardware = (name: string) =>
+    page
+      .getByRole("region", { name })
+      .getByRole("button", { name: "Hardware for Database" });
+
+  for (const name of ["North", "South"]) {
+    await hardware(name).click();
+    await save.click();
+    await expect(dialog).toBeHidden();
+  }
+  await hardware("West").click();
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "2 GB persistent data limit",
+  );
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  await page.getByRole("button", { name: "Manage North" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await dialog.getByRole("button", { name: "Delete project" }).click();
+  await expect(hardware("North")).toHaveCount(0);
+  await hardware("West").click();
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await hardware("West").click();
+  await expect(dialog.getByText(/Saved size/)).toContainText("1 GB data");
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page
+    .getByRole("region", { name: "West" })
+    .getByRole("button", { name: "Add service" })
+    .click();
+  await dialog.getByRole("checkbox", { name: "Frontend" }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "10 new services per hour",
+  );
+});
+
 test("an owner can resize one production resource on a phone and keep every sibling stopped", async ({
   page,
   consoleApp: { db, host, origin },
@@ -87,6 +150,14 @@ test("an owner can resize one production resource on a phone and keep every sibl
     await expect(storage.locator("option:checked")).toHaveText(
       name === "Frontend" ? "2 GB" : volume,
     );
+    if (name === "Frontend") {
+      // The other CPU choice has only 256 MB of verified storage.
+      await size.selectOption({ label: "0.5 vCPU · 256 MB · 0.5 CU" });
+      await expect(save).toBeDisabled();
+      await expect(storage).toHaveValue("");
+      await storage.selectOption({ label: "256 MB" });
+      await expect(save).toBeEnabled();
+    }
     if (name === "Job service") {
       await dialog
         .getByLabel("Workload")

@@ -131,17 +131,20 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
           throw new SizeUnavailable();
         }
 
-        // The account row serializes resizes in different projects. Replace this
-        // volume in the sum. Stopped apps and databases retain their data, while
-        // task scratch and CPU only count when reserved for active work.
+        // Count choices on the owner's active projects, including stopped
+        // services. Retired definitions have no allocation of their own.
+        // Retained physical volumes must be accounted for until reclaimed.
         if (service.kind !== "job") {
           const [other] = await tx
             .select({
               bytes: sql<string>`coalesce(sum((${services.hardware}->>'storageBytes')::bigint), 0)`,
             })
             .from(services)
+            .innerJoin(Projects, eq(Projects.id, services.projectId))
             .where(
               and(
+                eq(Projects.userId, ownerId),
+                eq(Projects.resourceStatus, "active"),
                 eq(services.createdBy, ownerId),
                 ne(services.id, input.serviceId),
                 ne(services.kind, "job"),

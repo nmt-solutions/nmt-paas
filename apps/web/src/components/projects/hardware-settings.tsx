@@ -127,9 +127,10 @@ function HardwareForm({
 
   const { choices, selection } = data;
   const saved = selection && (
-    <p className="text-xs leading-5 text-pretty text-muted-foreground">
-      Saved size · {sizeLabel(selection)} ·{" "}
+    <p className="text-xs leading-5 text-muted-foreground">
+      Saved size · {sizeLabel(selection)}
       <span className="whitespace-nowrap">
+        {" · "}
         {capacity(selection.storageBytes)}{" "}
         {service.kind === "job" ? "temporary" : "data"}
       </span>
@@ -157,12 +158,14 @@ function HardwareForm({
   const initialProfile = unavailable
     ? ""
     : (selection?.profileId ?? choices[0]?.profileId);
-  const profile = profileId ?? initialProfile;
+  const profile =
+    profileId && !profiles.has(profileId) ? "" : (profileId ?? initialProfile);
   const storage = choices.filter((item) => item.profileId === profile);
+  const requestedBytes = storageBytes ?? selection?.storageBytes;
   const selected =
-    storage.find(
-      (item) => item.storageBytes === (storageBytes ?? selection?.storageBytes),
-    ) ?? storage[0];
+    requestedBytes === undefined
+      ? storage[0]
+      : storage.find((item) => item.storageBytes === requestedBytes);
 
   return (
     <form
@@ -188,12 +191,9 @@ function HardwareForm({
         <select
           className={selectStyle}
           value={profile}
-          onChange={(event) => {
-            setProfileId(event.target.value);
-            setStorageBytes(undefined);
-          }}
+          onChange={(event) => setProfileId(event.target.value)}
         >
-          {unavailable && (
+          {!profile && (
             <option value="" disabled>
               Choose size
             </option>
@@ -213,9 +213,9 @@ function HardwareForm({
           value={selected?.storageBytes ?? ""}
           onChange={(event) => setStorageBytes(Number(event.target.value))}
         >
-          {!storage.length && (
+          {!selected && (
             <option value="" disabled>
-              Choose a size first
+              {storage.length ? "Choose storage" : "Choose a size first"}
             </option>
           )}
           {storage.map((item) => (

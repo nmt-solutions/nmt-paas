@@ -42,6 +42,7 @@ test("hardware requires matching measurements for the runtime, workload, volume 
       { passed: ["P01"] },
       { passed: ["P02", "P03", "P07", "P08"] },
       { report: "" },
+      { report: "   " },
       { cpuMillicores: 500 },
       { memoryBytes: 1_073_741_824 },
       { storageBytes: 2_000_000_000 },

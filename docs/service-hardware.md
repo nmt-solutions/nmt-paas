@@ -5,8 +5,8 @@
 - The [console browser journey](console-status-and-logs.md) is primary. An
   owner chooses hardware for individual production services, changes one,
   reloads, and checks the other choices, stopped state, errors and shared
-  account limits. This verifies the customer experience but cannot prove
-  concurrent database behavior.
+  account limits after deletion. This verifies the customer experience but
+  cannot prove concurrent database behavior.
 - Authenticated tRPC and disposable PostgreSQL exercise owner and lifecycle
   checks, same-owner races, creation across projects and imports, rollback,
   retained choices and unchanged grants. They cannot verify the layout.
@@ -20,8 +20,10 @@
 In **Projects**, open **Hardware** beside a service. The console shows
 the saved production choice, if any. Choose CPU and memory together, then
 choose persistent data for an app or database, or temporary storage for a
-job. Select **Task** or **Customer hook** to set independent defaults for
-the job service. Save and reopen Hardware to check the result. A change
+job. If the new size cannot use your current storage choice, select a
+different capacity before saving. Select **Task** or **Customer hook** to
+set independent defaults for the job service. Save and reopen Hardware to
+check the result. A change
 does not start a workload, change its source, create a deployment or alter
 a compute grant.
 Existing GitHub imports remain unclassified.
@@ -36,8 +38,10 @@ remains intact.
 ## Account limits
 
 The account row serializes changes across projects. A persistent choice
-counts the full selected capacity, including stopped services. Resizing
-replaces the previous capacity in the total. Task scratch, active compute
+counts the full selected capacity on active projects, including stopped
+services. Resizing replaces the previous capacity in the total. Retiring an
+unused project releases its saved capacity. This does not delete data or
+release any retained physical volumes. Task scratch, active compute
 and outbound transfer are separate. Saving a stopped definition consumes
 none of them. Physical reservations and running usage belong to the
 execution and metering stories.

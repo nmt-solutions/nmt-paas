@@ -16,7 +16,7 @@ const Evidence = Schema.Struct({
       memoryBytes: Schema.Int,
       storageBytes: Schema.Int,
       status: Schema.String,
-      report: Schema.NonEmptyString,
+      report: Schema.NonEmptyString.check(Schema.isTrimmed()),
       passed: Schema.Array(Schema.String),
     }),
   ),
