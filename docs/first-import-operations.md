@@ -3,7 +3,7 @@
 The import screen submits its editable project name and selected branch through
 the authenticated `deployment.deploy` workflow. Project names are trimmed,
 nonempty, and at most 80 characters. An explicitly supplied branch must be
-nonempty. The repository still determines the app name and generated domains.
+nonempty. The repository still determines the app name and generated domain.
 Older callers that omit the project name or branch retain the repository-derived
 project name and repository default branch. Existing-app redeploy resolves a fresh
 GitHub commit from the previous deployment's branch; it does not reuse its old SHA.
@@ -11,10 +11,10 @@ GitHub commit from the previous deployment's branch; it does not reuse its old S
 GitHub installation/repository access and the selected branch's current commit
 are resolved before opening a PostgreSQL transaction. Environment values are
 encrypted using the existing AES-256-GCM `iv:authTag:ciphertext` format and the
-existing encryption key. One transaction creates the project, app, production
-and preview domains, framework configuration, production environment values, and
-initial deployment with the resolved commit. Domain collision selection uses the
-same transaction. There is no schema migration for this increment.
+existing encryption key. One transaction creates the project with its single
+[production environment](project-services.md), app, production domain,
+framework configuration, production environment values and initial deployment
+with the resolved commit. Domain collision selection uses the same transaction.
 
 A rejected local write, including a deferred constraint rejection at commit,
 rolls the whole setup back. Setup errors return `INTERNAL_SERVER_ERROR` with
@@ -57,7 +57,7 @@ visibility into its own `pg_stat_activity` entries. Turbo also supports
 The suite uses real PostgreSQL and the production Drizzle adapter through the
 authenticated tRPC caller. GitHub HTTP responses and host enqueue acknowledgments
 are fixtures. Coverage includes a nondefault branch with a slash, the submitted
-name and full configuration, both domain writes, every other setup write,
+name and full configuration, the production domain, every other setup write,
 deferred commit rejection, rollback/retry, inaccessible repository/branch, fresh
 redeploy commits, input/auth rejection, legacy defaults, and absence of an open
 database transaction at repository/commit/host network boundaries. It is not a

@@ -19,6 +19,9 @@ test.afterEach(async ({ consoleApp: { host, db } }) => {
     userId,
   ]);
   await db.query('DELETE FROM "Projects" WHERE "userId" = $1', [userId]);
+  await db.query('DELETE FROM "GithubAppInstallations" WHERE "userId" = $1', [
+    userId,
+  ]);
 });
 
 test("an owner can create an empty project without connecting GitHub", async ({
@@ -37,6 +40,166 @@ test("an owner can create an empty project without connecting GitHub", async ({
   });
   await page.reload();
   await expect(page.getByText("No services yet")).toBeVisible();
+  const project = page.getByRole("region", { name: "Orchard" });
+  await expect(project.getByText("Production", { exact: true })).toHaveCount(1);
+  await expect(project.getByText(/preview|staging/i)).toHaveCount(0);
+});
+
+test("an owner saves a production source on a phone without starting work", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_production_source";
+  await db.exec(`
+    INSERT INTO "GithubAppInstallations" ("userId", "createdBy", "installationId", state)
+    VALUES ('user_production_source', 'user_production_source', 456, 'completed');
+  `);
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "New project" }).click();
+  await page.getByLabel("Project name").fill("Market");
+  for (const type of ["Frontend", "Backend", "Database", "Job service"]) {
+    await page.getByRole("checkbox", { name: type }).check();
+  }
+  await page.getByRole("button", { name: "Create project" }).click();
+  const project = page.getByRole("region", { name: "Market" });
+  await expect(project.getByText("Not running")).toHaveCount(4, {
+    timeout: 15_000,
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  const edit = project.getByRole("button", { name: "Source for Frontend" });
+  await expect(edit).toBeVisible();
+  await edit.click();
+  const dialog = page.getByRole("dialog");
+  const repo = dialog.getByLabel("GitHub repository");
+  await repo.selectOption({ label: "studio/storefront" });
+  const useDefault = dialog.getByLabel("Use default branch");
+  await expect(useDefault).toBeChecked();
+  await dialog.getByLabel("Source root").fill("apps/site");
+  await dialog.getByLabel("Install command").fill("npm ci");
+  await dialog.getByLabel("Build command").fill("npm run build");
+  await dialog.getByLabel("Start command").fill("npm start");
+  const save = dialog.getByRole("button", { name: "Save source" });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: test.info().outputPath("production-source-phone.png"),
+  });
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(project.getByText("Not running")).toHaveCount(4);
+  await expect(project.getByText("main", { exact: true })).toBeVisible();
+  await edit.click();
+  await expect(repo).toHaveValue("4567");
+  await expect(useDefault).toBeChecked();
+  await expect(dialog.getByLabel("Source root")).toHaveValue("apps/site");
+  await expect(dialog.getByLabel("Install command")).toHaveValue("npm ci");
+  await expect(dialog.getByLabel("Build command")).toHaveValue("npm run build");
+  await expect(dialog.getByLabel("Start command")).toHaveValue("npm start");
+  await expect(dialog.getByText(/aaaaaaa/)).toBeVisible();
+});
+
+test("code services keep independent production settings when GitHub access changes", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_source_choices";
+  await db.exec(`
+    INSERT INTO "GithubAppInstallations" ("userId", "createdBy", "installationId", state)
+    VALUES ('user_source_choices', 'user_source_choices', 457, 'completed');
+  `);
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "New project" }).click();
+  await page.getByLabel("Project name").fill("Orders");
+  for (const type of ["Frontend", "Backend", "Database", "Job service"]) {
+    await page.getByRole("checkbox", { name: type }).check();
+  }
+  await page.getByRole("button", { name: "Create project" }).click();
+  const project = page.getByRole("region", { name: "Orders" });
+  await expect(project.getByText("Not running")).toHaveCount(4, {
+    timeout: 15_000,
+  });
+  await expect(project.getByRole("button", { name: /Source for/ })).toHaveCount(
+    3,
+  );
+
+  async function resources() {
+    const result = await db.query(`
+      SELECT g.*, (SELECT count(*) FROM "Deployments") AS deployments,
+        (SELECT count(*) FROM "DeploymentDispatches") AS dispatches
+      FROM "MonthlyComputeGrants" g WHERE "ownerId" = 'user_source_choices'
+    `);
+    return result.rows;
+  }
+  const before = await resources();
+  expect(before).toHaveLength(1);
+  const dialog = page.getByRole("dialog");
+  const repository = dialog.getByLabel("GitHub repository");
+  const useDefault = dialog.getByLabel("Use default branch");
+  const branch = dialog.getByLabel("Deployed branch");
+  const root = dialog.getByLabel("Source root");
+  const start = dialog.getByLabel("Start command");
+  const save = dialog.getByRole("button", { name: "Save source" });
+  const settings = [
+    ["Frontend", "studio/storefront", "site", null, "aaaaaaaa"],
+    ["Backend", "studio/storefront", "api", "release/api", "bbbbbbbb"],
+    ["Job service", "studio/tools", "invoices", "stable", "cccccccc"],
+  ] as const;
+  for (const [service, repo, directory, ref] of settings) {
+    await project
+      .getByRole("button", { name: "Source for " + service })
+      .click();
+    await expect(repository).toBeVisible({ timeout: 15_000 });
+    await repository.selectOption({ label: repo }, { timeout: 5000 });
+    if (ref) {
+      await useDefault.uncheck();
+      await branch.fill(ref);
+    }
+    await root.fill(directory);
+    await start.fill("npm run " + directory);
+    await save.click();
+    await expect(dialog).toBeHidden();
+  }
+  await page.reload();
+  for (const [service, repo, directory, ref, commit] of settings) {
+    await project
+      .getByRole("button", { name: "Source for " + service })
+      .click();
+    await expect(repository.locator("option:checked")).toHaveText(repo);
+    await expect(root).toHaveValue(directory);
+    await expect(start).toHaveValue("npm run " + directory);
+    await expect(useDefault).toBeChecked({ checked: !ref });
+    if (ref) {
+      await expect(branch).toHaveValue(ref);
+    }
+    await expect(dialog.getByText(commit)).toBeVisible();
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+  }
+
+  const edit = project.getByRole("button", { name: "Source for Backend" });
+  await edit.click();
+  await repository.selectOption({ label: "studio/tools" });
+  await branch.fill("stable");
+  // This repository is still readable, but the owner's new installation excludes it.
+  await db.exec(`
+    UPDATE "GithubAppInstallations" SET "installationId" = 456
+    WHERE "userId" = 'user_source_choices';
+  `);
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("Check GitHub access");
+  await page.reload();
+  await expect(project.getByText("Not running")).toHaveCount(4);
+  await edit.click();
+  await expect(repository.locator("option:checked")).toHaveText(
+    "studio/storefront",
+  );
+  await expect(branch).toHaveValue("release/api");
+  await expect(dialog.getByText("bbbbbbbb")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await project.getByRole("button", { name: "Source for Job service" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("studio/tools");
+  await expect(root).toHaveValue("invoices");
+  await expect(save).toBeDisabled();
+  expect(await resources()).toEqual(before);
 });
 
 test("each service type can be the only service in a project", async ({

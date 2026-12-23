@@ -75,12 +75,15 @@ const ProjectsPage = () => {
               className="glass-panel min-w-0 p-5 sm:p-6"
             >
               <div className="flex items-start justify-between gap-3">
-                <h2
-                  id={`project-${project.id}`}
-                  className="mt-1 min-w-0 flex-1 text-xl font-semibold"
-                >
-                  {project.name}
-                </h2>
+                <div className="min-w-0 flex-1">
+                  <h2
+                    id={`project-${project.id}`}
+                    className="text-xl font-semibold"
+                  >
+                    {project.name}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">Production</p>
+                </div>
                 <Button
                   variant="outline"
                   size="sm"
@@ -129,7 +132,11 @@ const ProjectsPage = () => {
                   </p>
                 )}
                 {project.services.map((service) => (
-                  <ServiceRow key={service.id} service={service} />
+                  <ServiceRow
+                    key={service.id}
+                    projectId={project.id}
+                    service={service}
+                  />
                 ))}
                 {project.apps.map((app) => {
                   const latest = [...app.deployments].sort(

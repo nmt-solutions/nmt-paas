@@ -190,6 +190,7 @@ test("first import preserves the submitted name, nondefault branch, and complete
   assert.equal(projects.length, 1);
   assert.equal(projects[0]?.name, "Customer Portal");
   assert.equal(projects[0]?.id, result.projectId);
+  assert.ok(projects[0]?.productionEnvironmentId);
   const app = await caller.app.get({ appId: result.appId });
   assert.equal(app.projectId, result.projectId);
   assert.equal(app.repoId, 12345);
@@ -215,13 +216,8 @@ test("first import preserves the submitted name, nondefault branch, and complete
       value,
     );
   assert.deepEqual(
-    app.appDomains
-      .map(({ domain, env }) => ({ domain, env }))
-      .sort((a, b) => a.env.localeCompare(b.env)),
-    [
-      { domain: "fixture-repo-preview.fixture.localhost", env: "preview" },
-      { domain: "fixture-repo.fixture.localhost", env: "production" },
-    ],
+    app.appDomains.map(({ domain, env }) => ({ domain, env })),
+    [{ domain: "fixture-repo.fixture.localhost", env: "production" }],
   );
   assert.deepEqual(
     app.envVars.map(({ key, env }) => ({ key, env })),
@@ -236,6 +232,28 @@ test("first import preserves the submitted name, nondefault branch, and complete
     { boundary: "GitHub commit", count: 0 },
     { boundary: "deployment host", count: 0 },
   ]);
+});
+
+test("imported apps accept only production environment variables", async () => {
+  const caller = await owner("production-only");
+  const { appId } = await caller.deployment.deploy({
+    ...importInput,
+    envVars: [],
+  });
+  const variable = { appId, key: "REGION", value: "test" };
+  for (const env of ["preview", "staging"]) {
+    await assert.rejects(
+      // @ts-expect-error Older clients can still submit unsupported environments.
+      caller.app.addEnvVar({ ...variable, env }),
+      { code: "BAD_REQUEST" },
+    );
+  }
+  await caller.app.addEnvVar(variable);
+  const saved = await caller.app.get({ appId });
+  assert.deepEqual(
+    saved.envVars.map(({ env }) => env),
+    ["production"],
+  );
 });
 
 test("a host outage returns a durable deployment and the same submission recovers that identity", async () => {
@@ -277,11 +295,6 @@ for (const failure of [
     name: "production domain",
     table: "AppDomains",
     condition: `WHEN (NEW.env = 'production')`,
-  },
-  {
-    name: "preview domain",
-    table: "AppDomains",
-    condition: `WHEN (NEW.env = 'preview')`,
   },
   { name: "framework", table: "FrameworkConfig" },
   {
@@ -330,7 +343,7 @@ for (const failure of [
     assert.equal(projects[0]?.apps.length, 1);
     const app = await caller.app.get({ appId: result.appId });
     assert.ok(app.frameworkConfig);
-    assert.equal(app.appDomains.length, 2);
+    assert.equal(app.appDomains.length, 1);
     assert.equal(app.envVars.length, 2);
     assert.equal(app.deployments.length, 1);
     assert.equal(queued.length, queuedBefore + 1);
@@ -434,7 +447,7 @@ test("simultaneous duplicate imports share one complete admission", async () => 
   assert.equal(projects[0]?.apps.length, 1);
   const app = await caller.app.get({ appId: results[0]!.appId });
   assert.equal(app.deployments.length, 1);
-  assert.equal(app.appDomains.length, 2);
+  assert.equal(app.appDomains.length, 1);
   assert.ok(app.frameworkConfig);
 });
 

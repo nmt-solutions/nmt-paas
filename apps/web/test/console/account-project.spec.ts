@@ -59,9 +59,11 @@ test("creating a second project and signing back in preserve the owner's monthly
   });
   await page.goto(`${origin}/projects`);
   await expect(page.getByRole("heading", { name: "Studio" })).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Second project" }),
-  ).toBeVisible();
+  const imported = page.getByRole("region", { name: "Second project" });
+  await expect(imported.getByText("Production", { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(imported.getByText(/preview|staging/i)).toHaveCount(0);
   expect(await grant()).toEqual(before);
 
   await account.click();

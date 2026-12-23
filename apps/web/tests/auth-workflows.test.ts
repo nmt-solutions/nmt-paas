@@ -50,6 +50,14 @@ Object.assign(process.env, {
 
 const { appRouter } = await import("../src/trpc/routers/_app");
 
+const sourceRepository = {
+  id: 175,
+  name: "sales",
+  owner: { id: 99, login: "fixture-owner" },
+  default_branch: "trunk",
+};
+let beforeCommitResponse: (() => Promise<void>) | undefined;
+
 mock.method(
   globalThis,
   "fetch",
@@ -121,9 +129,42 @@ mock.method(
       return json({
         id: Number(url.pathname.split("/").at(-1)),
         app_id: 123,
-        account: { id: 99, login: "fixture-owner" },
+        account: url.pathname.endsWith("/462")
+          ? { id: 101, login: "different-installation" }
+          : { id: 99, login: "fixture-owner" },
         suspended_by: null,
+        suspended_at: url.pathname.endsWith("/460")
+          ? "2026-12-01T00:00:00Z"
+          : null,
       });
+    }
+    if (url.pathname === "/installation/repositories") {
+      return json({ total_count: 1, repositories: [sourceRepository] });
+    }
+    const sourcePath = "/repos/fixture-owner/sales/";
+    if (url.pathname.startsWith(sourcePath + "branches/")) {
+      const name = url.pathname.split("/").at(-1);
+      switch (name) {
+        case "moved":
+        case "trunk":
+          return json({ name: "trunk", commit: { sha: "a".repeat(40) } });
+        case "unreadable":
+          return json({ name, commit: { sha: "b".repeat(40) } });
+        case "mismatch":
+          return json({ name, commit: { sha: "c".repeat(40) } });
+        case "deleted":
+          return json({ name, commit: { sha: "0".repeat(40) } });
+        default:
+          return json({ message: "Provider detail" }, { status: 404 });
+      }
+    }
+    if (url.pathname.startsWith(sourcePath + "commits/")) {
+      await beforeCommitResponse?.();
+      const sha = url.pathname.split("/").at(-1);
+      if (sha === "b".repeat(40)) {
+        return json({ message: "Provider detail" }, { status: 404 });
+      }
+      return json({ sha: sha === "c".repeat(40) ? "d".repeat(40) : sha });
     }
     throw new Error(
       `Unexpected GitHub fixture request: ${init?.method} ${url.pathname}`,
@@ -224,6 +265,194 @@ test("project and service names must be nonempty, single-line text", async () =>
     );
   }
   assert.deepEqual(await caller.project.list(), []);
+});
+
+test("each project keeps its own production environment when adding services", async () => {
+  const caller = owner("production-owner");
+  const first = await caller.project.create({ name: "First", services: [] });
+  await caller.project.create({ name: "Second", services: [] });
+  const projects = await caller.project.list();
+  const environments = projects.map(
+    (project) => project.productionEnvironmentId,
+  );
+  assert.equal(new Set(environments).size, 2);
+  for (const id of environments) {
+    assert.match(id, /^[0-9a-f-]{36}$/);
+  }
+
+  await caller.project.addServices({
+    projectId: first.id,
+    services: [{ kind: "job", name: "Reports" }],
+  });
+  const reloaded = await caller.project.list();
+  for (const project of projects) {
+    const saved = reloaded.find((item) => item.id === project.id);
+    assert.equal(
+      saved?.productionEnvironmentId,
+      project.productionEnvironmentId,
+    );
+  }
+});
+
+async function sourceProject(userId: string) {
+  const caller = owner(userId);
+  await fixtures.query(
+    `INSERT INTO "GithubAppInstallations" ("userId", "createdBy", "installationId", state)
+      VALUES ($1, $1, 456, 'completed')`,
+    [userId],
+  );
+  await caller.project.create({
+    name: "Orders",
+    services: [
+      { kind: "job", name: "Invoices" },
+      { kind: "database", name: "Sales" },
+    ],
+  });
+  const [project] = await caller.project.list();
+  const job = project?.services.find((item) => item.kind === "job");
+  const database = project?.services.find((item) => item.kind === "database");
+  assert.ok(project && job && database);
+  const input = {
+    projectId: project.id,
+    serviceId: job.id,
+    repoId: 175,
+    branch: null,
+    rootDirectory: "jobs",
+    installCommand: "npm ci",
+    buildCommand: "npm run build",
+    startCommand: "npm start",
+  };
+  const saved = async () => {
+    const [current] = await caller.project.list();
+    return current?.services.find((item) => item.id === job.id)?.source;
+  };
+  return { caller, input, saved, databaseId: database.id };
+}
+
+test("a suspended GitHub installation cannot replace a saved production source", async () => {
+  const { caller, input, saved } = await sourceProject("source-suspended");
+  await caller.project.saveSource(input);
+  const source = await saved();
+  assert.equal(source?.branch, null);
+  assert.equal(source?.resolvedBranch, "trunk");
+  assert.equal(source?.commit, "a".repeat(40));
+  await fixtures.query(`UPDATE "GithubAppInstallations" SET "installationId" = 460
+    WHERE "userId" = 'source-suspended'`);
+  await assert.rejects(
+    caller.project.saveSource({ ...input, rootDirectory: "other" }),
+    { code: "FORBIDDEN" },
+  );
+  assert.deepEqual(await saved(), source);
+});
+
+test("source settings reject invalid paths and attempts to override production or GitHub identity", async () => {
+  const { caller, input, saved } = await sourceProject("invalid-source");
+  for (const changes of [
+    { rootDirectory: "../sales" },
+    { rootDirectory: "apps/../../other" },
+    { rootDirectory: "/etc" },
+    { rootDirectory: "C:\\other" },
+    { branch: "release/../trunk" },
+    { branch: "  " },
+    { buildCommand: "first\nsecond" },
+    { commit: "f".repeat(40) },
+    { installationId: 456 },
+    { environment: "preview" },
+    { environment: "staging" },
+  ]) {
+    await assert.rejects(caller.project.saveSource({ ...input, ...changes }), {
+      code: "BAD_REQUEST",
+    });
+  }
+  assert.equal(await saved(), null);
+});
+
+test("a production source needs an installed repository, an exact branch and a readable matching commit", async () => {
+  const { caller, input, saved } = await sourceProject("source-commit");
+  await caller.project.saveSource(input);
+  const prior = await saved();
+  assert.ok(prior);
+  for (const change of [
+    { repoId: 176 },
+    { branch: "missing" },
+    { branch: "moved" },
+    { branch: "unreadable" },
+    { branch: "mismatch" },
+    { branch: "deleted" },
+  ]) {
+    await assert.rejects(caller.project.saveSource({ ...input, ...change }), {
+      code: "FORBIDDEN",
+      message: /^(?!.*Provider detail).*GitHub access/,
+    });
+    assert.deepEqual(await saved(), prior);
+  }
+});
+
+test("only the active owner can configure a code service from their installation", async () => {
+  const { caller, input, saved, databaseId } =
+    await sourceProject("source-owner");
+  const other = await sourceProject("foreign-owner");
+  await assert.rejects(other.caller.project.saveSource(input), {
+    code: "NOT_FOUND",
+  });
+  await assert.rejects(
+    other.caller.project.saveSource({
+      ...input,
+      projectId: other.input.projectId,
+    }),
+    { code: "NOT_FOUND" },
+  );
+  await assert.rejects(
+    caller.project.saveSource({ ...input, serviceId: databaseId }),
+    { code: "NOT_FOUND" },
+  );
+  await fixtures.query(`UPDATE "GithubAppInstallations" SET "installationId" = 462
+    WHERE "userId" = 'source-owner'`);
+  await assert.rejects(caller.project.saveSource(input), { code: "FORBIDDEN" });
+  assert.equal(await saved(), null);
+  await caller.project.deleteProject({ projectId: input.projectId });
+  await assert.rejects(caller.project.saveSource(input), { code: "NOT_FOUND" });
+  assert.deepEqual(await caller.project.list(), []);
+});
+
+test("ownership and connection changes during a GitHub read prevent a stale source write", async () => {
+  const { caller, input, saved } = await sourceProject("source-race");
+  const original = await caller.project.saveSource(input);
+  assert.equal(original.id, input.serviceId);
+  const previous = await saved();
+  const edit = { ...input, rootDirectory: "other" };
+  try {
+    beforeCommitResponse = async () => {
+      await fixtures.query(
+        `UPDATE "Projects" SET "userId" = 'source-buyer' WHERE id = $1`,
+        [input.projectId],
+      );
+    };
+    await assert.rejects(caller.project.saveSource(edit), {
+      code: "NOT_FOUND",
+    });
+    assert.deepEqual(await caller.project.list(), []);
+    assert.deepEqual(
+      (await owner("source-buyer").project.list())[0]?.services,
+      [],
+    );
+    await fixtures.query(
+      `UPDATE "Projects" SET "userId" = 'source-race' WHERE id = $1`,
+      [input.projectId],
+    );
+    assert.deepEqual(await saved(), previous);
+
+    beforeCommitResponse = async () => {
+      await fixtures.query(`UPDATE "GithubAppInstallations" SET "installationId" = 457
+        WHERE "userId" = 'source-race'`);
+    };
+    await assert.rejects(caller.project.saveSource(edit), {
+      code: "FORBIDDEN",
+    });
+    assert.deepEqual(await saved(), previous);
+  } finally {
+    beforeCommitResponse = undefined;
+  }
 });
 
 test("a repeated singleton rolls back the entire new project", async () => {
