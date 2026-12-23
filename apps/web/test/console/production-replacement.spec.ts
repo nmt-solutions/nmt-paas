@@ -1,0 +1,195 @@
+import { expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { openConsole, test } from "./fixture";
+import { seed } from "./capacity-fixture";
+
+test.use({
+  integrations: "replacement",
+  trace: "off",
+  video: "off",
+  screenshot: "off",
+});
+
+test("an API replacement must become ready before production or compatibility changes", async ({
+  page,
+  consoleApp,
+}) => {
+  test.setTimeout(150000);
+  const { db, host, origin } = consoleApp;
+  await seed(db, host, 8000);
+  const api = randomUUID();
+  const job = randomUUID();
+  await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ('user_capacity','user_capacity',456,'completed')`);
+  await db.query(
+    `INSERT INTO "ProjectServices" (id,"projectId",name,kind,"createdBy")
+    VALUES ($1,501,'Ledger','backend','user_capacity'), ($2,501,'Receipts','job','user_capacity')`,
+    [api, job],
+  );
+  await openConsole(page, origin);
+  await page.goto(origin + "/projects");
+  const dialog = page.getByRole("dialog");
+  const status = dialog.getByRole("status");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const response = async () =>
+    (await page.request.get(host.releases.url)).text();
+  await button("Hardware for Ledger").click();
+  await button("Save hardware").click();
+  await button("Secrets for Ledger").click();
+  await dialog.getByLabel("Secret name").fill("INSTALL_TOKEN");
+  await dialog.getByLabel("Used by").selectOption("build");
+  await dialog.getByLabel("Secret value").fill(randomUUID());
+  await button("Save secret").click();
+  await expect(button("Check INSTALL_TOKEN")).toBeVisible();
+  await button("Close dialog").click();
+  await button("Source for Ledger").click();
+  await dialog.getByLabel("GitHub repository").selectOption("4567");
+  await button("Save source").click();
+  await expect(dialog).toBeHidden();
+  await button("Release Ledger").click();
+  await button("Build and run").click();
+  await expect(status).toHaveText("Running", { timeout: 30000 });
+  expect(await response()).toBe("Store at aaaaaaaa");
+  const [original] = host.workload.vms.values();
+  const prior = original!.release!.id;
+  const linked = { [api]: prior };
+  for (const record of [
+    { compatibilityHold: { id: randomUUID(), dependencies: linked } },
+    { apiDependencies: linked },
+    { apiDependencies: { [randomUUID()]: prior } },
+  ]) {
+    const held = randomUUID();
+    await db.query(
+      `INSERT INTO "ResourceStarts"
+    ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan,release)
+    SELECT p."userId",$1,p.id,p."productionEnvironmentId",$2,'build',s.hardware,'released',now(),'Free',$3::jsonb
+    FROM "Projects" p JOIN "ProjectServices" s ON p.id=s."projectId" WHERE s.id=$4`,
+      [held, job, JSON.stringify({ id: held, ...record }), api],
+    );
+  }
+  const reviewId = randomUUID();
+  const review = async () => {
+    const reply = await page.request.get(
+      origin + "/api/trpc/project.releaseStatus",
+      {
+        params: {
+          input: JSON.stringify({
+            json: { serviceId: job, projectId: 501, requestId: reviewId },
+          }),
+        },
+      },
+    );
+    expect(reply.ok()).toBe(true);
+    return (await reply.json()).result.data.json.proposal.review;
+  };
+  const before = await review();
+  await button("Close dialog").click();
+  await consoleApp.setBranchHead("b".repeat(40));
+  await button("Source for Ledger").click();
+  await button("Save source").click();
+  await expect(dialog).toBeHidden();
+  await button("Release Ledger").click();
+  await expect(dialog).toContainText("1 job release on hold");
+  await expect(dialog).toContainText("b".repeat(40));
+  const scope = { serviceId: api, projectId: 501, requestId: randomUUID() };
+  const preview = await page.request.get(
+    origin + "/api/trpc/project.releaseStatus",
+    {
+      params: { input: JSON.stringify({ json: scope }) },
+    },
+  );
+  const { selection, proposal } = (await preview.json()).result.data.json;
+  for (const buildOnly of [true, false]) {
+    const altered = await page.request.post(
+      origin + "/api/trpc/project.requestRelease",
+      {
+        headers: { Origin: origin },
+        data: {
+          json: {
+            ...scope,
+            selection,
+            decision: "force",
+            buildOnly,
+            review: buildOnly ? proposal.review : proposal.buildOnlyReview,
+          },
+        },
+      },
+    );
+    expect(altered.status()).toBe(409);
+  }
+  host.releases.starting = "b".repeat(40);
+  const replace = async () => {
+    await dialog.getByRole("checkbox", { name: "Force apply" }).check();
+    await expect(button("Build only")).toBeEnabled();
+    await button("Build and replace").click({ timeout: 4000 });
+  };
+  await replace();
+  await expect(status).toHaveText("Checking readiness", { timeout: 30000 });
+  await expect(dialog).toContainText("Serving aaaaaaaa");
+  expect(await response()).toBe("Store at aaaaaaaa");
+  const candidate = Array.from(host.workload.vms.values()).find(
+    (vm) => vm.executionId !== original!.executionId,
+  )!;
+  expect(candidate.leaseExpiresAt - candidate.issuedAt).toBe(180000);
+  expect(candidate.release!.slot).not.toBe(original!.release!.slot);
+  // Expire the saved readiness timer without advancing the independent node lease.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{readyBy}','1')
+    WHERE execution->>'executionId'=$1`,
+    [candidate.executionId],
+  );
+  await expect(status).toHaveText("Readiness timed out", { timeout: 10000 });
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Readiness timed out");
+  await expect(dialog).toContainText("Serving aaaaaaaa");
+  expect(await response()).toBe("Store at aaaaaaaa");
+  expect([...host.workload.vms.keys()]).toEqual([original!.executionId]);
+  expect(await review()).toBe(before);
+
+  // Lose readiness only after the replacement actually receives traffic.
+  host.releases.starting = "";
+  await replace();
+  await expect(status).toHaveText("Verifying release", { timeout: 30000 });
+  expect(await response()).toBe("Store at bbbbbbbb");
+  host.releases.starting = "b".repeat(40);
+  const changed = await review();
+  expect(changed).not.toBe(before);
+  await expect(dialog).toContainText("2 job releases on hold");
+  await expect(status).toHaveText("Rolled back", { timeout: 20000 });
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Rolled back");
+  await expect(dialog).toContainText("Serving aaaaaaaa");
+  await expect(dialog).toContainText("2 job releases on hold");
+  await dialog.getByText("Provenance").click();
+  await expect(dialog).toContainText("Serving release " + prior);
+  expect(await review()).not.toBe(changed);
+  expect(await review()).not.toBe(before);
+  expect(await response()).toBe("Store at aaaaaaaa");
+  expect([...host.workload.vms.keys()]).toEqual([original!.executionId]);
+
+  // The start reply is lost, then cancellation also loses its reply. A
+  // retry must use the same guest and retain the old route and capacity.
+  const afterRollback = await review();
+  host.releases.beforeReady = async () => {
+    host.workload.failure = "lost-start";
+  };
+  await replace();
+  await expect(status).toHaveText("Recovery required", { timeout: 30000 });
+  expect(await response()).toBe("Store at aaaaaaaa");
+  expect(host.workload.vms.size).toBe(2);
+  await expect(button("Stop service")).toHaveCount(0);
+  host.workload.failure = "lost-stop";
+  await button("Cancel replacement").click({ timeout: 5000 });
+  await expect.poll(() => host.workload.vms.size).toBe(1);
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Recovery required");
+  await expect(button("Build and replace")).toHaveCount(0);
+  await button("Check replacement").click();
+  await expect(status).toHaveText("Start cancelled");
+  expect(await response()).toBe("Store at aaaaaaaa");
+  expect(await review()).toBe(afterRollback);
+});

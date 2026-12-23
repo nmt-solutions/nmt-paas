@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +14,48 @@ import (
 )
 
 func slotPath(base string, cmd executionCommand) string {
+	if cmd.Release != nil && cmd.Release.Slot == "b" {
+		return filepath.Join(base, cmd.ServiceID+"-"+cmd.Workload+"-b.lease")
+	}
 	return filepath.Join(base, cmd.ServiceID+"-"+cmd.Workload+".lease")
+}
+
+// Both slots use the same service lock. The older guest can continue
+// serving, but the newer one cannot renew past the overlap while its
+// predecessor may still exist. This survives manager restarts.
+func checkPeerSlot(ctx context.Context, base string, vm sandbox, cmd executionCommand) error {
+	if (cmd.Action != "start" && cmd.Action != "renew") || (cmd.Workload != "frontend" && cmd.Workload != "backend") {
+		return nil
+	}
+	if cmd.Action == "start" && cmd.Release != nil && cmd.Release.Slot == "" {
+		return errUnconfirmed
+	}
+	other := cmd
+	other.Release = &releaseScope{Slot: "b"}
+	if cmd.Release != nil && cmd.Release.Slot == "b" {
+		other.Release = nil
+	}
+	peer, err := readLease(slotPath(base, other))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || peer.Generation == cmd.Generation || (cmd.Action == "start" && peer.Generation > cmd.Generation) {
+		return errUnconfirmed
+	}
+	if finished(base, peer) {
+		if !vm.absent(ctx, peer) {
+			return errUnconfirmed
+		}
+		return nil
+	}
+	if cmd.Release == nil || peer.Release == nil || peer.Release.Slot == "" ||
+		peer.OwnerID != cmd.OwnerID || peer.ProjectID != cmd.ProjectID || peer.EnvironmentID != cmd.EnvironmentID ||
+		peer.NodeID != cmd.NodeID || peer.VolumeID == cmd.VolumeID || peer.ExecutionID == cmd.ExecutionID ||
+		(cmd.Action == "start" && (peer.Action == "stop" || cmd.IssuedAt >= peer.deadline())) ||
+		(cmd.Action == "renew" && cmd.Generation > peer.Generation) {
+		return errUnconfirmed
+	}
+	return nil
 }
 
 func (cmd executionCommand) deadline() int64 {

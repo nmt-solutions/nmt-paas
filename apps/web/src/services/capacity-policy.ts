@@ -65,6 +65,8 @@ export function accountFits(held: Start[], request: Start) {
   let builds = 0;
   let attempts = 0;
   let maintenance = 0;
+  let overlaps = 0;
+  const apps = new Map<string, number>();
   for (const item of [...held, request]) {
     if (item.workload === "maintenance") {
       maintenance++;
@@ -81,12 +83,24 @@ export function accountFits(held: Start[], request: Start) {
         attempts++;
         scratch += item.hardware.storageBytes;
         break;
+      case "frontend":
+      case "backend": {
+        // Charge both allocations to active compute and the host. The
+        // larger of the two sizes still occupies one steady service.
+        const previous = apps.get(item.serviceId) ?? 0;
+        if (previous) overlaps++;
+        const size = Math.max(previous, item.hardware.milliCu);
+        steady += size - previous;
+        apps.set(item.serviceId, size);
+        break;
+      }
       default:
         steady += item.hardware.milliCu;
     }
   }
   return (
     active <= terms.maxActiveCu * 1000 &&
+    overlaps <= catalog.executionDefaults.maxReplacementOverlapPerOwner &&
     steady <= terms.maxSteadyLongLivedCu * 1000 &&
     scratch <= terms.maxActiveScratchBytes &&
     builds <= terms.maxConcurrentBuilds &&

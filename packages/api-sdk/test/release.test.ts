@@ -164,6 +164,34 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
     ready,
   );
   assert.equal(await renew(), null);
+
+  // The initial lease is the independent overlap cutoff. An old unscoped
+  // start or a receipt from the other slot cannot extend that interval.
+  const start = {
+    ...runtime,
+    release: { ...runtime.release, slot: "b" as const },
+    sequence: 1,
+    action: "start" as const,
+    leaseIssuedAt: 1,
+    leaseExpiresAt: 180001,
+  };
+  const check = (input: Parameters<typeof requestExecutionProof>[0]) =>
+    Effect.runPromise(requestExecutionProof(input, node.publicKey, pin));
+  reply = node.attest(start, ready);
+  assert.deepEqual((await check(start))?.observation, ready);
+  reply = node.attest(
+    { ...start, release: { ...start.release, slot: "a" } },
+    ready,
+  );
+  assert.equal(await check(start), null);
+  for (const invalid of [
+    { ...start, leaseExpiresAt: 180002 },
+    { ...start, leaseExpiresAt: 300001 },
+    { ...start, release: runtime.release, leaseExpiresAt: 300001 },
+  ]) {
+    reply = node.attest(invalid, ready);
+    assert.equal(await check(invalid), null);
+  }
 });
 
 test("a source handoff uses separate broker authority and rejects a changed context", async (t) => {

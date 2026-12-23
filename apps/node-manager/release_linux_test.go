@@ -88,7 +88,7 @@ func TestReleaseLosesAuthorityOnLocalLeaseExpiry(t *testing.T) {
 	cmd := sampleCheck()
 	cmd.Release = &releaseScope{
 		ID: "877aec51-b5bb-4189-8efa-65e26f128c41", RepoID: 12,
-		Port:   3000,
+		Port: 3000, Slot: "a",
 		Commit: strings.Repeat("a", 40), SourceDigest: strings.Repeat("b", 64),
 		ArchiveLimit: 1000000000, UnpackedLimit: 2000000000, Image: "sha256:" + strings.Repeat("c", 64),
 	}
@@ -96,7 +96,7 @@ func TestReleaseLosesAuthorityOnLocalLeaseExpiry(t *testing.T) {
 	cmd.IssuedAt = 1767225600000
 	cmd.ExpiresAt = cmd.IssuedAt + 3600000
 	cmd.LeaseIssuedAt = cmd.IssuedAt
-	cmd.LeaseExpiresAt = cmd.IssuedAt + 300000
+	cmd.LeaseExpiresAt = cmd.IssuedAt + 180000
 	vm := disposableVM{active: map[string]string{}}
 	if _, err := manageAt(context.Background(), root, vm, cmd, cmd.IssuedAt); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestReleaseLosesAuthorityOnLocalLeaseExpiry(t *testing.T) {
 	cmd.Sequence++
 	cmd.Action = "renew"
 	cmd.LeaseIssuedAt += 30000
-	cmd.LeaseExpiresAt += 30000
+	cmd.LeaseExpiresAt = cmd.LeaseIssuedAt + 300000
 	changedPort := *cmd.Release
 	changedPort.Port = 8080
 	changed := cmd
@@ -136,5 +136,78 @@ func TestReleaseLosesAuthorityOnLocalLeaseExpiry(t *testing.T) {
 	expireExecutions(context.Background(), root, vm, cmd.LeaseExpiresAt)
 	if len(vm.active) != 0 {
 		t.Fatal("partition left a service running")
+	}
+}
+
+func TestReplacementCannotOutliveUnconfirmedOverlap(t *testing.T) {
+	root := t.TempDir()
+	cmd := sampleCheck()
+	cmd.IssuedAt = 1767225600000
+	cmd.ExpiresAt = cmd.IssuedAt + 3600000
+	cmd.LeaseIssuedAt = cmd.IssuedAt
+	cmd.LeaseExpiresAt = cmd.IssuedAt + 180000
+	cmd.Release = &releaseScope{
+		ID: "877aec51-b5bb-4189-8efa-65e26f128c41", RepoID: 12, Slot: "a", Port: 3000,
+		Commit: strings.Repeat("a", 40), SourceDigest: strings.Repeat("b", 64),
+		ArchiveLimit: 1000000000, UnpackedLimit: 2000000000, Image: "sha256:" + strings.Repeat("c", 64),
+	}
+	vm := disposableVM{active: map[string]string{}}
+	run := func(c executionCommand) error {
+		_, err := manageAt(context.Background(), root, vm, c, c.LeaseIssuedAt)
+		return err
+	}
+	if err := run(cmd); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Action = "renew"
+	cmd.Sequence++
+	cmd.LeaseIssuedAt += 30000
+	cmd.LeaseExpiresAt = cmd.LeaseIssuedAt + 300000
+	if err := run(cmd); err != nil {
+		t.Fatal(err)
+	}
+
+	next := cmd
+	release := *cmd.Release
+	release.ID = "a77aec51-b5bb-4189-8efa-65e26f128c41"
+	release.Slot = "b"
+	next.Release = &release
+	next.Action = "start"
+	next.Generation++
+	next.Sequence = 1
+	next.RequestID = "b77aec51-b5bb-4189-8efa-65e26f128c41"
+	next.ExecutionID = "c77aec51-b5bb-4189-8efa-65e26f128c41"
+	next.VolumeID = "d77aec51-b5bb-4189-8efa-65e26f128c41"
+	next.IssuedAt = next.LeaseIssuedAt
+	if run(next) == nil {
+		t.Fatal("accepted a five minute replacement")
+	}
+	next.LeaseExpiresAt = next.IssuedAt + 180000
+	if err := run(next); err != nil || len(vm.active) != 2 {
+		t.Fatal("missing overlap", err)
+	}
+	renew := next
+	renew.Sequence++
+	renew.Action = "renew"
+	renew.LeaseIssuedAt += 30000
+	renew.LeaseExpiresAt = renew.LeaseIssuedAt + 300000
+	if run(renew) == nil {
+		t.Fatal("extended the replacement before cleanup")
+	}
+	expireExecutions(context.Background(), root, vm, next.LeaseExpiresAt)
+	if len(vm.active) != 1 || vm.active[cmd.ExecutionID] != cmd.VolumeID {
+		t.Fatal("overlap survived local expiry or wrong guest stopped")
+	}
+	// A restored tombstone cannot override physical evidence to the contrary.
+	vm.active[next.ExecutionID] = next.VolumeID
+	cmd.Sequence++
+	cmd.LeaseIssuedAt = next.LeaseExpiresAt
+	cmd.LeaseExpiresAt = cmd.LeaseIssuedAt + 300000
+	if run(cmd) == nil {
+		t.Fatal("accepted an inconsistent cleanup journal")
+	}
+	delete(vm.active, next.ExecutionID)
+	if err := run(cmd); err != nil {
+		t.Fatal("old guest could not renew after verified cleanup", err)
 	}
 }

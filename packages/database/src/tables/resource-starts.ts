@@ -29,6 +29,18 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  readyBy?: number;
+  production?:
+    | "checking"
+    | "verifying"
+    | "serving"
+    | "standby"
+    | "retiring"
+    | "failed"
+    | "timedOut"
+    | "rolledBack"
+    | "superseded"
+    | "cancelled";
   buildGrant?: string;
   stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";
   publication?: {
@@ -60,10 +72,13 @@ export type Execution = {
 };
 
 export type SourceRelease = {
+  replaces?: string;
+  slot?: "a" | "b";
   push?: { delivery: string; digest: string; previousSelection: string };
   supersededBy?: string;
-  // Set on a published job version by compatibility management. An apply
-  // decision belongs to the new request and never changes this hold.
+  // Explicitly linked API versions on a published job. A force decision
+  // belongs to the new request and never acknowledges an existing hold.
+  apiDependencies?: Record<string, string>;
   compatibilityHold?: {
     id: string;
     dependencies: Record<string, string>;
@@ -180,8 +195,24 @@ export const ResourceStarts = pgTable(
       .on(start.nodeId)
       .where(sql`${start.state} in ('reserved','recovery')`),
     uniqueIndex("active_start")
-      .on(start.serviceId, start.workload)
+      .on(
+        start.serviceId,
+        start.workload,
+        sql`(coalesce(${start.release}->>'slot','a'))`,
+      )
       .where(sql`${start.state} in ('waiting','reserved','recovery')`),
+    uniqueIndex("serving_release")
+      .on(start.serviceId)
+      .where(
+        sql`${start.state} = 'recovery' and ${start.execution}->>'production' in ('serving','verifying')`,
+      ),
+    check(
+      "production_slot",
+      sql`${start.release}->>'slot' is null or (
+      ${start.workload} in ('frontend','backend') and ${start.release}->>'slot' in ('a','b')
+      and ${start.release}->>'image' is not null
+    )`,
+    ),
     uniqueIndex("queued_push")
       .on(start.serviceId)
       .where(sql`${start.state} = 'queued'`),
