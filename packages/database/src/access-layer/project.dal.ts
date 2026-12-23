@@ -15,11 +15,17 @@ export const getProject = async (projectId: number) => {
 };
 
 export const getUserProjects = async (userId: string) => {
-  return database.query.Projects.findMany({
+  const projects = await database.query.Projects.findMany({
     where: { userId, resourceStatus: "active" },
     with: {
       services: {
-        columns: { id: true, name: true, kind: true, source: true },
+        columns: {
+          id: true,
+          name: true,
+          kind: true,
+          source: true,
+          retirement: true,
+        },
         where: { createdBy: userId },
         orderBy: { createdAt: "asc", kind: "asc", id: "asc" },
       },
@@ -41,6 +47,28 @@ export const getUserProjects = async (userId: string) => {
     },
     orderBy: { createdAt: "desc" },
   });
+
+  return projects.map(({ services, ...project }) => ({
+    ...project,
+    services: services.flatMap(({ retirement, ...service }) =>
+      retirement ? [] : [service],
+    ),
+    retiredServices: services.flatMap(({ retirement, id, name, kind }) =>
+      retirement?.environmentId === project.productionEnvironmentId
+        ? [
+            {
+              id,
+              name,
+              kind,
+              pending: retirement.pending.length,
+              credentialsPending: retirement.pending.some(
+                (item) => "secrets" in item,
+              ),
+            },
+          ]
+        : [],
+    ),
+  }));
 };
 
 export const createProject = async (

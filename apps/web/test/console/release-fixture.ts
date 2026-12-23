@@ -117,6 +117,13 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       });
       return signature ? { signature } : null;
     },
+    async retainedData(guest: ExecutionCommand) {
+      const file = resolve(
+        directory,
+        `fixture-${guest.serviceId}-${guest.volumeId}.data`,
+      );
+      return readFile(file, "utf8");
+    },
     async result(serviceId: string | null, data: boolean, marker?: unknown) {
       for (const guest of node.vms.values()) {
         if (serviceId && guest.serviceId !== serviceId) continue;

@@ -1,5 +1,5 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,6 +18,7 @@ import {
   ServiceOperations as operations,
   WorkloadNodes as nodes,
   type Execution,
+  type RetirementTarget,
   type ServiceHardware,
 } from "@repo/database/schema";
 import {
@@ -82,6 +83,7 @@ type Operation = Omit<Input, "action"> & {
   expectedSequence?: number;
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
+  retirement?: boolean;
   serviceCommand?: typeof ServiceCommand.Type;
 };
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -185,6 +187,30 @@ export const executionIncidents = Effect.fn("executionIncidents")(function* (
   return incidents;
 });
 
+// Match the stable portion of the node journal, including the exact image,
+// volume and original rate. Never derive a fresh identity from a retry.
+function executionIdentity(request: Start, run: Execution) {
+  const scope = [
+    request.ownerId,
+    request.projectId,
+    request.environmentId,
+    request.serviceId,
+    request.requestId,
+    request.workload,
+    request.nodeId,
+    request.plan,
+    request.hardware,
+    request.allocation,
+    request.release ? releasePayload(request.release) : null,
+    run.executionId,
+    run.generation,
+    run.volumeId,
+    run.issuedAt,
+    run.expiresAt,
+  ];
+  return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+}
+
 async function authorize(
   tx: Transaction,
   ownerId: string,
@@ -218,6 +244,32 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
+  const retirement = service.retirement;
+  if (retirement) {
+    // Preserve an already claimed stop, including a resize or restart.
+    // New claims are restricted to cleanup of the original issued targets.
+    const cleanup =
+      confirming ||
+      input.retirement ||
+      input.recovery ||
+      input.expectedSequence !== undefined;
+    const target = retirement.pending.find(
+      (item) => "requestId" in item && item.requestId === request.requestId,
+    );
+    if (
+      !cleanup ||
+      input.action !== "stop" ||
+      retirement.environmentId !== project.environmentId ||
+      !target ||
+      !("identity" in target) ||
+      !target.identity ||
+      !request.execution ||
+      target.identity !== executionIdentity(request, request.execution)
+    )
+      throw new ProjectUnavailable();
+  } else if (input.retirement) {
+    throw new ProjectUnavailable();
+  }
   if (!confirming && input.intent && request.release) {
     if (releaseAction(request) !== input.intent) throw new ProjectUnavailable();
     if (
@@ -759,6 +811,9 @@ async function claim(
     logBytes: terms.maxLogBytesPerExecution,
     ...(request.release ? { release: releasePayload(request.release) } : {}),
   };
+  if (action === "start") {
+    execution.issuedIdentity = executionIdentity(request, execution);
+  }
   if (action === "start" && build && request.release) {
     if (request.release.provenance?.outcome !== "staged")
       throw new SizeUnavailable();
@@ -975,6 +1030,20 @@ const execute = Effect.fn("execute")(function* (
         result.runningMs,
       );
     }
+    if (service.retirement) {
+      if (!released) throw new DefinitionUnavailable();
+      // Settle usage, return the hold and finish this exact target together.
+      // Never issue the successor of a retired restart, resize or build.
+      const pending = service.retirement.pending.filter(
+        (item) =>
+          !("requestId" in item) || item.requestId !== request.requestId,
+      );
+      await tx
+        .update(ProjectServices)
+        .set({ retirement: { ...service.retirement, pending } })
+        .where(eq(ProjectServices.id, service.id));
+      return;
+    }
     // A later inspection or operator stop can supply the missing evidence
     // after a lost reply. Commit the successor only with that exact proof.
     if (
@@ -1023,6 +1092,26 @@ const execute = Effect.fn("execute")(function* (
 
 export function checkExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, false);
+}
+
+export function stopRetiredExecution(
+  ownerId: string,
+  service: { projectId: number; serviceId: string },
+  target: RetirementTarget,
+) {
+  return execute(
+    ownerId,
+    {
+      action: "stop",
+      retirement: true,
+      projectId: service.projectId,
+      serviceId: service.serviceId,
+      requestId: target.requestId,
+      releaseId: target.releaseId ?? undefined,
+      hook: target.workload === "customer-hook-attempt",
+    },
+    target.workload === "build",
+  );
 }
 
 export const controlService = Effect.fn("controlService")(function* (

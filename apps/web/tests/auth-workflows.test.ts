@@ -573,6 +573,139 @@ test("only the active project owner can add services and a changed owner cannot 
   assert.deepEqual(await first.project.list(), []);
 });
 
+test("service retirement is scoped, concurrent and cannot retire a replacement on replay", async () => {
+  const caller = owner("retiring-owner");
+  const backend = { kind: "backend", name: "Inventory" } as const;
+  await caller.project.create({
+    name: "Shop",
+    services: [backend, { kind: "database", name: "Orders" }],
+  });
+  const [project] = await caller.project.list();
+  assert.ok(project);
+  const service = project.services.find((item) => item.kind === "backend")!;
+  const sibling = project.services.find((item) => item.kind === "database")!;
+  const target = {
+    projectId: project.id,
+    environmentId: project.productionEnvironmentId,
+    serviceId: service.id,
+  };
+  const retire = () => caller.project.retireService(target);
+  await assert.rejects(owner("stranger").project.retireService(target), {
+    code: "NOT_FOUND",
+  });
+  await assert.rejects(
+    caller.project.retireService({ ...target, environmentId: sibling.id }),
+    { code: "NOT_FOUND" },
+  );
+  await assert.rejects(
+    caller.project.retireService({ ...target, ...{ volumeId: sibling.id } }),
+    { code: "BAD_REQUEST" },
+  );
+  const results = await Promise.all([retire(), retire(), retire()]);
+  assert.deepEqual(
+    results.map((item) => item.pending),
+    [0, 0, 0],
+  );
+  await caller.project.addServices({
+    projectId: project.id,
+    services: [backend],
+  });
+  await retire();
+  const [saved] = await caller.project.list();
+  assert.ok(saved);
+  assert.equal(saved.services.length, 2);
+  assert.ok(saved.services.some((item) => item.id === sibling.id));
+  assert.ok(!saved.services.some((item) => item.id === service.id));
+  assert.deepEqual(saved.retiredServices, [
+    {
+      id: service.id,
+      name: service.name,
+      kind: service.kind,
+      pending: 0,
+      credentialsPending: false,
+    },
+  ]);
+});
+
+test("service retirement withdraws the verified route and both directions of private access", async (t) => {
+  await using dns = await domainRecords();
+  const original = { ...domainSettings };
+  t.after(() => Object.assign(domainSettings, original));
+  Object.assign(domainSettings, {
+    verification: true,
+    nameservers: [dns.address],
+  });
+  const caller = owner("retire-routes").project;
+  const { id: projectId } = await caller.create({
+    name: "Warehouse",
+    services: [
+      { name: "Shop", kind: "frontend" },
+      { name: "API", kind: "backend" },
+      { name: "Records", kind: "database" },
+    ],
+  });
+  const [project] = await caller.list();
+  assert.ok(project);
+  const target = (kind: string) => ({
+    projectId,
+    serviceId: project.services.find((item) => item.kind === kind)!.id,
+  });
+  const api = target("backend");
+  const shop = target("frontend");
+  const environmentId = project.productionEnvironmentId;
+  const grant = {
+    ...shop,
+    environmentId,
+    targetId: api.serviceId,
+    port: 8080,
+    enabled: true,
+    version: 0,
+  } as const;
+  await caller.changeBinding(grant);
+  const records = {
+    ...grant,
+    targetId: target("database").serviceId,
+    port: 5432,
+  } as const;
+  await caller.changeBinding(records);
+  await caller.changeBinding({ ...records, ...api });
+
+  const domain = "warehouse.customer.test";
+  async function claim(service: typeof api) {
+    await caller.changeDomain({
+      ...service,
+      environmentId,
+      action: "add",
+      domain,
+    });
+    const { id } = (await caller.domains(service)).entries[0]!;
+    dns.records.set("_nmt." + domain, ["nmt-verification=" + id]);
+    const verify = () =>
+      caller.changeDomain({ ...service, environmentId, id, action: "verify" });
+    await verify();
+    assert.equal((await caller.domains(service)).entries[0]?.current, true);
+    return verify;
+  }
+  const verify = await claim(api);
+  const targetService = { ...api, environmentId };
+  await caller.retireService(targetService);
+  await assert.rejects(verify(), { code: "NOT_FOUND" });
+  await assert.rejects(caller.changeBinding(grant), { code: "NOT_FOUND" });
+  await assert.rejects(caller.privateBindings(api), { code: "NOT_FOUND" });
+  await assert.rejects(caller.hardware(api), { code: "NOT_FOUND" });
+  await assert.rejects(
+    caller.releaseStatus({ ...api, requestId: crypto.randomUUID() }),
+    { code: "NOT_FOUND" },
+  );
+  const remaining = (await caller.privateBindings(shop)).targets;
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0]?.enabled, true);
+  assert.equal(remaining[0]?.id, records.targetId);
+  await claim(shop);
+  await caller.retireService(targetService);
+  assert.equal((await caller.domains(shop)).entries[0]?.current, true);
+});
+
 test("only one current service can verify a name, including across legacy imports", async (t) => {
   await using dns = await domainRecords();
   const original = { ...domainSettings };

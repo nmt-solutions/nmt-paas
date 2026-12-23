@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, ne, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, ne, sql } from "@repo/database/drizzle-orm";
 import {
   Projects,
   ProjectServices as services,
@@ -77,7 +77,7 @@ export async function persistentBytes(
   excludeService?: string,
 ) {
   // Active choices already include stopped services. Count separate retained
-  // volumes as well as any quarantined data on retired projects.
+  // volumes as well as quarantined data on retired services and projects.
   const [choices] = await tx
     .select({
       bytes: sql<string>`coalesce(sum((${services.hardware}->>'storageBytes')::bigint),0)`,
@@ -89,6 +89,7 @@ export async function persistentBytes(
         eq(Projects.userId, ownerId),
         eq(Projects.resourceStatus, "active"),
         eq(services.createdBy, ownerId),
+        isNull(services.retirement),
         excludeService ? ne(services.id, excludeService) : undefined,
         ne(services.kind, "job"),
       ),
@@ -112,10 +113,13 @@ export async function persistentBytes(
       and(
         eq(starts.ownerId, ownerId),
         sql`(${starts.state}='recovery' or (${starts.state}='released'
-        and ${starts.execution}->>'production'='serving'
         and ${starts.execution}->>'retainedVolumeId' is not null))`,
-        sql`not exists (select 1 from ${Projects} where ${Projects.id} = ${starts.projectId}
-        and ${Projects.userId} = ${ownerId} and ${Projects.resourceStatus} = 'active')`,
+        sql`not exists (select 1 from ${Projects} join ${services}
+          on ${services.projectId} = ${Projects.id}
+          where ${Projects.id} = ${starts.projectId}
+          and ${Projects.userId} = ${ownerId} and ${Projects.resourceStatus} = 'active'
+          and ${services.id} = ${starts.serviceId} and ${services.createdBy} = ${ownerId}
+          and ${services.retirement} is null)`,
       ),
     )
     .as("detached");
@@ -165,6 +169,7 @@ function ownedService(ownerId: string, input: typeof HardwareTarget.Type) {
     eq(services.projectId, input.projectId),
     eq(services.id, input.serviceId),
     eq(services.createdBy, ownerId),
+    isNull(services.retirement),
     input.hook ? eq(services.kind, "job") : undefined,
   );
 }

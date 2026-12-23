@@ -18,6 +18,7 @@ import { SecretSettings } from "./secret-settings";
 import { ConnectionSettings } from "./connection-settings";
 import { DomainSettings } from "./domain-settings";
 import { ReleaseSettings } from "./release-settings";
+import { RetireService } from "./service-retirement";
 import releases from "@/config/releases.json";
 
 export type Service = Pick<
@@ -114,12 +115,14 @@ export function ServiceFields({
 export function ServiceRow({
   service,
   projectId,
+  environmentId,
 }: {
   service: Pick<
     typeof ProjectServices.$inferSelect,
     "id" | "kind" | "name" | "source"
   >;
   projectId: number;
+  environmentId: string;
 }) {
   const router = useRouter();
   const resumeSource = useSearchParams().get("source") === service.id;
@@ -180,6 +183,10 @@ export function ServiceRow({
       {service.source && service.kind !== "database" && (
         <ReleaseSettings projectId={projectId} service={service} />
       )}
+      <RetireService
+        production={{ projectId, environmentId }}
+        service={service}
+      />
     </div>
   );
 }

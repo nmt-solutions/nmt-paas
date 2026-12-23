@@ -40,6 +40,7 @@ export async function currentBuild(
         eq(ProjectServices.id, target.serviceId),
         eq(ProjectServices.projectId, project.id),
         eq(ProjectServices.createdBy, target.ownerId),
+        isNull(ProjectServices.retirement),
       ),
     )
     .for("share");

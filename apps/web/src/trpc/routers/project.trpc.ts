@@ -11,6 +11,10 @@ import {
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
 import {
+  retireService,
+  ServiceRetirement,
+} from "@/services/service-retirement";
+import {
   ResizeUnavailable,
   ServiceCommand,
 } from "@/services/service-lifecycle";
@@ -192,6 +196,16 @@ function save(
 }
 
 export const projectRouter = createTRPCRouter({
+  retireService: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ServiceRetirement, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        retireService(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+      ),
+    ),
+
   create: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(NewProject, strict))
     .mutation(({ ctx, input, signal }) =>

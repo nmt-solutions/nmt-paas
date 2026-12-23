@@ -5,7 +5,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { prepareBuildContext } from "@repo/api-sdk/node-execution";
 import { database } from "@repo/database";
-import { and, desc, eq, isNotNull, sql } from "@repo/database/drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  isNull,
+  isNotNull,
+  sql,
+} from "@repo/database/drizzle-orm";
 import {
   GithubAppInstallations as installations,
   ProjectServices as services,
@@ -96,6 +103,7 @@ function owned(ownerId: string, target: Target) {
     eq(services.projectId, target.projectId),
     eq(services.id, target.serviceId),
     eq(services.createdBy, ownerId),
+    isNull(services.retirement),
     sql`${services.kind} in ('frontend','backend','job')`,
   );
 }
@@ -194,6 +202,7 @@ async function compatibilityHolds(
         eq(starts.state, "released"),
         eq(services.kind, "job"),
         eq(services.createdBy, ownerId),
+        isNull(services.retirement),
         eq(services.projectId, service.projectId),
         sql`${hold} is not null`,
         service.kind === "job"

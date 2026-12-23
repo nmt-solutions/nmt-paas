@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, inArray, ne, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, inArray, ne, sql } from "@repo/database/drizzle-orm";
 import {
   GithubAppInstallations as installations,
   ProjectServices as services,
@@ -96,6 +96,7 @@ function candidates(event: Event) {
       and(
         eq(Projects.resourceStatus, "active"),
         eq(Projects.userId, services.createdBy),
+        isNull(services.retirement),
         eq(installations.resourceStatus, "active"),
         eq(installations.state, "completed"),
         eq(installations.installationId, event.installation.id),
@@ -241,6 +242,7 @@ const verifyService = Effect.fn("verifyService")(function* (
           .for("update");
         if (
           !service ||
+          service.retirement ||
           service.createdBy !== ownerId ||
           service.projectId !== projectId ||
           (await currentInstallation(tx, ownerId)) !== verified.installationId
@@ -331,6 +333,7 @@ async function admitNext(tx: Tx, pending: Start, evidence: unknown) {
         eq(services.id, serviceId),
         eq(services.projectId, projectId),
         eq(services.createdBy, ownerId),
+        isNull(services.retirement),
       ),
     )
     .for("update");

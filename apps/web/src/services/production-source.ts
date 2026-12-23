@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, desc, eq, ne } from "@repo/database/drizzle-orm";
+import { and, desc, eq, isNull, ne } from "@repo/database/drizzle-orm";
 import {
   GithubAppInstallations,
   Projects,
@@ -134,6 +134,7 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
       eq(ProjectServices.id, input.serviceId),
       eq(ProjectServices.projectId, input.projectId),
       eq(ProjectServices.createdBy, userId),
+      isNull(ProjectServices.retirement),
       ne(ProjectServices.kind, "database"),
     );
     const selection = {

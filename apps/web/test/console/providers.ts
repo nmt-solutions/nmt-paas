@@ -40,6 +40,7 @@ export async function providers() {
   runtime.seed(1, 11, runtimeId);
   const node = express();
   const workload = testNode();
+  const loseReply = new Set<string>();
   const releases = releaseFixture(workload);
   node.use(
     releaseBrokerRouter(releases.verificationKey, (input) =>
@@ -47,7 +48,11 @@ export async function providers() {
     ),
   );
   const rogue = testNode();
-  const tunnel = { misdirected: false, partitioned: false };
+  const tunnel = {
+    misdirected: false,
+    partitioned: false,
+    unreachable: new Set<string>(),
+  };
   node.use(
     "/node/preflight",
     nodeAuth(verificationKey),
@@ -60,7 +65,7 @@ export async function providers() {
     "/node/executions",
     nodeAuth(verificationKey),
     async (req: express.Request, res: express.Response) => {
-      if (tunnel.partitioned) {
+      if (tunnel.partitioned || tunnel.unreachable.has(req.body.executionId)) {
         res.destroy();
         return;
       }
@@ -85,7 +90,10 @@ export async function providers() {
       }
       const lost = workload.failure === "lost-" + req.body.action;
       workload.failure = null;
-      if (lost) {
+      if (
+        lost ||
+        (req.body.action === "stop" && loseReply.delete(req.body.executionId))
+      ) {
         res.destroy();
         return;
       }
@@ -94,7 +102,6 @@ export async function providers() {
   );
   node.use("/node", nodeAuth(verificationKey), nodeRouter(runtime.docker));
   const volumes = new Set(["finance-db"]);
-  const loseReply = new Set<string>();
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
   });

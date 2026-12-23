@@ -58,6 +58,7 @@ const authority = `
     JOIN "ProjectServices" t ON t."projectId" = p.id AND t."createdBy" = p."userId"
     WHERE p.id = b."projectId" AND p."userId" = b."ownerId"
       AND p."productionEnvironmentId" = b."environmentId" AND p."resourceStatus" = 'active'
+      AND s.retirement IS NULL AND t.retirement IS NULL
       AND s.id = b."sourceId" AND s.kind IN ('frontend','backend','job')
       AND NOT EXISTS (
         SELECT 1 FROM "ResourceStarts" r

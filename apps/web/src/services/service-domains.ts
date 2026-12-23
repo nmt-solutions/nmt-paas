@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, inArray, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, inArray, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices as services,
   ServiceDomains as domains,
@@ -72,6 +72,7 @@ function ownedDomains<A>(
               eq(services.id, serviceId),
               eq(services.projectId, projectId),
               eq(services.createdBy, ownerId),
+              isNull(services.retirement),
               inArray(services.kind, ["frontend", "backend"]),
             ),
           )
