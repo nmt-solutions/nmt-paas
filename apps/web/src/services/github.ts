@@ -1,4 +1,3 @@
-import { INT_32_MAX } from "@/constants/common";
 import { FRAMEWORK_PRESETS } from "@/constants/frameworks";
 import env from "@/env/vars";
 import type { FrameworkConfigPreset } from "@/models/framework";
@@ -15,7 +14,8 @@ export function requireGithubUserAuthorization() {
   if (!clientId || !clientSecret) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "GitHub user authorization is not configured. Contact the operator.",
+      message:
+        "GitHub user authorization is not configured. Contact the operator.",
     });
   }
   return { clientId, clientSecret };
@@ -51,12 +51,14 @@ export async function verifyGithubInstallationAccess(
     // Provider errors may contain authorization codes, tokens, or request data.
     throw new TRPCError({
       code: "BAD_GATEWAY",
-      message: "Unable to verify GitHub authorization. Start Connect Github again.",
+      message:
+        "Unable to verify GitHub authorization. Start Connect Github again.",
     });
   }
   throw new TRPCError({
     code: "FORBIDDEN",
-    message: "This GitHub installation is not accessible to the authorized GitHub user.",
+    message:
+      "This GitHub installation is not accessible to the authorized GitHub user.",
   });
 }
 
@@ -171,10 +173,10 @@ export async function getUserGithubOctokitByInstallationId(
     });
   }
 
-  if (installation.data.suspended_by) {
+  if (installation.data.suspended_at || installation.data.suspended_by) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Github App installation is suspended by ${installation.data.suspended_by}. Reason: ${installation.data.suspended_by.name}`,
+      message: "The GitHub App installation is suspended.",
     });
   }
 
@@ -206,25 +208,25 @@ export async function getUserGithubOctokit(userId: string): Promise<{
   return { app, octokit, installationId, installedApp, user };
 }
 
+export async function installationRepositories(userId: string) {
+  const { octokit, installationId, user } = await getUserGithubOctokit(userId);
+  const accessible = await octokit.paginate("GET /installation/repositories", {
+    per_page: 100,
+  });
+  const repositories = accessible.filter((repo) => repo.owner.id === user.id);
+  return { octokit, installationId, repositories };
+}
+
 export async function getGithubRepositories(userId: string) {
-  const { octokit, installationId } = await getUserGithubOctokit(userId);
-
-  const { data: repositories, error: fetchUserReposError } = await tryCatch(
-    octokit.request("GET /installation/repositories", {
-      installation_id: installationId,
-      page: 1,
-      per_page: INT_32_MAX,
-    }),
-  );
-
-  if (fetchUserReposError) {
+  const { data, error } = await tryCatch(installationRepositories(userId));
+  if (error) {
     throw new TRPCError({
       code: "BAD_GATEWAY",
-      message: fetchUserReposError.message,
+      message: "Unable to load GitHub repositories.",
     });
   }
 
-  const repos: Repository[] = repositories.data.repositories
+  const repos: Repository[] = data.repositories
     .map(
       (repo) =>
         ({
@@ -244,7 +246,7 @@ export async function getGithubRepositories(userId: string) {
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  return { ...repositories.data, repositories: repos };
+  return { total_count: repos.length, repositories: repos };
 }
 
 export async function getGithubRepository({

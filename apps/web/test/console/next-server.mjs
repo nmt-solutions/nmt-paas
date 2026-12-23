@@ -9,7 +9,7 @@ const localFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.hostname === "api.github.com") {
-    return github(url);
+    return github(url, new Headers(init?.headers ?? input.headers));
   }
   if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
     throw new Error("The console fixture only permits loopback requests.");

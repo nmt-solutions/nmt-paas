@@ -6,7 +6,7 @@ import {
   FrameworkConfig,
   Projects,
 } from "../schema";
-import { createAppDomains } from "./app-domains.dal";
+import { createProductionDomain } from "./app-domains.dal";
 import {
   AdmissionDenied,
   lockDeploymentSubmission,
@@ -58,8 +58,15 @@ export const createProjectImport = (params: {
       .returning();
     if (!app) throw new Error("App creation failed");
 
-    const domains = await createAppDomains(app.id, app.appName, userId, tx);
-    if (domains.length !== 2) throw new Error("Domain creation failed");
+    const domain = await createProductionDomain(
+      app.id,
+      app.appName,
+      userId,
+      tx,
+    );
+    if (!domain) {
+      throw new Error("Domain creation failed");
+    }
 
     const [framework] = await tx
       .insert(FrameworkConfig)

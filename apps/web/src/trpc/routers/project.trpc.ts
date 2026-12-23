@@ -11,6 +11,11 @@ import {
   DefinitionUnavailable,
 } from "@/services/project-definitions";
 import {
+  ProductionSource,
+  saveProductionSource,
+  SourceUnavailable,
+} from "@/services/production-source";
+import {
   retireProject,
   projectRetirementStatus,
   retiredProjects,
@@ -19,8 +24,19 @@ import { authenticatedProcedure, createTRPCRouter } from "../init";
 import z from "zod";
 
 function definitionError(
-  error: ProjectUnavailable | ServiceConflict | DefinitionUnavailable,
+  error:
+    | ProjectUnavailable
+    | ServiceConflict
+    | DefinitionUnavailable
+    | SourceUnavailable,
 ) {
+  if (error._tag === "SourceUnavailable") {
+    return new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Couldn’t verify the repository and branch. Check GitHub access and try again.",
+    });
+  }
   if (error._tag === "ProjectUnavailable") {
     return new TRPCError({
       code: "NOT_FOUND",
@@ -64,6 +80,17 @@ export const projectRouter = createTRPCRouter({
     .input(Schema.toStandardSchemaV1(AddServices, strict))
     .mutation(({ ctx, input, signal }) =>
       save(ctx.userInfo.user.id, input, signal),
+    ),
+
+  saveSource: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ProductionSource, strict))
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        saveProductionSource(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
     ),
 
   list: authenticatedProcedure.query(({ ctx }) =>

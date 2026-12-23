@@ -19,7 +19,7 @@ export const getUserProjects = async (userId: string) => {
     where: { userId, resourceStatus: "active" },
     with: {
       services: {
-        columns: { id: true, name: true, kind: true },
+        columns: { id: true, name: true, kind: true, source: true },
         where: { createdBy: userId },
         orderBy: { createdAt: "asc", kind: "asc", id: "asc" },
       },

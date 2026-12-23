@@ -20,11 +20,13 @@ export const NewProject = Schema.Struct({
   services: Schema.Array(Service),
 });
 
+export const ProjectId = Schema.Int.check(
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(2_147_483_647),
+);
+
 export const AddServices = Schema.Struct({
-  projectId: Schema.Int.check(
-    Schema.isGreaterThan(0),
-    Schema.isLessThanOrEqualTo(2_147_483_647),
-  ),
+  projectId: ProjectId,
   services: Schema.Array(Service).check(Schema.isMinLength(1)),
 });
 
@@ -45,7 +47,11 @@ export class ServiceConflict extends Schema.TaggedError<ServiceConflict>()(
 
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
-async function lockProject(tx: Transaction, userId: string, projectId: number) {
+export async function lockProject(
+  tx: Transaction,
+  userId: string,
+  projectId: number,
+) {
   // Retirement and initialization take the exclusive project lifecycle lock.
   // Do not tie up pool connections waiting for those operations to finish.
   const lock = await tx.execute(

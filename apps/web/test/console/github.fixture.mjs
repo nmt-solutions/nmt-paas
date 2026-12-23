@@ -11,24 +11,45 @@ const repository = {
   html_url: "https://example.invalid/studio/storefront",
 };
 
-export function github(url) {
+const tools = {
+  ...repository,
+  id: 4568,
+  name: "tools",
+  default_branch: "stable",
+  html_url: "https://example.invalid/studio/tools",
+};
+
+export function github(url, headers) {
   function json(body, status = 200) {
     const response = Response.json(body, { status });
     Object.defineProperty(response, "url", { value: url.href });
     return response;
   }
 
-  switch (url.pathname) {
+  switch (decodeURIComponent(url.pathname)) {
     case "/apps/console":
       return json({ id: 1, name: "Console", slug: "console" });
     case "/app/installations/456":
-      return json({ id: 456, account: owner, suspended_by: null });
+    case "/app/installations/457":
+      return json({
+        id: Number(url.pathname.split("/").at(-1)),
+        app_id: 1,
+        account: owner,
+        suspended_by: null,
+      });
     case "/app/installations/456/access_tokens":
+    case "/app/installations/457/access_tokens":
       return json(
-        { token: "ghs_fixture", expires_at: "2099-01-01T00:00:00Z" },
+        {
+          token: "ghs_fixture_" + url.pathname.split("/").at(-2),
+          expires_at: "2099-01-01T00:00:00Z",
+        },
         201,
       );
     case "/installation/repositories":
+      if (headers.get("authorization")?.endsWith("ghs_fixture_457")) {
+        return json({ repositories: [repository, tools], total_count: 2 });
+      }
       return json({ repositories: [repository], total_count: 1 });
     case "/repos/studio/storefront":
       return json(repository);
@@ -41,7 +62,18 @@ export function github(url) {
         ),
       });
     case "/repos/studio/storefront/commits/main":
+    case "/repos/studio/storefront/commits/" + "a".repeat(40):
       return json({ sha: "a".repeat(40) });
+    case "/repos/studio/storefront/branches/main":
+      return json({ name: "main", commit: { sha: "a".repeat(40) } });
+    case "/repos/studio/storefront/branches/release/api":
+      return json({ name: "release/api", commit: { sha: "b".repeat(40) } });
+    case "/repos/studio/storefront/commits/" + "b".repeat(40):
+      return json({ sha: "b".repeat(40) });
+    case "/repos/studio/tools/branches/stable":
+      return json({ name: "stable", commit: { sha: "c".repeat(40) } });
+    case "/repos/studio/tools/commits/" + "c".repeat(40):
+      return json({ sha: "c".repeat(40) });
     default:
       return json({ message: "Unknown GitHub fixture request" }, 404);
   }

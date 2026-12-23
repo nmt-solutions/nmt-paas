@@ -119,7 +119,7 @@ export const appRouter = createTRPCRouter({
       appIdInput.extend({
         key: z.string().min(1),
         value: z.string(),
-        env: z.enum(["production", "preview"]).default("production"),
+        env: z.literal("production").default("production"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

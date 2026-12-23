@@ -1,8 +1,17 @@
 "use client";
 
-import { AppWindow, Database, ListChecks, Server } from "lucide-react";
+import {
+  AppWindow,
+  Database,
+  GitBranch,
+  ListChecks,
+  Server,
+} from "lucide-react";
+import { useState } from "react";
 import type { ProjectServices } from "@repo/database/schema";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SourceSettings } from "./source-settings";
 
 export type Service = Pick<
   typeof ProjectServices.$inferSelect,
@@ -95,7 +104,17 @@ export function ServiceFields({
   );
 }
 
-export function ServiceRow({ service }: { service: Service }) {
+export function ServiceRow({
+  service,
+  projectId,
+}: {
+  service: Pick<
+    typeof ProjectServices.$inferSelect,
+    "id" | "kind" | "name" | "source"
+  >;
+  projectId: number;
+}) {
+  const [editing, setEditing] = useState(false);
   const option = options.find(({ kind }) => kind === service.kind);
   if (!option) return null;
 
@@ -104,11 +123,34 @@ export function ServiceRow({ service }: { service: Service }) {
       <option.icon className="size-4 shrink-0 text-primary" />
       <div className="min-w-0 flex-1">
         <p className="font-brand font-medium">{service.name}</p>
-        {service.name !== option.label && (
-          <p className="text-xs text-muted-foreground">{option.label}</p>
+        <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+          {service.name !== option.label && <span>{option.label}</span>}
+          <span>Not running</span>
+        </p>
+        {service.source && (
+          <p className="mt-1 flex items-center gap-1 text-xs">
+            <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+            <span>{service.source.resolvedBranch}</span>
+          </p>
         )}
       </div>
-      <span className="text-xs text-muted-foreground">Not running</span>
+      {service.kind !== "database" && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Source for ${service.name}`}
+          onClick={() => setEditing(true)}
+        >
+          Source
+        </Button>
+      )}
+      {editing && (
+        <SourceSettings
+          projectId={projectId}
+          service={service}
+          onClose={() => setEditing(false)}
+        />
+      )}
     </div>
   );
 }
