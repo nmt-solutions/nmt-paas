@@ -61,6 +61,7 @@ import {
 import {
   ProductionSource,
   saveProductionSource,
+  SourceChanged,
   SourceUnavailable,
 } from "@/services/production-source";
 import {
@@ -83,8 +84,16 @@ function definitionError(
     | StartInProgress
     | StorageLimit
     | ReviewChanged
+    | SourceChanged
     | SourceUnavailable,
 ) {
+  if (error._tag === "SourceChanged") {
+    return new TRPCError({
+      code: "CONFLICT",
+      message:
+        "Source changed while saving. Review the latest commit and try again.",
+    });
+  }
   if (error._tag === "ReviewChanged") {
     return new TRPCError({
       code: "CONFLICT",

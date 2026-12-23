@@ -1,4 +1,5 @@
 import "server-only";
+import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
@@ -54,6 +55,11 @@ type SourceInput = typeof ProductionSource.Type;
 
 export class SourceUnavailable extends Schema.TaggedError<SourceUnavailable>()(
   "SourceUnavailable",
+  {},
+) {}
+
+export class SourceChanged extends Schema.TaggedError<SourceChanged>()(
+  "SourceChanged",
   {},
 ) {}
 
@@ -130,10 +136,14 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
       eq(ProjectServices.createdBy, userId),
       ne(ProjectServices.kind, "database"),
     );
+    const selection = {
+      source: ProjectServices.source,
+      lastPushId: ProjectServices.lastPushId,
+    };
     const [owned] = yield* Effect.tryPromise({
       try: () =>
         database
-          .select({ id: ProjectServices.id })
+          .select(selection)
           .from(ProjectServices)
           .innerJoin(Projects, eq(Projects.id, ProjectServices.projectId))
           .where(
@@ -181,6 +191,20 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
             throw new SourceUnavailable();
           }
 
+          // A push can advance the desired commit while the current source
+          // stays pinned to an active build. Check both under the same lock.
+          const [current] = await tx
+            .select(selection)
+            .from(ProjectServices)
+            .where(service)
+            .for("update");
+          if (!current) {
+            throw new ProjectUnavailable();
+          }
+          if (!isDeepStrictEqual(current, owned)) {
+            throw new SourceChanged();
+          }
+
           const [saved] = await tx
             .update(ProjectServices)
             .set({ source: resolved.source })
@@ -194,6 +218,7 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
         }),
       catch: (cause) =>
         cause instanceof ProjectUnavailable ||
+        cause instanceof SourceChanged ||
         cause instanceof SourceUnavailable
           ? cause
           : new DefinitionUnavailable(),

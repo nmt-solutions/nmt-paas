@@ -50,8 +50,11 @@ console origin checks remain in effect. No credentials enable the feature.
   verified App, repository membership, matching full name and numeric ID,
   exact deployed branch and readable current head. Provider reads occur
   outside database locks. A concurrent change triggers fresh verification
-  before another attempt. Delivery IDs, signed body digests and equivalent
-  notifications for the current head are deduplicated per production service.
+  before another attempt. A manual source save checks the original selection
+  and latest push ID again before writing. If either changed during verification,
+  the owner can review the new commit and retry. Each production service
+  deduplicates delivery IDs, signed body digests and equivalent notifications
+  for the current head.
 - Under the project, account and service locks, the latest push replaces
   unissued automatic work. An issued build retains its source, grant,
   execution and reservation. The next request is durable in `ResourceStarts`

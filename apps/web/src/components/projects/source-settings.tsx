@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ProjectServices } from "@repo/database/schema";
 import type { Repository } from "@/models/repositories";
 import { useTRPC } from "@/trpc/client";
@@ -99,18 +99,22 @@ function SourceForm({
   options,
 }: SourceProps & { options: Repository[] }) {
   const trpc = useTRPC();
-  const queryClient = useQueryClient();
+  // A push can advance the commit while the Projects page stays open.
+  // Refresh its shared query without remounting the owner's draft.
+  const { refetch: refreshProjects } = useQuery({
+    ...trpc.project.list.queryOptions(),
+    refetchOnMount: "always",
+  });
   const { source } = service;
   const [repoId, setRepoId] = useState(source?.repoId);
   const [useDefault, setUseDefault] = useState(source?.branch == null);
   const selected = options.find((repo) => repo.id === repoId);
   const save = useMutation(
     trpc.project.saveSource.mutationOptions({
-      onSuccess: async () => {
-        await queryClient.invalidateQueries({
-          queryKey: trpc.project.list.queryKey(),
-        });
-        onClose();
+      onSettled: async (_saved, error) => {
+        if (error && error.data?.code !== "CONFLICT") return;
+        await refreshProjects();
+        if (!error) onClose();
       },
     }),
   );

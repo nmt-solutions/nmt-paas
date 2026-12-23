@@ -149,6 +149,33 @@ test("a signed deployed-branch push queues a release that survives reopening the
   await button("Cancel build").click();
   await expect(dialog.getByRole("status")).toHaveText("Build cancelled");
   expect(host.workload.vms.size).toBe(0);
+
+  // A delayed source check must not restore an older commit over a push
+  // accepted while the owner was saving settings.
+  await button("Close dialog").click();
+  await button("Source for Shop").click();
+  await expect(dialog).toContainText("Commit eeeeeeee");
+  await dialog.getByLabel("Source root").fill("packages/shop");
+  const delayedSave = await consoleApp.delayCommit(latest);
+  const response = page.waitForResponse((reply) =>
+    reply.url().includes("project.saveSource"),
+  );
+  await button("Save source").click();
+  await delayedSave.checking;
+  const head = "f".repeat(40);
+  await consoleApp.setBranchHead(head);
+  expect((await push(head)).status()).toBe(202);
+  await delayedSave.resume();
+  expect((await response).status()).toBe(409);
+  await expect(dialog.getByRole("alert")).toContainText("Source changed");
+  await expect(dialog).toContainText("Commit ffffffff");
+  await expect(dialog.getByLabel("Source root")).toHaveValue("packages/shop");
+  await page.reload();
+  await button("Release Shop").click();
+  await expect(dialog).toContainText(head);
+  await expect(dialog.getByRole("status")).toHaveText("Waiting for capacity");
+  await button("Cancel build").click();
+  await expect(dialog.getByRole("status")).toHaveText("Build cancelled");
   await db.exec(
     `UPDATE "Projects" SET "resourceStatus"='inactive' WHERE id=606`,
   );
