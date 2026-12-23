@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -21,9 +21,9 @@ import {
 } from "../test/fixtures/deployment.ts";
 
 test(
-  "production BullMQ retries reconcile started runtimes after real PostgreSQL status and log failures",
+  "production BullMQ deliveries reconcile durable deployments with PostgreSQL",
   {
-    timeout: 45_000,
+    timeout: 90_000,
     skip:
       !process.env.TEST_DATABASE_URL &&
       "Set TEST_DATABASE_URL to a disposable local PostgreSQL server",
@@ -237,6 +237,37 @@ test(
     worker.on("error", (error) => workerErrors.push(error));
     await worker.waitUntilReady();
 
+    const { admitDeployment, claimPendingDispatches, finishDispatch } =
+      await import("@repo/database/access-layer/deployment-dispatch.dal");
+    const admit = (id) =>
+      admitDeployment(
+        {
+          id,
+          appId: 7,
+          repoId: 123,
+          branch: "release",
+          commit: "1234567890abcdef1234567890abcdef12345678",
+          env: "production",
+          userId,
+          createdBy: userId,
+        },
+        { userId, submissionId: randomUUID(), requestHash: "fixture" },
+      );
+
+    // Evict immediately to exercise the worker independently of Redis retention.
+    async function deliver(id) {
+      const job = await queue.add(
+        "deployment-queue",
+        { userId, deploymentId: id },
+        {
+          jobId: `deployment-${id}`,
+          removeOnComplete: true,
+        },
+      );
+      await job.waitUntilFinished(events, 10_000);
+      assert.equal(await queue.getJob(job.id), undefined);
+    }
+
     for (const kind of ["status", "log"]) {
       await t.test(
         `post-start ${kind} failure`,
@@ -377,5 +408,129 @@ test(
         },
       );
     }
+
+    await t.test(
+      "an evicted delivery cannot replace a newer runtime or recreate a cleared runtime",
+      async (t) => {
+        const fixture = await deploymentFixture();
+        t.after(fixture.close);
+        docker = fixture.docker;
+        const containers = async () =>
+          (await docker.listContainers({ all: true }))
+            .map(({ Id, State }) => [Id, State])
+            .sort();
+
+        await admit(43);
+        await admit(44);
+        await deliver(44);
+        await admit(45);
+        await deliver(45);
+        const expected = [
+          ["deployment-45", "running"],
+          ["unrelated", "running"],
+        ];
+        assert.deepEqual(await containers(), expected);
+        const history = await readHistoryLogs(7, 45, userId);
+        await deliver(44);
+        await deliver(43);
+        await deliver(45);
+        assert.deepEqual(await containers(), expected);
+        assert.deepEqual(await readHistoryLogs(7, 45, userId), history);
+        assert.deepEqual(await readHistoryLogs(7, 43, userId), []);
+        await assert.rejects(
+          docker.getImage("ghcr.io/fixture/43:43").inspect(),
+          { statusCode: 404 },
+        );
+
+        await docker.getContainer("deployment-45").remove({ force: true });
+        await deliver(44);
+        await deliver(45);
+        assert.deepEqual(await containers(), [["unrelated", "running"]]);
+        const app = await getUserApp(7, userId);
+        assert.equal(app.desiredGeneration, 3);
+        assert.equal(
+          app.deployments.find(({ id }) => id === 45).status,
+          "success",
+        );
+        assert.equal(
+          app.deployments.find(({ id }) => id === 44).status,
+          "success",
+        );
+        assert.equal(
+          app.deployments.find(({ id }) => id === 43).status,
+          "queued",
+        );
+      },
+    );
+
+    await t.test(
+      "a new admission waits for the current operation to finish replacing a runtime",
+      async (t) => {
+        const entered = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const fixture = await deploymentFixture({
+          beforeRemove: async (id) => {
+            if (id !== "previous") return;
+            entered.resolve();
+            await resume.promise;
+          },
+        });
+        t.after(fixture.close);
+        docker = fixture.docker;
+        const first = await admit(46);
+        const executing = deliver(first.id);
+        await Promise.race([entered.promise, executing]);
+        const replacing = admit(47);
+        try {
+          // Synchronize on PostgreSQL contention or the competing commit,
+          // then read the visible target through the owner's public view.
+          let waiting = false;
+          for (let count = 0; count < 100; count++) {
+            const { rowCount } = await fixtureDb.query(`
+              SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            `);
+            waiting = Boolean(rowCount);
+            const app = await getUserApp(7, userId);
+            if (waiting || app.desiredGeneration !== first.generation) break;
+            await delay(10);
+          }
+          assert.equal(
+            (await getUserApp(7, userId)).desiredGeneration,
+            first.generation,
+          );
+          assert.ok(waiting, "The competing admission did not reach the lock");
+        } finally {
+          resume.resolve();
+          await Promise.all([executing, replacing]);
+        }
+        const second = await replacing;
+        assert.equal(second.generation, first.generation + 1);
+        await deliver(second.id);
+        await deliver(first.id);
+        assert.deepEqual(
+          (await docker.listContainers({ all: true }))
+            .map(({ Id }) => Id)
+            .sort(),
+          ["deployment-47", "unrelated"],
+        );
+      },
+    );
+
+    await t.test("a rejected handoff cannot start a runtime", async (t) => {
+      const fixture = await deploymentFixture();
+      t.after(fixture.close);
+      docker = fixture.docker;
+      const current = await admit(48);
+      const [lease] = await claimPendingDispatches(current.id);
+      assert.ok(lease);
+      await finishDispatch(lease, "rejected");
+      await deliver(current.id);
+      assert.deepEqual(await readHistoryLogs(7, current.id, userId), []);
+      assert.deepEqual(
+        (await docker.listContainers({ all: true })).map(({ Id }) => Id).sort(),
+        ["previous", "unrelated"],
+      );
+    });
   },
 );

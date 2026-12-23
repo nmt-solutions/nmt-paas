@@ -3,7 +3,10 @@
 import { FrameworkConfigPreset } from "@/models/framework";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useDeploymentSubmission } from "@/utils/use-deployment-submission";
+import {
+  useDeploymentSubmission,
+  type DeploymentSubmissionResult,
+} from "@/utils/use-deployment-submission";
 import {
   ChevronDown,
   File,
@@ -158,13 +161,7 @@ const ImportRepository = ({
     });
   };
 
-  const showSubmission = (result: {
-    outcome: "accepted" | "uncertain" | "rejected";
-    projectId: number;
-    appId: number;
-    deploymentId: number;
-    message: string;
-  }) => {
+  const showSubmission = (result: DeploymentSubmissionResult) => {
     submission.present(result);
     router.push(
       `/projects/${result.projectId}/apps/${result.appId}?deployment=${result.deploymentId}`,

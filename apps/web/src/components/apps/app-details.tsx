@@ -36,8 +36,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import toast from "../toast/toast";
 import { PublicationPanel } from "./publication-panel";
 import { ServiceAccess } from "./service-access";
-import { deploymentStatusLabel } from "@/utils/deployment-status";
-import { useDeploymentSubmission } from "@/utils/use-deployment-submission";
+import {
+  deploymentStatusLabel,
+  operationStatus,
+} from "@/utils/deployment-status";
+import {
+  useDeploymentSubmission,
+  type DeploymentSubmissionResult,
+} from "@/utils/use-deployment-submission";
 import { CleanupStatus } from "./cleanup-status";
 import {
   appendLiveLog,
@@ -70,11 +76,6 @@ export default function AppDetails({
     refetchInterval: 2_500,
     retry: false,
     staleTime: 0,
-  });
-  const { data: dispatches } = useQuery({
-    ...trpc.deployment.dispatches.queryOptions({ appId }),
-    enabled: Boolean(app) && !isError,
-    refetchInterval: 2_500,
   });
   const submission = useDeploymentSubmission(
     `redeploy:${appId}`,
@@ -193,17 +194,10 @@ export default function AppDetails({
         variant: "error",
       }),
   });
-  const showSubmission = (result: {
-    outcome: "accepted" | "uncertain" | "rejected";
-    deploymentId: number;
-    message: string;
-  }) => {
+  const showSubmission = (result: DeploymentSubmissionResult) => {
     submission.present(result);
     setNeedsRedeploy(false);
     void refresh();
-    void client.invalidateQueries({
-      queryKey: trpc.deployment.dispatches.queryKey({ appId }),
-    });
     router.replace(`?deployment=${result.deploymentId}`);
   };
   const redeploy = useMutation({
@@ -282,12 +276,10 @@ export default function AppDetails({
     );
   }
 
-  const status = latest?.status ?? "not deployed";
+  const selectedDispatch = selectedDeployment?.dispatch;
+  const status = selectedDeployment?.status ?? "not deployed";
   const isStarted = status === "success";
   const config = app.frameworkConfig;
-  const selectedDispatch = dispatches?.find(
-    (dispatch) => dispatch.deploymentId === selectedDeployment?.id,
-  );
   return (
     <div className="mx-auto w-full max-w-7xl space-y-5 pb-10">
       <Link
@@ -297,17 +289,6 @@ export default function AppDetails({
         <ArrowLeft className="size-4" />
         All projects
       </Link>
-      {selectedDispatch && selectedDispatch.state !== "dispatched" && (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm"
-        >
-          <strong>Deployment #{selectedDispatch.deploymentId} saved. </strong>
-          {selectedDispatch.state === "rejected"
-            ? "Dispatch rejected by the host. Contact the operator before submitting another deployment."
-            : `Queue confirmation pending. Automatic recovery will retry; attempts: ${selectedDispatch.attempts}. You can leave this page.`}
-        </div>
-      )}
       <header className="glass-panel p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
@@ -332,14 +313,23 @@ export default function AppDetails({
           </Button>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-          {latest && (
+          {selectedDeployment && (
             <>
               <span className="break-all">
-                Deployment #{latest.id} · {latest.branch}
+                Deployment #{selectedDeployment.id} ·{" "}
+                {selectedDeployment.branch}
               </span>
               <span className="font-mono text-xs">
-                Commit {latest.commit.slice(0, 8)}
+                Commit {selectedDeployment.commit.slice(0, 8)}
               </span>
+              {latest && latest.id !== selectedDeployment.id && (
+                <Link
+                  className="text-primary hover:underline"
+                  href={`?deployment=${latest.id}`}
+                >
+                  View latest #{latest.id} · Commit {latest.commit.slice(0, 8)}
+                </Link>
+              )}
             </>
           )}
           {app.appDomains
@@ -357,23 +347,47 @@ export default function AppDetails({
               </a>
             ))}
         </div>
-        <details className="group mt-3 text-sm">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-2 font-medium">
-            <span
-              className={`size-2 rounded-full ${isStarted ? "bg-emerald-600" : status === "failed" ? "bg-destructive" : "bg-slate-400"}`}
-            />
-            <span className="sr-only">Latest deployment status</span>
-            <span>{deploymentStatusLabel(status)}</span>
-            <ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" />
-          </summary>
-          <p className="mt-2 text-muted-foreground">
-            {isStarted
-              ? "Docker accepted the container start. Application readiness has not been checked."
-              : latest
-                ? "Open deployment logs to follow progress."
-                : "No deployment yet."}
-          </p>
-        </details>
+        {selectedDispatch && selectedDeployment ? (
+          <section
+            aria-label="Deployment operation"
+            className="mt-4 space-y-2 border-t pt-3 text-sm"
+          >
+            <p role="status" className="font-medium">
+              {operationStatus(
+                selectedDeployment,
+                selectedDispatch.state,
+                selectedDeployment.generation !== app.desiredGeneration,
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>Generation {selectedDeployment.generation}</span>
+              <span className="break-all font-mono max-sm:text-[11px]">
+                Operation {selectedDispatch.submissionId}
+              </span>
+            </div>
+          </section>
+        ) : (
+          <details className="group mt-3 text-sm">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-2 font-medium">
+              <span
+                className={`size-2 rounded-full ${isStarted ? "bg-emerald-600" : status === "failed" ? "bg-destructive" : "bg-slate-400"}`}
+              />
+              <span className="sr-only">
+                {selectedDeployment === latest ? "Latest" : "Selected"}{" "}
+                deployment status
+              </span>
+              <span>{deploymentStatusLabel(status)}</span>
+              <ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" />
+            </summary>
+            <p className="mt-2 text-muted-foreground">
+              {isStarted
+                ? "Docker accepted the container start. Application readiness has not been checked."
+                : selectedDeployment
+                  ? "Open deployment logs to follow progress."
+                  : "No deployment yet."}
+            </p>
+          </details>
+        )}
       </header>
       <CleanupStatus
         cleanup={selectedDeployment?.cleanup}
@@ -555,6 +569,7 @@ export default function AppDetails({
         <TabsContent value="deployments" className="mt-0">
           <DeploymentHistory
             deployments={deployments}
+            desiredGeneration={app.desiredGeneration}
             activeDeploymentId={selectedDeployment?.id}
             onSelect={(deploymentId) => {
               setActiveTab("overview");
@@ -677,16 +692,20 @@ function ConfigForm({
 
 function DeploymentHistory({
   deployments,
+  desiredGeneration,
   activeDeploymentId,
   onSelect,
 }: {
   deployments: {
     id: number;
+    generation: number;
+    dispatch: { state: string } | null;
     status: string;
     branch: string;
     commit: string;
     createdAt: Date | string | null;
   }[];
+  desiredGeneration: number;
   activeDeploymentId?: number;
   onSelect: (deploymentId: number) => void;
 }) {
@@ -709,9 +728,19 @@ function DeploymentHistory({
           {deployments.map((deployment) => {
             const isActive = deployment.id === activeDeploymentId;
             const isSuccess = deployment.status === "success";
-            const isRunning = ["queued", "building", "deploying"].includes(
-              deployment.status.toLowerCase(),
-            );
+            const superseded = deployment.generation !== desiredGeneration;
+            const rejected = deployment.dispatch?.state === "rejected";
+            const isRunning =
+              !superseded &&
+              !rejected &&
+              !isSuccess &&
+              deployment.status !== "failed";
+            let label = deploymentStatusLabel(deployment.status);
+            if (superseded && !isSuccess && deployment.status !== "failed") {
+              label = "Superseded";
+            } else if (rejected && deployment.status === "queued") {
+              label = "Dispatch rejected";
+            }
             const timestamp = deployment.createdAt
               ? new Intl.DateTimeFormat(undefined, {
                   dateStyle: "medium",
@@ -726,7 +755,7 @@ function DeploymentHistory({
                 className={`flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-primary/5 sm:px-6 ${isActive ? "bg-primary/5" : ""}`}
               >
                 <span
-                  className={`size-2.5 shrink-0 rounded-full ${isSuccess ? "bg-emerald-500" : isRunning ? "animate-pulse bg-amber-500" : "bg-destructive"}`}
+                  className={`size-2.5 shrink-0 rounded-full ${isSuccess ? "bg-emerald-500" : isRunning ? "animate-pulse bg-amber-500" : superseded ? "bg-muted-foreground" : "bg-destructive"}`}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -734,7 +763,7 @@ function DeploymentHistory({
                       Deployment #{deployment.id}
                     </span>
                     <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize text-muted-foreground">
-                      {deploymentStatusLabel(deployment.status)}
+                      {label}
                     </span>
                     {isActive && (
                       <span className="text-xs font-medium text-primary">

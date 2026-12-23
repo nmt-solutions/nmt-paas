@@ -41,6 +41,7 @@ type DeploymentStatus =
   | "failed";
 
 type DeploymentSnapshot = {
+  canExecute: boolean;
   status?: string;
   userId?: string;
   cleanup?: DeploymentCleanup | null;
@@ -108,7 +109,7 @@ export type DeploymentExecutionDependencies = {
     userId: string,
   ) => Promise<unknown>;
   updateDeployment: (
-    params: { id: number; status: DeploymentStatus },
+    params: { id: number; status: DeploymentStatus; executionComplete?: true },
     userId: string,
   ) => Promise<unknown>;
   createDeploymentLogs: (log: {
@@ -650,7 +651,9 @@ export const createDeploymentExecutor = ({
 
     let deploymentContainer: import("dockerode").Container | undefined;
 
-    let deploymentContainerStarted = false;
+    // Once a start is recorded, recovery may confirm it and finish cleanup.
+    // A stopped or missing replacement needs a new owner operation.
+    let deploymentContainerStarted = deployment.status === "success";
     let environment: string[] | undefined;
 
     const loadEnvironment = async () => {
@@ -727,6 +730,12 @@ export const createDeploymentExecutor = ({
           "Artifact cleanup incomplete; retry cleanup without redeploying",
         );
       }
+      // Seal the operation only after all retryable execution work succeeds.
+      // Publication has its own recovery path and never reauthorizes execution.
+      await updateDeployment(
+        { id: deploymentId, status: "success", executionComplete: true },
+        userId,
+      );
       void Promise.allSettled([
         streamDeploymentLogs(docker, container, deploymentId, userId),
         withAppLock(deployment.appId, () =>
@@ -762,6 +771,9 @@ export const createDeploymentExecutor = ({
         // A failed inspection does not transfer cleanup ownership of a runtime
         // that may already be serving traffic.
         const details = await container.inspect();
+        if (deploymentContainerStarted && !details.State.Running) {
+          throw new Error("Recorded runtime is no longer running");
+        }
         deploymentContainer = container;
         committedImageId = details.Image;
         if (!details.State.Running) await deploymentContainer.start();
@@ -769,6 +781,9 @@ export const createDeploymentExecutor = ({
         onRuntimeStarted();
         await finishRuntime(deploymentContainer);
         return;
+      }
+      if (deploymentContainerStarted) {
+        throw new Error("Recorded runtime is missing");
       }
       try {
         const image = await docker.getImage(imageName).inspect();
@@ -1233,8 +1248,12 @@ export const createDeploymentExecutor = ({
         let runtimeStarted = deployment?.status === "success";
         try {
           // Recheck inside the existing app turn, before touching Docker.
-          deployment = await getDeployment(deploymentId, userId);
-          if (!deployment) throw new DeploymentNotFoundError();
+          const current = await getDeployment(deploymentId, userId);
+          if (!current || current.appId !== deployment?.appId) {
+            throw new DeploymentNotFoundError();
+          }
+          if (!current.canExecute) return;
+          deployment = current;
           runtimeStarted ||= deployment.status === "success";
           await deploy(userId, deploymentId, deployment, () => {
             runtimeStarted = true;

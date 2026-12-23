@@ -49,6 +49,12 @@ export function writeOwnedDeployment<A>(
       .where(
         and(
           eq(Deployments.id, deploymentId),
+          purpose === "status"
+            ? and(
+                eq(Deployments.generation, Apps.desiredGeneration),
+                eq(Deployments.executionComplete, false),
+              )
+            : undefined,
           or(activeDeploymentScope(userId), recorded),
         ),
       )

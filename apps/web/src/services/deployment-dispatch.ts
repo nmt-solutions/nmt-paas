@@ -1,4 +1,6 @@
 import "server-only";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import { createHmac, randomUUID } from "node:crypto";
 import {
   AdmissionDenied,
@@ -9,7 +11,6 @@ import {
   type Submission,
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { TRPCError } from "@trpc/server";
-import { getDeployment } from "@repo/database/access-layer/deployment.dal";
 import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
 import cpApiClient from "./cp-api-client";
 import env from "@/env/vars";
@@ -68,75 +69,116 @@ export async function dispatchSubmission(submission: Submission) {
   return submissionResult(current);
 }
 
+const outcomes = {
+  dispatched: {
+    outcome: "accepted",
+    message:
+      "Queue handoff confirmed. Check deployment details for execution progress.",
+  },
+  pending: {
+    outcome: "uncertain",
+    message:
+      "Deployment saved. Queue confirmation pending. Automatic recovery will retry.",
+  },
+  rejected: {
+    outcome: "rejected",
+    message:
+      "The deployment host rejected dispatch. Contact the operator before submitting again.",
+  },
+  superseded: {
+    outcome: "superseded",
+    message: "A newer deployment superseded this operation.",
+  },
+} as const;
+
 export function submissionResult(
   accepted: NonNullable<Awaited<ReturnType<typeof getDeploymentSubmission>>>,
 ) {
   const state = accepted.dispatch.state;
+  const { generation, status } = accepted.deployment;
+  const { desiredGeneration } = accepted.app;
+  const superseded = generation !== desiredGeneration;
   return {
+    ...outcomes[superseded ? "superseded" : state],
+    generation,
+    desiredGeneration,
+    observedState: status === "queued" ? ("pending" as const) : status,
+    executionComplete: accepted.deployment.executionComplete,
     submissionId: accepted.dispatch.submissionId,
     deploymentId: accepted.deployment.id,
     appId: accepted.app.id,
     projectId: accepted.project.id,
     branch: accepted.deployment.branch,
-    outcome:
-      state === "dispatched"
-        ? ("accepted" as const)
-        : state === "rejected"
-          ? ("rejected" as const)
-          : ("uncertain" as const),
     dispatchState: state,
     attempts: accepted.dispatch.attempts,
     nextAttemptAt:
-      state === "pending"
+      !superseded && state === "pending"
         ? (accepted.dispatch.leaseUntil ?? accepted.dispatch.nextAttemptAt)
         : null,
-    message:
-      state === "dispatched"
-        ? "Deployment queued"
-        : state === "rejected"
-          ? "The deployment host rejected dispatch. This deployment was saved; contact the operator before starting a new submission."
-          : "Deployment saved; queue confirmation pending. Automatic recovery will retry.",
   };
 }
+
+class DispatchUnavailable extends Data.TaggedError("DispatchUnavailable") {}
+
+type Dispatch = Awaited<ReturnType<typeof claimPendingDispatches>>[number];
+
+const deliver = Effect.fn("deliverDeployment")(function* (
+  dispatch: Dispatch,
+  appId: number,
+) {
+  // A lease can expire or a newer admission can win while we wait for the
+  // lifecycle lock. Read the entire owner and generation scope together.
+  const current = yield* Effect.tryPromise({
+    try: () => getDeploymentSubmission(dispatch.userId, dispatch.submissionId),
+    catch: () => new DispatchUnavailable(),
+  });
+  if (
+    !current ||
+    current.app.id !== appId ||
+    current.dispatch.deploymentId !== dispatch.deploymentId ||
+    current.dispatch.lease !== dispatch.lease ||
+    current.dispatch.state !== "pending" ||
+    current.deployment.generation !== current.app.desiredGeneration
+  ) {
+    return;
+  }
+
+  const response = yield* Effect.tryPromise({
+    try: () =>
+      cpApiClient.queueDeployment(dispatch.deploymentId, dispatch.userId),
+    catch: () => new DispatchUnavailable(),
+  }).pipe(Effect.catchTag("DispatchUnavailable", () => Effect.succeed(null)));
+
+  let state: Dispatch["state"] = "pending";
+  if (response?.status === "success" && response.data === true) {
+    state = "dispatched";
+  } else if (
+    response?.status === "error" &&
+    [400, 409, 422].includes(response.statusCode)
+  ) {
+    state = "rejected";
+  }
+  // A lost reply is inconclusive. Never copy an HTTP body into the ledger.
+  yield* Effect.tryPromise({
+    try: () => finishDispatch(dispatch, state),
+    catch: () => new DispatchUnavailable(),
+  });
+});
 
 async function recoverPendingDispatches(deploymentId?: number) {
   const claimed = await claimPendingDispatches(deploymentId);
   await Promise.all(
     claimed.map(async (dispatch) => {
-      const deployment = await getDeployment(
-        dispatch.deploymentId,
+      const accepted = await getDeploymentSubmission(
         dispatch.userId,
+        dispatch.submissionId,
       );
-      if (!deployment) {
-        await finishDispatch(dispatch, "rejected");
-        return;
-      }
+      if (!accepted) return;
       // The lease is already committed. Share retirement's session lock, then
       // reload eligibility after waiting; no DB transaction spans host HTTP.
-      await withAppLifecycleLock(deployment.appId, async () => {
-        let state: "pending" | "dispatched" | "rejected" = "pending";
-        try {
-          if (!(await getDeployment(dispatch.deploymentId, dispatch.userId))) {
-            state = "rejected";
-          } else {
-            const response = await cpApiClient.queueDeployment(
-              dispatch.deploymentId,
-              dispatch.userId,
-            );
-            if (response.status === "success" && response.data === true)
-              state = "dispatched";
-            else if (
-              response.status === "error" &&
-              [400, 409, 422].includes(response.statusCode)
-            )
-              state = "rejected";
-          }
-        } catch {
-          /* HTTP loss is not proof that the job was never queued. */
-        }
-        // Never persist or log raw provider errors, commands, headers or bodies.
-        await finishDispatch(dispatch, state);
-      });
+      await withAppLifecycleLock(accepted.app.id, () =>
+        Effect.runPromise(deliver(dispatch, accepted.app.id)),
+      );
     }),
   );
 }

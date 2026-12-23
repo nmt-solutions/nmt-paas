@@ -8,7 +8,7 @@ import {
 } from "./app-eligibility";
 
 export const getDeployment = async (deploymentId: number, userId: string) => {
-  return database.query.Deployments.findFirst({
+  const deployment = await database.query.Deployments.findFirst({
     where: {
       id: deploymentId,
       userId,
@@ -17,11 +17,26 @@ export const getDeployment = async (deploymentId: number, userId: string) => {
       app: activeAppEligibility(userId),
     },
     with: {
+      dispatch: {
+        where: { userId },
+        columns: { state: true },
+      },
       app: {
         with: appSettings(userId),
       },
     },
   });
+  if (!deployment) return undefined;
+
+  // Publication and cleanup still need historical deployments. Only ordinary
+  // execution must be the current, unfinished operation.
+  const { dispatch, generation, app } = deployment;
+  const canExecute =
+    generation === app?.desiredGeneration &&
+    !deployment.executionComplete &&
+    (generation === 0 || Boolean(dispatch)) &&
+    dispatch?.state !== "rejected";
+  return { ...deployment, canExecute };
 };
 
 // Operator cleanup only: expose the recorded ledger and its coordination/start
@@ -55,13 +70,19 @@ export const createDeployment = async (
 };
 
 export const updateDeployment = (
-  params: Pick<typeof Deployments.$inferSelect, "id" | "status">,
+  params: Pick<typeof Deployments.$inferSelect, "id" | "status"> & {
+    executionComplete?: true;
+  },
   updatedBy: string,
 ) =>
   writeOwnedDeployment(params.id, updatedBy, "status", async (tx) =>
     tx
       .update(Deployments)
-      .set({ status: params.status, modifiedBy: updatedBy })
+      .set({
+        status: params.status,
+        executionComplete: params.executionComplete,
+        modifiedBy: updatedBy,
+      })
       .where(eq(Deployments.id, params.id)),
   );
 

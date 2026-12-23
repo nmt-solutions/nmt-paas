@@ -195,7 +195,10 @@ function owner(userId: string) {
 }
 
 let nextRepoId = 20000;
-async function resourceFixture(userId: string) {
+async function resourceFixture(
+  userId: string,
+  status: "queued" | "success" = "success",
+) {
   const project = (
     await fixtures.query<{ id: number }>(
       `INSERT INTO "Projects" (name, "userId", "createdBy") VALUES ('Private project', $1, $1) RETURNING id`,
@@ -211,8 +214,8 @@ async function resourceFixture(userId: string) {
   ).rows[0]!;
   const deployment = (
     await fixtures.query<{ id: number }>(
-      `INSERT INTO "Deployments" ("appId", "repoId", branch, commit, status, env, "userId", "createdBy") VALUES ($1, $2, 'release', 'fixture-commit', 'success', 'production', $3, $3) RETURNING id`,
-      [app.id, repoId, userId],
+      `INSERT INTO "Deployments" ("appId", "repoId", branch, commit, status, env, "userId", "createdBy") VALUES ($1, $2, 'release', 'fixture-commit', $4, 'production', $3, $3) RETURNING id`,
+      [app.id, repoId, userId, status],
     )
   ).rows[0]!;
   await fixtures.query(
@@ -442,12 +445,8 @@ test(
     for (const scope of ["app", "project"] as const) {
       const userId = `historical-cleanup-${scope}`;
       const caller = owner(userId);
-      const resource = await resourceFixture(userId);
+      const resource = await resourceFixture(userId, "queued");
       const builderId = `builder-${resource.deploymentId}`;
-      await fixtures.query(
-        'UPDATE "Deployments" SET status = $1 WHERE id = $2',
-        ["queued", resource.deploymentId],
-      );
       cleanupFailures[builderId] = "builder busy";
       cleanupFailures["fixture-image"] = "image busy";
       dockerFixture.denyStart(`deployment-${resource.deploymentId}`);
@@ -1074,7 +1073,7 @@ test(
     const userId = "project-in-flight-owner";
     const caller = owner(userId);
     const first = await resourceFixture(userId);
-    const second = await resourceFixture(userId);
+    const second = await resourceFixture(userId, "queued");
     await fixtures.query(`UPDATE "Apps" SET "projectId" = $1 WHERE id = $2`, [
       first.projectId,
       second.appId,
@@ -1431,7 +1430,7 @@ test(
   async () => {
     const userId = "in-flight-retirement-owner";
     const caller = owner(userId);
-    const resource = await resourceFixture(userId);
+    const resource = await resourceFixture(userId, "queued");
     const { createDeploymentExecutor } =
       await import("../../worker/src/deployment/execute-deployment");
     const { createDockerCommandAdapter } =

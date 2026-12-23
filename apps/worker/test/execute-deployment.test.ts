@@ -644,6 +644,41 @@ test("a runtime survives unavailable post-start persistence and a fresh executor
   );
 });
 
+test("recovery after a recorded start cannot restart a stopped or missing replacement", async (t) => {
+  const failRemove = { previous: "temporarily unavailable" };
+  const fixture = await deploymentFixture({ failRemove });
+  t.after(fixture.close);
+  const request = { userId, deploymentId };
+  await assert.rejects(
+    createDeploymentExecutor(fixture.dependencies)(request),
+    /Artifact cleanup incomplete/,
+  );
+  Reflect.deleteProperty(failRemove, "previous");
+  const runtime = fixture.docker.getContainer("deployment-42");
+  await runtime.stop();
+  await assert.rejects(
+    createDeploymentExecutor(fixture.dependencies)(request),
+    /recovery pending/,
+  );
+  assert.equal((await runtime.inspect()).State.Running, false);
+
+  await runtime.remove();
+  await assert.rejects(
+    createDeploymentExecutor(fixture.dependencies)(request),
+    /recovery pending/,
+  );
+  assert.deepEqual(
+    (await fixture.docker.listContainers({ all: true }))
+      .map(({ Id }) => Id)
+      .sort(),
+    ["previous", "unrelated"],
+  );
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "success",
+  );
+});
+
 test("retry discards an identified partial builder instead of colliding with its name", async (t) => {
   const fixture = await deploymentFixture();
   t.after(fixture.close);

@@ -1,7 +1,7 @@
 import { index, pgTable, serial, text, jsonb } from "drizzle-orm/pg-core";
 import { timestampDefault, ResourceStatus } from "../common";
 import { GitProvider, AppEnv } from "../enums";
-import { bigint } from "drizzle-orm/pg-core";
+import { bigint, integer } from "drizzle-orm/pg-core";
 import { Projects } from "./project";
 
 export const Apps = pgTable(
@@ -14,6 +14,8 @@ export const Apps = pgTable(
       .references(() => Projects.id),
     gitProvider: GitProvider("gitProvider").notNull(),
     repoId: bigint({ mode: "number" }).notNull(),
+    // The production generation whose container the owner wants started.
+    desiredGeneration: integer().notNull().default(0),
     retirement: jsonb("retirement").$type<{
       status: "pending" | "complete";
       message: string;

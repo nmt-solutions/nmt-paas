@@ -475,6 +475,82 @@ test("simultaneous duplicate imports share one complete admission", async () => 
   assert.ok(app.frameworkConfig);
 });
 
+test("a replacement atomically advances the desired generation and fences an older lease and result", async () => {
+  const caller = await owner("operation-owner");
+  const { claimPendingDispatches, finishDispatch } =
+    await import("@repo/database/access-layer/deployment-dispatch.dal");
+  const { updateDeployment } =
+    await import("@repo/database/access-layer/deployment.dal");
+  const request = {
+    ...importInput,
+    submissionId: "429136ae-8018-4971-b76c-0e9c7e236cc3",
+  };
+  hostUnavailable = true;
+  const first = await caller.deployment.deploy(request).finally(() => {
+    hostUnavailable = false;
+  });
+  const replacement = {
+    appId: first.appId,
+    submissionId: "52867856-3713-4dbe-b164-01512dfc582c",
+  };
+  await fixtures.query(`
+    CREATE FUNCTION reject_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'outbox unavailable'; END $$;
+    CREATE TRIGGER reject_outbox BEFORE INSERT ON "DeploymentDispatches"
+      FOR EACH ROW EXECUTE FUNCTION reject_outbox();
+  `);
+  try {
+    await assert.rejects(caller.app.redeploy(replacement), {
+      code: "INTERNAL_SERVER_ERROR",
+    });
+    const unchanged = await caller.app.get({ appId: first.appId });
+    assert.equal(unchanged.desiredGeneration, 1);
+    assert.equal(unchanged.deployments.length, 1);
+  } finally {
+    await fixtures.query(
+      'DROP TRIGGER reject_outbox ON "DeploymentDispatches"; DROP FUNCTION reject_outbox()',
+    );
+  }
+
+  await fixtures.query(
+    'UPDATE "DeploymentDispatches" SET "nextAttemptAt" = now() WHERE "deploymentId" = $1',
+    [first.deploymentId],
+  );
+  const [lease] = await claimPendingDispatches(first.deploymentId);
+  assert.ok(lease);
+  const [second, retry] = await Promise.all([
+    caller.app.redeploy(replacement),
+    caller.app.redeploy(replacement),
+  ]);
+  assert.equal(second.deploymentId, retry.deploymentId);
+  await finishDispatch(lease, "dispatched");
+  await assert.rejects(
+    updateDeployment(
+      { id: first.deploymentId, status: "success" },
+      "operation-owner",
+    ),
+  );
+  await fixtures.query(
+    'UPDATE "DeploymentDispatches" SET "leaseUntil" = now() WHERE "deploymentId" = $1',
+    [first.deploymentId],
+  );
+  assert.deepEqual(await claimPendingDispatches(first.deploymentId), []);
+  const previous = await caller.deployment.deploy(request);
+  assert.equal(previous.deploymentId, first.deploymentId);
+  assert.equal(previous.generation, 1);
+  assert.equal(previous.desiredGeneration, 2);
+  assert.equal(previous.observedState, "pending");
+  assert.equal(previous.dispatchState, "pending");
+  assert.equal(previous.nextAttemptAt, null);
+  assert.equal(second.generation, 2);
+  assert.equal(second.desiredGeneration, 2);
+  assert.equal(second.observedState, "pending");
+  assert.equal(
+    (await caller.app.get({ appId: first.appId })).deployments.length,
+    2,
+  );
+});
+
 test("redeploy retries preserve the recorded fresh head even when GitHub becomes unavailable", async () => {
   const caller = await owner("retry-redeploy");
   const first = await caller.deployment.deploy(importInput);

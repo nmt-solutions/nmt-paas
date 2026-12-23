@@ -4,10 +4,13 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import toast from "@/components/toast/toast";
+import type { submissionResult } from "@/services/deployment-dispatch";
 import {
   clearDeploymentSubmissionId,
   getDeploymentSubmissionId,
 } from "./deployment-submission";
+
+export type DeploymentSubmissionResult = ReturnType<typeof submissionResult>;
 
 // Both admission screens share lookup, identity lifetime and safe presentation.
 // Mutation inputs and navigation stay with the screen that owns them.
@@ -38,18 +41,16 @@ export function useDeploymentSubmission(scope: string, acceptedTitle: string) {
       setIsResolving(false);
     }
   };
-  const present = (result: {
-    outcome: "accepted" | "uncertain" | "rejected";
-    message: string;
-  }) => {
+  const present = (result: DeploymentSubmissionResult) => {
     if (result.outcome !== "uncertain") clearDeploymentSubmissionId(scope);
+    const titles = {
+      accepted: acceptedTitle,
+      rejected: "Dispatch rejected",
+      uncertain: "Deployment saved. Confirmation pending",
+      superseded: "Deployment superseded",
+    };
     toast({
-      title:
-        result.outcome === "accepted"
-          ? acceptedTitle
-          : result.outcome === "rejected"
-            ? "Dispatch rejected"
-            : "Deployment saved; confirmation pending",
+      title: titles[result.outcome],
       description: result.message,
       variant: result.outcome === "accepted" ? "success" : "warning",
     });
