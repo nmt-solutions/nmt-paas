@@ -1,0 +1,171 @@
+import "server-only";
+import * as Schema from "effect/Schema";
+import { database } from "@repo/database";
+import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  ProjectServices,
+  ResourceStarts as starts,
+  ServiceOperations as operations,
+} from "@repo/database/schema";
+import { ProjectId } from "./project-definitions";
+
+const uuid = Schema.String.check(Schema.isUUID());
+export const ServiceCommand = Schema.Struct({
+  projectId: ProjectId,
+  serviceId: uuid,
+  requestId: uuid,
+  releaseId: uuid,
+  generation: Schema.Int.check(Schema.isGreaterThan(0)),
+  version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  operationId: uuid,
+  action: Schema.Literals(["start", "stop", "restart"]),
+});
+
+type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+type Service = typeof ProjectServices.$inferSelect;
+type Start = typeof starts.$inferSelect;
+
+// A newer failed build or a rolled-back candidate is never the version
+// to resume. Only the last guest selected for production owns that data.
+export async function serviceState(
+  tx: Tx,
+  service: Service,
+  environmentId: string,
+  apps: {
+    item: Start;
+    expiredCheck: boolean;
+    unavailable: boolean;
+    pending: boolean;
+  }[],
+) {
+  if (service.kind !== "frontend" && service.kind !== "backend") {
+    return null;
+  }
+
+  const [guest] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, service.createdBy),
+        eq(starts.projectId, service.projectId),
+        eq(starts.environmentId, environmentId),
+        eq(starts.serviceId, service.id),
+        eq(starts.workload, service.kind),
+        sql`${starts.execution}->>'production'='serving'`,
+      ),
+    )
+    .orderBy(desc(sql`(${starts.execution}->>'generation')::bigint`))
+    .limit(1);
+  const run = guest?.execution;
+  if (!guest || !run || !guest.release?.image) {
+    return null;
+  }
+
+  const [latest] = await tx
+    .select({
+      command: operations,
+      resumedFrom: sql<
+        string | null
+      >`${starts.release}->'resume'->>'requestId'`,
+      execution: starts.execution,
+    })
+    .from(operations)
+    .innerJoin(
+      starts,
+      and(
+        eq(starts.ownerId, operations.ownerId),
+        eq(starts.requestId, operations.targetRequestId),
+        eq(starts.serviceId, operations.serviceId),
+      ),
+    )
+    .where(
+      and(
+        eq(operations.ownerId, service.createdBy),
+        eq(operations.serviceId, service.id),
+      ),
+    )
+    .orderBy(desc(operations.version))
+    .limit(1);
+  const current =
+    apps.find((row) => row.item.requestId === guest.requestId) ??
+    apps.find((row) => row.item.release?.image);
+
+  // A stop while resuming targets the pending request, never the earlier
+  // guest. Preserve its evidence even if it never became ready to serve.
+  const resuming = current?.item.release?.resume?.requestId === guest.requestId;
+  const target = current && resuming ? current.item : guest;
+  const cancelled =
+    latest?.resumedFrom === guest.requestId && latest.command.action === "stop";
+  const operation =
+    latest &&
+    (latest.command.targetRequestId === guest.requestId ||
+      latest.command.operationId === guest.release.resume?.operationId ||
+      cancelled)
+      ? latest.command
+      : null;
+  const lastStop = cancelled && latest.execution ? latest.execution : run;
+  const observedGuest = current ? current.item.execution : lastStop;
+  const stopped =
+    !current &&
+    guest.state === "released" &&
+    !!lastStop.cleanupReceipt &&
+    !!lastStop.confirmedAt;
+  const running =
+    !!current &&
+    !current.expiredCheck &&
+    !current.unavailable &&
+    observedGuest?.production === "serving" &&
+    !observedGuest.stopRequested &&
+    observedGuest.state === "running" &&
+    observedGuest.stage === "ready";
+  let observed = "unknown";
+  if (stopped) {
+    observed = "stopped";
+  } else if (running) {
+    observed = "running";
+  } else if (current?.pending && observedGuest?.stopRequested) {
+    observed = "stopping";
+  } else if (
+    current &&
+    (!current.item.execution ||
+      current.pending ||
+      (!current.expiredCheck && observedGuest?.state === "running")) &&
+    !current.unavailable
+  ) {
+    observed = "starting";
+  }
+
+  const single =
+    current?.item.requestId === target.requestId &&
+    apps.length === 1 &&
+    !current.unavailable;
+
+  return {
+    target: {
+      requestId: target.requestId,
+      releaseId: guest.release.id,
+      generation: target.execution?.generation ?? run.generation,
+      version: latest?.command.version ?? 0,
+    },
+    operationId: operation?.operationId,
+    action: operation?.action,
+    retryStop: !!observedGuest?.stopRequested && !!current,
+    desired:
+      operation?.action === "stop" &&
+      (!current || current.item.requestId === operation.targetRequestId)
+        ? "stopped"
+        : "running",
+    observed,
+    volumeId:
+      observedGuest?.volumeId ?? current?.item.release?.resume?.volumeId,
+    executionId: observedGuest?.executionId,
+    confirmedAt: lastStop.confirmedAt,
+    canStart:
+      stopped &&
+      apps.length === 0 &&
+      lastStop.retainedVolumeId === run.volumeId,
+    canStop: single && !observedGuest?.stopRequested,
+    canRestart: single && running,
+  };
+}

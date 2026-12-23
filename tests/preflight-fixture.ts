@@ -55,6 +55,7 @@ export function testNode() {
         : {
             state: this.failure === "limits" ? "failed" : "stopped",
             cleaned: true,
+            retainedVolumeId: scope.release?.image ? scope.volumeId : undefined,
           };
       return this.attest(scope, observation);
     },

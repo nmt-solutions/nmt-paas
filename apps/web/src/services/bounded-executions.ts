@@ -15,6 +15,7 @@ import {
 import {
   ProjectServices,
   ResourceStarts as starts,
+  ServiceOperations as operations,
   WorkloadNodes as nodes,
   type Execution,
 } from "@repo/database/schema";
@@ -40,7 +41,14 @@ import {
   ProjectUnavailable,
 } from "./project-definitions";
 import { assessCapacity, CancelRequest, utcMonth } from "./resource-starts";
-import { RuntimeEvidence, SizeUnavailable, workload } from "./service-hardware";
+import {
+  requireIdle,
+  RuntimeEvidence,
+  SizeUnavailable,
+  StartInProgress,
+  workload,
+} from "./service-hardware";
+import { ServiceCommand, serviceState } from "./service-lifecycle";
 import settings from "../config/releases.json";
 import {
   queueImage,
@@ -48,6 +56,8 @@ import {
   releaseAction,
   releasePayload,
   releasesEnabled,
+  reserveRelease,
+  runtimeChoice,
   ReviewChanged,
   stageSource,
   validateRelease,
@@ -64,6 +74,7 @@ type Operation = Omit<Input, "action"> & {
   expectedSequence?: number;
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
+  serviceCommand?: typeof ServiceCommand.Type;
 };
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
@@ -72,6 +83,14 @@ const leaseMs = limits.executionLeaseSeconds * 1000;
 const heartbeatMs = limits.heartbeatSeconds * 1000;
 const renewalMs = limits.leaseRenewalSeconds * 1000;
 const confirmationMs = limits.hardKillConfirmationTimeoutSeconds * 1000;
+const serviceGraceMs = limits.serviceStopGraceSeconds * 1000;
+
+function confirmationDeadline(run: Execution) {
+  return (
+    run.operationAt + confirmationMs + (run.serviceStop ? serviceGraceMs : 0)
+  );
+}
+
 const nowMs =
   sql<number>`floor(extract(epoch from clock_timestamp())*1000)::bigint`.mapWith(
     Number,
@@ -85,7 +104,7 @@ export const RecoverySelection = Schema.Struct({
 type Recovery = typeof RecoverySelection.Type;
 
 function incidentReason(run: Execution, now: number) {
-  if (run.pending && now < run.operationAt + confirmationMs) return null;
+  if (run.pending && now < confirmationDeadline(run)) return null;
   if (run.stopRequested) return "Stop unconfirmed";
   if (now >= Math.min(run.expiresAt, run.leaseExpiresAt))
     return "Time limit reached";
@@ -195,6 +214,13 @@ async function authorize(
     if (releaseAction(request) !== input.intent) throw new ProjectUnavailable();
     if (
       input.intent === "service" &&
+      input.action === "stop" &&
+      (request.release.resume || request.execution?.production === "serving") &&
+      !request.execution?.stopRequested
+    )
+      throw new ProjectUnavailable();
+    if (
+      input.intent === "service" &&
       (await productionApps(tx, service, request.environmentId)).length > 1
     )
       throw new ProjectUnavailable();
@@ -240,6 +266,131 @@ async function verifyBudget(
   );
 }
 
+async function resumeService(
+  tx: Transaction,
+  request: Start,
+  service: typeof ProjectServices.$inferSelect,
+  operationId: string,
+  evidence: unknown,
+) {
+  const { execution, release, nodeId, workload } = request;
+  if (
+    !release ||
+    !execution?.cleanupReceipt ||
+    !execution.confirmedAt ||
+    !nodeId ||
+    execution.retainedVolumeId !== execution.volumeId ||
+    request.state !== "released" ||
+    execution.production !== "serving" ||
+    !isDeepStrictEqual(
+      request.hardware,
+      runtimeChoice(service, request.plan, evidence),
+    )
+  )
+    throw new SizeUnavailable();
+  await reserveRelease(
+    tx,
+    request,
+    workload,
+    request.hardware,
+    {
+      ...release,
+      resume: {
+        operationId,
+        requestId: request.requestId,
+        generation: execution.generation,
+        volumeId: execution.volumeId,
+        nodeId,
+      },
+    },
+    evidence,
+  );
+}
+
+// The project, owner and service are locked. Record the owner's decision in
+// the same commit as its dispatch intent, even if the browser disconnects.
+async function acceptServiceCommand(
+  tx: Transaction,
+  command: typeof ServiceCommand.Type,
+  { request, service, account }: Awaited<ReturnType<typeof authorize>>,
+  evidence: unknown,
+) {
+  const { operationId, generation, version, action } = command;
+  const { ownerId, serviceId, requestId, environmentId } = request;
+  if (
+    (request.execution?.generation ?? request.release?.resume?.generation) !==
+      generation ||
+    request.release?.id !== command.releaseId ||
+    (service.kind !== "frontend" && service.kind !== "backend")
+  )
+    throw new ProjectUnavailable();
+  const [prior] = await tx
+    .select()
+    .from(operations)
+    .where(
+      and(
+        eq(operations.ownerId, ownerId),
+        eq(operations.operationId, operationId),
+      ),
+    );
+  if (prior) {
+    if (
+      prior.targetRequestId !== requestId ||
+      prior.generation !== generation ||
+      prior.action !== action ||
+      prior.serviceId !== serviceId ||
+      prior.version !== version + 1
+    )
+      throw new ProjectUnavailable();
+    return false;
+  }
+  const apps = await productionApps(tx, service, environmentId);
+  const current = await serviceState(tx, service, environmentId, apps);
+  if (
+    !current ||
+    current.target.requestId !== requestId ||
+    current.target.version !== version ||
+    (action === "start" && !current.canStart) ||
+    (action === "stop" && !current.canStop) ||
+    (action === "restart" && !current.canRestart)
+  )
+    throw new ReviewChanged();
+  if (action !== "stop") {
+    if (!releasesEnabled || account.plan !== request.plan) {
+      throw new SizeUnavailable();
+    }
+
+    await requireIdle(tx, service.id, "build");
+    if (action === "start") {
+      await resumeService(tx, request, service, operationId, evidence);
+    } else {
+      await verifyBudget(tx, request, evidence, budget(request));
+    }
+  }
+
+  await tx.insert(operations).values({
+    ownerId,
+    operationId,
+    serviceId,
+    version: version + 1,
+    targetRequestId: requestId,
+    generation,
+    action,
+  });
+
+  // Before dispatch there is no guest to stop. A concurrent dispatch will
+  // have assigned a new generation, invalidating this exact cancellation.
+  if (action === "stop" && !request.execution && request.release.resume) {
+    await tx
+      .update(starts)
+      .set({ state: "released", reason: null })
+      .where(and(eq(starts.ownerId, ownerId), eq(starts.requestId, requestId)));
+    return false;
+  }
+
+  return action !== "start";
+}
+
 // Commit the quarantine and the exact operation before any grant leaves management.
 // A crashed caller can inspect or stop this identity, never issue another start.
 async function claim(
@@ -249,13 +400,18 @@ async function claim(
   build: boolean,
   evidence: unknown,
 ) {
-  const { account, service, key, request } = await authorize(
-    tx,
-    ownerId,
-    input,
-    build,
-  );
+  const scope = await authorize(tx, ownerId, input, build);
+  const { account, service, key, request } = scope;
   const { workload, hardware, allocation, nodeId } = request;
+  if (input.serviceCommand) {
+    const needsStop = await acceptServiceCommand(
+      tx,
+      input.serviceCommand,
+      scope,
+      evidence,
+    );
+    if (!needsStop) return null;
+  }
   if (
     !nodeId ||
     !allocation ||
@@ -340,7 +496,7 @@ async function claim(
         : {}),
       operationId,
       executionId: randomUUID(),
-      volumeId: randomUUID(),
+      volumeId: request.release?.resume?.volumeId ?? randomUUID(),
       issuedAt: clock.now,
       expiresAt: request.release?.image
         ? clock.periodEnd
@@ -376,7 +532,7 @@ async function claim(
     if (
       previous.stopRequested &&
       previous.pending &&
-      now < previous.operationAt + confirmationMs
+      now < confirmationDeadline(previous)
     ) {
       throw new ProjectUnavailable();
     }
@@ -394,6 +550,7 @@ async function claim(
       sequence: previous.sequence + 1,
       operationId,
       operationAt: now,
+      serviceStop: action === "stop" && !!request.release?.image,
       pending: true,
       state: "unknown",
     };
@@ -527,6 +684,7 @@ function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
     try: () => database.transaction(apply),
     catch: (cause) =>
       cause instanceof ProjectUnavailable ||
+      cause instanceof StartInProgress ||
       cause instanceof SizeUnavailable ||
       cause instanceof ReviewChanged
         ? cause
@@ -540,16 +698,22 @@ const execute = Effect.fn("execute")(function* (
   build: boolean,
 ) {
   const evidence = yield* RuntimeEvidence;
-  const { command, publicKey } = yield* transaction((tx) =>
+  const claimed = yield* transaction((tx) =>
     claim(tx, ownerId, input, build, evidence),
   );
+  if (!claimed) return;
+  const { command, publicKey } = claimed;
   const proof = yield* requestExecutionProof(
     command,
     publicKey,
     settings.publisherPublicKey,
   ).pipe(
     Effect.timeoutOrElse({
-      duration: confirmationMs,
+      duration:
+        confirmationMs +
+        (command.action === "stop" && command.release?.image
+          ? serviceGraceMs
+          : 0),
       orElse: () => Effect.succeed(null),
     }),
   );
@@ -591,8 +755,7 @@ const execute = Effect.fn("execute")(function* (
     const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
     if (!clock) throw new DefinitionUnavailable();
     const now = clock.now;
-    const late =
-      now < run.operationAt || now >= run.operationAt + confirmationMs;
+    const late = now < run.operationAt || now >= confirmationDeadline(run);
     const differentGuest =
       result?.state === "running" &&
       run.bootId &&
@@ -665,7 +828,7 @@ const execute = Effect.fn("execute")(function* (
       isDeepStrictEqual(provenance.receipt, result.publication)
         ? result.publication
         : undefined;
-    await tx
+    const [released] = await tx
       .update(starts)
       .set({
         state: "released",
@@ -675,10 +838,49 @@ const execute = Effect.fn("execute")(function* (
           pending: false,
           state: result.state,
           confirmedAt: now,
+          retainedVolumeId: result.retainedVolumeId,
           cleanupReceipt: proof.receipt,
         },
       })
-      .where(key);
+      .where(key)
+      .returning();
+    // A later inspection or operator stop can supply the missing evidence
+    // after a lost reply. Commit the successor only with that exact proof.
+    if (
+      released &&
+      run.production === "serving" &&
+      run.stopRequested &&
+      releasesEnabled
+    ) {
+      const [restart] = await tx
+        .select()
+        .from(operations)
+        .where(
+          and(
+            eq(operations.ownerId, ownerId),
+            eq(operations.serviceId, service.id),
+            eq(operations.targetRequestId, request.requestId),
+            eq(operations.generation, run.generation),
+            eq(operations.action, "restart"),
+          ),
+        );
+      if (
+        restart &&
+        request.plan === account.plan &&
+        isDeepStrictEqual(
+          request.hardware,
+          runtimeChoice(service, request.plan, evidence),
+        )
+      ) {
+        await resumeService(
+          tx,
+          released,
+          service,
+          restart.operationId,
+          evidence,
+        );
+      }
+    }
     if (publication && request.release && releasesEnabled) {
       await queueImage(tx, request, service, publication.image, evidence);
     }
@@ -688,6 +890,25 @@ const execute = Effect.fn("execute")(function* (
 export function checkExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, false);
 }
+
+export const controlService = Effect.fn("controlService")(function* (
+  ownerId: string,
+  input: typeof ServiceCommand.Type,
+) {
+  yield* execute(
+    ownerId,
+    {
+      projectId: input.projectId,
+      serviceId: input.serviceId,
+      requestId: input.requestId,
+      releaseId: input.releaseId,
+      action: input.action === "restart" ? "stop" : input.action,
+      serviceCommand: input,
+    },
+    false,
+  );
+  return { operationId: input.operationId };
+});
 
 // An operator chooses a specific incident. Only the server resolves the
 // customer identity and service. Claim checks the selection again under lock.

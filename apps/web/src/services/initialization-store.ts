@@ -285,6 +285,7 @@ async function fence(
       serviceId: ResourceStarts.serviceId,
       environmentId: ResourceStarts.environmentId,
       state: ResourceStarts.state,
+      retainedVolume: sql<boolean>`${ResourceStarts.execution}->>'retainedVolumeId' is not null`,
     });
   const bindings = await tx
     .delete(ServiceBindings)
@@ -339,6 +340,7 @@ async function fence(
         item.owner === ownerId &&
         item.environmentId === environmentId &&
         ids.has(item.serviceId) &&
+        !item.retainedVolume &&
         item.state !== "recovery",
     ),
   );

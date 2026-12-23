@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -55,11 +56,13 @@ export type Execution = {
   leaseExpiresAt: number;
   heartbeatAt?: number;
   operationAt: number;
+  serviceStop?: boolean;
   pending: boolean;
   stopRequested?: boolean;
   automaticStopAt?: number;
   recoveryOperator?: string;
   confirmedAt?: number;
+  retainedVolumeId?: string;
   cleanupReceipt?: { report: string; signature: string };
   executionId: string;
   volumeId: string;
@@ -72,6 +75,13 @@ export type Execution = {
 };
 
 export type SourceRelease = {
+  resume?: {
+    operationId: string;
+    requestId: string;
+    generation: number;
+    volumeId: string;
+    nodeId: string;
+  };
   replaces?: string;
   slot?: "a" | "b";
   push?: { delivery: string; digest: string; previousSelection: string };
@@ -175,7 +185,9 @@ export const ResourceStarts = pgTable(
     uniqueIndex("unique_execution").on(
       sql`(${start.execution}->>'executionId')`,
     ),
-    uniqueIndex("unique_volume").on(sql`(${start.execution}->>'volumeId')`),
+    uniqueIndex("active_volume")
+      .on(sql`(${start.execution}->>'volumeId')`)
+      .where(sql`${start.state} = 'recovery'`),
     uniqueIndex("unique_boot").on(sql`(${start.execution}->>'bootId')`),
     uniqueIndex("unique_guest_credential").on(
       sql`(${start.execution}->>'credentialId')`,
@@ -236,6 +248,42 @@ export const ResourceStarts = pgTable(
       "reserved_hardware",
       sql`${start.state} not in ('reserved','recovery') or
       (${start.nodeId} is not null and ${start.nodeRevision} is not null and ${start.allocation} is not null)`,
+    ),
+  ],
+);
+
+// The target is an immutable execution request. The owner operation survives
+// subsequent node commands and a restart has only one successor.
+export const ServiceOperations = pgTable(
+  "ServiceOperations",
+  {
+    ownerId: text().notNull(),
+    operationId: uuid().notNull(),
+    serviceId: uuid()
+      .notNull()
+      .references(() => ProjectServices.id),
+    version: integer().notNull(),
+    targetRequestId: uuid().notNull(),
+    generation: integer().notNull(),
+    action: text({ enum: ["start", "stop", "restart"] }).notNull(),
+    createdAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (item) => [
+    primaryKey({ columns: [item.ownerId, item.operationId] }),
+    foreignKey({
+      columns: [item.ownerId, item.targetRequestId],
+      foreignColumns: [ResourceStarts.ownerId, ResourceStarts.requestId],
+    }),
+    uniqueIndex("service_operation_version").on(item.serviceId, item.version),
+    check(
+      "service_operation_action",
+      sql`${item.action} in ('start','stop','restart')`,
+    ),
+    check(
+      "service_operation_generation",
+      sql`${item.version} > 0 and ${item.generation} > 0`,
     ),
   ],
 );

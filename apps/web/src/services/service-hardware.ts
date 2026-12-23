@@ -85,22 +85,36 @@ export async function persistentBytes(
     .select({ bytes: sql<string>`coalesce(sum(${NodeOccupancy.dataBytes}),0)` })
     .from(NodeOccupancy)
     .where(eq(NodeOccupancy.ownerId, ownerId));
-  const [uncertain] = await tx
-    .select({
-      bytes: sql<string>`coalesce(sum((${starts.allocation}->>'dataBytes')::bigint),0)`,
+  // A restarted guest can have several cleanup receipts for the same
+  // volume. Count it once, even after the active project choice is gone.
+  const volume = sql<string>`coalesce(${starts.execution}->>'retainedVolumeId',
+    ${starts.execution}->>'volumeId',${starts.requestId}::text)`;
+  const detached = tx
+    .selectDistinctOn([volume], {
+      bytes: sql<string>`(${starts.allocation}->>'dataBytes')::bigint`.as(
+        "dataBytes",
+      ),
     })
     .from(starts)
     .where(
       and(
         eq(starts.ownerId, ownerId),
-        eq(starts.state, "recovery"),
+        sql`(${starts.state}='recovery' or (${starts.state}='released'
+        and ${starts.execution}->>'production'='serving'
+        and ${starts.execution}->>'retainedVolumeId' is not null))`,
         sql`not exists (select 1 from ${Projects} where ${Projects.id} = ${starts.projectId}
         and ${Projects.userId} = ${ownerId} and ${Projects.resourceStatus} = 'active')`,
       ),
-    );
-  if (!choices || !retained || !uncertain) throw new DefinitionUnavailable();
+    )
+    .as("detached");
+  const [unassigned] = await tx
+    .select({
+      bytes: sql<string>`coalesce(sum(${detached.bytes}),0)`,
+    })
+    .from(detached);
+  if (!choices || !retained || !unassigned) throw new DefinitionUnavailable();
   return (
-    BigInt(choices.bytes) + BigInt(retained.bytes) + BigInt(uncertain.bytes)
+    BigInt(choices.bytes) + BigInt(retained.bytes) + BigInt(unassigned.bytes)
   );
 }
 

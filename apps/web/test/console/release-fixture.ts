@@ -2,6 +2,7 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import type { Execution } from "@repo/database/schema";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
@@ -33,6 +34,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
   const images = new Map<string, Buffer>();
   const completed = new Map<string, Reply>();
   let manager: ChildProcess;
+  let directory: string;
   let digest = "";
   async function request(payload: object) {
     const id = randomUUID();
@@ -73,6 +75,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     mounted: [] as string[],
     inputMatches: (expected: string) => digest === expected,
     async connect(dir: string, env: Record<string, string>) {
+      directory = dir;
       manager = fork(new URL("./manager.fixture.ts", import.meta.url), [], {
         cwd: dir,
         execArgv: [
@@ -113,8 +116,9 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       });
       return signature ? { signature } : null;
     },
-    async result() {
+    async result(serviceId: string | null, data: boolean, marker?: unknown) {
       for (const guest of node.vms.values()) {
+        if (serviceId && guest.serviceId !== serviceId) continue;
         if (!guest.release?.image) continue;
         const { target } = await request({ route: guest });
         if (
@@ -125,7 +129,15 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
           target.image === guest.release.image &&
           node.vms.has(guest.executionId)
         ) {
-          return images.get(guest.release.image);
+          if (!data) return images.get(guest.release.image);
+          const file = resolve(
+            directory,
+            `fixture-${guest.serviceId}-${guest.volumeId}.data`,
+          );
+          if (typeof marker === "string" && /^[a-f0-9-]{36}$/.test(marker)) {
+            await writeFile(file, marker);
+          }
+          return readFile(file).catch(() => undefined);
         }
       }
     },

@@ -6,9 +6,11 @@ import {
   checkExecution,
   ReleaseControl,
   controlRelease,
+  controlService,
   ExecutionRequest,
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
+import { ServiceCommand } from "@/services/service-lifecycle";
 import {
   ReleaseTarget,
   releasesEnabled,
@@ -273,6 +275,16 @@ export const projectRouter = createTRPCRouter({
           Effect.mapError(definitionError),
         ),
         { signal },
+      ),
+    ),
+
+  controlService: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ServiceCommand, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        controlService(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
       ),
     ),
 

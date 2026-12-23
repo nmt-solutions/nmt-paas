@@ -59,6 +59,8 @@ type brokerRequest struct {
 }
 
 type brokerReply struct {
+	VolumeID       string           `json:"volumeId,omitempty"`
+	Retained       bool             `json:"retained,omitempty"`
 	Action         string           `json:"action"`
 	Scope          executionCommand `json:"scope"`
 	State          string           `json:"state"`
@@ -123,7 +125,15 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 	if err != nil || !strictJSON(bytes.NewReader(line), &reply) || reply.Action != action || !reflect.DeepEqual(reply.Scope, cmd) {
 		return empty, errUnconfirmed
 	}
+	if cmd.isService() && reply.VolumeID != cmd.VolumeID {
+		return empty, errUnconfirmed
+	}
 	if action == "absent" || action == "detach" {
+		// Absence refers to this guest's attachment. The service volume
+		// must still exist independently of the per-execution scratch disk.
+		if cmd.isService() && !reply.Retained {
+			return empty, errUnconfirmed
+		}
 		if reply.State != "absent" {
 			return empty, errUnconfirmed
 		}
@@ -201,6 +211,13 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 			obj{"destination": "/run/nmt-build", "type": "bind", "source": fs + "/secrets",
 				"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	} else {
+		// Never let the service write into the disposable execution disk
+		// when the dedicated data mount is missing or a symlink.
+		var root, data syscall.Stat_t
+		if syscall.Stat(fs, &root) != nil || syscall.Lstat(fs+"/data", &data) != nil ||
+			data.Mode&syscall.S_IFMT != syscall.S_IFDIR || data.Dev == root.Dev {
+			return errUnconfirmed
+		}
 		process["env"] = []string{"PORT=" + decimal(cmd.Release.Port)}
 	}
 	raw, err := json.Marshal(spec)

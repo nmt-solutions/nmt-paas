@@ -290,6 +290,25 @@ func waitUntil(ctx context.Context, duration time.Duration, check func() bool) b
 	return false
 }
 
+func stopServiceTask(ctx context.Context, cmd executionCommand) {
+	// The immutable lease can shorten the grace period. Never extend it
+	// to wait for an unresponsive application or an expired guest.
+	remaining := time.Until(time.UnixMilli(cmd.deadline()))
+	if cmd.Action != "stop" || !cmd.isService() || remaining <= 0 {
+		return
+	}
+	grace, cancel := context.WithTimeout(ctx, min(remaining, serviceStopGrace))
+	defer cancel()
+	pid := containerdPeer(grace, socket(cmd))
+	if pid <= 1 || !inGroup(pid, cmd) || !runningSandbox(cmd) {
+		return
+	}
+	if local(grace, ctrBinary, "--address", socket(cmd), "--namespace", "nmt-check",
+		"tasks", "kill", "--signal", "SIGTERM", cmd.ExecutionID) == nil {
+		waitUntil(grace, serviceStopGrace, func() bool { return !runningSandbox(cmd) })
+	}
+}
+
 func (k kataAdapter) stop(ctx context.Context, cmd executionCommand) error {
 	dir := k.dir(cmd)
 	if contents(dir+"/owner") != cmd.VolumeID {
@@ -301,6 +320,7 @@ func (k kataAdapter) stop(ctx context.Context, cmd executionCommand) error {
 		if unitProperty(ctx, cmd, "Description") != "NMT check "+cmd.VolumeID {
 			return errUnconfirmed
 		}
+		stopServiceTask(ctx, cmd)
 		if err := local(ctx, "/usr/bin/systemctl", "stop", unit(cmd)); err != nil {
 			return err
 		}

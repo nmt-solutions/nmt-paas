@@ -56,6 +56,16 @@ func durableFile(path string, data []byte) error {
 	return parent.Sync()
 }
 
+// Only report this after both the sandbox and the broker attachment
+// have been checked, including when repeating an earlier receipt.
+func cleanupObservation(cmd executionCommand, state string) observation {
+	result := observation{State: state, Cleaned: true}
+	if cmd.isService() {
+		result.RetainedVolumeID = cmd.VolumeID
+	}
+	return result
+}
+
 // Retain the original scope even after cleanup. In particular, a stop racing
 // an undelivered start creates a tombstone before returning a receipt.
 func manageExecution(ctx context.Context, base string, vm sandbox, cmd executionCommand) (observation, error) {
@@ -129,7 +139,7 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 		if (state != "stopped" && state != "failed") || !vm.absent(ctx, cmd) {
 			return observation{}, errUnconfirmed
 		}
-		result := observation{State: state, Cleaned: true}
+		result := cleanupObservation(cmd, state)
 		if state == "stopped" && cmd.Release != nil && cmd.Workload == "build" && cmd.Action != "stop" {
 			raw, err := os.ReadFile(id + ".publication")
 			if err == nil {
@@ -200,5 +210,7 @@ func manageAt(ctx context.Context, base string, vm sandbox, cmd executionCommand
 	if err = durableFile(id+".done", []byte(state)); err != nil {
 		return observation{}, err
 	}
-	return observation{State: state, Cleaned: true, Publication: published}, nil
+	result := cleanupObservation(cmd, state)
+	result.Publication = published
+	return result, nil
 }

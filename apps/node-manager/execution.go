@@ -54,13 +54,28 @@ type executionCommand struct {
 }
 
 type observation struct {
-	Stage        string       `json:"stage,omitempty"`
-	Image        string       `json:"image,omitempty"`
-	Publication  *publication `json:"publication,omitempty"`
-	State        string       `json:"state"`
-	BootID       string       `json:"bootId,omitempty"`
-	CredentialID string       `json:"credentialId,omitempty"`
-	Cleaned      bool         `json:"cleaned,omitempty"`
+	RetainedVolumeID string       `json:"retainedVolumeId,omitempty"`
+	Stage            string       `json:"stage,omitempty"`
+	Image            string       `json:"image,omitempty"`
+	Publication      *publication `json:"publication,omitempty"`
+	State            string       `json:"state"`
+	BootID           string       `json:"bootId,omitempty"`
+	CredentialID     string       `json:"credentialId,omitempty"`
+	Cleaned          bool         `json:"cleaned,omitempty"`
+}
+
+const serviceStopGrace = 30 * time.Second
+const cleanupTimeout = 30 * time.Second
+
+func (cmd executionCommand) isService() bool {
+	return cmd.Release != nil && cmd.Release.Image != ""
+}
+
+func (cmd executionCommand) commandTimeout() time.Duration {
+	if cmd.Action == "stop" && cmd.isService() {
+		return serviceStopGrace + cleanupTimeout
+	}
+	return cleanupTimeout
 }
 
 func (cmd executionCommand) valid(now int64) bool {
@@ -134,7 +149,7 @@ func executionHandler(
 			return
 		}
 		// A dropped management connection must not interrupt a local stop.
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), cmd.commandTimeout())
 		defer cancel()
 		result, err := execute(ctx, cmd)
 		if err != nil {
