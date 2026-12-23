@@ -266,6 +266,21 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await db.exec(
     `UPDATE "ProjectServices" SET "createdBy" = 'user_owner' WHERE "projectId" = 6`,
   );
+  await db.exec(`
+    WITH secret AS (
+      INSERT INTO "ServiceSecrets" ("projectId", "serviceId", "environmentId", "ownerId", name, version)
+      SELECT p.id, s.id, p."productionEnvironmentId", 'user_other', 'TOKEN', 2
+      FROM "ProjectServices" s JOIN "Projects" p ON p.id = s."projectId"
+      WHERE p.id = 6 RETURNING id
+    )
+    INSERT INTO "ServiceSecretVersions" ("secretId", version, "keyVersion", ciphertext)
+    SELECT id, n, 1, 'fixture' FROM secret CROSS JOIN generate_series(1, 2) n
+  `);
+  expect((await start(selected)).status()).toBe(412);
+  expect(host.containers.has(scopeRuntime)).toBe(true);
+  await db.exec(
+    `UPDATE "ServiceSecrets" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
+  );
   await expect(
     db.exec(
       `UPDATE "DisposableTargets" SET "hostId" = 'replacement' WHERE "projectId" = 6`,
@@ -277,6 +292,9 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await expect(page.getByRole("region", { name: "Project #6" })).toContainText(
     "Initialization complete",
   );
+  const target = page.getByRole("region", { name: "Project #6" });
+  await target.getByText("Target details").click();
+  await expect(target).toContainText("Removed 3 credentials");
   expect(host.containers.has(scopeRuntime)).toBe(false);
 });
 

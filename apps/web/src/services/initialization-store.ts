@@ -27,6 +27,7 @@ import {
   Projects,
   ProjectServices,
   ServiceClientCredentials,
+  ServiceSecrets,
   TargetInitializations as operations,
 } from "@repo/database/schema";
 import { HostReport, HostScope } from "@repo/api-sdk/models/initialization";
@@ -88,7 +89,7 @@ function registration(reader: typeof database | Transaction) {
     .leftJoin(operations, eq(operations.targetId, targets.id));
 }
 
-function requireMatch(condition: boolean) {
+function requireMatch(condition: boolean): asserts condition {
   if (!condition) {
     throw new InitializationUnavailable();
   }
@@ -170,7 +171,11 @@ async function lockScope(tx: Transaction, approval: Approval) {
       .map((item) => item.id),
   }));
   requireMatch(isDeepStrictEqual(membership, inventory.apps));
-  return { appIds, deploymentIds: deployments.map((item) => item.id) };
+  return {
+    appIds,
+    deploymentIds: deployments.map((item) => item.id),
+    environmentId: project.productionEnvironmentId,
+  };
 }
 
 // Deleting the dispatch, worker lookup and encrypted bindings in the same
@@ -178,7 +183,10 @@ async function lockScope(tx: Transaction, approval: Approval) {
 // Any foreign dependent aborts the entire transaction before host mutation.
 async function fence(tx: Transaction, approval: Approval, host: HostReport) {
   const { projectId, ownerId } = approval;
-  const { appIds, deploymentIds } = await lockScope(tx, approval);
+  const { appIds, deploymentIds, environmentId } = await lockScope(
+    tx,
+    approval,
+  );
   const dispatches = await tx
     .delete(DeploymentDispatches)
     .where(inArray(DeploymentDispatches.deploymentId, deploymentIds))
@@ -238,11 +246,30 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
     .where(eq(EnvVars.projectId, projectId))
     .returning({ creator: EnvVars.createdBy });
   requireMatch(secrets.every((item) => item.creator === ownerId));
+  // Each secret owns its versions. Check both parents before committing
+  // their removal and keep the independent access audit intact.
+  const scoped = await tx
+    .delete(ServiceSecrets)
+    .where(eq(ServiceSecrets.projectId, projectId))
+    .returning({
+      owner: ServiceSecrets.ownerId,
+      serviceId: ServiceSecrets.serviceId,
+      environmentId: ServiceSecrets.environmentId,
+    });
   const definitions = await tx
     .delete(ProjectServices)
     .where(eq(ProjectServices.projectId, projectId))
-    .returning({ creator: ProjectServices.createdBy });
+    .returning({ id: ProjectServices.id, creator: ProjectServices.createdBy });
   requireMatch(definitions.every((item) => item.creator === ownerId));
+  const ids = new Set(definitions.map((item) => item.id));
+  requireMatch(
+    scoped.every(
+      (secret) =>
+        secret.owner === ownerId &&
+        secret.environmentId === environmentId &&
+        ids.has(secret.serviceId),
+    ),
+  );
   await tx.delete(Projects).where(eq(Projects.id, projectId));
   const [retained] = await tx.select({ total: count() }).from(Projects);
   return {
@@ -251,7 +278,7 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
     retainedProjects: retained!.total,
     domains: domains.map((item) => item.name),
     submissions: dispatches.map((item) => item.id),
-    credentials: secrets.length + clients.length,
+    credentials: secrets.length + clients.length + scoped.length,
     logs: logs.rowCount ?? 0,
     publications: publications.rowCount ?? 0,
   } satisfies Report;

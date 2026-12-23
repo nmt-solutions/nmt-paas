@@ -1,0 +1,64 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { consoleSession } from "@/services/console-session";
+import {
+  listSecrets,
+  manageSecret,
+  SecretCommand,
+  SecretError,
+  SecretRoot,
+  SecretTarget,
+} from "@/services/scoped-secrets";
+
+type Context =
+  RouteContext<"/api/projects/[projectId]/services/[serviceId]/secrets">;
+const headers = { "Cache-Control": "private, no-store" };
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(SecretCommand));
+
+async function handle(request: Request, context: Context) {
+  const params = await context.params;
+  const program = Effect.gen(function* () {
+    const session = yield* Effect.tryPromise({
+      try: consoleSession,
+      catch: () => new SecretError({ status: 503 }),
+    });
+    if (!session || request.headers.has("authorization")) {
+      return new Response(null, { status: 401, headers });
+    }
+    const target = yield* Schema.decodeUnknownEffect(SecretTarget)(params);
+    const owner = session.user.id;
+    if (request.method !== "POST") {
+      const result = yield* listSecrets(target, owner);
+      return Response.json(result, { headers });
+    }
+
+    // A schema error may contain the rejected input. Never propagate it.
+    const command = yield* Effect.tryPromise({
+      try: async () =>
+        decode(await request.text(), { onExcessProperty: "error" }),
+      catch: () => new SecretError({ status: 400 }),
+    });
+    if (Option.isNone(command)) return yield* new SecretError({ status: 400 });
+    yield* manageSecret(target, owner, command.value);
+    return new Response(null, { status: 204, headers });
+  });
+
+  return Effect.runPromise(
+    program.pipe(
+      Effect.provide(SecretRoot.layer),
+      Effect.catch((error) =>
+        Effect.succeed(
+          new Response(null, {
+            status: error._tag === "SecretError" ? error.status : 400,
+            headers,
+          }),
+        ),
+      ),
+    ),
+    { signal: request.signal },
+  );
+}
+
+export const GET = handle;
+export const POST = handle;
