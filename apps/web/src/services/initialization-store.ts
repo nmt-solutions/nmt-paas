@@ -28,6 +28,7 @@ import {
   Projects,
   ProjectServices,
   ResourceStarts,
+  ServiceBindings,
   ServiceClientCredentials,
   ServiceSecrets,
   TargetInitializations as operations,
@@ -283,12 +284,30 @@ async function fence(
       environmentId: ResourceStarts.environmentId,
       state: ResourceStarts.state,
     });
+  const bindings = await tx
+    .delete(ServiceBindings)
+    .where(eq(ServiceBindings.projectId, projectId))
+    .returning({
+      owner: ServiceBindings.ownerId,
+      environmentId: ServiceBindings.environmentId,
+      sourceId: ServiceBindings.sourceId,
+      targetId: ServiceBindings.targetId,
+    });
   const definitions = await tx
     .delete(ProjectServices)
     .where(eq(ProjectServices.projectId, projectId))
     .returning({ id: ProjectServices.id, creator: ProjectServices.createdBy });
   requireMatch(definitions.every((item) => item.creator === ownerId));
   const ids = new Set(definitions.map((item) => item.id));
+  requireMatch(
+    bindings.every(
+      (binding) =>
+        binding.owner === ownerId &&
+        binding.environmentId === environmentId &&
+        ids.has(binding.sourceId) &&
+        ids.has(binding.targetId),
+    ),
+  );
   // Initialization cannot prove execution stopped. Roll back the entire
   // cleanup if any hold is uncertain or has crossed an ownership boundary.
   requireMatch(

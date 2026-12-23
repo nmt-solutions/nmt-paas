@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
 import { HardwareSettings } from "./hardware-settings";
 import { SecretSettings } from "./secret-settings";
+import { ConnectionSettings } from "./connection-settings";
 
 export type Service = Pick<
   typeof ProjectServices.$inferSelect,
@@ -140,6 +141,9 @@ export function ServiceRow({
         )}
       </div>
       <HardwareSettings projectId={projectId} service={service} />
+      {service.kind !== "database" && (
+        <ConnectionSettings projectId={projectId} service={service} />
+      )}
       <SecretSettings projectId={projectId} service={service} />
       {service.kind !== "database" && (
         <Button

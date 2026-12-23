@@ -8,6 +8,13 @@ import {
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
 import {
+  BindingSource,
+  BindingChange,
+  BindingConflict,
+  privateBindings,
+  changeBinding,
+} from "@/services/private-bindings";
+import {
   CancelRequest,
   cancelStart,
   StartRequest,
@@ -48,6 +55,7 @@ import z from "zod";
 function definitionError(
   error:
     | ProjectUnavailable
+    | BindingConflict
     | ServiceConflict
     | CreationLimit
     | DefinitionUnavailable
@@ -56,6 +64,13 @@ function definitionError(
     | StorageLimit
     | SourceUnavailable,
 ) {
+  if (error._tag === "BindingConflict") {
+    return new TRPCError({
+      code: "CONFLICT",
+      message:
+        "This connection has changed. Check its current status and try again.",
+    });
+  }
   if (error._tag === "StartInProgress") {
     return new TRPCError({
       code: "CONFLICT",
@@ -129,6 +144,28 @@ export const projectRouter = createTRPCRouter({
     .input(Schema.toStandardSchemaV1(AddServices, strict))
     .mutation(({ ctx, input, signal }) =>
       save(ctx.userInfo.user.id, input, signal),
+    ),
+
+  privateBindings: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(BindingSource, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        privateBindings(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  changeBinding: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(BindingChange, strict))
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        changeBinding(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
     ),
 
   hardware: authenticatedProcedure

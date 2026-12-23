@@ -358,6 +358,21 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await db.exec(
     `UPDATE "FrontendConfiguration" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
   );
+  await db.exec(`
+    WITH target AS (
+      INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
+      VALUES (6, 'backend', 'Inventory', 'user_owner') RETURNING id
+    )
+    INSERT INTO "ServiceBindings" ("projectId","sourceId","targetId","environmentId","ownerId",port,version,enabled)
+    SELECT 6, s.id, target.id, p."productionEnvironmentId", 'user_other', 8080, 1, true
+    FROM target CROSS JOIN "ProjectServices" s JOIN "Projects" p ON p.id=s."projectId"
+    WHERE p.id = 6 AND s.kind = 'frontend'
+  `);
+  expect((await start(selected)).status()).toBe(412);
+  expect(host.containers.has(scopeRuntime)).toBe(true);
+  await db.exec(
+    `UPDATE "ServiceBindings" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
+  );
   expect(await removed()).toBe(false);
   await expect(
     db.exec(

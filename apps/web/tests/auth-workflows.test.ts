@@ -4,11 +4,13 @@ import {
 } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
 import { testNode } from "../../../tests/preflight-fixture";
+import { isolatedNetwork } from "../test/console/private-network-fixture";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
 import * as Effect from "effect/Effect";
@@ -565,6 +567,240 @@ test("only the active project owner can add services and a changed owner cannot 
   await first.project.deleteProject({ projectId: project.id });
   await assert.rejects(first.project.addServices(input), { code: "NOT_FOUND" });
   assert.deepEqual(await first.project.list(), []);
+});
+
+test("concurrent private grants converge and an old tab cannot undo revocation", async () => {
+  const caller = owner("private-owner");
+  const { id: projectId } = await caller.project.create({
+    name: "Shop",
+    services: [
+      { kind: "job", name: "Reports" },
+      { kind: "database", name: "Sales" },
+    ],
+  });
+  const [project] = await caller.project.list();
+  const job = project?.services.find((item) => item.kind === "job");
+  assert.ok(job);
+  const source = { projectId, serviceId: job.id };
+  const read = () => caller.project.privateBindings(source);
+  const { targets, environmentId } = await read();
+  const [sales] = targets;
+  assert.ok(sales);
+  assert.equal(sales.port, 5432);
+  const grant = {
+    ...source,
+    targetId: sales.id,
+    environmentId,
+    port: sales.port,
+    version: 0,
+    enabled: true,
+  };
+  await Promise.all([
+    caller.project.changeBinding(grant),
+    caller.project.changeBinding(grant),
+  ]);
+  assert.deepEqual((await read()).targets, [
+    { ...sales, version: 1, enabled: true },
+  ]);
+  await caller.project.changeBinding({ ...grant, version: 1, enabled: false });
+  await assert.rejects(caller.project.changeBinding(grant), {
+    code: "CONFLICT",
+  });
+  assert.deepEqual((await read()).targets, [
+    { ...sales, version: 2, enabled: false },
+  ]);
+});
+
+async function privateProject(ownerId: string) {
+  const caller = owner(ownerId);
+  const { id: projectId } = await caller.project.create({
+    name: "Books",
+    services: [
+      { kind: "frontend", name: "Shop" },
+      { kind: "backend", name: "Inventory" },
+    ],
+  });
+  const [project] = await caller.project.list();
+  const shop = project?.services.find((item) => item.kind === "frontend");
+  assert.ok(shop);
+  const source = { projectId, serviceId: shop.id };
+  const read = () => caller.project.privateBindings(source);
+  const {
+    environmentId,
+    targets: [target],
+  } = await read();
+  assert.ok(target);
+  const scope = { ...source, ownerId, environmentId };
+  const grant = {
+    ...source,
+    environmentId,
+    targetId: target.id,
+    version: 0,
+    port: target.port,
+    enabled: true,
+  };
+  return { caller, source, scope, grant, read, target };
+}
+
+test("a private connection loses verification when dual-stack readiness fails", async () => {
+  const { caller, scope, grant, read, target } =
+    await privateProject("private-network");
+  await caller.project.changeBinding(grant);
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    { publicWorkloads: true },
+    scope,
+    target.id,
+  );
+  const opened = await network.send("fd4e:4d54:1::7");
+  assert.equal(opened.result, "Inventory");
+  assert.ok((await read()).targets[0]?.verifiedAt);
+  opened.client.destroy();
+  network.health.ipv6 = false;
+  assert.equal((await network.send("10.231.0.7")).result, "denied");
+  assert.deepEqual(network.accepted, ["stock"]);
+  assert.deepEqual((await read()).targets, [
+    { ...target, version: 1, enabled: true, verifiedAt: null },
+  ]);
+});
+
+test("private grants cannot outlive infrastructure authority", async () => {
+  const { caller, scope, grant, target } =
+    await privateProject("private-lifetime");
+  await caller.project.changeBinding(grant);
+  const admission = { publicWorkloads: false };
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    admission,
+    scope,
+    target.id,
+  );
+  const send = () => network.send("10.231.0.7");
+  assert.equal((await send()).result, "denied");
+  admission.publicWorkloads = true;
+  const { client, result } = await send();
+  assert.equal(result, "Inventory");
+  const closed = once(client, "close", { signal: AbortSignal.timeout(3000) });
+  admission.publicWorkloads = false;
+  await closed;
+  assert.equal((await send()).result, "denied");
+  assert.deepEqual(network.accepted, ["stock"]);
+});
+
+test("private streams close across a quick regrant and a stalled policy store", async () => {
+  const { caller, scope, grant, target, read } =
+    await privateProject("private-regrant");
+  await caller.project.changeBinding(grant);
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    { publicWorkloads: true },
+    scope,
+    target.id,
+  );
+  const first = await network.send("10.231.0.7");
+  assert.equal(first.result, "Inventory");
+  const disconnected = once(first.client, "close", {
+    signal: AbortSignal.timeout(4000),
+  });
+  await caller.project.changeBinding({ ...grant, version: 1, enabled: false });
+  await caller.project.changeBinding({ ...grant, version: 2 });
+  await disconnected;
+  assert.equal((await read()).targets[0]?.verifiedAt, null);
+  const next = await network.send("fd4e:4d54:1::7");
+  assert.equal(next.result, "Inventory");
+
+  // Pause access to the disposable policy store without killing the client.
+  await fixtures.query("BEGIN");
+  try {
+    await fixtures.query(
+      'LOCK TABLE "ServiceBindings" IN ACCESS EXCLUSIVE MODE',
+    );
+    await once(next.client, "close", { signal: AbortSignal.timeout(4000) });
+    assert.equal((await network.send("10.231.0.7")).result, "denied");
+  } finally {
+    await fixtures.query("ROLLBACK");
+  }
+  assert.deepEqual(network.accepted, ["stock", "stock"]);
+});
+
+test("private access checks current ownership, both services and production on every use", async () => {
+  const { caller, source, grant, scope, target, read } =
+    await privateProject("private-access");
+  const other = owner("private-other");
+  const unavailable = { code: "NOT_FOUND" };
+  await assert.rejects(other.project.privateBindings(source), unavailable);
+  await assert.rejects(other.project.changeBinding(grant), unavailable);
+  for (const input of [
+    { environmentId: crypto.randomUUID() },
+    { targetId: source.serviceId },
+    { serviceId: target.id },
+    { port: 5432 as const },
+  ]) {
+    await assert.rejects(
+      caller.project.changeBinding({ ...grant, ...input }),
+      unavailable,
+    );
+  }
+  const invalidFields: Record<string, unknown>[] = [
+    { ownerId: scope.ownerId },
+    { host: "127.0.0.1" },
+    { address: "fd4e:4d54:1::7" },
+    { cidr: "10.0.0.0/8" },
+    { rules: ["allow"] },
+    { port: 22 },
+    { verifiedAt: new Date() },
+  ];
+  for (const overrides of invalidFields) {
+    const forged = { ...grant, ...overrides };
+    await assert.rejects(caller.project.changeBinding(forged), {
+      code: "BAD_REQUEST",
+    });
+  }
+  assert.deepEqual((await read()).targets, [target]);
+  await caller.project.changeBinding(grant);
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    { publicWorkloads: true },
+    scope,
+    target.id,
+  );
+  const open = async () => {
+    const connection = await network.send("10.231.0.7");
+    assert.equal(connection.result, "Inventory");
+    return connection.client;
+  };
+  const client = await open();
+  const closed = once(client, "close", { signal: AbortSignal.timeout(3000) });
+  await fixtures.query(
+    `UPDATE "ProjectServices" SET "createdBy" = 'private-other' WHERE id = $1`,
+    [target.id],
+  );
+  await closed;
+  assert.deepEqual((await read()).targets, []);
+  await assert.rejects(caller.project.changeBinding(grant), unavailable);
+  assert.equal((await network.send("fd4e:4d54:1::7")).result, "denied");
+  await fixtures.query(
+    `UPDATE "ProjectServices" SET "createdBy" = $1 WHERE id = $2`,
+    [scope.ownerId, target.id],
+  );
+  await fixtures.query(
+    `UPDATE "Projects" SET "userId" = 'private-other' WHERE id = $1`,
+    [source.projectId],
+  );
+  await assert.rejects(read(), unavailable);
+  await assert.rejects(other.project.privateBindings(source), unavailable);
+  assert.equal((await network.send("10.231.0.7")).result, "denied");
+  await fixtures.query(`UPDATE "Projects" SET "userId" = $1 WHERE id = $2`, [
+    scope.ownerId,
+    source.projectId,
+  ]);
+  const active = await open();
+  const retired = once(active, "close", { signal: AbortSignal.timeout(3000) });
+  await caller.project.deleteProject({ projectId: source.projectId });
+  await retired;
+  await assert.rejects(read(), unavailable);
+  await assert.rejects(caller.project.changeBinding(grant), unavailable);
+  assert.equal((await network.send("10.231.0.7")).result, "denied");
 });
 
 test("hardware access requires current ownership, an active project and a verified size", async () => {

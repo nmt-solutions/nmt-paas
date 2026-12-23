@@ -1,13 +1,16 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   serial,
   text,
+  timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -87,5 +90,34 @@ export const ProjectServices = pgTable(
     uniqueIndex("project_singleton_service")
       .on(service.projectId, service.kind)
       .where(sql`${service.kind} <> 'job'`),
+  ],
+);
+
+// Keep the version after revocation so an old form cannot recreate access.
+export const ServiceBindings = pgTable(
+  "ServiceBindings",
+  {
+    ownerId: text().notNull(),
+    projectId: integer()
+      .notNull()
+      .references(() => Projects.id),
+    environmentId: uuid().notNull(),
+    sourceId: uuid()
+      .notNull()
+      .references(() => ProjectServices.id),
+    targetId: uuid()
+      .notNull()
+      .references(() => ProjectServices.id),
+    port: integer().notNull(),
+    enabled: boolean().notNull(),
+    version: integer().notNull(),
+    verifiedAt: timestamp({ withTimezone: true }),
+  },
+  (binding) => [
+    primaryKey({ columns: [binding.sourceId, binding.targetId] }),
+    check("distinct_services", sql`${binding.sourceId} <> ${binding.targetId}`),
+    check("private_port", sql`${binding.port} in (8080, 5432)`),
+    check("binding_version", sql`${binding.version} > 0`),
+    index("bindings_by_project").on(binding.projectId),
   ],
 );

@@ -47,6 +47,8 @@ async function seed(db: PGlite) {
 
 interface ConsoleFixture {
   origin: string;
+  databaseURL: string;
+  activation: { publicWorkloads: boolean };
   db: PGlite;
   custody?: PGlite;
   host: Awaited<ReturnType<typeof providers>>;
@@ -62,6 +64,7 @@ type ConsoleWorker = {
     | "secrets"
     | "kvm"
     | "execution"
+    | "bindings"
     | "capacity";
 };
 
@@ -99,6 +102,7 @@ export const test = base.extend<object, ConsoleWorker>({
                 integrations === "import" ||
                 integrations === "capacity" ||
                 integrations === "execution" ||
+                integrations === "bindings" ||
                 integrations === "kvm",
             }),
           );
@@ -252,7 +256,10 @@ export const test = base.extend<object, ConsoleWorker>({
             throw new Error("Console server exited");
           }),
         ]);
-        await use({ origin, db, host, custody });
+        const activation = JSON.parse(
+          await readFile(join(dir, "src/config/activation.json"), "utf8"),
+        );
+        await use({ origin, db, host, custody, databaseURL, activation });
       } finally {
         await cleanup.disposeAsync();
       }
