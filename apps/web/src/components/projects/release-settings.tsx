@@ -231,6 +231,8 @@ export function ReleaseSettings({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
+        if (!value)
+          void cache.invalidateQueries(trpc.project.appStatuses.queryFilter());
         if (value) setRequestId(crypto.randomUUID());
         setReviewed("");
         request.reset();
@@ -404,6 +406,7 @@ export function ReleaseSettings({
               <div className="grid min-w-0 gap-1">
                 <span>
                   Serving <code>{data.serving.commit.slice(0, 8)}</code>
+                  {data.serving.port && ` · Port ${data.serving.port}`}
                 </span>
                 {!data.busy && (
                   <p className="text-muted-foreground">
@@ -416,6 +419,7 @@ export function ReleaseSettings({
             <div className="grid min-w-0 gap-1 border-t pt-3">
               <span className="wrap-anywhere text-muted-foreground">
                 {data.repository} · {data.branch}
+                {data.port && ` · Port ${data.port}`}
               </span>
               <code className="wrap-anywhere text-xs">{data.commit}</code>
             </div>
@@ -576,6 +580,30 @@ export function ReleaseSettings({
                     <p className="text-foreground">{data.provenance.message}</p>
                   )}
                 </div>
+              </details>
+            )}
+            {data.serviceLog.length > 0 && (
+              <details className="min-w-0 border-t pt-3">
+                <summary className="cursor-pointer font-medium">
+                  Service log
+                </summary>
+                <ol
+                  aria-label="Service log"
+                  className="mt-2 grid gap-3 rounded-lg bg-muted p-3 font-mono text-xs leading-5 wrap-anywhere"
+                >
+                  {data.serviceLog.map((entry) => (
+                    <li key={entry.requestId}>
+                      <time
+                        className="block text-muted-foreground"
+                        dateTime={entry.createdAt.toISOString()}
+                      >
+                        {entry.createdAt.toLocaleString()}
+                      </time>
+                      {entry.commit.slice(0, 8)} · Port {entry.port} ·{" "}
+                      {entry.state}
+                    </li>
+                  ))}
+                </ol>
               </details>
             )}
             {!!data.log.length && (

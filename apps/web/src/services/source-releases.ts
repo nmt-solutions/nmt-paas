@@ -98,6 +98,12 @@ export function selection(service: Service) {
   return fingerprint([service.source, service.hardware]);
 }
 
+function selectedAppPort(service: Service) {
+  if (service.kind === "frontend" || service.kind === "backend") {
+    return service.source?.port ?? ports[service.kind];
+  }
+}
+
 function owned(ownerId: string, target: Target) {
   return and(
     eq(services.projectId, target.projectId),
@@ -213,6 +219,15 @@ async function compatibilityHolds(
     .orderBy(starts.requestId);
 }
 
+const activeFirst = desc(
+  sql`${starts.state} in ('waiting','reserved','recovery')`,
+);
+const pendingCommand = sql<boolean>`(${starts.execution}->>'pending')::boolean
+  and extract(epoch from clock_timestamp())*1000 < (${starts.execution}->>'operationAt')::bigint
+  + ${catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000}::bigint
+  + case when ${starts.execution}->>'serviceStop'='true'
+    then ${catalog.executionDefaults.serviceStopGraceSeconds * 1000}::bigint else 0 end`;
+
 function releaseRows(
   tx: Tx,
   scope: ReturnType<typeof and>,
@@ -226,18 +241,10 @@ function releaseRows(
         sql<number>`extract(epoch from (clock_timestamp()-coalesce(to_timestamp((${starts.execution}->>'confirmedAt')::double precision/1000),${starts.createdAt})))/86400`.mapWith(
           Number,
         ),
-      pending: sql<boolean>`(${starts.execution}->>'pending')::boolean
-        and extract(epoch from clock_timestamp())*1000 < (${starts.execution}->>'operationAt')::bigint
-        + ${catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000}::bigint
-        + case when ${starts.execution}->>'serviceStop'='true'
-          then ${catalog.executionDefaults.serviceStopGraceSeconds * 1000}::bigint else 0 end`,
+      pending: pendingCommand,
     })
     .from(starts)
-    .where(and(scope, eq(starts.workload, workload)))
-    .orderBy(
-      desc(sql`${starts.state} in ('waiting','reserved','recovery')`),
-      desc(starts.createdAt),
-    );
+    .where(and(scope, eq(starts.workload, workload)));
 }
 
 async function latestRelease(
@@ -245,7 +252,9 @@ async function latestRelease(
   scope: ReturnType<typeof and>,
   workload: Start["workload"],
 ) {
-  const [row] = await releaseRows(tx, scope, workload).limit(1);
+  const [row] = await releaseRows(tx, scope, workload)
+    .orderBy(activeFirst, desc(starts.createdAt))
+    .limit(1);
   return row;
 }
 
@@ -267,10 +276,17 @@ export async function productionApps(
       sql`${starts.state} in ('waiting','reserved','recovery')`,
     ),
     service.kind,
-  );
+  ).orderBy(desc(starts.createdAt));
 }
 
-export function healthy(row: Awaited<ReturnType<typeof latestRelease>>) {
+type Observation = {
+  item: Pick<Start, "state" | "execution">;
+  expiredCheck: boolean;
+  unavailable: boolean;
+  pending: boolean;
+};
+
+export function healthy(row: Observation | undefined) {
   const run = row?.item.execution;
   return (
     !!row &&
@@ -282,11 +298,13 @@ export function healthy(row: Awaited<ReturnType<typeof latestRelease>>) {
   );
 }
 
+function isServing(row: Observation) {
+  const role = row.item.execution?.production;
+  return healthy(row) && (role === "serving" || role === "verifying");
+}
+
 export function servingApp(apps: Awaited<ReturnType<typeof productionApps>>) {
-  return apps.find((row) => {
-    const role = row.item.execution?.production;
-    return healthy(row) && (role === "serving" || role === "verifying");
-  });
+  return apps.find(isServing);
 }
 
 export function rollbackStandby(
@@ -319,6 +337,126 @@ function active(row: Awaited<ReturnType<typeof latestRelease>>) {
     !!row &&
     ["queued", "waiting", "reserved", "recovery"].includes(row.item.state)
   );
+}
+
+function needsRecovery(row: Observation | undefined) {
+  return (
+    !!row &&
+    row.item.state === "recovery" &&
+    (row.unavailable ||
+      ((row.expiredCheck || row.item.execution?.state !== "running") &&
+        !row.pending))
+  );
+}
+
+function finishedAppState(run: Start["execution"]) {
+  if (!run) return "Start cancelled";
+  if (!run.cleanupReceipt || !run.confirmedAt) return "Recovery required";
+  if (run.production === "timedOut") return "Readiness timed out";
+  if (run.production === "rolledBack") return "Rolled back";
+  if (run.production === "failed") return "Rollback unavailable";
+  if (run.production === "superseded") return "Superseded";
+  if (run.production === "cancelled") return "Start cancelled";
+  if (run.production === "checking") return "Readiness failed";
+  return run.state === "stopped" ? "Stopped" : "Start failed";
+}
+
+function appState(row: Observation) {
+  const { state, execution: run } = row.item;
+  if (state === "waiting") return "Waiting for capacity";
+  if (state === "reserved") return "Starting";
+  if (state === "expired") return "Wait expired";
+  if (state === "rejected") return "Start rejected";
+  if (state === "released") return finishedAppState(run);
+  if (needsRecovery(row)) return "Recovery required";
+  if (run?.stopRequested) return "Stopping";
+  if (run?.production === "standby") return "Standby";
+  if (run?.production === "retiring") return "Stopping";
+  if (isServing(row)) return "Serving";
+  return "Checking readiness";
+}
+
+type AppStatus = {
+  state: string;
+  serving?: { commit: string; port: number };
+};
+
+// Read all owned apps in one query without polling every release review. A build
+// or candidate must never conceal an existing production guest.
+export const appStatuses = Effect.fn("appStatuses")(function* (
+  ownerId: string,
+) {
+  const rows = yield* Effect.tryPromise({
+    try: () =>
+      database
+        .selectDistinctOn([starts.serviceId], {
+          serviceId: starts.serviceId,
+          item: { state: starts.state, execution: starts.execution },
+          commit: sql<string>`${starts.release}->>'commit'`,
+          port: sql<number>`(${starts.release}->>'port')::int`,
+          ...checkStatus,
+          pending: pendingCommand,
+        })
+        .from(starts)
+        .innerJoin(Projects, eq(Projects.id, starts.projectId))
+        .innerJoin(services, eq(services.id, starts.serviceId))
+        .where(
+          and(
+            eq(starts.ownerId, ownerId),
+            eq(Projects.userId, ownerId),
+            eq(Projects.resourceStatus, "active"),
+            eq(Projects.productionEnvironmentId, starts.environmentId),
+            eq(services.createdBy, ownerId),
+            eq(services.projectId, Projects.id),
+            isNull(services.retirement),
+            isNotNull(starts.release),
+            sql`${starts.workload} in ('frontend','backend') and ${starts.workload} = ${services.kind}::text`,
+          ),
+        )
+        .orderBy(
+          starts.serviceId,
+          activeFirst,
+          desc(
+            sql`coalesce(${starts.execution}->>'production' in ('serving','verifying'), false)`,
+          ),
+          desc(starts.createdAt),
+        ),
+    catch: () => new DefinitionUnavailable(),
+  });
+  const statuses: Record<string, AppStatus> = {};
+  for (const row of rows) {
+    const state = appState(row);
+    statuses[row.serviceId] =
+      state === "Serving"
+        ? { state: "Running", serving: { commit: row.commit, port: row.port } }
+        : { state };
+  }
+  return statuses;
+});
+
+async function serviceLog(
+  tx: Tx,
+  scope: ReturnType<typeof and>,
+  service: Service,
+) {
+  if (service.kind !== "frontend" && service.kind !== "backend") return [];
+  const guests = await releaseRows(tx, scope, service.kind)
+    .orderBy(desc(starts.createdAt))
+    .limit(10);
+  return guests.flatMap((row) => {
+    const { release, plan, requestId, createdAt } = row.item;
+    if (!release?.port || row.ageDays >= planTerms(plan).logRetentionDays)
+      return [];
+    return [
+      {
+        requestId,
+        createdAt,
+        commit: release.commit,
+        port: release.port,
+        state: appState(row),
+      },
+    ];
+  });
 }
 
 // Both preview and admission hold the project lock. Recompute the review
@@ -449,7 +587,12 @@ export function buildSelection(
   const { repository, resolvedBranch, commit, repoId } = service.source;
   return {
     id,
-    provenance: { repository, branch: resolvedBranch, outcome: "selected" },
+    provenance: {
+      repository,
+      branch: resolvedBranch,
+      outcome: "selected",
+      port: selectedAppPort(service),
+    },
     buildInputs: inputs,
     buildOnly,
     repoId,
@@ -678,7 +821,7 @@ export async function verifiedAppImage(tx: Tx, request: Start) {
     !slot ||
     release.supersededBy ||
     release.buildOnly ||
-    port !== ports[request.workload] ||
+    port !== (release.provenance?.port ?? ports[request.workload]) ||
     release.archiveLimit !== terms.maxOciArchiveBytes ||
     release.unpackedLimit !== terms.maxUnpackedImageBytes ||
     (resume && resume.nodeId !== request.nodeId)
@@ -731,6 +874,7 @@ export async function validateRelease(
     release.unpackedLimit !== terms.maxUnpackedImageBytes ||
     (!release.resume &&
       (selection(service) !== release.sourceDigest ||
+        release.provenance?.port !== selectedAppPort(service) ||
         service.source.commit !== release.commit)) ||
     service.source.repoId !== release.repoId ||
     (await currentInstallation(tx, request.ownerId)) !== release.installationId
@@ -843,6 +987,7 @@ export async function queueImage(
     release.buildOnly ||
     release.provenance?.outcome !== "published" ||
     release.provenance.receipt?.image !== image ||
+    release.provenance.port !== selectedAppPort(service) ||
     !hardware ||
     selection(service) !== release.sourceDigest ||
     (service.kind !== "frontend" && service.kind !== "backend")
@@ -869,7 +1014,7 @@ export async function queueImage(
     hardware,
     // Persist the port with the image so a policy edit cannot change the
     // signed scope of a subsequent heartbeat or stop.
-    { ...release, image, slot, port: ports[service.kind] },
+    { ...release, image, slot, port: release.provenance.port },
     evidence,
   );
 }
@@ -1064,15 +1209,6 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             ),
           );
         const current = app ?? build;
-        function needsRecovery(row: typeof app) {
-          return (
-            !!row &&
-            row.item.state === "recovery" &&
-            (row.unavailable ||
-              ((row.expiredCheck || row.item.execution?.state !== "running") &&
-                !row.pending))
-          );
-        }
         const run = current?.item.execution;
         const provenance = build ? publicationStatus(build.item) : null;
         let status = "Not running";
@@ -1122,21 +1258,10 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
                 ? "Publication failed"
                 : "Build failed";
             }
-          } else if (run?.production === "timedOut")
-            status = "Readiness timed out";
-          else if (run?.production === "rolledBack") status = "Rolled back";
-          else if (run?.production === "failed")
-            status = "Rollback unavailable";
-          else if (run?.production === "superseded") status = "Superseded";
-          else if (
-            run?.production === "cancelled" ||
-            (current.item.state === "released" && !run)
-          )
-            status = "Start cancelled";
-          else if (run?.production === "checking") status = "Readiness failed";
-          else
-            status =
-              run?.state === "stopped" ? "Service stopped" : "Start failed";
+          } else {
+            const outcome = appState(current);
+            status = outcome === "Stopped" ? "Service stopped" : outcome;
+          }
         }
         if (lifecycle?.resizeFailed && !active(build)) {
           status = "Resize failed";
@@ -1185,14 +1310,21 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           proposal,
           repository: source?.repository,
           branch: source?.resolvedBranch,
+          port: selectedAppPort(service),
           selection: selection(service),
           commit: source?.commit,
           provenance,
           hardware: !!service.hardware,
           status,
           serving: serving
-            ? { id: serving.id, commit: serving.commit, image: serving.image }
+            ? {
+                id: serving.id,
+                commit: serving.commit,
+                image: serving.image,
+                port: serving.port,
+              }
             : null,
+          serviceLog: await serviceLog(tx, target, service),
           log:
             build && build.ageDays < planTerms(build.item.plan).logRetentionDays
               ? logFor(build.item)

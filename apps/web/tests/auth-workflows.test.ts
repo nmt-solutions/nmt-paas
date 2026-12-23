@@ -238,6 +238,7 @@ test("an AuthKit context without a user cannot enter protected workflows", async
   const workflows = [
     () => caller.account.plan(),
     () => caller.project.list(),
+    () => caller.project.appStatuses(),
     () => caller.project.create({ name: "Studio", services: [] }),
     () =>
       caller.project.addServices({
@@ -359,6 +360,43 @@ async function sourceProject(userId: string) {
   };
   return { caller, input, saved, databaseId: database.id };
 }
+
+test("only the active app owner can change its port and a command edit preserves it", async () => {
+  const { caller, input, databaseId } = await sourceProject("app-ports");
+  await caller.project.addServices({
+    projectId: input.projectId,
+    services: [{ kind: "backend", name: "Inventory" }],
+  });
+  const [project] = await caller.project.list();
+  const app = project?.services.find((service) => service.kind === "backend");
+  assert.ok(app);
+  const source = { ...input, serviceId: app.id, rootDirectory: "api" };
+  await caller.project.saveSource({ ...source, port: 8123 });
+
+  for (const port of [0, 1023, 65536, 8080.5]) {
+    await assert.rejects(caller.project.saveSource({ ...source, port }), {
+      code: "BAD_REQUEST",
+    });
+  }
+  for (const serviceId of [input.serviceId, databaseId]) {
+    await assert.rejects(
+      caller.project.saveSource({ ...source, serviceId, port: 8123 }),
+      { code: "NOT_FOUND" },
+    );
+  }
+  await assert.rejects(
+    owner("other-ports").project.saveSource({ ...source, port: 9000 }),
+    { code: "NOT_FOUND" },
+  );
+  // Requests from before the port field was introduced still save commands.
+  await caller.project.saveSource({ ...source, startCommand: "node api.js" });
+  const [saved] = await caller.project.list();
+  const selection = saved?.services.find(
+    (service) => service.id === app.id,
+  )?.source;
+  assert.equal(selection?.startCommand, "node api.js");
+  assert.equal(selection.port, 8123);
+});
 
 test("a suspended GitHub installation cannot replace a saved production source", async () => {
   const { caller, input, saved } = await sourceProject("source-suspended");
