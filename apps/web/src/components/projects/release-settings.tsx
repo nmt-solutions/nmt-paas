@@ -111,7 +111,16 @@ export function ReleaseSettings({
     setRequestId(request.context.nextId);
   }
 
+  const stateSummary = data?.lifecycle && (
+    <p className="text-muted-foreground">
+      Desired {data.lifecycle.desired} · Observed {data.lifecycle.observed}
+    </p>
+  );
+  const settled = data?.lifecycle?.desired === data?.lifecycle?.observed;
   const needsReview = !!data?.proposal.warnings.length;
+  const warnings = data?.proposal.warnings.filter(
+    (warning) => warning !== data.lifecycle?.resumeIssue,
+  );
   const disabled =
     request.isPending || (needsReview && reviewed !== data?.proposal.review);
   function apply(buildOnly: boolean) {
@@ -164,10 +173,10 @@ export function ReleaseSettings({
             </p>
             {data.lifecycle && (
               <div className="grid min-w-0 gap-2">
-                <p className="text-muted-foreground">
-                  Desired {data.lifecycle.desired} · Observed{" "}
-                  {data.lifecycle.observed}
-                </p>
+                {!settled && stateSummary}
+                {data.lifecycle.resumeIssue && (
+                  <p>{data.lifecycle.resumeIssue}</p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   {data.lifecycle.canStart && data.enabled && !data.busy && (
                     <Button
@@ -206,6 +215,7 @@ export function ReleaseSettings({
                 <details className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
                   <summary className="cursor-pointer">Service details</summary>
                   <div className="mt-2 grid gap-1">
+                    {settled && stateSummary}
                     {data.lifecycle.operationId && (
                       <span>Operation {data.lifecycle.operationId}</span>
                     )}
@@ -281,7 +291,7 @@ export function ReleaseSettings({
                 <>
                   {needsReview && (
                     <div className="grid gap-2">
-                      {data.proposal.warnings.map((warning) => (
+                      {warnings?.map((warning) => (
                         <p key={warning}>{warning}</p>
                       ))}
                       <label className="flex items-center gap-2 font-medium">

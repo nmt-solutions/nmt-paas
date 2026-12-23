@@ -65,6 +65,34 @@ test("an owner can stop and start the same production version with its data inta
         data: { json: command },
       })
     ).status();
+
+  // Access can change after the owner opens the dialog. Reject a stale
+  // restart before removing the only guest that can serve the current image.
+  await expect(button("Restart service")).toBeVisible();
+  await db.exec(
+    `UPDATE "GithubAppInstallations" SET "installationId"=458 WHERE "userId"='user_capacity'`,
+  );
+  const staleRestart = {
+    projectId: 501,
+    serviceId: initial!.serviceId,
+    requestId: initial!.requestId,
+    releaseId: initial!.release!.id,
+    generation: initial!.generation,
+    version: 0,
+    operationId: randomUUID(),
+    action: "restart",
+  };
+  expect(await submit(staleRestart)).toBe(409);
+  await expect(button("Restart service")).toHaveCount(0);
+  await expect(dialog).toContainText("GitHub access changed");
+  await expect(button("Stop service")).toBeVisible();
+  expect([...host.workload.vms.keys()]).toEqual([initial!.executionId]);
+  expect(await (await result()).text()).toBe("Store at aaaaaaaa");
+  await db.exec(
+    `UPDATE "GithubAppInstallations" SET "installationId"=456 WHERE "userId"='user_capacity'`,
+  );
+  await expect(button("Restart service")).toBeVisible();
+
   const stopRequest = submission();
   await button("Stop service").click();
   await expect(status).toHaveText("Service stopped");
@@ -74,7 +102,12 @@ test("an owner can stop and start the same production version with its data inta
   expect(await submit({ ...stopInput, volumeId: randomUUID() })).toBe(400);
   await page.reload();
   await button("Release Store").click();
-  await expect(dialog).toContainText("Desired stopped");
+  await expect(status).toHaveText("Service stopped");
+  const settled = dialog.getByText("Desired stopped · Observed stopped");
+  await expect(settled).toBeHidden();
+  await dialog.getByText("Service details").click();
+  await expect(settled).toBeVisible();
+  await dialog.getByText("Service details").click();
   expect((await result()).status()).toBe(503);
   expect(host.workload.vms.size).toBe(0);
   // Lose the owner's HTTP response after commit. Polling and a duplicate
@@ -119,7 +152,9 @@ test("an owner can stop and start the same production version with its data inta
   const input = (await restart).postDataJSON()["0"].json;
   await page.reload();
   await button("Release Store").click();
-  await expect(dialog).toContainText("Desired running · Observed unknown");
+  await expect(
+    dialog.getByText("Desired running · Observed unknown"),
+  ).toBeVisible();
   await expect(dialog).toContainText("Hardware remains held");
   await expect(dialog).toContainText("Restart pending");
   await expect(button("Retry stop")).toBeVisible();
@@ -215,4 +250,24 @@ test("an owner can stop and start the same production version with its data inta
   await button("Release Store").click();
   await expect(dialog).toContainText("Desired stopped · Observed stopped");
   expect((await result()).status()).toBe(503);
+  await expect(button("Start service")).toBeVisible();
+
+  // The stopped service cannot reopen a release after its build inputs
+  // change. The sibling must keep serving throughout.
+  await button("Close dialog").click();
+  await button("Secrets for Store").click();
+  await dialog.getByLabel("Secret name").fill("BUILD_TOKEN");
+  await dialog.getByLabel("Used by").selectOption("build");
+  await dialog.getByLabel("Secret value").fill(randomUUID());
+  await button("Save secret").click();
+  await expect(button("Check BUILD_TOKEN")).toBeVisible();
+  await button("Close dialog").click();
+  await button("Release Store").click();
+  await expect(dialog).toContainText(
+    "Build secrets changed. Build a new release.",
+  );
+  await expect(dialog.getByText(/Build secrets changed/)).toHaveCount(1);
+  await expect(button("Start service")).toHaveCount(0);
+  expect([...host.workload.vms.keys()]).toEqual([last!.executionId]);
+  expect(await (await backendResponse()).text()).toBe("Store at aaaaaaaa");
 });

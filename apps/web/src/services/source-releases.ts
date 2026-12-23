@@ -29,7 +29,7 @@ import {
   ProjectUnavailable,
 } from "./project-definitions";
 import { checkStatus, reserve } from "./resource-starts";
-import { serviceState } from "./service-lifecycle";
+import { buildSecretsChanged, serviceState } from "./service-lifecycle";
 import { buildInputs } from "./scoped-secrets";
 import {
   requireIdle,
@@ -127,6 +127,15 @@ export function runtimeChoice(
   return hardwareChoices(planTerms(plan), service.kind, evidence).find((item) =>
     isDeepStrictEqual(item, service.hardware),
   );
+}
+
+export async function releaseAccess(
+  tx: Tx,
+  scope: Pick<Start, "ownerId" | "projectId" | "environmentId" | "serviceId">,
+) {
+  const inputs = await buildInputs(tx, scope);
+  const installationId = await currentInstallation(tx, scope.ownerId);
+  return { inputs, installationId };
 }
 
 export async function reserveRelease(
@@ -340,9 +349,15 @@ async function reviewRelease(
     .limit(1);
   const apps = await productionApps(tx, service, environmentId);
   const serving = servingApp(apps)?.item.release;
-  const lifecycle = await serviceState(tx, service, environmentId, apps);
-  const inputs = await buildInputs(tx, scope);
-  const installationId = await currentInstallation(tx, ownerId);
+  const access = await releaseAccess(tx, scope);
+  const { inputs, installationId } = access;
+  const lifecycle = await serviceState(
+    tx,
+    service,
+    environmentId,
+    apps,
+    access,
+  );
   const selected = selection(service);
   const previous = published?.release;
   const warnings: string[] = [];
@@ -356,7 +371,7 @@ async function reviewRelease(
     );
   }
   if (previous && !isDeepStrictEqual(previous.buildInputs, inputs)) {
-    warnings.push("Build secrets changed since the last publication.");
+    warnings.push(buildSecretsChanged);
   }
   const holds = await compatibilityHolds(tx, ownerId, environmentId, service);
   const job = service.kind === "job";

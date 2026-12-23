@@ -23,8 +23,9 @@ service gets a fresh guest, credential and generation on each start.
 Job images and database hardware reservations have separate lifecycles.
 
 **Desired** shows the owner's intent. **Observed** reflects the signed
-guest state. Check **Service details** for the operation, execution and
-volume identities. If the reply is lost, reopen the dialog. **Check
+guest state. When these differ, both appear beside the controls.
+**Service details** shows matching states and the operation, execution
+and volume identities. If the reply is lost, reopen the dialog. **Check
 service** requests a fresh observation. **Retry stop** repeats cleanup of
 the same guest. A pending restart continues only after proof. If the new
 guest's start is unconfirmed, **Stop service** ends that attempt and
@@ -37,6 +38,10 @@ manually stopped service. **Start service** reopens the pinned version.
 Choose **Build and run** to request a new version. Replacement, standby
 cleanup and rollback keep their [separate controls](production-replacement.md).
 Restarting the same version does not acknowledge or clear job holds.
+Before starting or restarting a saved version, the console checks that
+the repository, GitHub installation and build secrets still match. If
+they changed, a delayed request is refused before stopping a running
+service. The owner can still stop it or build a new release.
 
 ## Persistence and deployment
 

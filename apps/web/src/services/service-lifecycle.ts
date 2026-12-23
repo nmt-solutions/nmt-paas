@@ -1,4 +1,5 @@
 import "server-only";
+import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
@@ -6,6 +7,7 @@ import {
   ProjectServices,
   ResourceStarts as starts,
   ServiceOperations as operations,
+  type SourceRelease,
 } from "@repo/database/schema";
 import { ProjectId } from "./project-definitions";
 
@@ -24,6 +26,30 @@ export const ServiceCommand = Schema.Struct({
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Service = typeof ProjectServices.$inferSelect;
 type Start = typeof starts.$inferSelect;
+type ReleaseAccess = {
+  installationId: number | null;
+  inputs: NonNullable<SourceRelease["buildInputs"]>;
+};
+
+export const buildSecretsChanged =
+  "Build secrets changed. Build a new release.";
+
+function resumeIssue(
+  service: Service,
+  release: SourceRelease,
+  access: ReleaseAccess,
+) {
+  if (service.source?.repoId !== release.repoId) {
+    return "The repository changed. Build a new release.";
+  }
+  if (access.installationId !== release.installationId) {
+    return "GitHub access changed. Check the source before starting this version.";
+  }
+  if (!isDeepStrictEqual(access.inputs, release.buildInputs)) {
+    return buildSecretsChanged;
+  }
+  return null;
+}
 
 // A newer failed build or a rolled-back candidate is never the version
 // to resume. Only the last guest selected for production owns that data.
@@ -37,6 +63,7 @@ export async function serviceState(
     unavailable: boolean;
     pending: boolean;
   }[],
+  access?: ReleaseAccess,
 ) {
   if (service.kind !== "frontend" && service.kind !== "backend") {
     return null;
@@ -141,6 +168,16 @@ export async function serviceState(
     apps.length === 1 &&
     !current.unavailable;
 
+  const canStart =
+    stopped && apps.length === 0 && lastStop.retainedVolumeId === run.volumeId;
+  const canRestart = single && running;
+  // Automatic pushes only read desired state. Offering or authorizing
+  // a new guest also requires the original release's current access.
+  const issue =
+    access && (canStart || canRestart)
+      ? resumeIssue(service, guest.release, access)
+      : null;
+
   return {
     target: {
       requestId: target.requestId,
@@ -161,11 +198,9 @@ export async function serviceState(
       observedGuest?.volumeId ?? current?.item.release?.resume?.volumeId,
     executionId: observedGuest?.executionId,
     confirmedAt: lastStop.confirmedAt,
-    canStart:
-      stopped &&
-      apps.length === 0 &&
-      lastStop.retainedVolumeId === run.volumeId,
+    resumeIssue: issue,
+    canStart: canStart && !!access && !issue,
     canStop: single && !observedGuest?.stopRequested,
-    canRestart: single && running,
+    canRestart: canRestart && !!access && !issue,
   };
 }

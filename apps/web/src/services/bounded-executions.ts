@@ -53,6 +53,7 @@ import settings from "../config/releases.json";
 import {
   queueImage,
   productionApps,
+  releaseAccess,
   releaseAction,
   releasePayload,
   releasesEnabled,
@@ -344,8 +345,18 @@ async function acceptServiceCommand(
       throw new ProjectUnavailable();
     return false;
   }
+  if (
+    action !== "stop" &&
+    (!releasesEnabled || account.plan !== request.plan)
+  ) {
+    throw new SizeUnavailable();
+  }
+  // Reject a known-ineligible restart before stopping the serving guest.
+  // Dispatch still revalidates the release after any capacity wait.
+  const access =
+    action === "stop" ? undefined : await releaseAccess(tx, request);
   const apps = await productionApps(tx, service, environmentId);
-  const current = await serviceState(tx, service, environmentId, apps);
+  const current = await serviceState(tx, service, environmentId, apps, access);
   if (
     !current ||
     current.target.requestId !== requestId ||
@@ -356,10 +367,6 @@ async function acceptServiceCommand(
   )
     throw new ReviewChanged();
   if (action !== "stop") {
-    if (!releasesEnabled || account.plan !== request.plan) {
-      throw new SizeUnavailable();
-    }
-
     await requireIdle(tx, service.id, "build");
     if (action === "start") {
       await resumeService(tx, request, service, operationId, evidence);
