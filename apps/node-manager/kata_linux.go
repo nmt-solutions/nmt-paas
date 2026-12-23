@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,39 +27,7 @@ const (
 
 type kataAdapter struct{ base string }
 
-type executionApproval struct {
-	Broker   string            `json:"releaseBrokerDigest,omitempty"`
-	Bundle   string            `json:"bundleDigest"`
-	Probe    string            `json:"probeDigest"`
-	CTR      string            `json:"ctrDigest"`
-	Config   string            `json:"configDigest"`
-	Passed   []string          `json:"passed"`
-	Profiles []executionLimits `json:"profiles"`
-}
-
 var errNotIssued = errors.New("no execution authority issued")
-
-func (review executionApproval) permits(cmd executionCommand) bool {
-	if cmd.Release != nil {
-		if !digestPattern.MatchString(review.Broker) {
-			return false
-		}
-		for _, gate := range []string{"P04", "P05", "P06", "P13", "P14", "P15"} {
-			if !slices.Contains(review.Passed, gate) {
-				return false
-			}
-		}
-	}
-	if review.Bundle != cmd.BundleDigest || !slices.Contains(review.Profiles, cmd.executionLimits) {
-		return false
-	}
-	for _, gate := range []string{"P02", "P03", "P07"} {
-		if !slices.Contains(review.Passed, gate) {
-			return false
-		}
-	}
-	return cmd.Workload != "build" || slices.Contains(review.Passed, "P05")
-}
 
 // This root-owned review is separate from both the console catalog and
 // enrollment. No runtime binary, command, path or profile comes from a user.
@@ -118,7 +85,7 @@ func (k kataAdapter) absent(ctx context.Context, cmd executionCommand) bool {
 			return false
 		}
 	}
-	if cmd.Release != nil {
+	if cmd.Release != nil || cmd.Postgres != nil {
 		if _, err := installedBroker().call(ctx, "absent", cmd); err != nil {
 			return false
 		}
@@ -143,7 +110,7 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 		return err
 	}
 	image := filepath.Join(dir, "disk")
-	if err := allocate(image, (cmd.Storage+cmd.Filesystem)/4096*4096); err != nil {
+	if err := allocate(image, cmd.scratchBytes()/4096*4096); err != nil {
 		return err
 	}
 	err := local(ctx, "/usr/sbin/mkfs.ext4",
@@ -158,7 +125,7 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 	if !dedicatedVolume(fs, cmd) {
 		return errUnconfirmed
 	}
-	if cmd.Release != nil {
+	if cmd.Release != nil || cmd.Postgres != nil {
 		if err := prepareRelease(ctx, fs, cmd); err != nil {
 			return err
 		}
@@ -204,11 +171,19 @@ func allocate(path string, size int64) error {
 	return syscall.Fallocate(int(file.Fd()), 0, 0, size)
 }
 
+func (cmd executionCommand) scratchBytes() int64 {
+	// The broker mounts a separately reserved durable database volume.
+	if cmd.Postgres != nil {
+		return cmd.Filesystem
+	}
+	return cmd.Storage + cmd.Filesystem
+}
+
 func dedicatedVolume(fs string, cmd executionCommand) bool {
 	var parent, mount syscall.Stat_t
 	var stats syscall.Statfs_t
 	return volumeBacking(fs) == filepath.Dir(fs)+"/disk" && syscall.Stat(filepath.Dir(fs), &parent) == nil && syscall.Lstat(fs, &mount) == nil && mount.Dev != parent.Dev &&
-		syscall.Statfs(fs, &stats) == nil && stats.Type == 0xef53 && stats.Blocks*uint64(stats.Bsize) <= uint64(cmd.Storage+cmd.Filesystem)
+		syscall.Statfs(fs, &stats) == nil && stats.Type == 0xef53 && stats.Blocks*uint64(stats.Bsize) <= uint64(cmd.scratchBytes())
 }
 
 func prepareCheck(fs string, cmd executionCommand) error {
@@ -297,7 +272,7 @@ func stopServiceTask(ctx context.Context, cmd executionCommand) {
 	if cmd.Action != "stop" || !cmd.isService() || remaining <= 0 {
 		return
 	}
-	grace, cancel := context.WithTimeout(ctx, min(remaining, serviceStopGrace))
+	grace, cancel := context.WithTimeout(ctx, min(remaining, cmd.stopGrace()))
 	defer cancel()
 	pid := containerdPeer(grace, socket(cmd))
 	if pid <= 1 || !inGroup(pid, cmd) || !runningSandbox(cmd) {
@@ -305,7 +280,7 @@ func stopServiceTask(ctx context.Context, cmd executionCommand) {
 	}
 	if local(grace, ctrBinary, "--address", socket(cmd), "--namespace", "nmt-check",
 		"tasks", "kill", "--signal", "SIGTERM", cmd.ExecutionID) == nil {
-		waitUntil(grace, serviceStopGrace, func() bool { return !runningSandbox(cmd) })
+		waitUntil(grace, cmd.stopGrace(), func() bool { return !runningSandbox(cmd) })
 	}
 }
 
@@ -336,7 +311,7 @@ func (k kataAdapter) stop(ctx context.Context, cmd executionCommand) error {
 		}
 	}
 	fs := dir + "/fs"
-	if cmd.Release != nil {
+	if cmd.Release != nil || cmd.Postgres != nil {
 		if _, err := installedBroker().call(ctx, "detach", cmd); err != nil {
 			return err
 		}

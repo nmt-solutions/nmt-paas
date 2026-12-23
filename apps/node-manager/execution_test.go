@@ -29,6 +29,45 @@ func sampleCheck() executionCommand {
 	}
 }
 
+func TestDatabaseNeedsIndependentImageProfileAndEvidence(t *testing.T) {
+	cmd := sampleCheck()
+	cmd.Workload = "database"
+	cmd.CPU = 250
+	cmd.Memory = 1000000000
+	cmd.HostMemory = 2073741824
+	cmd.Storage = 1000000000
+	cmd.Postgres = &postgresScope{
+		Version: "18.6", Image: "sha256:" + strings.Repeat("a", 64), Protected: 2 << 30,
+	}
+	gates := []string{"P02", "P03", "P04", "P07", "P08", "P09", "P11", "P12", "P13", "P15"}
+	review := executionApproval{
+		Bundle:        cmd.BundleDigest,
+		Broker:        strings.Repeat("b", 64),
+		PostgresImage: cmd.Postgres.Image,
+		Passed:        gates,
+		Profiles:      []executionLimits{cmd.executionLimits},
+	}
+	if !review.permits(cmd) {
+		t.Fatal("approved database denied")
+	}
+	for index, gate := range gates {
+		review.Passed = append(gates[:index:index], gates[index+1:]...)
+		if review.permits(cmd) {
+			t.Fatalf("database allowed without %s", gate)
+		}
+	}
+	review.Passed = gates
+	review.PostgresImage = "sha256:" + strings.Repeat("c", 64)
+	if review.permits(cmd) {
+		t.Fatal("different image authorized")
+	}
+	review.PostgresImage = cmd.Postgres.Image
+	cmd.Storage++
+	if review.permits(cmd) {
+		t.Fatal("unmeasured profile authorized")
+	}
+}
+
 func TestExecutionGrant(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	cmd := sampleCheck()
@@ -70,6 +109,25 @@ func TestExecutionGrant(t *testing.T) {
 	} {
 		send(true, map[string]any{field: value}, 403)
 	}
+	database := map[string]any{
+		"workload": "database", "cpuMillicores": 250, "storageBytes": 1000000000,
+		"memoryBytes": 1000000000, "hostMemoryBytes": 2073741824,
+	}
+	pin := map[string]any{
+		"version": "18.6", "image": "sha256:" + strings.Repeat("a", 64),
+		"initialize": true, "protectedBytes": 2147483648,
+	}
+	database["postgres"] = pin
+	send(true, database, 200)
+	pin["version"] = "18"
+	send(true, database, 403)
+	pin["version"] = "18.6"
+	pin["protectedBytes"] = 2147483647
+	send(true, database, 403)
+	pin["protectedBytes"] = 2147483648
+	pin["image"] = "postgres:latest"
+	send(true, database, 403)
+
 	w := send(true, nil, 200)
 	var envelope struct{ Report, Signature string }
 	if json.Unmarshal(w.Body.Bytes(), &envelope) != nil {

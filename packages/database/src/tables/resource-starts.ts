@@ -30,6 +30,14 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  postgres?: {
+    version: "18.6";
+    image: string;
+    initialize: boolean;
+    protectedBytes: number;
+  };
+  postgresGrant?: string;
+  postgresReady?: boolean;
   // Bound to the immutable grant before dispatch. Renewals and stops
   // change the operation and lease, never the identity of a cleanup target.
   issuedIdentity?: string;

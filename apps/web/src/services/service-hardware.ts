@@ -176,7 +176,7 @@ function ownedService(ownerId: string, input: typeof HardwareTarget.Type) {
 
 // A saved CPU and memory change cannot provision a different disk. The
 // last serving guest owns the retained volume, even after a failed resize.
-function retainedAppBytes(
+function retainedServiceBytes(
   ownerId: string,
   input: typeof HardwareTarget.Type,
   environmentId: string | typeof Projects.productionEnvironmentId,
@@ -187,9 +187,9 @@ function retainedAppBytes(
     where app."ownerId" = ${ownerId} and app."projectId" = ${input.projectId}
       and app."environmentId" = ${environmentId}
       and app."serviceId" = ${input.serviceId}
-      and app.workload in ('frontend','backend')
       and app.state = 'released'
-      and app.execution->>'production' = 'serving'
+      and (app.workload = 'database' or (app.workload in ('frontend','backend')
+        and app.execution->>'production' = 'serving'))
       and app.execution->>'retainedVolumeId' is not null
     order by (app.execution->>'generation')::bigint desc
     limit 1
@@ -206,7 +206,7 @@ export const serviceHardware = Effect.fn("serviceHardware")(function* (
         .select({
           kind: services.kind,
           selection: input.hook ? services.hookHardware : services.hardware,
-          retainedBytes: retainedAppBytes(
+          retainedBytes: retainedServiceBytes(
             ownerId,
             input,
             Projects.productionEnvironmentId,
@@ -255,7 +255,7 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
         const [service] = await tx
           .select({
             kind: services.kind,
-            retainedBytes: retainedAppBytes(
+            retainedBytes: retainedServiceBytes(
               ownerId,
               input,
               project.environmentId,

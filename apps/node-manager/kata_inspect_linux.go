@@ -100,7 +100,7 @@ func (k kataAdapter) inspect(ctx context.Context, cmd executionCommand) (observa
 	if !dedicatedVolume(fs, cmd) {
 		return observation{}, errUnconfirmed
 	}
-	if cmd.Release != nil {
+	if cmd.Release != nil || cmd.Postgres != nil {
 		if !waitUntil(ctx, 5*time.Second, func() bool { return runningSandbox(cmd) }) {
 			return observation{}, errUnconfirmed
 		}

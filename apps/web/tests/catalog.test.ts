@@ -5,6 +5,36 @@ import { loadCatalog, planTerms } from "../src/services/platform-catalog";
 import { hardwareChoices } from "../src/services/hardware-profiles";
 import { fixtureEvidence } from "../test/hardware-evidence";
 
+test("database approval needs the reviewed image, recovery and single-writer evidence", async () => {
+  const { approvedPostgres } =
+    await import("../src/services/postgres-admission");
+  const passed = [
+    "P02",
+    "P03",
+    "P04",
+    "P07",
+    "P08",
+    "P09",
+    "P11",
+    "P12",
+    "P13",
+    "P15",
+  ];
+  const review = { enabled: true, image: "sha256:" + "a".repeat(64), passed };
+  assert.equal(approvedPostgres(review), true);
+  assert.equal(approvedPostgres({ ...review, enabled: false }), false);
+  assert.equal(approvedPostgres({ ...review, image: "postgres:18.6" }), false);
+  for (const missing of passed) {
+    assert.equal(
+      approvedPostgres({
+        ...review,
+        passed: passed.filter((gate) => gate !== missing),
+      }),
+      false,
+    );
+  }
+});
+
 test("hardware requires matching measurements for the runtime, workload, volume and plan", () => {
   const free = planTerms("Free");
   const evidence = fixtureEvidence();

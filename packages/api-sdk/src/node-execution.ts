@@ -47,6 +47,7 @@ const Command = Schema.Struct({
   workload: Schema.Literals([
     "frontend",
     "backend",
+    "database",
     "task-attempt",
     "customer-hook-attempt",
     "build",
@@ -70,6 +71,16 @@ const Command = Schema.Struct({
   logRate: positive,
   logBytes: positive,
   release: Schema.optionalKey(Release),
+  postgres: Schema.optionalKey(
+    Schema.Struct({
+      version: Schema.Literal("18.6"),
+      image: digest,
+      initialize: Schema.Boolean,
+      protectedBytes: Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(2_147_483_648),
+      ),
+    }),
+  ),
 });
 export type ExecutionCommand = typeof Command.Type;
 export const decodeExecution = Schema.decodeUnknownSync(Command, strict);
@@ -209,6 +220,12 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     const scope = yield* Schema.decodeUnknownEffect(Command)(input, strict);
     const payload = scope.release;
     if (
+      (scope.workload === "database") !== !!scope.postgres ||
+      (scope.postgres && payload)
+    )
+      return null;
+    const serviceImage = scope.postgres?.image ?? payload?.image;
+    if (
       payload &&
       (scope.workload === "build"
         ? payload.image !== undefined ||
@@ -247,8 +264,8 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     const response = yield* Effect.tryPromise(async (signal) =>
       axios.request<unknown>({
         ...(await nodePost("/node/executions", scope)),
-        ...(scope.action === "stop" && payload?.image
-          ? { timeout: 60_000 }
+        ...(scope.action === "stop" && serviceImage
+          ? { timeout: scope.postgres ? 90_000 : 60_000 }
           : {}),
         signal,
         maxContentLength: 8192,
@@ -283,7 +300,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     if (!isDeepStrictEqual(report.scope, scope)) return null;
     const result = report.observation;
     if (result.state !== "running") {
-      if (payload?.image) {
+      if (serviceImage) {
         const limit =
           Math.min(scope.expiresAt, scope.leaseExpiresAt) - scope.issuedAt;
         if (
@@ -300,8 +317,8 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
       }
     }
     if (result.state === "running") {
-      if (result.image !== payload?.image) return null;
-      if (payload?.image) {
+      if (result.image !== serviceImage) return null;
+      if (serviceImage) {
         if (result.stage !== "starting" && result.stage !== "ready")
           return null;
       } else if (payload) {

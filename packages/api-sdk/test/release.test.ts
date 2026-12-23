@@ -165,6 +165,43 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   );
   assert.equal(await renew(), null);
 
+  // Database commands have no repository, HTTP port or release slot.
+  const { release, ...base } = runtime;
+  const postgres = {
+    ...base,
+    workload: "database" as const,
+    cpuMillicores: 250,
+    memoryBytes: 1_000_000_000,
+    storageBytes: 1_000_000_000,
+    postgres: {
+      version: "18.6" as const,
+      image,
+      initialize: true,
+      protectedBytes: 2_147_483_648,
+    },
+  };
+  const readDatabase = () =>
+    Effect.runPromise(requestExecutionProof(postgres, node.publicKey));
+  reply = node.attest(postgres, ready);
+  assert.deepEqual((await readDatabase())?.observation, ready);
+  reply = node.attest(postgres, {
+    ...ready,
+    image: "sha256:" + "8".repeat(64),
+  });
+  assert.equal(await readDatabase(), null);
+  reply = node.attest(postgres, {
+    state: "stopped",
+    cleaned: true,
+    runningMs: 1,
+  });
+  assert.equal(await readDatabase(), null);
+  const mixed = { ...postgres, release };
+  reply = node.attest(mixed, ready);
+  assert.equal(
+    await Effect.runPromise(requestExecutionProof(mixed, node.publicKey)),
+    null,
+  );
+
   // The initial lease is the independent overlap cutoff. An old unscoped
   // start or a receipt from the other slot cannot extend that interval.
   const start = {

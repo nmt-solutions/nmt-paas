@@ -40,6 +40,14 @@ func (output publication) valid(cmd executionCommand) bool {
 func (cmd executionCommand) validPayload() bool {
 	release := cmd.Release
 	duration := cmd.ExpiresAt - cmd.IssuedAt
+	if cmd.Postgres != nil || cmd.Workload == "database" {
+		pg := cmd.Postgres
+		start := time.UnixMilli(cmd.IssuedAt).UTC()
+		end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+		return release == nil && cmd.Workload == "database" && pg != nil && pg.Version == "18.6" &&
+			imagePattern.MatchString(pg.Image) && pg.Image != "sha256:"+strings.Repeat("0", 64) &&
+			pg.Protected >= 2<<30 && cmd.ExpiresAt < end
+	}
 	if release == nil {
 		return duration <= 120000
 	}

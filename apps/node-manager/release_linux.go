@@ -32,7 +32,7 @@ type releaseBroker struct {
 // Keep this independent cutoff even if both the broker and manager die.
 // A host unable to adjust its transient unit cannot renew an execution.
 func renewUnit(ctx context.Context, cmd executionCommand) bool {
-	if ctx.Err() != nil || cmd.Release == nil || cmd.Action != "renew" ||
+	if ctx.Err() != nil || (cmd.Release == nil && cmd.Postgres == nil) || cmd.Action != "renew" ||
 		unitProperty(ctx, cmd, "Description") != "NMT check "+cmd.VolumeID {
 		return false
 	}
@@ -59,6 +59,8 @@ type brokerRequest struct {
 }
 
 type brokerReply struct {
+	Protected      int64            `json:"protectedBytes,omitempty"`
+	Exclusive      bool             `json:"exclusive,omitempty"`
 	VolumeID       string           `json:"volumeId,omitempty"`
 	Retained       bool             `json:"retained,omitempty"`
 	Action         string           `json:"action"`
@@ -103,7 +105,7 @@ func (b releaseBroker) trusted(conn *net.UnixConn) bool {
 
 func (b releaseBroker) call(ctx context.Context, action string, cmd executionCommand) (brokerReply, error) {
 	var empty brokerReply
-	if cmd.Release == nil {
+	if cmd.Release == nil && cmd.Postgres == nil {
 		return empty, errUnconfirmed
 	}
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -139,14 +141,26 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		}
 		return reply, nil
 	}
-	if reply.SourceDigest != cmd.Release.SourceDigest || reply.Quota != cmd.Storage || reply.Lease != cmd.deadline() || time.Now().UnixMilli() >= reply.Lease {
+	var image string
+	if cmd.Postgres != nil {
+		if !reply.Exclusive || reply.Protected != cmd.Postgres.Protected || reply.SourceDigest != "" {
+			return empty, errUnconfirmed
+		}
+		image = cmd.Postgres.Image
+	} else {
+		if reply.SourceDigest != cmd.Release.SourceDigest {
+			return empty, errUnconfirmed
+		}
+		image = cmd.Release.Image
+	}
+	if reply.Quota != cmd.Storage || reply.Lease != cmd.deadline() || time.Now().UnixMilli() >= reply.Lease {
 		return empty, errUnconfirmed
 	}
 	if cmd.Workload == "build" {
 		if reply.Network != "offline" || !reply.Rootless || !reply.ProcessSandbox || reply.BuildKit != "0.34.2" || reply.Image != "" {
 			return empty, errUnconfirmed
 		}
-	} else if reply.Image != cmd.Release.Image || reply.Network != "private" {
+	} else if reply.Image != image || reply.Network != "private" {
 		return empty, errUnconfirmed
 	}
 	if action == "prepare" && reply.State == "prepared" {
@@ -160,7 +174,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		return reply, nil
 	}
 	if result.State != "running" || result.Cleaned || result.Publication != nil ||
-		!uuid.MatchString(result.BootID) || result.BootID == contents("/proc/sys/kernel/random/boot_id") || !digestPattern.MatchString(result.CredentialID) || result.Image != cmd.Release.Image {
+		!uuid.MatchString(result.BootID) || result.BootID == contents("/proc/sys/kernel/random/boot_id") || !digestPattern.MatchString(result.CredentialID) || result.Image != image {
 		return empty, errUnconfirmed
 	}
 	if cmd.Workload == "build" {
@@ -218,7 +232,21 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 			data.Mode&syscall.S_IFMT != syscall.S_IFDIR || data.Dev == root.Dev {
 			return errUnconfirmed
 		}
-		process["env"] = []string{"PORT=" + decimal(cmd.Release.Port)}
+		if cmd.Postgres != nil {
+			// The broker prepares the owned cluster and private TLS material
+			// inside the volume. Never invoke the image's default init script.
+			process["args"] = []string{
+				"/usr/lib/postgresql/18/bin/postgres", "-D", "/data/pgdata",
+				"-c", "ssl=on", "-c", "password_encryption=scram-sha-256",
+				"-c", "unix_socket_directories=", "-c", "port=5432",
+				"-c", "fsync=on", "-c", "full_page_writes=on", "-c", "synchronous_commit=on",
+				"-c", "log_statement=none", "-c", "log_min_error_statement=panic",
+				"-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0",
+			}
+			process["env"] = []string{}
+		} else {
+			process["env"] = []string{"PORT=" + decimal(cmd.Release.Port)}
+		}
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {

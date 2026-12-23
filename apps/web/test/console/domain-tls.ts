@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // A fresh test-only leaf. Trust its public key in one browser process only.
-export function domainTLS() {
-  const dir = mkdtempSync(join(tmpdir(), "nmt-domain-"));
+export function domainTLS(
+  names: readonly string[] = ["shop.customer.test"],
+  parent = tmpdir(),
+) {
+  const dir = mkdtempSync(join(parent, "nmt-domain-"));
   try {
     const gitOpenSSL = "C:/Program Files/Git/usr/bin/openssl.exe";
     const openssl =
@@ -24,9 +27,9 @@ export function domainTLS() {
         "-days",
         "1",
         "-subj",
-        "/CN=shop.customer.test",
+        `/CN=${names[0]}`,
         "-addext",
-        "subjectAltName=DNS:shop.customer.test",
+        "subjectAltName=" + names.map((name) => `DNS:${name}`).join(","),
         "-keyout",
         "key.pem",
         "-out",

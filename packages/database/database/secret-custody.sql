@@ -17,6 +17,17 @@ CREATE TABLE "SecretAuthority" (
 );
 CREATE INDEX "secret_authority_scope" ON "SecretAuthority" ("serviceId", "environmentId");
 
+-- Retain the latest grant independently of application restores. A new
+-- execution starts private, even when it reuses the same consumer password.
+CREATE TABLE "PostgresAccess" (
+  "secretId" uuid NOT NULL REFERENCES "SecretAuthority"(id),
+  "executionId" uuid NOT NULL,
+  version integer NOT NULL CHECK (version > 0),
+  addresses text[] NOT NULL CHECK (cardinality(addresses) <= 32),
+  "changedAt" timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY ("secretId", "executionId")
+);
+
 -- A separate operator role approves specific quarantined copies after
 -- retention review. Cleanup may only update the two receipt timestamps.
 CREATE TABLE "ApprovedSecretExposures" (

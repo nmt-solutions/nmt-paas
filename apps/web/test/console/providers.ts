@@ -40,6 +40,9 @@ export async function providers() {
   runtime.seed(1, 11, runtimeId);
   const node = express();
   const workload = testNode();
+  let postgres:
+    | Awaited<ReturnType<typeof import("./postgres-fixture").postgresFixture>>
+    | undefined;
   const loseReply = new Set<string>();
   const releases = releaseFixture(workload);
   node.use(
@@ -69,9 +72,11 @@ export async function providers() {
         res.destroy();
         return;
       }
-      const reply = req.body.release
-        ? await releases.execute(req.body)
-        : workload.execute(req.body);
+      const reply = req.body.postgres
+        ? await postgres?.execute(req.body).catch(() => null)
+        : req.body.release
+          ? await releases.execute(req.body)
+          : workload.execute(req.body);
       if (req.body.action === "start") {
         // The synthetic VM has its own watchdog. A partition blocks every
         // management command, including the coordinator's deadline stop.
@@ -418,6 +423,14 @@ export async function providers() {
   });
   return {
     server,
+    get postgres() {
+      return postgres;
+    },
+    async setupPostgres(dir: string, env: Record<string, string>) {
+      const { postgresFixture } = await import("./postgres-fixture");
+      postgres = await postgresFixture(workload, dir, env);
+      return postgres.close;
+    },
     workload,
     releases,
     tunnel,

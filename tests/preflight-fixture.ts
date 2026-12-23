@@ -55,7 +55,7 @@ export function testNode() {
       if (scope.action === "stop") vms.delete(id);
       if (this.failure === "limits") vms.delete(id);
       const guest = vms.get(id);
-      if (scope.release?.image) {
+      if (scope.postgres || scope.release?.image) {
         if (guest && !runningSince.has(id)) {
           runningSince.set(id, Date.now());
         } else if (!guest && !durations.has(id)) {
@@ -78,7 +78,10 @@ export function testNode() {
             state: this.failure === "limits" ? "failed" : "stopped",
             cleaned: true,
             runningMs: durations.get(id),
-            retainedVolumeId: scope.release?.image ? scope.volumeId : undefined,
+            retainedVolumeId:
+              scope.postgres || scope.release?.image
+                ? scope.volumeId
+                : undefined,
           };
       return this.attest(scope, observation);
     },
