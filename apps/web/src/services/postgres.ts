@@ -24,7 +24,13 @@ import {
   postgresBackupsEnabled,
 } from "./postgres-admission";
 import { lockAccountPlan } from "./account";
-import { backupView, requestBackup, sourceOf } from "./postgres-backups";
+import {
+  backupView,
+  checkTime,
+  configureHistory,
+  requestBackup,
+  sourceOf,
+} from "./postgres-backups";
 import { monitorBackups } from "./postgres-backup-broker";
 import type { BackupAttachment } from "./postgres-physical";
 import { PostgresActivity } from "./postgres-activity";
@@ -264,6 +270,17 @@ const version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PostgresCommand = Schema.Union([
   Schema.Struct({
     ...PostgresTarget.fields,
+    action: Schema.Literal("check-time"),
+    instant: Schema.Int,
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
+    action: Schema.Literal("history"),
+    version,
+    days: Schema.Int,
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
     action: Schema.Literal("snapshot"),
     submissionId: uuid,
   }),
@@ -353,10 +370,21 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
             approval.image,
             undefined,
             input.action === "read" || input.action === "disable",
-            input.action === "snapshot" || input.action === "verify",
+            input.action === "snapshot" ||
+              input.action === "verify" ||
+              input.action === "history" ||
+              input.action === "check-time",
           );
         const ready = !sleeping && usage?.pressure === "normal";
         const source = sourceOf(target, run.volumeId);
+        if (input.action === "check-time") {
+          if (!approval.backups || !ready) throw denied();
+          return checkTime(tx, source, plan, input.instant);
+        }
+        if (input.action === "history") {
+          if (!approval.backups || !ready) throw denied();
+          return configureHistory(tx, source, plan, input);
+        }
         if (input.action === "snapshot" || input.action === "verify") {
           if (!approval.backups || !ready) throw denied();
           return requestBackup(tx, source, plan, input);
@@ -650,7 +678,10 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
       },
       catch: failure,
     });
-    return { monitor, grant, image: approval.image, priorSeconds };
+    // WAL reads and segment switches must never queue ahead of storage
+    // pressure checks. Both sessions end with this writer attachment.
+    const archive = postgresBackupsEnabled ? yield* management : undefined;
+    return { monitor, archive, grant, image: approval.image, priorSeconds };
   },
   Effect.scoped,
   Effect.provide(SecretRoot.layer),
@@ -667,20 +698,16 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
   connection?: BackupAttachment,
 ) {
   const lifetime = yield* Effect.scope;
-  const { monitor, grant, image, priorSeconds } = yield* authorizePostgres(
-    command,
-    open,
-    volume,
-    lifetime,
-  );
+  const { monitor, archive, grant, image, priorSeconds } =
+    yield* authorizePostgres(command, open, volume, lifetime);
   if (postgresBackupsEnabled) {
-    if (!connection) return yield* failure();
+    if (!connection || !archive) return yield* failure();
     yield* Effect.forkScoped(
       monitorBackups({
         source: sourceOf(command, command.volumeId),
         image,
         grant,
-        monitor,
+        monitor: archive,
         connection,
       }),
     );

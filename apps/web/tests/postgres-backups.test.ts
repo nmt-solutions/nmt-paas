@@ -169,3 +169,69 @@ test("a lost PUT reply is distinguishable from a rejected reservation and cannot
   );
   assert.equal(bucket.objects.size, 1);
 });
+
+test("WAL stays bound to its stream, range and original recovery key across rotation", async (t) => {
+  const bucket = await backupBucket();
+  t.after(bucket.close);
+  const dir = await mkdtemp(join(tmpdir(), "nmt-wal-keys-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const keys = {
+    v1: randomBytes(32).toString("hex"),
+    v2: randomBytes(32).toString("hex"),
+  };
+  const store = privateBackupStore(bucket.settings, keys);
+  const scope = {
+    id: randomUUID(),
+    ownerId: "member",
+    projectId: 7,
+    serviceId: randomUUID(),
+    environmentId: randomUUID(),
+    volumeId: randomUUID(),
+    requestId: randomUUID(),
+    executionId: randomUUID(),
+    kind: "wal" as const,
+    batch: {
+      first: 100,
+      next: 102,
+      systemId: "456",
+      timeline: 1,
+      through: 500,
+      closedAt: 510,
+      changes: 800,
+    },
+  };
+  const file = join(dir, "wal");
+  const payload = randomBytes(800);
+  await writeFile(file, payload);
+  const manifest = await store.publish(scope, file, "v1", async () => {});
+  const rotated = privateBackupStore(bucket.settings, { v2: keys.v2 });
+  assert.throws(() => rotated.requireKey(scope, manifest));
+  assert.throws(() =>
+    privateBackupStore(bucket.settings, { v1: keys.v2 }).requireKey(
+      scope,
+      manifest,
+    ),
+  );
+  const received = join(dir, "received");
+  for (const change of [
+    { timeline: 2 },
+    { systemId: "123" },
+    { next: 103 },
+    { through: 501 },
+    { changes: 1 },
+  ]) {
+    await assert.rejects(
+      store.read(
+        { ...scope, batch: { ...scope.batch, ...change } },
+        manifest,
+        received,
+      ),
+    );
+  }
+  await assert.rejects(
+    store.read({ ...scope, volumeId: randomUUID() }, manifest, received),
+  );
+  await assert.rejects(rotated.read(scope, manifest, received));
+  await store.read(scope, manifest, received);
+  assert.ok(payload.equals(await readFile(received)));
+});

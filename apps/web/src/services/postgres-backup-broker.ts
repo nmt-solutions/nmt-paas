@@ -2,6 +2,7 @@ import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Redacted from "effect/Redacted";
 import type { Client } from "pg";
 import { database } from "@repo/database";
@@ -9,16 +10,20 @@ import { and, eq } from "@repo/database/drizzle-orm";
 import {
   PostgresBackups as backups,
   type PostgresArchive,
+  type WalAnchor,
 } from "@repo/database/schema";
 import settings from "../config/postgres-backups.json";
 import { postgresBackupsEnabled } from "./postgres-admission";
 import { writer } from "./postgres";
+import { baseAnchor } from "./postgres-wal";
+import { archiveCycle } from "./postgres-history-broker";
 import { inventory, type Backup, type Source } from "./postgres-backups";
 import { postgresPassword, SecretRoot } from "./scoped-secrets";
 import { SecretCustody } from "./secret-custody";
 import {
   privateBackupStore,
   BackupSpaceFull,
+  RecoveryKeyUnavailable,
   UnknownUpload,
 } from "./backup-objects";
 import {
@@ -30,7 +35,7 @@ import {
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Inventory = Awaited<ReturnType<typeof inventory>>;
-type Attachment = {
+export type Attachment = {
   source: Source;
   image: string;
   grant: string;
@@ -43,15 +48,37 @@ const storageCredentials = Config.all({
   endpoint: Config.String("POSTGRES_BACKUP_ENDPOINT"),
   accessKeyId: Config.Redacted("POSTGRES_BACKUP_ACCESS_KEY"),
   secret: Config.Redacted("POSTGRES_BACKUP_SECRET"),
-  recovery: Config.Redacted("POSTGRES_RECOVERY_KEYS"),
 });
 
-async function storeFor(signal: AbortSignal) {
-  const config = await Effect.runPromise(storageCredentials, { signal });
+export async function storeFor(signal: AbortSignal) {
+  // Effect's default environment provider snapshots the process. Resolve
+  // protected deliveries afresh so a withdrawn key cannot stay in use.
+  const provider = ConfigProvider.fromEnv();
+  const config = await Effect.runPromise(
+    Effect.provideService(
+      storageCredentials,
+      ConfigProvider.ConfigProvider,
+      provider,
+    ),
+    { signal },
+  );
   const secretAccessKey = Redacted.value(config.secret);
-  const keys = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.String),
-  )(JSON.parse(Redacted.value(config.recovery)));
+  let keys: Record<string, string>;
+  try {
+    const recovery = await Effect.runPromise(
+      Effect.provideService(
+        Config.Redacted("POSTGRES_RECOVERY_KEYS"),
+        ConfigProvider.ConfigProvider,
+        provider,
+      ),
+      { signal },
+    );
+    keys = Schema.decodeUnknownSync(
+      Schema.Record(Schema.String, Schema.String),
+    )(JSON.parse(Redacted.value(recovery)));
+  } catch {
+    throw new RecoveryKeyUnavailable();
+  }
   for (const value of Object.values(keys)) {
     if (
       [
@@ -60,7 +87,7 @@ async function storeFor(signal: AbortSignal) {
         secretAccessKey,
       ].some((root) => root && root.toLowerCase() === value.toLowerCase())
     )
-      throw new Error("Independent recovery key required");
+      throw new RecoveryKeyUnavailable();
   }
   return privateBackupStore(
     {
@@ -76,7 +103,7 @@ async function storeFor(signal: AbortSignal) {
 
 // Keep external I/O outside the owner transaction. Fence both the claim
 // and the commit against the exact signed writer, including after resize.
-function locked<T>(
+export function locked<T>(
   attachment: Attachment,
   operation: (tx: Tx, view: Inventory) => Promise<T>,
 ) {
@@ -241,7 +268,25 @@ export async function inspectPostgresBackup<T>(
     });
   const { point, manifest } = await lookup();
   return backupScratch(attachment.connection.scratch, async (directory) => {
-    const data = await verify(attachment, point, directory, manifest, signal);
+    const data = await verify(
+      attachment,
+      point,
+      directory,
+      manifest,
+      signal,
+    ).catch(async (error) => {
+      // A history check is also evidence about its prerequisite. Withdraw
+      // the base under the same fence, even if the WAL is still readable.
+      if (point.state === "verified" && !signal.aborted) {
+        await locked(attachment, async (tx) => {
+          await tx
+            .update(backups)
+            .set({ state: "unavailable", failure: "archive" })
+            .where(match(point));
+        });
+      }
+      throw error;
+    });
     const latest = await lookup();
     if (latest.manifest.sha256 !== manifest.sha256)
       throw new Error("Backup changed");
@@ -290,7 +335,7 @@ const writeBase = Effect.fn("writePostgresBase")(function* (
         Redacted.wipeUnsafe(value);
       }),
   );
-  yield* Effect.tryPromise({
+  return yield* Effect.tryPromise({
     try: (signal) =>
       backupScratch(connection.scratch, async (directory) => {
         const store = await storeFor(signal);
@@ -307,7 +352,20 @@ const writeBase = Effect.fn("writePostgresBase")(function* (
           settings.keyVersion,
           (value) => reserve(attachment, point, value),
         );
-        await verify(attachment, point, directory, manifest, signal);
+        const data = await verify(
+          attachment,
+          point,
+          directory,
+          manifest,
+          signal,
+        );
+        if (point.kind === "scheduled") {
+          return baseAnchor(
+            data,
+            attachment.monitor,
+            await systemIdentifier(attachment),
+          );
+        }
       }),
     catch: (error) => {
       if (error instanceof UnknownUpload) return "uncertain" as const;
@@ -318,7 +376,11 @@ const writeBase = Effect.fn("writePostgresBase")(function* (
   });
 }, Effect.scoped);
 
-async function publish(attachment: Attachment, point: Backup) {
+async function publish(
+  attachment: Attachment,
+  point: Backup,
+  anchor?: WalAnchor,
+) {
   return locked(attachment, async (tx, { items, policy, usage }) => {
     const current = items.find((item) => item.id === point.id);
     if (!current?.manifest || current.state !== point.state)
@@ -331,7 +393,7 @@ async function publish(attachment: Attachment, point: Backup) {
       throw new BackupSpaceFull();
     await tx
       .update(backups)
-      .set({ state: "verified", verifiedAt: usage.now, failure: null })
+      .set({ state: "verified", verifiedAt: usage.now, failure: null, anchor })
       .where(match(point));
     // A newly verified, independent base carries all its required WAL.
     // Withdraw only older, unpinned points after the replacement commits.
@@ -405,9 +467,9 @@ const cycle = Effect.fn("postgresBackupCycle")(function* (
         )
       : writeBase(attachment, point);
   const expired = yield* work.pipe(
-    Effect.andThen(() =>
+    Effect.andThen((anchor) =>
       Effect.tryPromise({
-        try: () => publish(attachment, point),
+        try: () => publish(attachment, point, anchor),
         catch: (error) =>
           error instanceof BackupSpaceFull ? "space" : "archive",
       }),
@@ -448,6 +510,7 @@ export const monitorBackups = Effect.fn("monitorPostgresBackups")(function* (
     Effect.gen(function* () {
       yield* Effect.sleep("2 seconds");
       yield* cycle(attachment).pipe(Effect.ignore);
+      yield* archiveCycle(attachment).pipe(Effect.ignore);
     }),
   );
 });

@@ -15,8 +15,9 @@
   cluster. Local evidence cannot approve R2 or Linux activation.
 
 Public admission stays closed. Verify the deployed backup path on the separate
-approved host and private R2 bucket after #68 and its prerequisites. Continuous
-WAL history and timestamp selection belong to #70.
+approved host and private R2 bucket after #68 and its prerequisites. See
+[recovery history](postgresql-history.md) for continuous WAL, its migration
+and the additional approval boundaries.
 
 ## Owner workflow
 
@@ -24,8 +25,8 @@ Open **Hardware** for the running database in Projects, then **Backups**.
 **Create snapshot** stores an independent physical backup. **Check backup**
 reads every object again and verifies its contents. A verification time
 describes the last successful check. New checks need a healthy writer and
-do not wake a stopped database. No customer-facing restore or point-in-time
-history is enabled here.
+do not wake a stopped database. Selecting a verified time leaves the current
+database unchanged. Creating a restore target is separate.
 
 The private broker takes the first automatic backup after readiness. It
 checks the last successful automatic backup when the same volume resumes.
