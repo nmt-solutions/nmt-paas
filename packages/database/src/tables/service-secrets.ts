@@ -112,6 +112,7 @@ export const SecretAccessEvents = pgTable(
         "create",
         "update",
         "verify",
+        "build",
         "bind",
         "rotate",
         "revoke",

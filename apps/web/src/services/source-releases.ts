@@ -28,6 +28,7 @@ import {
   ProjectUnavailable,
 } from "./project-definitions";
 import { checkStatus, reserve } from "./resource-starts";
+import { buildInputs } from "./scoped-secrets";
 import {
   requireIdle,
   RuntimeEvidence,
@@ -66,6 +67,8 @@ export const releasesEnabled =
   activation.publicWorkloads &&
   settings.enabled &&
   required.every((id) => approvals.includes(id)) &&
+  settings.sourcePublicKey !== settings.publisherPublicKey &&
+  /^[a-f0-9]{64}$/.test(settings.sourcePublicKey) &&
   /^[a-f0-9]{64}$/.test(settings.publisherPublicKey);
 
 function fingerprint(value: unknown) {
@@ -204,6 +207,17 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
           hardware,
           {
             id: input.requestId,
+            provenance: {
+              repository: service.source.repository,
+              branch: service.source.resolvedBranch,
+              outcome: "selected",
+            },
+            buildInputs: await buildInputs(tx, {
+              ownerId,
+              projectId: project.id,
+              environmentId: project.environmentId,
+              serviceId: service.id,
+            }),
             buildOnly: input.buildOnly ?? false,
             repoId: service.source.repoId,
             commit: service.source.commit,
@@ -286,7 +300,7 @@ export const stageSource = Effect.fn("stageSource")(
         buildCommand: source.buildCommand,
         startCommand: source.startCommand,
       },
-      settings.publisherPublicKey,
+      settings.sourcePublicKey,
     );
   },
   Effect.timeout("20 seconds"),
@@ -346,6 +360,11 @@ export async function validateRelease(
     port !== ports[request.workload] ||
     release.buildOnly ||
     !origin?.execution?.cleanupReceipt ||
+    origin.release?.provenance?.outcome !== "published" ||
+    !isDeepStrictEqual(
+      origin.execution.publication,
+      origin.release.provenance.receipt,
+    ) ||
     origin.execution.state !== "stopped" ||
     origin.execution.publication?.image !== image ||
     !isDeepStrictEqual(origin.release, source)
@@ -367,6 +386,8 @@ export async function queueImage(
   if (
     !release ||
     release.buildOnly ||
+    release.provenance?.outcome !== "published" ||
+    release.provenance.receipt?.image !== image ||
     !hardware ||
     selection(service) !== release.sourceDigest ||
     (service.kind !== "frontend" && service.kind !== "backend")
@@ -395,6 +416,63 @@ export async function queueImage(
   );
 }
 
+function publicationStatus(build: Start) {
+  const source = build.release!;
+  const proof = source.provenance;
+  if (!proof) return null;
+  let outcome = proof.outcome;
+  if (build.state === "released" && outcome === "publishing")
+    outcome = "unconfirmed";
+  if (
+    build.execution?.state === "failed" &&
+    (outcome === "staged" || outcome === "building")
+  )
+    outcome = "access";
+  const messages = {
+    selected: "Waiting for source verification",
+    staged: "Source and dependencies checked",
+    building: "Dependencies checked",
+    dependencies: "Dependency scan failed. Check the lockfile and try again.",
+    source: "Source archive rejected. Check the source root and links.",
+    access: "Build access changed. Review the source and build secrets.",
+    secret:
+      "Private data found in the image or cache. Remove it and rotate the affected secrets.",
+    invalid:
+      "Image or cache could not be verified. Check the build output and size.",
+    image: "Image scan failed. Update the image dependencies and try again.",
+    publishing: "Checking publication",
+    unconfirmed:
+      "Could not confirm the published digest. The service is unchanged.",
+    published: "Dependencies, image and cache checked",
+    failed: "Build failed before publication",
+  };
+  const sourceDenied =
+    build.state === "rejected" &&
+    build.reason === "source" &&
+    outcome === "selected";
+  const publicationFailed = [
+    "secret",
+    "invalid",
+    "image",
+    "unconfirmed",
+  ].includes(outcome);
+  return {
+    repository: proof.repository,
+    branch: proof.branch,
+    commit: source.commit,
+    archive: proof.archive,
+    message: sourceDenied
+      ? "Source access could not be verified. Check GitHub and save the branch again."
+      : messages[outcome],
+    image: proof.receipt?.image,
+    publicationFailed,
+    problem:
+      sourceDenied ||
+      publicationFailed ||
+      ["dependencies", "source", "access", "failed"].includes(outcome),
+  };
+}
+
 function logFor(build: Start) {
   const run = build.execution;
   const lines = ["Requested commit " + build.release!.commit];
@@ -408,11 +486,17 @@ function logFor(build: Start) {
     lines.push("Exporting OCI image");
   if (run?.publication)
     lines.push("Verified published image " + run.publication.image);
-  if (run?.state === "failed") lines.push("Build failed before publication");
+  if (run?.state === "failed")
+    lines.push(
+      publicationStatus(build)?.publicationFailed
+        ? "Publication failed"
+        : "Build failed before publication",
+    );
   if (build.state === "rejected") {
     lines.push(
       build.reason === "source"
-        ? "Source access could not be verified. Check GitHub and save the branch again."
+        ? (publicationStatus(build)?.message ??
+            "Source access could not be verified. Check GitHub and save the branch again.")
         : "Build failed · Check hardware and allowance",
     );
   }
@@ -489,6 +573,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           );
         }
         const run = current?.item.execution;
+        const provenance = build ? publicationStatus(build.item) : null;
         let status = "Not running";
         if (current) {
           if (current.item.state === "waiting") status = "Waiting for capacity";
@@ -508,7 +593,9 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
               : run?.stopRequested ||
                   (current.item.state === "released" && !run)
                 ? "Build cancelled"
-                : "Build failed";
+                : provenance?.publicationFailed
+                  ? "Publication failed"
+                  : "Build failed";
           else
             status =
               run?.state === "stopped" ? "Service stopped" : "Start failed";
@@ -526,6 +613,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           enabled: releasesEnabled,
           selection: selection(service),
           commit: source?.commit,
+          provenance,
           hardware: !!service.hardware,
           status,
           serving: serving

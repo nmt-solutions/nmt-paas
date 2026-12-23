@@ -15,6 +15,7 @@
     "test:deployment-history": "tsx --tsconfig test/tsconfig.json --experimental-test-module-mocks --test test/deployment-history.test.mjs",
     "test:auth": "node tests/run-auth-workflows.mjs",
     "test:capacity": "node tests/run-auth-workflows.mjs tests/resource-starts.test.ts",
+    "test:image-publication": "node --import ./tests/server-only.mjs --import tsx --test tests/image-publication.test.ts",
     "test:catalog": "node --import ./tests/server-only.mjs --import tsx --test tests/catalog.test.ts",
     "test:import": "node tests/run-import-workflows.mjs",
     "test:dispatch": "node tests/run-import-workflows.mjs --dispatch --experimental-test-module-mocks",
@@ -83,6 +84,7 @@
     "eslint": "^9.39.1",
     "jsdom": "^26.1.0",
     "tailwindcss": "^4",
+    "tar-stream": "2.2.0",
     "tsx": "^4.22.0",
     "typescript": "^5"
   }

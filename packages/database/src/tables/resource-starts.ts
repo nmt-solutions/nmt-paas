@@ -29,6 +29,7 @@ export type PhysicalReservation = {
 };
 
 export type Execution = {
+  buildGrant?: string;
   stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";
   publication?: {
     image: string;
@@ -59,6 +60,27 @@ export type Execution = {
 };
 
 export type SourceRelease = {
+  provenance?: {
+    repository: string;
+    branch: string;
+    archive?: string;
+    outcome:
+      | "selected"
+      | "staged"
+      | "building"
+      | "dependencies"
+      | "source"
+      | "access"
+      | "secret"
+      | "invalid"
+      | "image"
+      | "publishing"
+      | "unconfirmed"
+      | "published"
+      | "failed";
+    receipt?: Execution["publication"];
+  };
+  buildInputs?: { id: string; version: number }[];
   id: string;
   buildOnly: boolean;
   repoId: number;

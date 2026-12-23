@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,5 +23,32 @@ func TestExportRejectsOverflowWithoutCommittingPartialImage(t *testing.T) {
 	data, err := os.ReadFile(archive)
 	if err != nil || string(data) != "12345678" {
 		t.Fatal("wrong bytes")
+	}
+}
+
+func TestSolverUsesOnlyFileMountsOutsideContextAndScratch(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"NMT_CANARY", "INSTALL_TOKEN"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic-value"), 0400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd, err := buildCommand(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(append(cmd.Args, cmd.Env...), " "), "synthetic-value") {
+		t.Fatal("secret in command or environment")
+	}
+	for _, name := range []string{"NMT_CANARY", "INSTALL_TOKEN"} {
+		if !slices.Contains(cmd.Args, "id="+name+",src="+filepath.Join(dir, name)) {
+			t.Fatal("missing file mount")
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "not-a-file"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildCommand(t.Context(), dir); err == nil {
+		t.Fatal("accepted unsafe secret source")
 	}
 }

@@ -11,7 +11,8 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
+import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   FrontendConfiguration as config,
   ProjectServices,
@@ -491,8 +492,7 @@ type Take = (
 ) => Promise<Redacted.Redacted<Buffer> | undefined>;
 type Receiver = (operation: CheckOperation, take: Take) => Promise<void>;
 
-// Check is the only admitted operation for service definitions. Its receiver
-// runs in management, with no workload launch or provider credentials.
+// An owner check always ends in management.
 const verify: Receiver = async (operation, take) => {
   const material = await take(operation.operationId);
   if (!material || !Redacted.value(material).length) {
@@ -848,5 +848,101 @@ export const manageSecret = Effect.fnUntraced(function* (
     if (!stored) throw new SecretError({ status: 503 });
     const event = await audit(tx, scope, command.action, secret);
     await custody.save(secret, event, ciphertext);
+  });
+});
+
+export async function buildInputs(tx: Transaction, scope: Scope) {
+  return tx
+    .select({ id: secrets.id, version: secrets.version })
+    .from(secrets)
+    .innerJoin(
+      versions,
+      and(
+        eq(secrets.id, versions.secretId),
+        eq(secrets.version, versions.version),
+      ),
+    )
+    .where(
+      and(
+        owned(scope),
+        isNull(secrets.revokedAt),
+        eq(versions.consumer, "build"),
+      ),
+    )
+    .orderBy(secrets.id)
+    .for("share");
+}
+
+// Only the private broker has a current execution claim. Commit the complete
+// audit before releasing any byte, then recheck each exact binding and custody.
+export const withBuildInputs = Effect.fnUntraced(function* <A>(
+  scope: ExecutionCommand,
+  receive: (
+    inputs: ReadonlyMap<string, Buffer>,
+    signal: AbortSignal,
+    verifyCustody: () => Promise<void>,
+  ) => Promise<A>,
+) {
+  const custody = yield* SecretCustody;
+  const root = yield* SecretRoot;
+  const material = new Map<string, Redacted.Redacted<Buffer>>();
+  const checks: (() => Promise<void>)[] = [];
+  // Keep the private execution authorizer out of ordinary owner verification.
+  const { claimBuild } = yield* Effect.promise(
+    () => import("./publication/authority"),
+  );
+  return yield* Effect.tryPromise({
+    try: async (signal) => {
+      async function access(initial: boolean) {
+        await database.transaction(async (tx) => {
+          const { scope: current, kind } = await authorize(
+            tx,
+            scope,
+            scope.ownerId,
+          );
+          if (
+            current.environmentId !== scope.environmentId ||
+            !allowedConsumers(kind).includes("build")
+          )
+            throw new SecretError({ status: 404 });
+          const inputs = await claimBuild(tx, scope, initial);
+          for (const item of inputs) {
+            const { secret, ciphertext } = await currentVersion(
+              tx,
+              current,
+              item,
+              custody,
+            );
+            if (secret.consumer !== "build" || !Schema.is(name)(secret.name))
+              throw new SecretError({ status: 409 });
+            if (initial) {
+              await audit(tx, current, "build", secret);
+            } else {
+              material.set(secret.name, recover(secret, root, ciphertext));
+              // Independent custody can advance before the application
+              // transaction commits or after a point-in-time restore.
+              checks.push(() => custody.requireCurrent(secret, ciphertext));
+            }
+          }
+        });
+      }
+      try {
+        await access(true);
+        await access(false);
+        signal.throwIfAborted();
+        return await receive(
+          new Map(
+            [...material].map(([key, value]) => [key, Redacted.value(value)]),
+          ),
+          signal,
+          async () => {
+            for (const verify of checks) await verify();
+          },
+        );
+      } finally {
+        for (const value of material.values()) dispose(value);
+      }
+    },
+    catch: () => new SecretError({ status: 503 }),
   });
 });

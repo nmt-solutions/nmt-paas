@@ -19,6 +19,7 @@ import {
   type Execution,
 } from "@repo/database/schema";
 import {
+  buildGrant,
   requestExecutionProof,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
@@ -422,12 +423,6 @@ async function claim(
   if (!node?.enrolledAt) throw new ProjectUnavailable();
   if (input.recovery && node.ownerId !== input.recovery.operatorId)
     throw new ProjectUnavailable();
-  const [claimed] = await tx
-    .update(starts)
-    .set({ state: "recovery", execution, nodeRevision: node.revision })
-    .where(and(key, guard))
-    .returning();
-  if (!claimed) throw new SizeUnavailable();
   const command: ExecutionCommand = {
     operationId,
     action,
@@ -461,6 +456,17 @@ async function claim(
     logBytes: terms.maxLogBytesPerExecution,
     ...(request.release ? { release: releasePayload(request.release) } : {}),
   };
+  if (action === "start" && build && request.release) {
+    if (request.release.provenance?.outcome !== "staged")
+      throw new SizeUnavailable();
+    execution.buildGrant = buildGrant(command);
+  }
+  const [claimed] = await tx
+    .update(starts)
+    .set({ state: "recovery", execution, nodeRevision: node.revision })
+    .where(and(key, guard))
+    .returning();
+  if (!claimed) throw new SizeUnavailable();
   return { command, publicKey: node.publicKey };
 }
 
@@ -576,8 +582,14 @@ const execute = Effect.fn("execute")(function* (
         );
       return;
     }
+    const provenance = request.release?.provenance;
     const publication =
-      !run.stopRequested && !expired ? result.publication : undefined;
+      !run.stopRequested &&
+      !expired &&
+      provenance?.outcome === "published" &&
+      isDeepStrictEqual(provenance.receipt, result.publication)
+        ? result.publication
+        : undefined;
     await tx
       .update(starts)
       .set({

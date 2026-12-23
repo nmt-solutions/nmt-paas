@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"time"
 )
@@ -60,6 +61,36 @@ func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+var secretID = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+
+// This directory is mounted read-only, outside the local context and cache.
+// BuildKit receives file references and only mounts them for the recipe's RUNs.
+func buildCommand(ctx context.Context, directory string) (*exec.Cmd, error) {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, invalid
+	}
+	args := []string{"--addr", endpoint, "build",
+		"--frontend", "dockerfile.v0", "--local", "context=/context", "--local", "dockerfile=/context",
+		"--output", "type=oci,oci-mediatypes=true,compression=gzip,force-compression=true"}
+	canary := false
+	for _, entry := range entries {
+		name := entry.Name()
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 65536 || !secretID.MatchString(name) {
+			return nil, invalid
+		}
+		if name == "NMT_CANARY" {
+			canary = true
+		}
+		args = append(args, "--secret", "id="+name+",src="+filepath.Join(directory, name))
+	}
+	if !canary {
+		return nil, invalid
+	}
+	return command(ctx, "buildctl", args...), nil
+}
+
 func solve(ctx context.Context, limit int64) error {
 	for _, dir := range []string{"home", "tmp", "runtime"} {
 		if err := os.Mkdir(filepath.Join(scratch, dir), 0700); err != nil {
@@ -86,9 +117,10 @@ func solve(ctx context.Context, limit int64) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	build := command(ctx, "buildctl", "--addr", endpoint, "build",
-		"--frontend", "dockerfile.v0", "--local", "context=/context", "--local", "dockerfile=/context",
-		"--output", "type=oci,oci-mediatypes=true")
+	build, err := buildCommand(ctx, "/run/nmt-build")
+	if err != nil {
+		return err
+	}
 	stream, err := build.StdoutPipe()
 	if err != nil {
 		return err

@@ -190,7 +190,7 @@ export const test = base.extend<object, ConsoleWorker>({
         const databaseURL = `postgres://postgres@${postgres.getServerConn()}/postgres`;
         let custodyURL: string | undefined;
         let custody: PGlite | undefined;
-        if (integrations === "secrets") {
+        if (integrations === "secrets" || integrations === "release") {
           custody = await PGlite.create(join(root, "custody"));
           cleanup.defer(() => custody!.close());
           await custody.exec(
@@ -223,24 +223,6 @@ export const test = base.extend<object, ConsoleWorker>({
           throw new Error("No provider port");
         if (integrations === "release") {
           host.releases.url = "http://127.0.0.1:" + address.port + "/result";
-          await writeFile(
-            join(dir, "src/config/releases.json"),
-            JSON.stringify({
-              enabled: true,
-              publisherPublicKey: host.releases.publicKey,
-              passed: [
-                "P02",
-                "P03",
-                "P04",
-                "P05",
-                "P06",
-                "P07",
-                "P13",
-                "P14",
-                "P15",
-              ],
-            }),
-          );
         }
 
         // Use the regular SDK against the local provider in this copy only.
@@ -260,6 +242,20 @@ export const test = base.extend<object, ConsoleWorker>({
           }),
         );
 
+        const encryptionKey = randomBytes(32).toString("hex");
+        const serviceKey = randomBytes(32).toString("hex");
+        if (integrations === "release") {
+          cleanup.defer(
+            await host.releases.connect(dir, {
+              DEV_DATABASE_URL: databaseURL,
+              PROD_DATABASE_URL: databaseURL,
+              BASE_DOMAIN: "example.invalid",
+              ENV_ENCRYPTION_KEY: encryptionKey,
+              SERVICE_SECRET_KEY: serviceKey,
+              SECRET_AUTHORITY_DATABASE_URL: custodyURL!,
+            }),
+          );
+        }
         const child = fork(new URL("./next-server.mjs", import.meta.url), [], {
           cwd: dir,
           execArgv: [],
@@ -299,8 +295,8 @@ export const test = base.extend<object, ConsoleWorker>({
               privateKeyEncoding: { type: "pkcs8", format: "pem" },
               publicKeyEncoding: { type: "spki", format: "pem" },
             }).privateKey,
-            ENV_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
-            SERVICE_SECRET_KEY: randomBytes(32).toString("hex"),
+            ENV_ENCRYPTION_KEY: encryptionKey,
+            SERVICE_SECRET_KEY: serviceKey,
             SECRET_AUTHORITY_DATABASE_URL: custodyURL,
           },
         });

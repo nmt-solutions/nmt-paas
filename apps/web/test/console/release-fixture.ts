@@ -1,16 +1,43 @@
-import { generateKeyPairSync, createHash, sign } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { fork, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Execution } from "@repo/database/schema";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
 
-// A disposable publisher and content-addressed store. Never execute source.
-// The HTTP result comes from the artifact actually assigned to a live fixture VM.
+type Reply = {
+  alteredDenied: boolean;
+  replayed: boolean;
+  isolated: boolean;
+  id: string;
+  signature?: string;
+  publication?: Execution["publication"];
+  content?: string;
+  mounted: string[];
+  digest: string;
+  removed: boolean;
+};
+
 export function releaseFixture(node: ReturnType<typeof testNode>) {
-  const key = generateKeyPairSync("ed25519");
   const client = generateKeyPairSync("ed25519");
-  const contexts = new Map<string, string>();
   const images = new Map<string, Buffer>();
-  const signature = (message: string) =>
-    sign(null, Buffer.from(message), key.privateKey).toString("base64url");
+  const completed = new Map<string, Reply>();
+  let manager: ChildProcess;
+  let digest = "";
+  async function request(payload: object) {
+    const id = randomUUID();
+    return new Promise<Reply>((resolve) => {
+      const response = (reply: Reply) => {
+        if (reply.id !== id) return;
+        manager.off("message", response);
+        resolve(reply);
+      };
+      manager.on("message", response);
+      manager.send({ id, ...payload });
+    });
+  }
   return {
     signingKey: client.privateKey
       .export({ type: "pkcs8", format: "der" })
@@ -18,70 +45,98 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     verificationKey: client.publicKey
       .export({ type: "spki", format: "der" })
       .toString("base64"),
-    publicKey: key.publicKey
-      .export({ type: "spki", format: "der" })
-      .subarray(-32)
-      .toString("hex"),
     url: "",
     digest: "",
     failBuild: false,
-    context(input: { release: NonNullable<ExecutionCommand["release"]> }) {
-      const release = input.release;
-      contexts.set(release.id, release.commit);
-      return {
-        signature: signature("nmt-build-context-v1\n" + JSON.stringify(input)),
+    failPublication: false,
+    scanFailure: null as "dependencies" | "image" | null,
+    retainInput: false,
+    afterSolve: undefined as (() => Promise<void>) | undefined,
+    removed: false,
+    alteredDenied: false,
+    replayed: false,
+    isolated: false,
+    mounted: [] as string[],
+    inputMatches: (expected: string) => digest === expected,
+    async connect(dir: string, env: Record<string, string>) {
+      manager = fork(new URL("./manager.fixture.ts", import.meta.url), [], {
+        cwd: dir,
+        execArgv: [
+          "--import",
+          pathToFileURL(resolve("tests/server-only.mjs")).href,
+          "--import",
+          "tsx",
+        ],
+        env: {
+          ...env,
+          NODE_ENV: "test",
+          TEMP: dir,
+          HOME: dir,
+        },
+      });
+      await Promise.race([
+        once(manager, "message"),
+        once(manager, "exit").then(() => {
+          throw new Error("Private broker exited");
+        }),
+      ]);
+      manager.on("message", async (message) => {
+        if (message !== "sealed") return;
+        await this.afterSolve?.();
+        manager.send("continue");
+      });
+      return async () => {
+        if (!manager.connected) return;
+        const exited = once(manager, "exit");
+        manager.disconnect();
+        await exited;
       };
+    },
+    async context(input: object) {
+      const { signature } = await request({
+        context: input,
+        scanFailure: this.scanFailure,
+      });
+      return signature ? { signature } : null;
     },
     result() {
       for (const guest of node.vms.values()) {
         if (guest.release?.image) return images.get(guest.release.image);
       }
     },
-    execute(scope: ExecutionCommand) {
+    async execute(scope: ExecutionCommand) {
       const release = scope.release!;
       const id = scope.executionId;
       if (scope.action === "stop") return node.execute(scope);
-      if (contexts.get(release.id) !== release.commit) return null;
-      if (scope.workload === "build" && this.failBuild) {
-        node.vms.delete(id);
-        return node.attest(scope, { state: "failed", cleaned: true });
-      }
-      if (
-        scope.workload === "build" &&
-        scope.action !== "start" &&
-        node.vms.has(id)
-      ) {
-        node.vms.delete(id);
-        const bytes = Buffer.from("Store at " + release.commit.slice(0, 8));
-        this.digest =
-          "sha256:" + createHash("sha256").update(bytes).digest("hex");
-        images.set(this.digest, bytes);
-        const signed = JSON.stringify([
-          "nmt-publication-v1",
-          scope.ownerId,
-          scope.projectId,
-          scope.environmentId,
-          scope.serviceId,
-          release.id,
-          release.repoId,
-          release.commit,
-          release.sourceDigest,
-          id,
-          scope.generation,
-          this.digest,
-          bytes.length,
-          bytes.length,
-        ]);
-        return node.attest(scope, {
-          state: "stopped",
-          cleaned: true,
-          publication: {
-            image: this.digest,
-            bytes: bytes.length,
-            unpacked: bytes.length,
-            signature: signature(signed),
-          },
-        });
+      if (scope.workload === "build") {
+        if (scope.action === "start") {
+          const result = await request({
+            scope,
+            failBuild: this.failBuild,
+            failPublication: this.failPublication,
+            scanFailure: this.scanFailure,
+            retainInput: this.retainInput,
+          });
+          this.mounted = result.mounted;
+          this.alteredDenied = result.alteredDenied;
+          this.replayed = result.replayed;
+          this.isolated = result.isolated;
+          this.removed = result.removed;
+          digest = result.digest;
+          if (!result.publication)
+            return node.attest(scope, { state: "failed", cleaned: true });
+          completed.set(id, result);
+        } else if (node.vms.has(id)) {
+          const result = completed.get(id)!;
+          node.vms.delete(id);
+          this.digest = result.publication!.image;
+          images.set(this.digest, Buffer.from(result.content!));
+          return node.attest(scope, {
+            state: "stopped",
+            cleaned: true,
+            publication: result.publication,
+          });
+        }
       }
       if (release.image && !images.has(release.image)) return null;
       const reply = node.execute(scope);

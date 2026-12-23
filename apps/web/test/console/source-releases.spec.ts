@@ -1,13 +1,19 @@
 import { expect } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { openConsole, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 
-test.use({ integrations: "release" });
+test.use({
+  integrations: "release",
+  trace: "off",
+  video: "off",
+  screenshot: "off",
+});
 test.setTimeout(120_000);
 
 test("an owner builds a selected production commit and serves only its published image", async ({
   page,
-  consoleApp: { db, host, origin },
+  consoleApp: { db, host, origin, custody },
 }) => {
   await seed(db, host, 8000);
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
@@ -19,6 +25,26 @@ test("an owner builds a selected production commit and serves only its published
     page.getByRole("button", { name, exact: true });
   await button("Hardware for Store").click();
   await button("Save hardware").click();
+  await button("Secrets for Store").click();
+  const privateInputs: string[] = [];
+  for (const [name, consumer] of [
+    ["INSTALL_TOKEN", "build"],
+    ["SERVER_KEY", "runtime"],
+  ] as const) {
+    await dialog.getByLabel("Secret name").fill(name);
+    await dialog.getByLabel("Used by").selectOption(consumer);
+    privateInputs.push(
+      await dialog
+        .getByLabel("Secret value")
+        .evaluate((field: HTMLInputElement) => {
+          field.value = crypto.randomUUID();
+          return field.value;
+        }),
+    );
+    await button("Save secret").click();
+    await expect(button("Check " + name)).toBeVisible();
+  }
+  await button("Close dialog").click();
   await button("Source for Store").click();
   await dialog.getByLabel("GitHub repository").selectOption("4567");
   await button("Save source").click();
@@ -26,10 +52,24 @@ test("an owner builds a selected production commit and serves only its published
   await button("Release Store").click({ timeout: 7000 });
   await expect(dialog).toContainText("a".repeat(40));
   await button("Build and run").click();
+  await expect
+    .poll(() => host.releases.alteredDenied, { timeout: 15000 })
+    .toBe(true);
+  expect(host.releases.replayed).toBe(true);
   await expect(dialog.getByRole("status")).toHaveText("Building", {
     timeout: 15000,
   });
   const [builder] = host.workload.vms.values();
+  expect(host.releases.mounted).toEqual(["INSTALL_TOKEN", "NMT_CANARY"]);
+  expect(host.releases.removed).toBe(true);
+  expect(
+    host.releases.inputMatches(
+      createHash("sha256").update(privateInputs[0]!).digest("hex"),
+    ),
+  ).toBe(true);
+  expect(
+    privateInputs.some((value) => JSON.stringify(builder).includes(value)),
+  ).toBe(false);
   expect(builder).toMatchObject({
     workload: "build",
     storageBytes: 2000000000,
@@ -57,6 +97,11 @@ test("an owner builds a selected production commit and serves only its published
   expect(service!.release).toHaveProperty("port", 3000);
   expect(service!.release!.image).toBe(host.releases.digest);
   await expect(dialog).toContainText(host.releases.digest);
+  await dialog.getByText("Provenance").click();
+  await expect(dialog).toContainText("studio/storefront · main");
+  await expect(dialog).toContainText("Dependencies, image and cache checked");
+  await expect(dialog).toContainText("Source archive");
+  await dialog.getByText("Provenance").click();
   const result = await page.request.get(host.releases.url);
   expect(await result.text()).toBe("Store at aaaaaaaa");
 
@@ -89,6 +134,55 @@ test("an owner builds a selected production commit and serves only its published
   expect(await (await page.request.get(host.releases.url)).text()).toBe(
     "Store at aaaaaaaa",
   );
+  expect(Array.from(host.workload.vms.keys())).toEqual([service!.executionId]);
+  host.releases.failBuild = false;
+  host.releases.failPublication = true;
+  await button("Build only").click();
+  await expect(dialog.getByRole("status")).toHaveText("Publication failed", {
+    timeout: 20000,
+  });
+  await page.reload();
+  await button("Release Store").click();
+  await expect(dialog.getByRole("status")).toHaveText("Publication failed");
+  await expect(
+    dialog.getByText(/Could not confirm the published digest/),
+  ).toBeVisible();
+  await dialog.getByText("Provenance").click();
+  await expect(dialog).toContainText("studio/storefront · release/api");
+  await expect(dialog).toContainText("Could not confirm the published digest");
+  expect(host.releases.isolated).toBe(true);
+  expect(
+    await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  expect(await (await page.request.get(host.releases.url)).text()).toBe(
+    "Store at aaaaaaaa",
+  );
+  host.releases.failPublication = false;
+  host.releases.retainInput = true;
+  await button("Build only").click();
+  await expect(dialog).toContainText(
+    "Private data found in the image or cache",
+    { timeout: 15000 },
+  );
+  await expect(dialog.getByRole("status")).toHaveText("Publication failed");
+  expect(host.releases.removed).toBe(true);
+  const html = await page.content();
+  expect(privateInputs.some((value) => html.includes(value))).toBe(false);
+  expect(await (await page.request.get(host.releases.url)).text()).toBe(
+    "Store at aaaaaaaa",
+  );
+  host.releases.retainInput = false;
+  host.releases.scanFailure = "dependencies";
+  await button("Build only").click();
+  await expect(dialog).toContainText("Dependency scan failed", {
+    timeout: 15000,
+  });
+  await expect(dialog.getByRole("status")).toHaveText("Build failed");
+  host.releases.scanFailure = "image";
+  await button("Build only").click();
+  await expect(dialog).toContainText("Image scan failed", { timeout: 15000 });
+  await expect(dialog.getByRole("status")).toHaveText("Publication failed");
+  host.releases.scanFailure = null;
   expect(Array.from(host.workload.vms.keys())).toEqual([service!.executionId]);
   await button("Stop service").click();
   await expect(dialog).toContainText("Service stopped");
@@ -143,12 +237,33 @@ test("an owner builds a selected production commit and serves only its published
   await expect(dialog).toContainText("Service stopped");
   expect(host.workload.vms.size).toBe(0);
 
+  // A revocation can commit in independent custody while an older application
+  // snapshot still advertises the selected version.
+  host.releases.afterSolve = async () => {
+    await custody!.exec(
+      `UPDATE "SecretAuthority" SET "revokedAt"=now(),ciphertext=NULL WHERE consumer='build'`,
+    );
+  };
+  await button("Build and run").click();
+  await expect(dialog.getByText(/Build access changed/)).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(dialog.getByRole("status")).toHaveText("Build failed");
+  expect(host.releases.removed).toBe(true);
+  expect(host.workload.vms.size).toBe(0);
+  expect((await page.request.get(host.releases.url)).status()).toBe(503);
+
   // The service was saved while the installation could still read this
   // repository. The release must check access independently.
   await db.exec(
     `UPDATE "GithubAppInstallations" SET "installationId"=458 WHERE "userId"='user_capacity'`,
   );
   await button("Build and run").click();
+  await expect(
+    dialog
+      .getByText(/Source access could not be verified/)
+      .filter({ visible: true }),
+  ).toBeVisible({ timeout: 15000 });
   await expect(dialog.getByRole("status")).toHaveText("Build failed", {
     timeout: 15000,
   });
@@ -160,4 +275,5 @@ test("an owner builds a selected production commit and serves only its published
   await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=501`);
   await expect(dialog).toContainText("Release status unavailable");
   await expect(dialog.getByText("Build log")).toHaveCount(0);
+  await expect(dialog.getByText("Provenance")).toHaveCount(0);
 });

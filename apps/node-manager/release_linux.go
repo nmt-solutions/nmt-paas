@@ -195,8 +195,11 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 		process["noNewPrivileges"] = false
 		process["capabilities"].(obj)["bounding"] = []string{"CAP_SETUID", "CAP_SETGID"}
 		mounts[0]["options"] = []string{"nosuid", "nodev", "noexec"}
-		spec["mounts"] = append(mounts, obj{"destination": "/context", "type": "bind", "source": fs + "/context",
-			"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+		spec["mounts"] = append(mounts,
+			obj{"destination": "/context", "type": "bind", "source": fs + "/context",
+				"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}},
+			obj{"destination": "/run/nmt-build", "type": "bind", "source": fs + "/secrets",
+				"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	} else {
 		process["env"] = []string{"PORT=" + decimal(cmd.Release.Port)}
 	}

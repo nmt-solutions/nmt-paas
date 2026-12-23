@@ -1,4 +1,4 @@
-import { createPublicKey, verify } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -71,28 +71,66 @@ const Command = Schema.Struct({
   release: Schema.optionalKey(Release),
 });
 export type ExecutionCommand = typeof Command.Type;
+export const decodeExecution = Schema.decodeUnknownSync(Command, strict);
+
+// Persist the exact initial grant even as control operations change the
+// sequence and lease. Schema decoding gives both peers the same field order.
+export function buildGrant(command: ExecutionCommand) {
+  return createHash("sha256")
+    .update(JSON.stringify(decodeExecution(command)))
+    .digest("hex");
+}
+
+export const BuildContext = Schema.Struct({
+  ownerId: owner,
+  projectId: positive,
+  environmentId: uuid,
+  serviceId: uuid,
+  release: Release,
+  installationId: positive,
+  rootDirectory: Schema.NonEmptyString.check(Schema.isMaxLength(512)),
+  installCommand: Schema.String.check(Schema.isMaxLength(1024)),
+  buildCommand: Schema.String.check(Schema.isMaxLength(1024)),
+  startCommand: Schema.String.check(Schema.isMaxLength(1024)),
+  challenge: uuid,
+});
+
+export function publicationMessage(
+  scope: ExecutionCommand,
+  { image, bytes, unpacked }: Omit<typeof Publication.Type, "signature">,
+) {
+  const release = scope.release!;
+  return JSON.stringify([
+    "nmt-publication-v1",
+    scope.ownerId,
+    scope.projectId,
+    scope.environmentId,
+    scope.serviceId,
+    release.id,
+    release.repoId,
+    release.commit,
+    release.sourceDigest,
+    scope.executionId,
+    scope.generation,
+    image,
+    bytes,
+    unpacked,
+  ]);
+}
 
 // The private gateway terminates this route at management's source broker,
 // separately from the node listener. It receives no GitHub credential.
 export const prepareBuildContext = Effect.fn("prepareBuildContext")(
   function* (
-    request: {
-      ownerId: string;
-      projectId: number;
-      environmentId: string;
-      serviceId: string;
-      release: typeof Release.Type;
-      installationId: number;
-      rootDirectory: string;
-      installCommand: string;
-      buildCommand: string;
-      startCommand: string;
-    },
-    publisherKey: string,
+    request: Omit<typeof BuildContext.Type, "challenge">,
+    sourceKey: string,
   ) {
-    const pin = yield* Schema.decodeUnknownEffect(hex)(publisherKey);
+    const pin = yield* Schema.decodeUnknownEffect(hex)(sourceKey);
     const challenge = crypto.randomUUID();
-    const body = { ...request, challenge };
+    const body = yield* Schema.decodeUnknownEffect(BuildContext)(
+      { ...request, challenge },
+      strict,
+    );
     const response = yield* Effect.tryPromise(async (signal) =>
       axios.request<unknown>({
         ...(await contextPost(body, signal)),
@@ -261,22 +299,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
 
       // A node receipt alone is never authority to serve exported bytes.
       const publisher = yield* Schema.decodeUnknownEffect(hex)(publisherKey);
-      const payload = JSON.stringify([
-        "nmt-publication-v1",
-        scope.ownerId,
-        scope.projectId,
-        scope.environmentId,
-        scope.serviceId,
-        release.id,
-        release.repoId,
-        release.commit,
-        release.sourceDigest,
-        scope.executionId,
-        scope.generation,
-        image,
-        bytes,
-        unpacked,
-      ]);
+      const payload = publicationMessage(scope, { image, bytes, unpacked });
       const published = yield* Effect.try(() =>
         verify(
           null,

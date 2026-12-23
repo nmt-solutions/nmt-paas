@@ -77,6 +77,11 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.provenance?.problem && (
+              <p className="-mt-2 text-muted-foreground">
+                {data.provenance.message}
+              </p>
+            )}
             {data.stopped && data.status !== "Service stopped" && (
               <p>Service stopped</p>
             )}
@@ -157,6 +162,32 @@ export function ReleaseSettings({
               <p role="alert">
                 Couldn’t confirm the request. Check the current status.
               </p>
+            )}
+            {data.provenance && (
+              <details className="min-w-0 border-t pt-3">
+                <summary className="cursor-pointer font-medium">
+                  Provenance
+                </summary>
+                <div className="mt-2 grid gap-1 text-xs text-muted-foreground wrap-anywhere">
+                  <span>
+                    {data.provenance.repository} · {data.provenance.branch}
+                  </span>
+                  <code>{data.provenance.commit}</code>
+                  {data.provenance.archive && (
+                    <span>
+                      Source archive <code>{data.provenance.archive}</code>
+                    </span>
+                  )}
+                  {data.provenance.image && (
+                    <span>
+                      Published image <code>{data.provenance.image}</code>
+                    </span>
+                  )}
+                  {!data.provenance.problem && (
+                    <p className="text-foreground">{data.provenance.message}</p>
+                  )}
+                </div>
+              </details>
             )}
             {!!data.log.length && (
               <details className="min-w-0">

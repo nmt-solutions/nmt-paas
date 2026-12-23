@@ -77,11 +77,11 @@ publication and encryption are managed separately. They are never available
 as service bindings.
 
 **Check** exercises a temporary delivery to the management verifier for
-the saved consumer and version. Only that operation is currently available
-for these service definitions. It cannot run a build, start a server,
-execute a task, contact a provider or reveal a value. Workload admission
-and isolated publication remain separate gates. Future workload adapters
-must establish execution authority from an admitted operation of their own.
+the saved consumer and version. It cannot run a build, start a server,
+execute a task, contact a provider or reveal a value. The separate
+[image publication broker](image-publication.md) can obtain build-only
+inputs under the admitted build's exact execution, generation and version.
+Real workload and publication admission remain closed.
 A saved binding, submitted operation ID or client credential is insufficient.
 
 ### Rotate or revoke
