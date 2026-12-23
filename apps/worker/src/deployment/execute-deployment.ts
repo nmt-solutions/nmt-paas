@@ -145,6 +145,7 @@ export type DeploymentExecutionDependencies = {
     userId: string,
   ) => Promise<void>;
   registry: { username: string; password: string };
+  hostedZones: readonly string[];
 };
 
 type DeploymentContainer = {
@@ -176,6 +177,7 @@ export const createDeploymentExecutor = ({
   executeCommand,
   getCloneSource,
   registerLegacyDiagnostics,
+  hostedZones,
   registry,
 }: DeploymentExecutionDependencies) => {
   const deploymentContainerName = (deploymentId: number) =>
@@ -621,12 +623,29 @@ export const createDeploymentExecutor = ({
       throw new Error("Application not found");
     }
 
-    const appDomain = deployment.app.appDomains.find(
+    const matches = deployment.app.appDomains.filter(
       (domain) => domain.env === deployment.env,
-    )?.domain;
+    );
+    const appDomain = matches[0]?.domain;
 
     if (!appDomain) {
       throw new Error("App Domain Not Found");
+    }
+
+    // Imports have one generated name under a platform zone. A custom
+    // domain never reaches these Traefik labels or the cleanup rule.
+    const labels = appDomain.split(".");
+    const zone = labels.slice(1).join(".");
+    if (
+      matches.length !== 1 ||
+      appDomain.length > 253 ||
+      !hostedZones.includes(zone) ||
+      !/^[a-z]{2,63}$/.test(labels.at(-1) ?? "") ||
+      !labels.every((label) =>
+        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+      )
+    ) {
+      throw new Error("Invalid application domain");
     }
 
     const frameworkConfig = deployment.app.frameworkConfig;

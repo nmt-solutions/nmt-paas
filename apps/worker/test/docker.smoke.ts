@@ -113,6 +113,7 @@ test(
         authorization: () => Buffer.from("\n"),
       }),
       registerLegacyDiagnostics: async () => {},
+      hostedZones: ["invalid"],
       registry: { username: "fixture", password: "fixture-only" },
     };
 
@@ -225,6 +226,7 @@ test(
         throw new Error("Preparation should fail before cloning");
       },
       registerLegacyDiagnostics: async () => {},
+      hostedZones: ["invalid"],
       registry: { username: "fixture", password: "fixture-only" },
     };
 
@@ -349,6 +351,7 @@ test(
       executeCommand: unavailableRepository,
       getCloneSource: unavailableRepository,
       registerLegacyDiagnostics: async () => {},
+      hostedZones: ["invalid"],
       registry: { username: "fixture", password: "fixture-only" },
     };
     await createDeploymentExecutor(dependencies)({

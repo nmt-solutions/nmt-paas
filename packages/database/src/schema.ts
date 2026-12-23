@@ -3,6 +3,7 @@ export * from "./enums";
 export * from "./tables/account";
 export * from "./tables/github";
 export * from "./tables/project";
+export * from "./tables/service-domains";
 export * from "./tables/apps";
 export * from "./tables/service-credentials";
 export * from "./tables/service-secrets";

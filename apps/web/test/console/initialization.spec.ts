@@ -183,6 +183,18 @@ test("the persistence boundary keeps stale work fenced while cleanup is uncertai
     INSERT INTO "AppDomains" ("appId", domain, env, "userId", "createdBy")
     VALUES (${app}, 'test.example.invalid', 'production', 'user_owner', 'user_owner')`;
   await db.exec(`${dispatch(51)}; ${domain(5)};`);
+  await db.exec(`
+    WITH service AS (
+      INSERT INTO "ProjectServices" ("projectId",kind,name,"createdBy")
+      VALUES (5,'frontend','Books','user_owner') RETURNING id
+    ), claim AS (
+      INSERT INTO "ServiceDomains" ("projectId","ownerId","environmentId","serviceId",domain)
+      SELECT 5,'user_other',p."productionEnvironmentId",s.id,'books.customer.test'
+      FROM service s CROSS JOIN "Projects" p WHERE p.id=5 RETURNING id,domain
+    )
+    INSERT INTO "DomainNames" ("serviceDomainId",domain,"verifiedAt")
+    SELECT id,domain,now() FROM claim
+  `);
   await openConsole(page, origin);
   await verifyAdmin(page, origin);
   const initialize = () =>
@@ -190,12 +202,22 @@ test("the persistence boundary keeps stale work fenced while cleanup is uncertai
       headers: { Origin: origin },
       data: { json: { targetId: fenceId } },
     });
+  expect((await initialize()).status()).toBe(412);
+  await db.exec(
+    `UPDATE "ServiceDomains" SET "ownerId"='user_owner' WHERE "projectId"=5`,
+  );
   expect((await initialize()).status()).toBe(200);
   expect(
     (await page.request.get(`${origin}/api/apps/5/runtime-logs`)).status(),
   ).toBe(404);
   await expect(db.exec(domain(1))).rejects.toThrow(/fenced/);
+  const oldServiceName = domain(1).replace(
+    "test.example.invalid",
+    "BOOKS.customer.test.",
+  );
+  await expect(db.exec(oldServiceName)).rejects.toThrow(/fenced/);
   expect((await initialize()).status()).toBe(200);
+  await db.exec(oldServiceName);
   await db.exec(domain(1));
   await expect(db.exec(dispatch(11))).rejects.toThrow(/fenced/);
   await expect(

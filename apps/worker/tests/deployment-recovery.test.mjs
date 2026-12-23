@@ -134,7 +134,7 @@ test(
       DB_ENV: "development",
       DEV_DATABASE_URL: url.href,
       PROD_DATABASE_URL: url.href,
-      BASE_DOMAIN: "example.test",
+      BASE_DOMAIN: "invalid",
       GITHUB_APP_ID: "1",
       GITHUB_APP_SLUG: "fixture",
       GITHUB_APP_PRIVATE_KEY: "fixture-private-key",

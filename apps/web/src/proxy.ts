@@ -19,6 +19,14 @@ function acceptsRequest(request: NextRequest) {
     hostname === hosted ||
     hostname.endsWith(`.${hosted}`) ||
     request.headers.get("host") !== consoleUrl.host ||
+    // Next fills these fields even for direct requests. They can only
+    // corroborate the registered origin, never override it.
+    request.headers.has("forwarded") ||
+    request.headers.get("x-forwarded-host") !== consoleUrl.host ||
+    request.headers.get("x-forwarded-proto") !==
+      consoleUrl.protocol.slice(0, -1) ||
+    request.headers.get("x-forwarded-port") !==
+      (consoleUrl.port || (consoleUrl.protocol === "https:" ? "443" : "80")) ||
     request.nextUrl.protocol !== consoleUrl.protocol
   ) {
     return false;

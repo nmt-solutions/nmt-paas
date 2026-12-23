@@ -81,6 +81,7 @@ Object.assign(process.env, {
 const { appRouter } = await import("../src/trpc/routers/_app");
 let branchHead = "a".repeat(40);
 let repositoryUnavailable = false;
+let repositoryName = "fixture-repo";
 let branchUnavailable = false;
 mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   const url = new URL(input instanceof Request ? input.url : input.toString());
@@ -116,7 +117,7 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
       return json({ message: "fixture-secret access denied" }, 404);
     const repository = {
       id: 12345,
-      name: "fixture-repo",
+      name: repositoryName,
       owner: { id: 99, login: "fixture-owner" },
       html_url: "https://github.com/fixture-owner/fixture-repo",
       default_branch: "main",
@@ -128,7 +129,7 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   }
   if (
     decodeURIComponent(url.pathname) ===
-    "/repos/fixture-owner/fixture-repo/commits/release/candidate"
+    `/repos/fixture-owner/${repositoryName}/commits/release/candidate`
   ) {
     await observeTransactions("GitHub commit");
     if (branchUnavailable)
@@ -241,6 +242,21 @@ test("first import preserves the submitted name, nondefault branch, and complete
     { boundary: "GitHub commit", count: 0 },
     { boundary: "deployment host", count: 0 },
   ]);
+});
+
+test("repository punctuation produces one safe generated domain label without changing the app name", async (t) => {
+  repositoryName = "release.v1_store";
+  t.after(() => {
+    repositoryName = "fixture-repo";
+  });
+  const caller = await owner("generated-label");
+  const { appId } = await caller.deployment.deploy({
+    ...importInput,
+    repo: repositoryName,
+  });
+  const app = await caller.app.get({ appId });
+  assert.equal(app.appName, "release.v1_store");
+  assert.equal(app.appDomains[0]?.domain, "release-v1-store.fixture.localhost");
 });
 
 test("an import requires the selected repository ID, owner and name to match the installation", async () => {
