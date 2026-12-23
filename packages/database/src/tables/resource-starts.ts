@@ -1,0 +1,136 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { Projects, ProjectServices, type ServiceHardware } from "./project";
+import { WorkloadNodes } from "./workload-nodes";
+import { UserAccounts } from "./account";
+
+export type PhysicalReservation = {
+  cpuMillicores: number;
+  memoryBytes: number;
+  dataBytes: number;
+  scratchBytes: number;
+  imageBytes: number;
+  cacheBytes: number;
+  filesystemBytes: number;
+  protectedBytes: number;
+};
+
+export const ResourceStarts = pgTable(
+  "ResourceStarts",
+  {
+    ownerId: text()
+      .notNull()
+      .references(() => UserAccounts.ownerId),
+    requestId: uuid().notNull(),
+    projectId: integer()
+      .notNull()
+      .references(() => Projects.id),
+    environmentId: uuid().notNull(),
+    serviceId: uuid()
+      .notNull()
+      .references(() => ProjectServices.id),
+    workload: text({
+      enum: [
+        "frontend",
+        "backend",
+        "database",
+        "task-attempt",
+        "customer-hook-attempt",
+        "build",
+        "maintenance",
+      ],
+    }).notNull(),
+    hardware: jsonb().$type<ServiceHardware>().notNull(),
+    state: text({
+      enum: [
+        "waiting",
+        "reserved",
+        "expired",
+        "released",
+        "rejected",
+        "recovery",
+      ],
+    }).notNull(),
+    reason: text({ enum: ["account", "host", "allowance", "size"] }),
+    createdAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    deadline: timestamp({ withTimezone: true }).notNull(),
+    plan: text().notNull(),
+    nodeId: uuid().references(() => WorkloadNodes.id),
+    nodeRevision: integer(),
+    allocation: jsonb().$type<PhysicalReservation>(),
+  },
+  (start) => [
+    primaryKey({ columns: [start.ownerId, start.requestId] }),
+    index("start_history").on(start.serviceId, start.workload, start.createdAt),
+    index("pending_starts")
+      .on(start.deadline)
+      .where(sql`${start.state} = 'waiting'`),
+    index("node_reservations")
+      .on(start.nodeId)
+      .where(sql`${start.state} in ('reserved','recovery')`),
+    uniqueIndex("active_start")
+      .on(start.serviceId, start.workload)
+      .where(sql`${start.state} in ('waiting','reserved','recovery')`),
+    check(
+      "start_state",
+      sql`${start.state} in ('waiting','reserved','expired','released','rejected','recovery')`,
+    ),
+    check(
+      "start_workload",
+      sql`${start.workload} in ('frontend','backend','database','task-attempt','customer-hook-attempt','build','maintenance')`,
+    ),
+    check("start_plan", sql`${start.plan} in ('Free','Starter','Pro')`),
+    check(
+      "reserved_hardware",
+      sql`${start.state} not in ('reserved','recovery') or
+      (${start.nodeId} is not null and ${start.nodeRevision} is not null and ${start.allocation} is not null)`,
+    ),
+  ],
+);
+
+// Operator inventory, independent of the lifecycle of a project. An owner
+// is required for retained customer data. Infrastructure has no customer.
+export const NodeOccupancy = pgTable(
+  "NodeOccupancy",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    nodeId: uuid()
+      .notNull()
+      .references(() => WorkloadNodes.id),
+    ownerId: text().references(() => UserAccounts.ownerId),
+    freePool: boolean().notNull().default(false),
+    cpuMillicores: integer().notNull().default(0),
+    memoryBytes: bigint({ mode: "number" }).notNull().default(0),
+    dataBytes: bigint({ mode: "number" }).notNull().default(0),
+    systemBytes: bigint({ mode: "number" }).notNull().default(0),
+    cacheBytes: bigint({ mode: "number" }).notNull().default(0),
+  },
+  (item) => [
+    index("occupancy_by_node").on(item.nodeId),
+    index("occupancy_by_owner").on(item.ownerId),
+    check(
+      "occupied_capacity",
+      sql`${item.cpuMillicores} >= 0 and ${item.memoryBytes} >= 0 and
+    ${item.dataBytes} >= 0 and ${item.systemBytes} >= 0 and ${item.cacheBytes} >= 0`,
+    ),
+    check(
+      "retained_owner",
+      sql`${item.ownerId} is not null or (${item.dataBytes} = 0 and not ${item.freePool})`,
+    ),
+  ],
+);

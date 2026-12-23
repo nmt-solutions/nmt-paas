@@ -27,6 +27,7 @@ import {
   FrontendConfiguration,
   Projects,
   ProjectServices,
+  ResourceStarts,
   ServiceClientCredentials,
   ServiceSecrets,
   TargetInitializations as operations,
@@ -273,12 +274,32 @@ async function fence(
       serviceId: FrontendConfiguration.serviceId,
       environmentId: FrontendConfiguration.environmentId,
     });
+  const requests = await tx
+    .delete(ResourceStarts)
+    .where(eq(ResourceStarts.projectId, projectId))
+    .returning({
+      owner: ResourceStarts.ownerId,
+      serviceId: ResourceStarts.serviceId,
+      environmentId: ResourceStarts.environmentId,
+      state: ResourceStarts.state,
+    });
   const definitions = await tx
     .delete(ProjectServices)
     .where(eq(ProjectServices.projectId, projectId))
     .returning({ id: ProjectServices.id, creator: ProjectServices.createdBy });
   requireMatch(definitions.every((item) => item.creator === ownerId));
   const ids = new Set(definitions.map((item) => item.id));
+  // Initialization cannot prove execution stopped. Roll back the entire
+  // cleanup if any hold is uncertain or has crossed an ownership boundary.
+  requireMatch(
+    requests.every(
+      (item) =>
+        item.owner === ownerId &&
+        item.environmentId === environmentId &&
+        ids.has(item.serviceId) &&
+        item.state !== "recovery",
+    ),
+  );
   requireMatch(
     [...scoped, ...configuration].every(
       (secret) =>

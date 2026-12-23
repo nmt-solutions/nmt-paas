@@ -592,6 +592,17 @@ test("hardware access requires current ownership, an active project and a verifi
     code: "BAD_REQUEST",
   });
   const forged = { ...input, cpuMillicores: 500, milliCu: 0 };
+  const requestId = crypto.randomUUID();
+  await assert.rejects(current.project.requestStart({ ...input, requestId }), {
+    code: "FORBIDDEN",
+  });
+  await assert.rejects(current.project.requestStart({ ...forged, requestId }), {
+    code: "BAD_REQUEST",
+  });
+  await assert.rejects(other.project.cancelStart({ ...target, requestId }), {
+    code: "NOT_FOUND",
+  });
+  assert.equal(await current.project.startStatus(target), null);
   await assert.rejects(current.project.saveHardware(forged), {
     code: "BAD_REQUEST",
   });

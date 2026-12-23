@@ -40,14 +40,24 @@ function reserve(total: number, floor: number, percent: number) {
   return Math.max(floor, Math.ceil((total * percent) / 100));
 }
 
-function capacity(evidence: NodeEvidence) {
+export function capacity(
+  evidence: NodeEvidence,
+  platform = {
+    cpuMillicores: 0,
+    memoryBytes: 0,
+    diskBytes: 0,
+  },
+) {
   const defaults = catalog.admissionDefaults;
   const { cpuMillicores, memoryBytes, diskBytes } = evidence;
   const cpu =
     cpuMillicores -
     reserve(
       cpuMillicores,
-      defaults.nodePlatformCpuReserveMinimumMillicores,
+      Math.max(
+        platform.cpuMillicores,
+        defaults.nodePlatformCpuReserveMinimumMillicores,
+      ),
       defaults.nodePlatformCpuReservePercent,
     );
   const memory = Math.min(
@@ -55,7 +65,10 @@ function capacity(evidence: NodeEvidence) {
     memoryBytes -
       reserve(
         memoryBytes,
-        defaults.nodePlatformMemoryReserveMinimumBytes,
+        Math.max(
+          platform.memoryBytes,
+          defaults.nodePlatformMemoryReserveMinimumBytes,
+        ),
         defaults.nodePlatformMemoryReservePercent,
       ),
   );
@@ -63,7 +76,7 @@ function capacity(evidence: NodeEvidence) {
     evidence.diskAvailableBytes -
     reserve(
       diskBytes,
-      defaults.nodeDiskReserveMinimumBytes,
+      Math.max(platform.diskBytes, defaults.nodeDiskReserveMinimumBytes),
       defaults.nodeDiskReservePercent,
     );
   if (
@@ -111,8 +124,26 @@ function failure(evidence: NodeEvidence, bundleDigest: string) {
 // Use database time, including across restarts. An interrupted exchange
 // can be replaced after 20 seconds but can never publish a late response.
 const pending = sql<boolean>`${nodes.finishedAt} is null and ${nodes.startedAt} between clock_timestamp() - interval '20 seconds' and clock_timestamp()`;
-const fresh = sql<boolean>`${nodes.startedAt} between clock_timestamp() - interval '2 minutes' and clock_timestamp()
+export const fresh = sql<boolean>`${nodes.startedAt} between clock_timestamp() - interval '2 minutes' and clock_timestamp()
  and ${nodes.finishedAt} between ${nodes.startedAt} and least(clock_timestamp(), ${nodes.startedAt} + interval '20 seconds')`;
+
+export const inspectNode = Effect.fnUntraced(function* (
+  node: typeof nodes.$inferSelect,
+) {
+  const { id, ownerId, hostId, challenge, action } = node;
+  if (!node.enrolledAt || node.revokedAt || !challenge || !action) {
+    return { reason: "Preflight unconfirmed", evidence: null };
+  }
+  const verified = yield* verifyPreflight(
+    { nodeId: id, ownerId, hostId, challenge, action },
+    node.publicKey,
+    node.receipt,
+  );
+  const reason = verified
+    ? failure(verified.evidence, node.bundleDigest)
+    : "Preflight unconfirmed";
+  return { reason, evidence: verified && !reason ? verified.evidence : null };
+});
 
 export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
   const items = yield* persist(() =>
@@ -124,7 +155,7 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
   );
   const result = [];
   for (const { node, checking, current } of items) {
-    const { id, name, revision, challenge, action, hostId } = node;
+    const { id, name, revision, challenge, action } = node;
     const item = {
       id,
       name,
@@ -158,15 +189,8 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       });
       continue;
     }
-    const verified = yield* verifyPreflight(
-      { nodeId: id, ownerId, hostId, challenge, action },
-      node.publicKey,
-      node.receipt,
-    );
-    const reason = verified
-      ? failure(verified.evidence, node.bundleDigest)
-      : "Preflight unconfirmed";
-    const available = verified && !reason ? capacity(verified.evidence) : null;
+    const { reason, evidence } = yield* inspectNode(node);
+    const available = evidence ? capacity(evidence) : null;
     result.push({
       ...item,
       status:

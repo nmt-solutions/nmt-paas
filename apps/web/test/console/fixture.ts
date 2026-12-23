@@ -54,7 +54,13 @@ interface ConsoleFixture {
 
 type ConsoleWorker = {
   consoleApp: ConsoleFixture;
-  integrations: "pending" | "identity" | "import" | "hardware" | "secrets";
+  integrations:
+    | "pending"
+    | "identity"
+    | "import"
+    | "hardware"
+    | "secrets"
+    | "capacity";
 };
 
 export const test = base.extend<object, ConsoleWorker>({
@@ -87,12 +93,13 @@ export const test = base.extend<object, ConsoleWorker>({
             join(dir, "src/config/activation.json"),
             JSON.stringify({
               workos: true,
-              publicWorkloads: integrations === "import",
+              publicWorkloads:
+                integrations === "import" || integrations === "capacity",
             }),
           );
         }
 
-        if (integrations === "hardware") {
+        if (integrations === "hardware" || integrations === "capacity") {
           const { fixtureEvidence } = await import("../hardware-evidence");
           await writeFile(
             join(dir, "src/config/hardware-evidence.json"),

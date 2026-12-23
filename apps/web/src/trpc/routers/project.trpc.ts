@@ -2,12 +2,21 @@ import { getUserProjects } from "@repo/database/access-layer/project.dal";
 import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import activation from "@/config/activation.json";
+import {
+  CancelRequest,
+  cancelStart,
+  StartRequest,
+  requestStart,
+  startStatus,
+} from "@/services/resource-starts";
 import {
   HardwareSelection,
   HardwareTarget,
   saveHardware,
   serviceHardware,
   SizeUnavailable,
+  StartInProgress,
   StorageLimit,
 } from "@/services/service-hardware";
 import {
@@ -39,9 +48,17 @@ function definitionError(
     | CreationLimit
     | DefinitionUnavailable
     | SizeUnavailable
+    | StartInProgress
     | StorageLimit
     | SourceUnavailable,
 ) {
+  if (error._tag === "StartInProgress") {
+    return new TRPCError({
+      code: "CONFLICT",
+      message:
+        "A start is already pending. Check Hardware before making changes.",
+    });
+  }
   if (error._tag === "CreationLimit") {
     return new TRPCError({ code: "TOO_MANY_REQUESTS", message: error.message });
   }
@@ -115,6 +132,45 @@ export const projectRouter = createTRPCRouter({
     .query(({ ctx, input, signal }) =>
       Effect.runPromise(
         serviceHardware(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  startStatus: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(HardwareTarget, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        startStatus(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  requestStart: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(StartRequest, strict))
+    .mutation(({ ctx, input, signal }) => {
+      if (!activation.publicWorkloads) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Public workload admission is closed.",
+        });
+      }
+      return Effect.runPromise(
+        requestStart(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      );
+    }),
+
+  cancelStart: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(CancelRequest, strict))
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        cancelStart(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
         { signal },

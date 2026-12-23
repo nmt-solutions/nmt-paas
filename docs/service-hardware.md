@@ -43,8 +43,8 @@ services. Resizing replaces the previous capacity in the total. Retiring an
 unused project releases its saved capacity. This does not delete data or
 release any retained physical volumes. Task scratch, active compute
 and outbound transfer are separate. Saving a stopped definition consumes
-none of them. Physical reservations and running usage belong to the
-execution and metering stories.
+none of them. [Resource starts](resource-starts.md) reserve capacity before
+execution. Running usage belongs to the metering story.
 
 All three plans have unlimited project, long-lived instance and job service
 counts. The rolling hour includes each service added at project creation

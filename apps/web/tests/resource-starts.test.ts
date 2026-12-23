@@ -1,0 +1,567 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { after, test } from "node:test";
+import * as Effect from "effect/Effect";
+import { Client } from "pg";
+import { testNode } from "../../../tests/preflight-fixture";
+import { fixtureEvidence } from "../test/hardware-evidence";
+
+const connectionString = process.env.AUTH_TEST_DATABASE_URL;
+assert.ok(
+  connectionString &&
+    new URL(connectionString).searchParams
+      .get("options")
+      ?.startsWith("-c search_path=auth_test_"),
+);
+Object.assign(process.env, {
+  DB_ENV: "development",
+  DOTENV_CONFIG_PATH: "__no_dotenv__",
+  DEV_DATABASE_URL: connectionString,
+  PROD_DATABASE_URL: "postgres://postgres@127.0.0.1:1/unused",
+  BASE_DOMAIN: "fixture.invalid",
+});
+const db = new Client({ connectionString });
+await db.connect();
+after(() => db.end());
+
+const { saveHardware, RuntimeEvidence } =
+  await import("../src/services/service-hardware");
+const { requestStart, cancelStart, startStatus, retryWaitingStarts } =
+  await import("../src/services/resource-starts");
+
+async function fixture() {
+  const node = testNode();
+  const scope = {
+    nodeId: randomUUID(),
+    hostId: randomBytes(32).toString("hex"),
+    ownerId: randomUUID(),
+    challenge: randomUUID(),
+    action: "check",
+  };
+  const evidence = fixtureEvidence();
+  for (const profile of evidence.profiles) {
+    profile.measurements.hostId = scope.hostId;
+  }
+  await db.query(
+    `INSERT INTO "WorkloadNodes"
+    (id,"ownerId",name,"hostId","publicKey","bundleDigest","enrolledAt")
+    VALUES ($1,$2,'Private',$3,$4,repeat('3',64),now())`,
+    [scope.nodeId, scope.ownerId, scope.hostId, node.publicKey],
+  );
+  async function refresh(change: Partial<typeof node.evidence> = {}) {
+    Object.assign(node.evidence, change);
+    scope.challenge = randomUUID();
+    await db.query(
+      `UPDATE "WorkloadNodes" SET challenge=$2,receipt=$3, action='check',
+      revision=revision+1,"startedAt"=now(),"finishedAt"=now() WHERE id=$1`,
+      [scope.nodeId, scope.challenge, node.sign(scope)],
+    );
+  }
+  await refresh();
+  const run = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.runPromise(
+      effect.pipe(Effect.provideService(RuntimeEvidence, evidence)),
+    );
+
+  async function service(
+    ownerId: string,
+    kind: "frontend" | "job" | "database" = "frontend",
+  ) {
+    const {
+      rows: [row],
+    } = await db.query(
+      `WITH project AS (
+      INSERT INTO "Projects" ("userId","createdBy",name) VALUES ($1,$1,'Shop') RETURNING id)
+      INSERT INTO "ProjectServices" ("projectId","createdBy",kind,name)
+      SELECT id,$1,$2,'Inventory' FROM project RETURNING "projectId",id AS "serviceId"`,
+      [ownerId, kind],
+    );
+    const target = {
+      projectId: Number(row.projectId),
+      serviceId: String(row.serviceId),
+    };
+    const input = {
+      ...target,
+      requestId: randomUUID(),
+      catalogVersion: "2026-11-07.3",
+      profileId: kind === "database" ? "pg-0.25" : "free-256",
+      storageBytes: kind === "database" ? 1_000_000_000 : 256_000_000,
+    };
+    await run(saveHardware(ownerId, input));
+    return {
+      ownerId,
+      input,
+      target,
+      start: () => run(requestStart(ownerId, input)),
+      read: () => run(startStatus(ownerId, target)),
+      cancel: () =>
+        run(cancelStart(ownerId, { ...target, requestId: input.requestId })),
+    };
+  }
+  return {
+    scope,
+    evidence,
+    refresh,
+    service,
+    run,
+    retry: () => run(retryWaitingStarts()),
+  };
+}
+
+test("one owner racing tasks in different projects shares one Free slot and a single allowance", async () => {
+  const { service, retry } = await fixture();
+  const owner = randomUUID();
+  const tasks = [await service(owner, "job"), await service(owner, "job")];
+  const results = await Promise.all(tasks.map((task) => task.start()));
+  assert.deepEqual(results.map((result) => result.state).sort(), [
+    "reserved",
+    "waiting",
+  ]);
+  const held = tasks[results.findIndex((item) => item.state === "reserved")]!;
+  const waiting = tasks[results.findIndex((item) => item.state === "waiting")]!;
+  assert.equal((await waiting.read())?.reason, "account");
+  await held.cancel();
+  await retry();
+  assert.equal((await waiting.read())?.state, "reserved");
+  const { rows } = await db.query(
+    `SELECT "includedMilliCuMs","usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1`,
+    [owner],
+  );
+  assert.deepEqual(rows, [
+    { includedMilliCuMs: "720000000000", usedMilliCuMs: "0" },
+  ]);
+});
+
+test("racing owners fit one measured sandbox including simultaneous image and system space, and replay once", async () => {
+  const { service, refresh, evidence, retry, scope } = await fixture();
+  const profile = evidence.profiles.find(
+    (item) => item.profileId === "pg-0.25",
+  )!;
+  Object.assign(profile.measurements.p99, {
+    cpuMillicores: 301,
+    memoryBytes: 1_200_000_001,
+    filesystemBytes: 80_000_001,
+    protectedBytes: 2_000_000_001,
+    imageBytes: 800_000_000,
+    platformDiskBytes: 16_000_000_000,
+  });
+  // One 1 GB DB needs 2 GB unpacked, 1 GB archive, 1 GB image overhead,
+  // 100,000,002 B metadata and 2,500,000,002 B protected storage.
+  await refresh({ diskAvailableBytes: 35_200_000_007 });
+  const owners = [
+    await service(randomUUID(), "database"),
+    await service(randomUUID(), "database"),
+  ];
+  const results = await Promise.all(owners.map((owner) => owner.start()));
+  assert.deepEqual(results.map((result) => result.state).sort(), [
+    "reserved",
+    "waiting",
+  ]);
+  const winner =
+    owners[results.findIndex((item) => item.state === "reserved")]!;
+  const loser = owners.find((item) => item !== winner)!;
+  assert.deepEqual(await winner.start(), await winner.read());
+  assert.equal((await loser.read())?.reason, "host");
+  const { rows } = await db.query(
+    `SELECT allocation FROM "ResourceStarts" WHERE "nodeId"=$1 AND state='reserved'`,
+    [scope.nodeId],
+  );
+  assert.deepEqual(rows, [
+    {
+      allocation: {
+        cpuMillicores: 627,
+        memoryBytes: 2_500_000_002,
+        dataBytes: 1_000_000_000,
+        scratchBytes: 0,
+        imageBytes: 4_000_000_000,
+        cacheBytes: 2_000_000_000,
+        filesystemBytes: 100_000_002,
+        protectedBytes: 2_500_000_002,
+      },
+    },
+  ]);
+  await winner.cancel();
+  await retry();
+  assert.equal((await loser.read())?.state, "reserved");
+  assert.equal((await winner.start()).state, "released");
+});
+
+test("a blocked start rechecks signed evidence, remaining CU-hours and the original deadline", async () => {
+  const { scope, run, service, refresh, retry } = await fixture();
+  const owner = randomUUID();
+  const customer = await service(owner);
+  await db.query("begin");
+  try {
+    await db.query(`SELECT id FROM "WorkloadNodes" WHERE id=$1 FOR UPDATE`, [
+      scope.nodeId,
+    ]);
+    const pending = customer.start();
+    // Observe actual contention before changing the durable authority.
+    for (let index = 0; index < 100; index++) {
+      const blocked = await db.query(
+        `SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+      );
+      if (blocked.rowCount) break;
+      assert.ok(index < 99, "start did not reach the locked node");
+      await db.query("select pg_sleep(0.01)");
+    }
+    await db.query(
+      `UPDATE "WorkloadNodes" SET "startedAt"=now()-interval '3 minutes',
+      "finishedAt"=now()-interval '3 minutes' WHERE id=$1`,
+      [scope.nodeId],
+    );
+    await db.query("commit");
+    const result = await pending;
+    assert.equal(result.state, "waiting");
+    await refresh({ kvm: false });
+    await retry();
+    assert.deepEqual(await customer.read(), result);
+    await refresh({ kvm: true });
+    await db.query(
+      `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1`,
+      [owner],
+    );
+    await retry();
+    assert.equal((await customer.read())?.reason, "allowance");
+    const another = await service(randomUUID());
+    assert.equal((await another.start()).state, "reserved");
+    await db.query(
+      `UPDATE "WorkloadNodes" SET "revokedAt"=clock_timestamp() WHERE id=$1`,
+      [scope.nodeId],
+    );
+    assert.equal((await another.read())?.state, "reserved");
+    await assert.rejects(run(requestStart(owner, another.input)), {
+      _tag: "ProjectUnavailable",
+    });
+    const fresh = await service(randomUUID());
+    assert.equal((await fresh.start()).state, "waiting");
+    await fresh.cancel();
+  } finally {
+    await db.query("rollback");
+  }
+});
+
+test("a replay cannot resize, supersede, cancel or release another start, including one awaiting recovery", async () => {
+  const { run, service } = await fixture();
+  const customer = await service(randomUUID());
+  const first = await customer.start();
+  await assert.rejects(
+    run(requestStart(customer.ownerId, { ...customer.input, storageBytes: 1 })),
+    { _tag: "SizeUnavailable" },
+  );
+  await assert.rejects(run(saveHardware(customer.ownerId, customer.input)), {
+    _tag: "StartInProgress",
+  });
+  await assert.rejects(
+    run(
+      requestStart(customer.ownerId, {
+        ...customer.input,
+        requestId: randomUUID(),
+      }),
+    ),
+    { _tag: "StartInProgress" },
+  );
+  await customer.cancel();
+  const second = await run(
+    requestStart(customer.ownerId, {
+      ...customer.input,
+      requestId: randomUUID(),
+    }),
+  );
+  assert.equal((await customer.cancel()).state, "released");
+  assert.deepEqual(await customer.read(), second);
+  assert.notEqual(second.requestId, first.requestId);
+  await db.query(
+    `UPDATE "ResourceStarts" SET state='recovery' WHERE "requestId"=$1`,
+    [second.requestId],
+  );
+  const result = await run(
+    cancelStart(customer.ownerId, {
+      ...customer.target,
+      requestId: second.requestId,
+    }),
+  );
+  assert.equal(result.state, "recovery");
+  const other = await service(randomUUID());
+  await assert.rejects(
+    run(
+      cancelStart(other.ownerId, {
+        ...customer.target,
+        requestId: second.requestId,
+      }),
+    ),
+    { _tag: "ProjectUnavailable" },
+  );
+  assert.equal(await run(startStatus(other.ownerId, customer.target)), null);
+});
+
+test("a verified build competes with bounded database maintenance and tasks without billing platform work", async () => {
+  const { service, run, evidence, refresh, retry } = await fixture();
+  const owner = randomUUID();
+  const app = await service(owner);
+  const database = await service(owner, "database");
+  const task = await service(owner, "job");
+  const other = await service(randomUUID(), "database");
+  const baseline = evidence.profiles[0]!;
+  evidence.profiles.push(
+    {
+      ...baseline,
+      workload: "build",
+      profileId: "build-free",
+      cpuMillicores: 1000,
+      memoryBytes: 2_000_000_000,
+      storageBytes: 2_000_000_000,
+      passed: ["P02", "P03", "P05"],
+    },
+    {
+      ...baseline,
+      workload: "maintenance",
+      profileId: "maintenance",
+      cpuMillicores: 500,
+      memoryBytes: 500_000_000,
+      storageBytes: 1_000_000_000,
+    },
+  );
+  const { reservePlatformWork } =
+    await import("../src/services/resource-starts");
+  const job = (resource: typeof app, kind: "maintenance" | "build") =>
+    run(
+      reservePlatformWork(
+        resource.ownerId,
+        { ...resource.target, requestId: randomUUID() },
+        kind,
+      ),
+    );
+  // 3 cores after platform work. Two 750m maintenance guests would
+  // leave too little space for a 1250m build plus a 750m task.
+  await refresh({ cpuMillicores: 4000 });
+  assert.equal((await job(database, "maintenance")).state, "reserved");
+  assert.equal((await job(other, "maintenance")).state, "reserved");
+  assert.equal((await job(app, "build")).state, "reserved");
+  assert.equal((await task.start()).state, "waiting");
+  const { rows } = await db.query(
+    `SELECT workload, allocation->>'scratchBytes' AS scratch
+    FROM "ResourceStarts" WHERE "ownerId"=$1 AND state='reserved' ORDER BY workload`,
+    [owner],
+  );
+  assert.deepEqual(rows, [
+    { workload: "build", scratch: "2000000000" },
+    { workload: "maintenance", scratch: "1000000000" },
+  ]);
+  await refresh({ cpuMillicores: 6000 });
+  await retry();
+  assert.equal((await task.read())?.state, "reserved");
+});
+
+test("retained volumes outlive retirement, and infrastructure and cached images compete with new work", async () => {
+  const { scope, service, retry, refresh } = await fixture();
+  const owner = randomUUID();
+  const first = await service(owner, "database");
+  await first.start();
+  const { deactivateOwnedProject } =
+    await import("@repo/database/access-layer/project-retirement.dal");
+  await deactivateOwnedProject(first.target.projectId, owner);
+  const { rows } = await db.query(
+    `SELECT state FROM "ResourceStarts" WHERE "ownerId"=$1`,
+    [owner],
+  );
+  assert.deepEqual(rows, [{ state: "released" }]);
+  await db.query(
+    `INSERT INTO "NodeOccupancy"
+    ("nodeId","ownerId","freePool","dataBytes","systemBytes")
+    VALUES ($1,$2,true,1000000000,2214592512)`,
+    [scope.nodeId, owner],
+  );
+  const dbService = await service(owner, "database");
+  await assert.rejects(service(owner, "database"), { _tag: "StorageLimit" });
+  await db.query(
+    `INSERT INTO "NodeOccupancy"
+    ("nodeId","cpuMillicores","memoryBytes","cacheBytes") VALUES ($1,6100,15000000000,18000000001)`,
+    [scope.nodeId],
+  );
+  assert.equal((await dbService.start()).state, "waiting");
+  await refresh({
+    cpuMillicores: 16000,
+    memoryBytes: 40000000000,
+    memoryAvailableBytes: 39000000000,
+  });
+  await retry();
+  assert.equal((await dbService.read())?.state, "waiting");
+  await db.query(
+    `UPDATE "NodeOccupancy" SET "cacheBytes"=18000000000 WHERE "nodeId"=$1 AND "ownerId" IS NULL`,
+    [scope.nodeId],
+  );
+  await retry();
+  assert.equal((await dbService.read())?.state, "reserved");
+});
+
+test("failed commits and damaged reservation records cannot create or hide capacity", async () => {
+  const { service, scope } = await fixture();
+  const first = await service(randomUUID());
+  await db.query(`CREATE FUNCTION fail_reservation() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$;
+    CREATE CONSTRAINT TRIGGER fail_reservation AFTER UPDATE ON "ResourceStarts"
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state='reserved')
+    EXECUTE FUNCTION fail_reservation()`);
+  try {
+    await assert.rejects(first.start(), { _tag: "DefinitionUnavailable" });
+    assert.equal(await first.read(), null);
+  } finally {
+    await db.query(`DROP TRIGGER fail_reservation ON "ResourceStarts"`);
+  }
+  const [original, replay] = await Promise.all([first.start(), first.start()]);
+  assert.equal(original.state, "reserved");
+  assert.deepEqual(original, replay);
+  await db.query(
+    `UPDATE "ResourceStarts" SET allocation=allocation-'cpuMillicores' WHERE "nodeId"=$1`,
+    [scope.nodeId],
+  );
+  const second = await service(randomUUID());
+  await assert.rejects(second.start(), { _tag: "DefinitionUnavailable" });
+  assert.equal(await second.read(), null);
+});
+
+test("mixed workloads keep the larger measured platform reserve once, including at the exact CPU boundary", async () => {
+  const { service, evidence, refresh, retry } = await fixture();
+  const app = await service(randomUUID());
+  const task = await service(randomUUID(), "job");
+  // This approved bundle needs 2,000m for the platform. Free can use half
+  // of the remainder. A one-millicore shortfall must prevent the second hold.
+  evidence.profiles[0]!.measurements.p99.platformCpuMillicores = 1600;
+  await refresh({ cpuMillicores: 4999 });
+  assert.equal((await app.start()).state, "reserved");
+  assert.equal((await task.start()).state, "waiting");
+  await refresh({ cpuMillicores: 5000 });
+  await retry();
+  assert.equal((await task.read())?.state, "reserved");
+});
+
+test("six Free frontends leave build room but cannot overrun steady or total active CU", async () => {
+  const { service, evidence, refresh, run, retry } = await fixture();
+  const owner = randomUUID();
+  await refresh({
+    cpuMillicores: 24000,
+    memoryBytes: 64000000000,
+    memoryAvailableBytes: 60000000000,
+  });
+  const apps = [];
+  for (let i = 0; i < 7; i++) {
+    apps.push(await service(owner));
+  }
+  const results = await Promise.all(apps.map((app) => app.start()));
+  assert.equal(results.filter((item) => item.state === "reserved").length, 6);
+  const denied = apps[results.findIndex((item) => item.reason === "account")]!;
+  assert.equal((await denied.read())?.state, "waiting");
+  evidence.profiles.push({
+    ...evidence.profiles[0]!,
+    workload: "build",
+    profileId: "build-free",
+    cpuMillicores: 1000,
+    memoryBytes: 2000000000,
+    storageBytes: 2000000000,
+    passed: ["P02", "P03", "P05"],
+  });
+  const { reservePlatformWork, releasePlatformWork } =
+    await import("../src/services/resource-starts");
+  const build = { ...denied.target, requestId: randomUUID() };
+  assert.equal(
+    (await run(reservePlatformWork(owner, build, "build"))).state,
+    "reserved",
+  );
+  const task = await service(owner, "job");
+  assert.equal((await task.start()).reason, "account");
+  await run(releasePlatformWork(owner, build, "build"));
+  await retry();
+  assert.equal((await task.read())?.state, "reserved");
+  assert.equal((await denied.read())?.state, "waiting");
+  await denied.cancel();
+});
+
+test("a queued request loses its size on downgrade and never turns into a smaller reservation", async () => {
+  const { service, refresh, run, retry, scope } = await fixture();
+  const owner = randomUUID();
+  await db.query(
+    `INSERT INTO "UserAccounts" ("ownerId",plan) VALUES ($1,'Starter')`,
+    [owner],
+  );
+  const app = await service(owner);
+  const size = {
+    ...app.input,
+    profileId: "standard-1g",
+    storageBytes: 1_000_000_000,
+  };
+  await run(saveHardware(owner, size));
+  await refresh({ storage: false });
+  assert.equal((await run(requestStart(owner, size))).state, "waiting");
+  await db.query(`UPDATE "UserAccounts" SET plan='Free' WHERE "ownerId"=$1`, [
+    owner,
+  ]);
+  await refresh({ storage: true });
+  await retry();
+  assert.equal((await app.read())?.state, "rejected");
+  assert.equal((await app.read())?.reason, "size");
+  const { rows } = await db.query(
+    `SELECT hardware->>'profileId' AS profile FROM "ProjectServices" WHERE id=$1`,
+    [size.serviceId],
+  );
+  assert.deepEqual(rows, [{ profile: "standard-1g" }]);
+  const reserved = await db.query(
+    `SELECT 1 FROM "ResourceStarts" WHERE "nodeId"=$1`,
+    [scope.nodeId],
+  );
+  assert.equal(reserved.rowCount, 0);
+});
+
+test("leaving an account wait uses the new Free pool even when the saved size stays eligible", async () => {
+  const { service, refresh, retry, scope } = await fixture();
+  const owner = randomUUID();
+  await db.query(
+    `INSERT INTO "UserAccounts" ("ownerId",plan) VALUES ($1,'Starter')`,
+    [owner],
+  );
+  const app = await service(owner);
+  await db.query(
+    `INSERT INTO "NodeOccupancy" ("nodeId","ownerId","dataBytes")
+    VALUES ($1,$2,12000000000)`,
+    [scope.nodeId, owner],
+  );
+  assert.equal((await app.start()).reason, "account");
+  await db.query(`UPDATE "UserAccounts" SET plan='Free' WHERE "ownerId"=$1`, [
+    owner,
+  ]);
+  await db.query(`DELETE FROM "NodeOccupancy" WHERE "ownerId"=$1`, [owner]);
+  await refresh({ cpuMillicores: 2000 });
+  await retry();
+  assert.equal((await app.read())?.reason, "host");
+  await refresh({ cpuMillicores: 3000 });
+  await retry();
+  assert.equal((await app.read())?.state, "reserved");
+  const { rows } = await db.query(
+    `SELECT plan FROM "ResourceStarts" WHERE "nodeId"=$1`,
+    [scope.nodeId],
+  );
+  assert.deepEqual(rows, [{ plan: "Free" }]);
+});
+
+test("a missing measurement or tampered receipt cannot substitute for proof, and one missing byte prevents admission", async () => {
+  const { service, evidence, scope, refresh, retry } = await fixture();
+  const app = await service(randomUUID());
+  const sample = evidence.profiles[0]!.measurements;
+  sample.samples = 0;
+  await assert.rejects(app.start(), { _tag: "SizeUnavailable" });
+  assert.equal(await app.read(), null);
+  sample.samples = 100;
+  await db.query(
+    `UPDATE "WorkloadNodes" SET receipt=jsonb_set(receipt,'{signature}',to_jsonb(repeat('A',86)))
+    WHERE id=$1`,
+    [scope.nodeId],
+  );
+  assert.equal((await app.start()).state, "waiting");
+  // Half the available RAM must cover 256 MB plus the 1 GiB floor.
+  await refresh({ memoryAvailableBytes: 2_659_483_647 });
+  await retry();
+  assert.equal((await app.read())?.state, "waiting");
+  await refresh({ memoryAvailableBytes: 2_659_483_648 });
+  await retry();
+  assert.equal((await app.read())?.state, "reserved");
+});

@@ -1,10 +1,14 @@
 "use client";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@/trpc/routers/_app";
+import Link from "next/link";
 import { useState } from "react";
 import type { ProjectServices, ServiceHardware } from "@repo/database/schema";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
+import activation from "@/config/activation.json";
 import {
   Dialog,
   DialogContent,
@@ -107,6 +111,16 @@ function HardwareForm({
   const save = useMutation(
     trpc.project.saveHardware.mutationOptions({ onSuccess: onClose }),
   );
+  const current = useQuery(
+    trpc.project.startStatus.queryOptions(target, {
+      enabled: !!data?.selection,
+      retry: false,
+      staleTime: 0,
+      gcTime: 0,
+      refetchInterval: (query) =>
+        query.state.data?.state === "waiting" ? 2500 : false,
+    }),
+  );
   const [profileId, setProfileId] = useState<string>();
   const [storageBytes, setStorageBytes] = useState<number>();
 
@@ -126,16 +140,49 @@ function HardwareForm({
   }
 
   const { choices, selection } = data;
+  const start = current.data;
+  const active = start?.state === "reserved" || start?.state === "waiting";
+  const editing =
+    (profileId !== undefined && profileId !== selection?.profileId) ||
+    (storageBytes !== undefined && storageBytes !== selection?.storageBytes);
+  const available =
+    selection &&
+    choices.some(
+      (item) =>
+        item.catalogVersion === selection.catalogVersion &&
+        item.profileId === selection.profileId &&
+        item.storageBytes === selection.storageBytes,
+    );
   const saved = selection && (
-    <p className="text-xs leading-5 text-muted-foreground">
-      Saved size · {sizeLabel(selection)}
-      <span className="whitespace-nowrap">
-        {" · "}
-        {capacity(selection.storageBytes)}{" "}
-        {service.kind === "job" ? "temporary" : "data"}
-      </span>
-    </p>
+    <>
+      <p className="text-xs leading-5 text-muted-foreground">
+        Saved size · {sizeLabel(selection)}
+        <span className="whitespace-nowrap">
+          {" · "}
+          {capacity(selection.storageBytes)}{" "}
+          {service.kind === "job" ? "temporary" : "data"}
+        </span>
+      </p>
+      {current.isError ? (
+        <p role="alert">Start status unavailable.</p>
+      ) : start?.state === "recovery" ? (
+        <p role="status">Recovery required · Hardware held</p>
+      ) : (
+        current.isSuccess &&
+        (active || (activation.publicWorkloads && available && !editing)) && (
+          <StartControls
+            target={target}
+            selection={selection}
+            start={current.data}
+            refresh={async () => {
+              await current.refetch();
+            }}
+          />
+        )
+      )}
+    </>
   );
+  if (active || start?.state === "recovery") return saved;
   if (!choices.length) {
     return (
       <>
@@ -146,14 +193,7 @@ function HardwareForm({
   }
 
   const profiles = new Map(choices.map((item) => [item.profileId, item]));
-  const unavailable =
-    selection &&
-    !choices.some(
-      (item) =>
-        item.catalogVersion === selection.catalogVersion &&
-        item.profileId === selection.profileId &&
-        item.storageBytes === selection.storageBytes,
-    );
+  const unavailable = selection && !available;
   // Never substitute a smaller volume when a saved choice loses eligibility.
   const initialProfile = unavailable
     ? ""
@@ -239,5 +279,108 @@ function HardwareForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+function StartControls({
+  target,
+  selection,
+  start,
+  refresh,
+}: {
+  target: { projectId: number; serviceId: string; hook: boolean };
+  selection: ServiceHardware;
+  start: inferRouterOutputs<AppRouter>["project"]["startStatus"];
+  refresh: () => Promise<void>;
+}) {
+  const trpc = useTRPC();
+  const request = useMutation(
+    trpc.project.requestStart.mutationOptions({ onSettled: refresh }),
+  );
+  const cancel = useMutation(
+    trpc.project.cancelStart.mutationOptions({ onSettled: refresh }),
+  );
+  const busy = request.isPending || cancel.isPending;
+  const error = request.error ?? cancel.error;
+  const active = start?.state === "reserved" || start?.state === "waiting";
+
+  return (
+    <div className="grid gap-2 border-b pb-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {active ? (
+          <>
+            <div>
+              <p role="status">
+                {start.state === "reserved"
+                  ? "Hardware reserved"
+                  : start.reason === "account"
+                    ? "Waiting for account capacity"
+                    : "Waiting for capacity"}{" "}
+                · Not running
+              </p>
+              {start.state === "waiting" && (
+                <p className="text-xs text-muted-foreground">
+                  Wait ends{" "}
+                  <time dateTime={start.deadline.toISOString()}>
+                    {start.deadline.toLocaleTimeString()}
+                  </time>
+                </p>
+              )}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                cancel.mutate({ ...target, requestId: start.requestId })
+              }
+            >
+              {start.state === "reserved"
+                ? "Release reservation"
+                : "Cancel request"}
+            </Button>
+          </>
+        ) : (
+          <>
+            <p role="status">
+              {start?.reason === "allowance" &&
+                "Compute allowance exhausted · "}
+              {start?.reason === "size" && "Size unavailable · "}
+              {start?.state === "expired" && "Wait expired · "}
+              {start?.state === "released" && "Reservation released · "}
+              Not running
+            </p>
+            {start?.reason === "allowance" && (
+              <Link className="text-primary hover:underline" href="/account">
+                View allowance
+              </Link>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                request.mutate({
+                  ...target,
+                  requestId: crypto.randomUUID(),
+                  catalogVersion: selection.catalogVersion,
+                  profileId: selection.profileId,
+                  storageBytes: selection.storageBytes,
+                })
+              }
+            >
+              Request start
+            </Button>
+          </>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error.message}
+        </p>
+      )}
+    </div>
   );
 }

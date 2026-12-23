@@ -5,6 +5,24 @@ import * as Schema from "effect/Schema";
 import type { ServiceHardware, ProjectServices } from "@repo/database/schema";
 import { catalog, planTerms } from "./platform-catalog";
 
+const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const Measurements = Schema.Struct({
+  hostId: digest,
+  bundleDigest: digest,
+  samples: Schema.Int.check(Schema.isGreaterThan(0)),
+  p99: Schema.Struct({
+    cpuMillicores: amount,
+    memoryBytes: amount,
+    filesystemBytes: amount,
+    protectedBytes: amount,
+    imageBytes: amount,
+    platformCpuMillicores: amount,
+    platformMemoryBytes: amount,
+    platformDiskBytes: amount,
+  }),
+});
+
 const Evidence = Schema.Struct({
   catalogVersion: Schema.Literal(catalog.catalogVersion),
   runtime: Schema.Unknown,
@@ -18,15 +36,71 @@ const Evidence = Schema.Struct({
       status: Schema.String,
       report: Schema.NonEmptyString.check(Schema.isTrimmed()),
       passed: Schema.Array(Schema.String),
+      measurements: Schema.optional(Measurements),
     }),
   ),
 });
-const decodeEvidence = Schema.decodeUnknownOption(Evidence, {
+export const decodeEvidence = Schema.decodeUnknownOption(Evidence, {
   onExcessProperty: "error",
 });
 
 type Kind = typeof ProjectServices.$inferSelect.kind;
 type Terms = ReturnType<typeof planTerms>;
+
+// These two classes have no customer-selectable CPU or disk input. Builds
+// follow the current tier. Backup maintenance uses its own reviewed envelope.
+export function platformHardware(
+  terms: Terms,
+  kind: Kind,
+  workload: "maintenance" | "build",
+  evidence: unknown,
+): ServiceHardware | undefined {
+  if ((kind === "database") !== (workload === "maintenance")) return;
+  const decoded = decodeEvidence(evidence);
+  if (
+    Option.isNone(decoded) ||
+    !isDeepStrictEqual(decoded.value.runtime, catalog.runtime)
+  )
+    return;
+  const profileId = workload === "build" ? terms.buildProfile : "maintenance";
+  const reports = decoded.value.profiles.filter(
+    (item) => item.workload === workload && item.profileId === profileId,
+  );
+  const [report] = reports;
+  if (
+    !report ||
+    reports.length !== 1 ||
+    report.status !== "VALIDATED" ||
+    !report.passed.includes("P02") ||
+    !report.passed.includes("P03")
+  )
+    return;
+  const { cpuMillicores, memoryBytes, storageBytes } = report;
+  if (cpuMillicores <= 0 || memoryBytes <= 0 || storageBytes <= 0) return;
+  let milliCu = 0;
+  if (workload === "build") {
+    const build = Object.entries(catalog.buildProfiles).find(
+      ([id]) => id === profileId,
+    )?.[1];
+    if (
+      !build ||
+      !report.passed.includes("P05") ||
+      build.cpuMillicores !== cpuMillicores ||
+      build.memoryBytes !== memoryBytes ||
+      build.scratchBytes !== storageBytes
+    )
+      return;
+    milliCu = build.cu * 1000;
+  }
+  return {
+    catalogVersion: catalog.catalogVersion,
+    profileId,
+    cpuMillicores,
+    memoryBytes,
+    storageBytes,
+    milliCu,
+  };
+}
 
 function entitledSizes(terms: Terms, kind: Kind) {
   if (kind === "database") {
