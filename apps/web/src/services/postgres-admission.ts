@@ -1,5 +1,6 @@
 import "server-only";
 import * as Context from "effect/Context";
+import type { Execution } from "@repo/database/schema";
 import activation from "../config/activation.json";
 import review from "../config/postgresql.json";
 import { catalog } from "./platform-catalog";
@@ -32,6 +33,27 @@ export function approvedPostgres(settings: {
 
 export const postgresEnabled =
   activation.publicWorkloads && approvedPostgres(review);
+
+// Both the gateway and the locked successor claim need the same evidence.
+// A reason alone cannot prove that a writer detached or relinquished its hold.
+export function confirmedIdleStop(run: Execution) {
+  return (
+    run.postgresStopReason === "idle" &&
+    run.state === "stopped" &&
+    run.stage === "ready" &&
+    !!run.stopRequested &&
+    !run.pending &&
+    !run.recoveryOperator &&
+    !run.automaticStopAt &&
+    !!run.confirmedAt &&
+    run.runningMs !== undefined &&
+    !!run.cleanupReceipt &&
+    run.volumeId === run.retainedVolumeId &&
+    !!run.postgresReady &&
+    !!run.postgresQuota &&
+    run.postgresStorage?.pressure === "normal"
+  );
+}
 
 export const PostgresAdmission = Context.Reference<{ image: string } | null>(
   "web/services/PostgresAdmission",

@@ -66,6 +66,7 @@ type ConsoleWorker = {
   integrations:
     | "postgres"
     | "postgresStorage"
+    | "postgresIdle"
     | "pending"
     | "identity"
     | "import"
@@ -93,7 +94,10 @@ export const test = base.extend<object, ConsoleWorker>({
   consoleApp: [
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
-      const postgresSuite = suite === "postgres" || suite === "postgresStorage";
+      const postgresSuite =
+        suite === "postgres" ||
+        suite === "postgresStorage" ||
+        suite === "postgresIdle";
       const integrations = postgresSuite
         ? "capacity"
         : suite === "apply" ||
@@ -309,6 +313,10 @@ export const test = base.extend<object, ConsoleWorker>({
             : host.releases.connect.bind(host.releases);
           cleanup.defer(
             await connect(dir, {
+              ...(postgresSuite && {
+                NODE_SIGNING_KEY: signingKey,
+                API_BASE_URL: `http://127.0.0.1:${address.port}`,
+              }),
               DEV_DATABASE_URL: databaseURL,
               PROD_DATABASE_URL: databaseURL,
               BASE_DOMAIN: "example.invalid",

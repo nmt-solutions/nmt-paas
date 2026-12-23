@@ -1,9 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import defaults from "../../../docs/config/platform-defaults.v1.json";
-import { loadCatalog, planTerms } from "../src/services/platform-catalog";
+import {
+  loadCatalog,
+  planTerms,
+  postgresIdlePolicy,
+} from "../src/services/platform-catalog";
 import { hardwareChoices } from "../src/services/hardware-profiles";
 import { fixtureEvidence } from "../test/hardware-evidence";
+
+test("database idle time follows the current plan and fixed size", () => {
+  assert.deepEqual(postgresIdlePolicy("Free", 250, null), {
+    seconds: 300,
+    minimum: 300,
+    canDisable: false,
+    alwaysOn: false,
+  });
+  assert.equal(postgresIdlePolicy("Free", 250, 600).seconds, 300);
+  assert.equal(postgresIdlePolicy("Starter", 250).seconds, 300);
+  assert.equal(postgresIdlePolicy("Starter", 250, 60).seconds, 300);
+  assert.equal(postgresIdlePolicy("Starter", 250, null).seconds, null);
+  assert.equal(postgresIdlePolicy("Pro", 16000).seconds, 300);
+  assert.equal(postgresIdlePolicy("Pro", 16000, 60).seconds, 60);
+  assert.equal(postgresIdlePolicy("Pro", 16000, null).seconds, null);
+  assert.equal(postgresIdlePolicy("Pro", 18000, 300).seconds, null);
+  assert.equal(postgresIdlePolicy("Pro", 56000).alwaysOn, true);
+});
 
 test("database approval needs the reviewed image, recovery and single-writer evidence", async () => {
   const { approvedPostgres } =

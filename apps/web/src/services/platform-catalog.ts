@@ -33,3 +33,34 @@ export function planTerms(name: string) {
   };
   return plans[planName(name)];
 }
+
+// Reapply current terms on every read. An old paid opt-out cannot override
+// Free after a downgrade. Null is an explicit opt-out, undefined the default.
+export function postgresIdlePolicy(
+  plan: string,
+  milliCu: number,
+  requested?: number | null,
+) {
+  const terms = planTerms(plan).postgresql;
+  const sizes = catalog.postgresqlCatalog;
+  const alwaysOn =
+    sizes.fixedAboveAutoscalingMaximumAlwaysOn &&
+    milliCu > sizes.maximumAutoscalingCu * 1000;
+  const minimum = Math.max(
+    terms.minimumIdleSuspendSeconds,
+    sizes.minimumIdleSuspendSeconds,
+  );
+  const canDisable = terms.allowDisableIdleSuspend;
+  let seconds: number | null = terms.defaultIdleSuspendSeconds;
+  if (alwaysOn || (canDisable && requested === null)) {
+    seconds = null;
+  } else if (
+    canDisable &&
+    requested != null &&
+    Number.isSafeInteger(requested) &&
+    requested >= minimum
+  ) {
+    seconds = requested;
+  }
+  return { seconds, minimum, canDisable, alwaysOn };
+}

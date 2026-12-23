@@ -8,17 +8,20 @@ import { isIP, SocketAddress } from "node:net";
 import review from "../config/postgresql.json";
 import { Client } from "pg";
 import { database } from "@repo/database";
-import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
+import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
   ResourceStarts as starts,
+  UserAccounts,
 } from "@repo/database/schema";
 import {
   buildGrant,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { PostgresAdmission } from "./postgres-admission";
-import { catalog } from "./platform-catalog";
+import { confirmedIdleStop, PostgresAdmission } from "./postgres-admission";
+import { PostgresActivity } from "./postgres-activity";
+import { suspendIdlePostgres } from "./bounded-executions";
+import { catalog, postgresIdlePolicy } from "./platform-catalog";
 import {
   installStorageGuard,
   mountedPostgresVolume,
@@ -46,6 +49,7 @@ export type DatabaseScope = typeof PostgresTarget.Type & {
   projectId: number;
   serviceId: string;
 };
+export type DatabaseEndpoint = Omit<DatabaseScope, "executionId" | "requestId">;
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 function denied() {
@@ -56,23 +60,25 @@ function denied() {
 // grant. Browser actions require the subsequent signed ready observation.
 export async function writer(
   tx: Tx,
-  target: DatabaseScope,
+  target: DatabaseScope | DatabaseEndpoint,
   image: string,
   grant?: string | { watch: string },
+  allowIdle = false,
 ) {
-  const {
-    ownerId,
-    projectId,
-    serviceId,
-    environmentId,
-    requestId,
-    executionId,
-  } = target;
+  const { ownerId, projectId, serviceId, environmentId } = target;
+  const exact = "requestId" in target ? target : undefined;
+  if (!exact && (!allowIdle || grant)) throw denied();
   const project = await lockProject(tx, ownerId, projectId);
   if (project.environmentId !== environmentId) throw denied();
+  // Read current terms without taking the account lock on every connected
+  // client's heartbeat. The stop and start claims lock and recheck the plan.
   const [service] = await tx
-    .select({ id: ProjectServices.id })
+    .select({ plan: UserAccounts.plan })
     .from(ProjectServices)
+    .innerJoin(
+      UserAccounts,
+      eq(UserAccounts.ownerId, ProjectServices.createdBy),
+    )
     .where(
       and(
         eq(ProjectServices.id, serviceId),
@@ -82,7 +88,7 @@ export async function writer(
         isNull(ProjectServices.retirement),
       ),
     )
-    .for("update");
+    .for("update", { of: ProjectServices });
   if (!service) throw denied();
   const key = and(
     eq(starts.ownerId, ownerId),
@@ -90,11 +96,12 @@ export async function writer(
     eq(starts.environmentId, environmentId),
     eq(starts.serviceId, serviceId),
     eq(starts.workload, "database"),
-    eq(starts.requestId, requestId),
-    eq(starts.state, "recovery"),
+    exact && !allowIdle ? eq(starts.requestId, exact.requestId) : undefined,
   );
   const [row] = await tx
     .select({
+      state: starts.state,
+      request: starts.requestId,
       run: starts.execution,
       hardware: starts.hardware,
       now: sql<number>`floor(extract(epoch from clock_timestamp())*1000)`.mapWith(
@@ -106,16 +113,24 @@ export async function writer(
     })
     .from(starts)
     .where(key)
+    .orderBy(desc(starts.createdAt))
+    .limit(1)
     .for("update");
   const run = row?.run;
   if (
     !row ||
+    (exact && row.request !== exact.requestId) ||
     !run?.postgres ||
     run.postgres.image !== image ||
-    run.executionId !== executionId ||
-    row.unavailable ||
-    row.expired ||
-    run.stopRequested
+    (exact && run.executionId !== exact.executionId) ||
+    row.unavailable
+  )
+    throw denied();
+  const sleeping =
+    allowIdle && !grant && row.state === "released" && confirmedIdleStop(run);
+  if (
+    !sleeping &&
+    (row.state !== "recovery" || row.expired || run.stopRequested)
   )
     throw denied();
   if (typeof grant === "object") {
@@ -129,11 +144,12 @@ export async function writer(
     )
       throw denied();
   } else if (
-    !run.postgresReady ||
-    !run.postgresQuota ||
-    run.state !== "running" ||
-    run.stage !== "ready" ||
-    row.expiredCheck
+    !sleeping &&
+    (!run.postgresReady ||
+      !run.postgresQuota ||
+      run.state !== "running" ||
+      run.stage !== "ready" ||
+      row.expiredCheck)
   ) {
     throw denied();
   }
@@ -147,11 +163,14 @@ export async function writer(
   const canConnect =
     usage?.pressure === "normal" || usage?.pressure === "warning";
   return {
-    key,
+    key: and(key, eq(starts.requestId, row.request)),
+    requestId: row.request,
+    sleeping,
     run,
     usage,
     canConnect,
     hardware: row.hardware,
+    plan: service.plan,
     scope: { ownerId, projectId, serviceId, environmentId },
   };
 }
@@ -183,6 +202,7 @@ const password = Effect.fnUntraced(function* (
             target,
             approval.image,
             grant,
+            !grant,
           );
           return postgresPassword(
             tx,
@@ -232,6 +252,12 @@ const version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PostgresCommand = Schema.Union([
   Schema.Struct({
     ...PostgresTarget.fields,
+    action: Schema.Literal("idle"),
+    version,
+    seconds: Schema.NullOr(Schema.Int),
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
     action: Schema.Literals(["password", "read"]),
   }),
   Schema.Struct({
@@ -273,11 +299,14 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const { scope, run, hardware, usage, canConnect } = await writer(
-          tx,
-          target,
-          approval.image,
-        );
+        const { key, scope, run, hardware, usage, canConnect, plan, sleeping } =
+          await writer(
+            tx,
+            target,
+            approval.image,
+            undefined,
+            input.action === "read" || input.action === "disable",
+          );
         if (!canConnect && input.action === "enable") throw denied();
         const policy = await currentPostgresAccess(
           tx,
@@ -286,7 +315,34 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
           custody,
           change,
         );
+        const prior = run.postgresIdle;
+        let idle = {
+          version: prior?.version ?? 0,
+          ...postgresIdlePolicy(plan, hardware.milliCu, prior?.seconds),
+        };
+        if (input.action === "idle") {
+          if (input.version !== idle.version)
+            throw new SecretError({ status: 409 });
+          const next = postgresIdlePolicy(
+            plan,
+            hardware.milliCu,
+            input.seconds,
+          );
+          if (
+            !next.canDisable ||
+            next.alwaysOn ||
+            next.seconds !== input.seconds
+          )
+            throw new SecretError({ status: 400 });
+          idle = { ...next, version: idle.version + 1 };
+          await tx
+            .update(starts)
+            .set({ execution: { ...run, postgresIdle: idle } })
+            .where(key);
+        }
         return {
+          sleeping,
+          idle,
           ...policy,
           storage: {
             limit: hardware.storageBytes,
@@ -535,6 +591,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
 export const initializePostgres = Effect.fn("initializePostgres")(function* (
   command: ExecutionCommand,
   open: Connection,
+  activity: PostgresActivity,
   volume: PostgresVolume = mountedPostgresVolume(command),
 ) {
   const lifetime = yield* Effect.scope;
@@ -547,12 +604,22 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
   const refresh = Effect.tryPromise({
     try: async () => {
       const storage = await measureStorage(monitor, command, volume);
-      await database.transaction(async (tx) => {
-        const { key, run } = await writer(tx, command, image, { watch: grant });
+      const elapsed = await activity.idleSeconds(monitor);
+      return database.transaction(async (tx) => {
+        const { key, run, hardware, plan } = await writer(tx, command, image, {
+          watch: grant,
+        });
         await tx
           .update(starts)
           .set({ execution: { ...run, postgresStorage: storage } })
           .where(key);
+        const { seconds } = postgresIdlePolicy(
+          plan,
+          hardware.milliCu,
+          run.postgresIdle?.seconds,
+        );
+        if (storage.pressure === "normal" && seconds && elapsed >= seconds)
+          return run.postgresIdle?.version ?? 0;
       });
     },
     catch: (error) => (error instanceof SecretError ? error : failure()),
@@ -567,6 +634,18 @@ export const initializePostgres = Effect.fn("initializePostgres")(function* (
     Effect.timeout("4 seconds"),
   );
   return Effect.forever(
-    Effect.sleep("500 millis").pipe(Effect.andThen(refresh)),
+    Effect.gen(function* () {
+      yield* Effect.sleep("500 millis");
+      const version = yield* refresh;
+      // Resume after a lost claim only once a fresh observation confirms
+      // this attachment still owns a writer with no stop in progress.
+      activity.resume();
+      if (version === undefined) return;
+      yield* suspendIdlePostgres(command, {
+        grant,
+        version,
+        confirm: (seconds) => activity.pauseIfIdle(monitor, seconds),
+      }).pipe(Effect.ignore);
+    }),
   );
 });

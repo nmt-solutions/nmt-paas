@@ -107,6 +107,7 @@ function status(
     leaseExpiresAt: execution.leaseExpiresAt,
     volumeId: execution.volumeId,
     postgres: execution.postgres?.version,
+    postgresStopReason: execution.postgresStopReason,
     state: checkState?.unavailable
       ? ("unavailable" as const)
       : checkState?.expiredCheck && execution.state === "running"

@@ -30,8 +30,8 @@ import { lockAccountPlan, recordAppUsage } from "./account";
 import { admitQueuedPushes } from "./automatic-releases";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { fresh } from "./node-enrollment";
-import { PostgresAdmission } from "./postgres-admission";
-import { catalog, planTerms } from "./platform-catalog";
+import { confirmedIdleStop, PostgresAdmission } from "./postgres-admission";
+import { catalog, planTerms, postgresIdlePolicy } from "./platform-catalog";
 import {
   observeProduction,
   overlapMs,
@@ -43,7 +43,12 @@ import {
   lockProject,
   ProjectUnavailable,
 } from "./project-definitions";
-import { assessCapacity, CancelRequest, utcMonth } from "./resource-starts";
+import {
+  assessCapacity,
+  CancelRequest,
+  reserve,
+  utcMonth,
+} from "./resource-starts";
 import {
   requireIdle,
   RuntimeEvidence,
@@ -85,6 +90,16 @@ type Operation = Omit<Input, "action"> & {
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
   retirement?: boolean;
+  wake?: {
+    requestId: string;
+    executionId: string;
+    authorize: (tx: Transaction, successor: ExecutionCommand) => Promise<void>;
+  };
+  idle?: {
+    grant: string;
+    version: number;
+    confirm: (seconds: number) => Promise<boolean>;
+  };
   serviceCommand?: typeof ServiceCommand.Type;
 };
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -544,6 +559,54 @@ async function acceptServiceCommand(
   return action === "start" ? null : { resizeHardware };
 }
 
+// A connection never queues a future start. Admission, the successor claim
+// and the final peer and credential checks must all commit together.
+async function reserveWake(
+  tx: Transaction,
+  ownerId: string,
+  input: Operation,
+  wake: NonNullable<Operation["wake"]>,
+  evidence: unknown,
+) {
+  const { service, account, request } = await authorize(
+    tx,
+    ownerId,
+    {
+      ...input,
+      requestId: wake.requestId,
+    },
+    false,
+  );
+  const run = request.execution;
+  if (
+    request.workload !== "database" ||
+    request.state !== "released" ||
+    run?.executionId !== wake.executionId ||
+    !confirmedIdleStop(run) ||
+    !isDeepStrictEqual(service.hardware, request.hardware)
+  )
+    throw new ProjectUnavailable();
+  await requireIdle(tx, service.id, "database");
+  const [next] = await tx
+    .insert(starts)
+    .values({
+      ownerId,
+      requestId: input.requestId,
+      projectId: request.projectId,
+      environmentId: request.environmentId,
+      serviceId: service.id,
+      workload: "database",
+      hardware: request.hardware,
+      plan: account.plan,
+      state: "waiting",
+      reason: "host",
+      deadline: sql`clock_timestamp() + ${limits.pendingCapacityDeadlineSeconds} * interval '1 second'`,
+    })
+    .returning();
+  if (!next || (await reserve(tx, next, evidence)).state !== "reserved")
+    throw new SizeUnavailable();
+}
+
 // Commit the quarantine and the exact operation before any grant leaves management.
 // A crashed caller can inspect or stop this identity, never issue another start.
 async function claim(
@@ -554,9 +617,38 @@ async function claim(
   evidence: unknown,
   approval: { image: string } | null,
 ) {
+  if (input.wake) await reserveWake(tx, ownerId, input, input.wake, evidence);
   const scope = await authorize(tx, ownerId, input, build);
   const { account, service, key, request } = scope;
   const { workload, hardware, allocation, nodeId } = request;
+  if (
+    input.action === "stop" &&
+    !input.idle &&
+    !input.retirement &&
+    !input.recovery &&
+    input.expectedSequence === undefined &&
+    request.execution?.postgresStopReason === "idle" &&
+    (request.state === "released" || request.execution.pending)
+  ) {
+    // The owner can withdraw automatic wake even while the broker awaits
+    // the signed detach. Preserve the pending operation and its accounting.
+    const [latest] = await tx
+      .select({ id: starts.requestId })
+      .from(starts)
+      .where(
+        and(eq(starts.serviceId, service.id), eq(starts.workload, "database")),
+      )
+      .orderBy(desc(starts.createdAt))
+      .limit(1);
+    if (latest?.id !== request.requestId) throw new ProjectUnavailable();
+    await tx
+      .update(starts)
+      .set({
+        execution: { ...request.execution, postgresStopReason: "manual" },
+      })
+      .where(key);
+    return null;
+  }
   let resize;
   if (input.serviceCommand) {
     const needsStop = await acceptServiceCommand(
@@ -604,6 +696,7 @@ async function claim(
     if (!isDeepStrictEqual(eligible, hardware)) throw new SizeUnavailable();
 
     let postgres: Execution["postgres"];
+    let postgresIdle: Execution["postgresIdle"];
     let retained: string | undefined;
     if (workload === "database") {
       if (!approval) throw new SizeUnavailable();
@@ -625,6 +718,7 @@ async function claim(
         const run = previous.execution;
         if (
           !run?.postgres ||
+          (input.wake && run.executionId !== input.wake.executionId) ||
           !run.cleanupReceipt ||
           previous.state !== "released" ||
           previous.ownerId !== ownerId ||
@@ -639,6 +733,15 @@ async function claim(
           throw new SizeUnavailable();
         retained = run.volumeId;
       }
+      const savedIdle = previous?.execution?.postgresIdle;
+      postgresIdle = {
+        version: savedIdle?.version ?? 0,
+        ...postgresIdlePolicy(
+          account.plan,
+          hardware.milliCu,
+          savedIdle?.seconds,
+        ),
+      };
       postgres = {
         version: "18.6",
         image: approval.image,
@@ -706,7 +809,8 @@ async function claim(
         : {}),
       operationId,
       executionId: randomUUID(),
-      ...(postgres && { postgres }),
+      ...(postgres && { postgres, postgresIdle }),
+      ...(input.wake && { postgresWakeFrom: input.wake.executionId }),
       volumeId: retained ?? request.release?.resume?.volumeId ?? randomUUID(),
       issuedAt: clock.now,
       expiresAt:
@@ -769,6 +873,52 @@ async function claim(
       state: "unknown",
     };
     if (action === "stop") {
+      if (previous.postgres) {
+        if (input.idle) {
+          const idle = postgresIdlePolicy(
+            account.plan,
+            hardware.milliCu,
+            previous.postgresIdle?.seconds,
+          );
+          const storage = previous.postgresStorage;
+          if (
+            !idle.seconds ||
+            (previous.postgresIdle?.version ?? 0) !== input.idle.version ||
+            previous.postgresGrant !== input.idle.grant ||
+            previous.postgres.image !== approval?.image ||
+            previous.pending ||
+            previous.stopRequested ||
+            previous.state !== "running" ||
+            previous.stage !== "ready" ||
+            !previous.postgresReady ||
+            !previous.postgresQuota ||
+            !previous.heartbeatAt ||
+            now >= previous.heartbeatAt + renewalMs ||
+            now >= Math.min(previous.leaseExpiresAt, previous.expiresAt) ||
+            storage?.pressure !== "normal" ||
+            now - storage.observedAt >= 5000 ||
+            !(await input.idle.confirm(idle.seconds))
+          )
+            throw new ProjectUnavailable();
+          execution.postgresStopReason = "idle";
+        } else if (input.retirement) {
+          execution.postgresStopReason = "retirement";
+        } else if (input.recovery || previous.recoveryOperator) {
+          execution.postgresStopReason = "administrative";
+        } else if (
+          previous.postgresStopReason &&
+          previous.postgresStopReason !== "idle"
+        ) {
+          execution.postgresStopReason = previous.postgresStopReason;
+        } else if (input.expectedSequence !== undefined) {
+          execution.postgresStopReason =
+            previous.postgresStorage?.pressure === "suspended"
+              ? "pressure"
+              : "lease";
+        } else {
+          execution.postgresStopReason = "manual";
+        }
+      }
       const reason = input.intent === "rollback" ? "owner" : "recovery";
       await rollback(tx, request, service, execution, reason);
       if (previous.production === "checking") {
@@ -887,6 +1037,7 @@ async function claim(
     .where(and(key, guard))
     .returning();
   if (!claimed) throw new SizeUnavailable();
+  if (input.wake) await input.wake.authorize(tx, command);
   return { command, publicKey: node.publicKey };
 }
 
@@ -1096,13 +1247,23 @@ const execute = Effect.fn("execute")(function* (
       result.runningMs !== undefined &&
       (run.postgres || request.release?.image)
     ) {
-      await recordAppUsage(
+      const exhausted = await recordAppUsage(
         tx,
         ownerId,
         run.issuedAt,
         request.hardware.milliCu,
         result.runningMs,
       );
+      // Exhaustion may coincide with the last idle interval. Preserve the
+      // independent stop even if the grant is replenished before reconnect.
+      if (exhausted && released.execution?.postgresStopReason === "idle") {
+        await tx
+          .update(starts)
+          .set({
+            execution: { ...released.execution, postgresStopReason: "quota" },
+          })
+          .where(key);
+      }
     }
     if (service.retirement) {
       if (!released) throw new DefinitionUnavailable();
@@ -1166,6 +1327,51 @@ const execute = Effect.fn("execute")(function* (
 
 export function checkExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, false);
+}
+
+export function wakePostgres(
+  target: {
+    ownerId: string;
+    projectId: number;
+    serviceId: string;
+    requestId: string;
+    executionId: string;
+  },
+  authorize: NonNullable<Operation["wake"]>["authorize"],
+) {
+  return execute(
+    target.ownerId,
+    {
+      action: "start",
+      projectId: target.projectId,
+      serviceId: target.serviceId,
+      requestId: randomUUID(),
+      wake: {
+        requestId: target.requestId,
+        executionId: target.executionId,
+        authorize,
+      },
+    },
+    false,
+  );
+}
+
+// Only the broker holding this exact writer grant can propose inactivity.
+export function suspendIdlePostgres(
+  command: ExecutionCommand,
+  idle: NonNullable<Operation["idle"]>,
+) {
+  return execute(
+    command.ownerId,
+    {
+      action: "stop",
+      projectId: command.projectId,
+      serviceId: command.serviceId,
+      requestId: command.requestId,
+      idle,
+    },
+    false,
+  );
 }
 
 export function stopRetiredExecution(
