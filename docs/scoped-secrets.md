@@ -5,8 +5,9 @@
 - The [console browser journey](console-status-and-logs.md) is primary.
   A synthetic owner creates and updates a secret from Projects, reloads,
   checks access and sees a safe denial after losing access. Check phone
-  layout, masked entry and metadata-only responses. Disable traces, video
-  and screenshots. The browser cannot establish encryption or lock ordering.
+  layout, masked entry, exact multiline paste and metadata-only responses.
+  Disable traces, video and screenshots. The browser cannot establish
+  encryption or lock ordering.
 - The console HTTP boundary checks session, service and input policy,
   including foreign IDs and attempts to request a value. It cannot establish
   durability or key custody.
@@ -23,6 +24,9 @@ In **Projects**, choose **Secrets** on a production service. Enter a public
 name and a private value, then choose **Save secret**. Names use letters,
 digits and underscores, start with a letter or underscore and have at most
 128 characters. Values are nonempty and limited to 16,384 UTF-16 code units.
+Paste a multiline value directly into **Secret value**. The form preserves
+line breaks, including a final newline, and keeps the value hidden. Choose
+**Clear** to discard the paste. An oversized paste is rejected in full.
 Use **Update** and **Save new version** to replace a value. A concurrent
 edit requires reviewing the latest version before trying again. If the
 reply is lost, reopen the dialog to inspect the saved version.

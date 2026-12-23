@@ -20,6 +20,36 @@ async function enterSecret(dialog: Locator) {
   });
 }
 
+async function expectEmptySecret(dialog: Locator) {
+  // On failure, report only a boolean and never the previous value.
+  const empty = await dialog
+    .getByLabel("Secret value")
+    .evaluate((field: HTMLInputElement) => field.value === "");
+  expect(empty).toBe(true);
+}
+
+async function pasteSecret(dialog: Locator, oversized = false) {
+  // Keep synthetic values local to the test, without touching the OS clipboard.
+  return dialog
+    .getByLabel("Secret value")
+    .evaluate((field: HTMLInputElement, tooLong) => {
+      const value = tooLong
+        ? "x".repeat(16_385)
+        : [crypto.randomUUID(), crypto.randomUUID(), ""].join("\n");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", value);
+      const paste = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      });
+      // Synthetic events lack the native paste default. Let the browser apply
+      // the password input's own value sanitization if paste was not handled.
+      if (field.dispatchEvent(paste)) field.value = value;
+      return value;
+    }, oversized);
+}
+
 test("an owner saves a production secret and sees only its metadata after reload", async ({
   page,
   consoleApp: { origin, db, host },
@@ -56,19 +86,44 @@ test("an owner saves a production secret and sees only its metadata after reload
     await expect(dialog).toContainText("ORCHARD_TOKEN");
     await expect(dialog).toContainText("Version 1");
     expect((await page.content()).includes(value)).toBe(false);
-    expect(
-      await dialog
-        .getByLabel("Secret value")
-        .evaluate((field: HTMLInputElement) => field.value === ""),
-    ).toBe(true);
+    await expectEmptySecret(dialog);
 
     await page.setViewportSize({ width: 375, height: 812 });
     const edit = dialog.getByRole("button", { name: "Update ORCHARD_TOKEN" });
     await expect(edit).toBeVisible();
     await edit.click();
-    const replacement = await enterSecret(dialog);
+    await pasteSecret(dialog, true);
+    await expectEmptySecret(dialog);
+    const validation = await dialog
+      .getByLabel("Secret value")
+      .evaluate((field: HTMLInputElement) => field.validationMessage);
+    expect(validation).toContain("16,384");
+    await pasteSecret(dialog);
+    await dialog.getByRole("button", { name: "Clear", exact: true }).click();
+    await expectEmptySecret(dialog);
+    await pasteSecret(dialog);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expectEmptySecret(dialog);
+    await edit.click();
+    const replacement = await pasteSecret(dialog);
+    await expect(dialog.getByText("Multiline value pasted")).toBeVisible();
+    const markup = await page.content();
+    expect(
+      replacement
+        .trim()
+        .split("\n")
+        .some((line) => markup.includes(line)),
+    ).toBe(false);
+    const intact = page
+      .waitForRequest(
+        (request) =>
+          request.url().endsWith("/secrets") && request.method() === "POST",
+      )
+      .then((request) => request.postDataJSON().value === replacement);
     await dialog.getByRole("button", { name: "Save new version" }).click();
+    expect(await intact).toBe(true);
     await expect(dialog).toContainText("Version 2");
+    await expectEmptySecret(dialog);
     await page.reload();
     await open.click();
     await expect(dialog).toContainText("Version 2");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { SecretList } from "@/services/scoped-secrets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +56,8 @@ function SecretForm({ url }: { url: string }) {
   const [error, setError] = useState("");
   const [verified, setVerified] = useState<Item>();
   const [editing, setEditing] = useState<Item>();
+  const pastedValue = useRef<string | null>(null);
+  const [multiline, setMultiline] = useState(false);
   const { data, isError, refetch } = useQuery({
     queryKey: ["secrets", url],
     async queryFn(): Promise<SecretList> {
@@ -77,10 +79,38 @@ function SecretForm({ url }: { url: string }) {
   if (!data)
     return <p className="text-sm text-muted-foreground">Loading secrets…</p>;
 
+  function clearPaste() {
+    pastedValue.current = null;
+    setMultiline(false);
+  }
+
   function edit(item?: Item) {
+    clearPaste();
     setEditing(item);
     setError("");
     setVerified(undefined);
+  }
+
+  function paste(event: ClipboardEvent<HTMLInputElement>) {
+    const field = event.currentTarget;
+    const text = event.clipboardData.getData("text/plain");
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    const length = field.value.length - (end - start) + text.length;
+    if (length > field.maxLength) {
+      event.preventDefault();
+      field.setCustomValidity("Use a value of up to 16,384 characters.");
+      field.reportValidity();
+      return;
+    }
+    if (!/[\r\n]/.test(text)) return;
+
+    // Password fields strip newlines. Keep this paste outside the rendered
+    // form and discard it on submit, cancellation or a change of secret.
+    event.preventDefault();
+    pastedValue.current =
+      field.value.slice(0, start) + text + field.value.slice(end);
+    setMultiline(true);
   }
 
   async function submit(body: string, check?: Item) {
@@ -132,8 +162,9 @@ function SecretForm({ url }: { url: string }) {
     const body = JSON.stringify({
       ...action,
       environmentId: data.environmentId,
-      value: fields.get("value"),
+      value: pastedValue.current ?? fields.get("value"),
     });
+    clearPaste();
     form.reset();
     void submit(body);
   }
@@ -216,17 +247,34 @@ function SecretForm({ url }: { url: string }) {
             />
           </label>
         )}
-        <label className="grid min-w-0 gap-1">
-          Secret value
-          <Input
-            name="value"
-            required
-            disabled={pending}
-            type="password"
-            autoComplete="new-password"
-            maxLength={16_384}
-          />
-        </label>
+        {multiline ? (
+          <div className="flex items-center justify-between gap-2">
+            <p role="status">Multiline value pasted</p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={clearPaste}
+            >
+              Clear
+            </Button>
+          </div>
+        ) : (
+          <label className="grid min-w-0 gap-1">
+            Secret value
+            <Input
+              name="value"
+              required
+              disabled={pending}
+              type="password"
+              autoComplete="new-password"
+              maxLength={16_384}
+              onPaste={paste}
+              onInput={(event) => event.currentTarget.setCustomValidity("")}
+            />
+          </label>
+        )}
         {error && (
           <p role="alert" className="text-destructive">
             {error}
