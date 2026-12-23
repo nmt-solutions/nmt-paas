@@ -39,25 +39,29 @@ export default function Dashboard() {
   );
   apps.sort((a, b) => (b.latest?.id ?? 0) - (a.latest?.id ?? 0));
 
-  if (!apps.length) {
+  if (!projects.data.length) {
     return (
       <section className="glass-panel p-8 text-center sm:py-16">
         <Box className="mx-auto size-7 text-primary" />
-        <h2 className="mt-4 text-xl font-semibold">No applications yet</h2>
+        <h2 className="mt-4 text-xl font-semibold">No projects yet</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          Choose a GitHub repository to deploy your first app.
+          Start with an empty project or choose services now.
         </p>
         <Button className="mt-6" asChild>
-          <Link href="/projects/new">Import repository</Link>
+          <Link href="/projects/new">Create project</Link>
         </Button>
       </section>
     );
   }
 
   const deployments = apps.flatMap((app) => app.deployments);
+  const services = projects.data.reduce(
+    (total, project) => total + project.services.length,
+    apps.length,
+  );
   const totals = [
     { label: "Projects", count: projects.data.length, icon: Folder },
-    { label: "Apps", count: apps.length, icon: Box },
+    { label: "Services", count: services, icon: Box },
     {
       label: "Deployments",
       count: deployments.length,
@@ -88,7 +92,9 @@ export default function Dashboard() {
       </dl>
       <section className="glass-panel">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-5 sm:px-7">
-          <h2 className="text-lg font-semibold sm:text-xl">Recent apps</h2>
+          <h2 className="text-lg font-semibold sm:text-xl">
+            {apps.length ? "Recent apps" : "Recent projects"}
+          </h2>
           <Link
             className="font-heading text-sm font-medium text-primary hover:underline"
             href="/projects"
@@ -97,6 +103,20 @@ export default function Dashboard() {
           </Link>
         </div>
         <ul className="divide-y">
+          {!apps.length &&
+            projects.data.slice(0, 5).map((project) => (
+              <li
+                key={project.id}
+                className="flex items-center justify-between gap-3 px-5 py-5 sm:px-7"
+              >
+                <span className="font-brand font-medium">{project.name}</span>
+                <span className="shrink-0 text-sm text-muted-foreground">
+                  {project.services.length === 1
+                    ? "1 service"
+                    : `${project.services.length} services`}
+                </span>
+              </li>
+            ))}
           {apps.slice(0, 5).map((app) => (
             <li key={app.id}>
               <Link

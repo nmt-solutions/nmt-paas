@@ -1,6 +1,12 @@
 "use client";
 
-import { ArrowUpRight, Loader2, MoreVertical, Trash2 } from "lucide-react";
+import {
+  ArrowUpRight,
+  Loader2,
+  MoreVertical,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
@@ -18,6 +24,8 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { deploymentStatusLabel } from "@/utils/deployment-status";
 import { ProjectRetirementPanel } from "@/components/projects/project-retirement-panel";
+import { ServiceRow } from "@/components/projects/service-fields";
+import { AddServices } from "@/components/projects/add-services";
 
 const ProjectsPage = () => {
   const trpc = useTRPC();
@@ -28,6 +36,8 @@ const ProjectsPage = () => {
     isError,
     refetch,
   } = useQuery(trpc.project.list.queryOptions());
+  const [selectedId, setSelectedId] = useState<number>();
+  const selected = projects?.find((project) => project.id === selectedId);
   const [deletingProjectIds, setDeletingProjectIds] = useState<number[]>([]);
   const [projectToDelete, setProjectToDelete] = useState<{
     id: number;
@@ -53,7 +63,7 @@ const ProjectsPage = () => {
         <div className="glass-panel px-5 py-14 text-center">
           <h2 className="text-xl font-semibold">No projects yet</h2>
           <Button asChild className="mt-5">
-            <Link href="/projects/new">Import repository</Link>
+            <Link href="/projects/new">Create project</Link>
           </Button>
         </div>
       ) : (
@@ -61,12 +71,24 @@ const ProjectsPage = () => {
           {projects.map((project) => (
             <section
               key={project.id}
+              aria-labelledby={`project-${project.id}`}
               className="glass-panel min-w-0 p-5 sm:p-6"
             >
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="mt-1 text-xl font-semibold">{project.name}</h2>
-                </div>
+                <h2
+                  id={`project-${project.id}`}
+                  className="mt-1 min-w-0 flex-1 text-xl font-semibold"
+                >
+                  {project.name}
+                </h2>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedId(project.id)}
+                >
+                  <Plus />
+                  Add service
+                </Button>
                 {isPending && deletingProjectIds.includes(project.id) ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
@@ -101,6 +123,14 @@ const ProjectsPage = () => {
                 )}
               </div>
               <div className="mt-4 space-y-2">
+                {!project.apps.length && !project.services.length && (
+                  <p className="text-sm text-muted-foreground">
+                    No services yet
+                  </p>
+                )}
+                {project.services.map((service) => (
+                  <ServiceRow key={service.id} service={service} />
+                ))}
                 {project.apps.map((app) => {
                   const latest = [...app.deployments].sort(
                     (a, b) => b.id - a.id,
@@ -129,11 +159,17 @@ const ProjectsPage = () => {
         </div>
       )}
       <ProjectRetirementPanel />
+      {!isError && selected && (
+        <AddServices
+          project={selected}
+          onClose={() => setSelectedId(undefined)}
+        />
+      )}
       <ConfirmDialog
         open={Boolean(projectToDelete)}
         onOpenChange={(open) => !open && setProjectToDelete(null)}
         title={`Delete ${projectToDelete?.name ?? "project"}?`}
-        description="This removes the project and its apps. If cleanup stops, you can retry it here."
+        description="This removes the project and its services. If cleanup stops, you can retry it here."
         confirmLabel="Delete project"
         pending={isPending}
         onConfirm={() => {

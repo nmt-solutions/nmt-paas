@@ -14,6 +14,19 @@ const freePlan = {
   name: "Free",
   catalogVersion: "2026-11-07.3",
   monthlyCuHours: 200,
+  limits: {
+    maxActiveCu: 4,
+    maxSteadyLongLivedCu: 3,
+    maxConcurrentBuilds: 1,
+    maxConcurrentTasksAndHooks: 1,
+    maxPersistentDataBytes: 2_000_000_000,
+    maxArtifactAndTaskObjectBytes: 2_000_000_000,
+    maxBackupObjectBytes: 8_000_000_000,
+    maxActiveScratchBytes: 3_000_000_000,
+    monthlyPublicEgressBytes: 5_000_000_000,
+    serviceCreationsPerHour: 10,
+    managementRequestsPerMinute: 120,
+  },
 };
 const milliCuMsPerCuHour = 3_600_000_000;
 
@@ -78,6 +91,7 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
 
   return {
     plan: grant.plan,
+    limits: freePlan.limits,
     includedCuHours: grant.included / milliCuMsPerCuHour,
     usedCuHours: grant.used / milliCuMsPerCuHour,
     monthStart,

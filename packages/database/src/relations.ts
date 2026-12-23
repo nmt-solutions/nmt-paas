@@ -7,6 +7,7 @@ import {
   EnvVars,
   AppDomains,
   Projects,
+  ProjectServices,
   FrameworkConfig,
   GithubAppInstallations,
 } from "./schema";
@@ -21,11 +22,20 @@ export const relations = defineRelations(
     FrameworkConfig,
     GithubAppInstallations,
     Projects,
+    ProjectServices,
   },
   (r) => ({
     Projects: {
       apps: r.many.Apps(),
+      services: r.many.ProjectServices(),
       envVars: r.many.EnvVars(),
+    },
+
+    ProjectServices: {
+      project: r.one.Projects({
+        from: r.ProjectServices.projectId,
+        to: r.Projects.id,
+      }),
     },
 
     Apps: {

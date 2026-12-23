@@ -1,9 +1,13 @@
 import NewProject from "@/components/repositories/new-project";
+import { CreateProject } from "@/components/projects/create-project";
 
 export default function NewProjectPage() {
   return (
-    <div className="glass-panel mx-auto w-full max-w-3xl p-2 sm:p-4">
-      <NewProject />
+    <div className="mx-auto w-full max-w-3xl space-y-5">
+      <CreateProject />
+      <div className="glass-panel p-2 sm:p-4">
+        <NewProject />
+      </div>
     </div>
   );
 }
