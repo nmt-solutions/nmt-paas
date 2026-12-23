@@ -48,6 +48,20 @@ export async function providers() {
       res.json(target.sign(req.body));
     },
   );
+  node.use(
+    "/node/executions",
+    nodeAuth(verificationKey),
+    (req: express.Request, res: express.Response) => {
+      const reply = workload.execute(req.body);
+      const lost = workload.failure === "lost-" + req.body.action;
+      workload.failure = null;
+      if (lost) {
+        res.destroy();
+        return;
+      }
+      res.json(reply);
+    },
+  );
   node.use("/node", nodeAuth(verificationKey), nodeRouter(runtime.docker));
   const volumes = new Set(["finance-db"]);
   const loseReply = new Set<string>();

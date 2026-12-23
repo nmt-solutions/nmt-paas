@@ -2,6 +2,10 @@ import { getUserProjects } from "@repo/database/access-layer/project.dal";
 import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import {
+  checkExecution,
+  ExecutionRequest,
+} from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
 import {
   CancelRequest,
@@ -163,6 +167,22 @@ export const projectRouter = createTRPCRouter({
           Effect.mapError(definitionError),
         ),
         { signal },
+      );
+    }),
+
+  checkExecution: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ExecutionRequest, strict))
+    .mutation(({ ctx, input }) => {
+      if (input.action === "start" && !activation.publicWorkloads) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Public workload admission is closed.",
+        });
+      }
+      return Effect.runPromise(
+        checkExecution(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
       );
     }),
 

@@ -61,6 +61,22 @@ test("a Free grant does not open public workload admission", async ({
   consoleApp: { origin },
 }) => {
   await openConsole(page, origin);
+  const check = await page.request.post(
+    origin + "/api/trpc/project.checkExecution",
+    {
+      headers: { Origin: origin },
+      data: {
+        json: {
+          projectId: 1,
+          serviceId: crypto.randomUUID(),
+          requestId: crypto.randomUUID(),
+          action: "start",
+        },
+      },
+    },
+  );
+  expect(check.status()).toBe(403);
+
   for (const path of [
     "deployment.deploy",
     "app.redeploy",

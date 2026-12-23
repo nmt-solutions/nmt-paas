@@ -1,4 +1,9 @@
-import { generateKeyPairSync, sign } from "node:crypto";
+import {
+  generateKeyPairSync,
+  sign,
+  randomUUID,
+  randomBytes,
+} from "node:crypto";
 
 // Independent disposable node identity. Never use the management signing key here.
 export function testNode() {
@@ -21,7 +26,44 @@ export function testNode() {
     diskBytes: 100_000_000_000,
     diskAvailableBytes: 80_000_000_000,
   };
+  type Guest = import("@repo/api-sdk/node-execution").ExecutionCommand & {
+    bootId: string;
+    credentialId: string;
+  };
+  const vms = new Map<string, Guest>();
   return {
+    vms,
+    failure: null as null | "lost-start" | "lost-stop" | "limits",
+    execute(scope: import("@repo/api-sdk/node-execution").ExecutionCommand) {
+      const id = scope.executionId;
+      if (scope.action === "start" && !vms.has(id)) {
+        vms.set(id, {
+          ...scope,
+          bootId: randomUUID(),
+          credentialId: randomBytes(32).toString("hex"),
+        });
+      }
+      if (scope.action === "stop") vms.delete(id);
+      if (this.failure === "limits") vms.delete(id);
+      const guest = vms.get(id);
+      const observation = guest
+        ? {
+            state: "running",
+            bootId: guest.bootId,
+            credentialId: guest.credentialId,
+          }
+        : {
+            state: this.failure === "limits" ? "failed" : "stopped",
+            cleaned: true,
+          };
+      const report = JSON.stringify({ scope, observation });
+      const signature = sign(
+        null,
+        Buffer.from("nmt-execution-v1\n" + report),
+        key.privateKey,
+      );
+      return { report, signature: signature.toString("base64url") };
+    },
     publicKey: key.publicKey
       .export({ type: "spki", format: "der" })
       .subarray(-32)

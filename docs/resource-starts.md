@@ -91,12 +91,11 @@ verify the resulting totals fit. Preflight available bytes remain a separate
 conservative bound. Retained data counts until confirmed reclamation.
 
 Only `waiting` expires. A `reserved` row has never issued execution authority.
-Retirement can release these unissued holds. Before execution is introduced,
-the handoff must atomically fence ordinary cancellation and retirement and
-revalidate authority, eligibility, capacity and allowance. A `recovery` row
-continues to consume capacity and blocks disposable initialization. Neither
-lost heartbeats nor revocation establish termination. Stop or fencing evidence
-and actual metering belong to the later execution and recovery work.
+Retirement can release these unissued holds. A [bounded VM check](bounded-executions.md)
+revalidates the reservation before handing it to the node. Its `recovery`
+row holds capacity even while running, blocks disposable initialization
+and keeps the owner's stop and inspect controls available until cleanup.
+Neither lost heartbeats nor revocation establish termination.
 
 Run `npm run test:console` at the root. With a disposable loopback
 `AUTH_TEST_DATABASE_URL`, run `npm run test:capacity --workspace web` and

@@ -60,6 +60,8 @@ type ConsoleWorker = {
     | "import"
     | "hardware"
     | "secrets"
+    | "kvm"
+    | "execution"
     | "capacity";
 };
 
@@ -94,16 +96,42 @@ export const test = base.extend<object, ConsoleWorker>({
             JSON.stringify({
               workos: true,
               publicWorkloads:
-                integrations === "import" || integrations === "capacity",
+                integrations === "import" ||
+                integrations === "capacity" ||
+                integrations === "execution" ||
+                integrations === "kvm",
             }),
           );
         }
 
-        if (integrations === "hardware" || integrations === "capacity") {
+        if (
+          integrations === "hardware" ||
+          integrations === "capacity" ||
+          integrations === "execution"
+        ) {
           const { fixtureEvidence } = await import("../hardware-evidence");
+          const review = fixtureEvidence();
+          if (integrations === "execution") {
+            const free = review.profiles.find(
+              (profile) => profile.workload === "task-attempt",
+            )!;
+            review.profiles.push({
+              ...free,
+              workload: "customer-hook-attempt",
+            });
+          }
           await writeFile(
             join(dir, "src/config/hardware-evidence.json"),
-            JSON.stringify(fixtureEvidence()),
+            JSON.stringify(review),
+          );
+        }
+
+        // Only the explicit KVM suite uses an independently reviewed profile
+        // file and private tunnel. Never substitute the loopback runtime.
+        if (integrations === "kvm") {
+          await cp(
+            "/etc/nmt/check-hardware.json",
+            join(dir, "src/config/hardware-evidence.json"),
           );
         }
 
@@ -185,8 +213,14 @@ export const test = base.extend<object, ConsoleWorker>({
             DEV_DATABASE_URL: databaseURL,
             PROD_DATABASE_URL: databaseURL,
             BASE_DOMAIN: "example.invalid",
-            NODE_SIGNING_KEY: signingKey,
-            API_BASE_URL: `http://127.0.0.1:${address.port}`,
+            NODE_SIGNING_KEY:
+              integrations === "kvm"
+                ? process.env.NODE_SIGNING_KEY
+                : signingKey,
+            API_BASE_URL:
+              integrations === "kvm"
+                ? process.env.API_BASE_URL
+                : `http://127.0.0.1:${address.port}`,
             WORKOS_CLIENT_ID: "client_console",
             WORKOS_API_KEY: "sk_fixture",
             WORKOS_COOKIE_PASSWORD: randomBytes(32).toString("hex"),

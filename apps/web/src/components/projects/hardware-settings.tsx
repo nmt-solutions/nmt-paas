@@ -171,12 +171,17 @@ function HardwareForm({
       </p>
       {current.isError ? (
         <p role="alert">Start status unavailable.</p>
-      ) : start?.state === "recovery" ? (
+      ) : start?.state === "recovery" && !start.execution ? (
         <p role="status">Recovery required · Hardware held</p>
       ) : (
         current.isSuccess &&
-        (active || (activation.publicWorkloads && available && !editing)) && (
+        (active ||
+          start?.state === "recovery" ||
+          (activation.publicWorkloads && available && !editing)) && (
           <StartControls
+            allowCheck={
+              service.kind !== "database" && activation.publicWorkloads
+            }
             target={target}
             selection={selection}
             start={current.data}
@@ -289,11 +294,13 @@ function HardwareForm({
 }
 
 function StartControls({
+  allowCheck,
   target,
   selection,
   start,
   refresh,
 }: {
+  allowCheck: boolean;
   target: { projectId: number; serviceId: string; hook: boolean };
   selection: ServiceHardware;
   start: inferRouterOutputs<AppRouter>["project"]["startStatus"];
@@ -306,14 +313,49 @@ function StartControls({
   const cancel = useMutation(
     trpc.project.cancelStart.mutationOptions({ onSettled: refresh }),
   );
-  const busy = request.isPending || cancel.isPending;
-  const error = request.error ?? cancel.error;
+  const check = useMutation(
+    trpc.project.checkExecution.mutationOptions({ onSettled: refresh }),
+  );
+  const busy = request.isPending || cancel.isPending || check.isPending;
+  const error = request.error ?? cancel.error ?? check.error;
+  const execution = start?.execution;
+  const held = start?.state === "recovery";
+  function act(action: "start" | "inspect" | "stop") {
+    if (start) check.mutate({ ...target, requestId: start.requestId, action });
+  }
   const active = start?.state === "reserved" || start?.state === "waiting";
 
   return (
     <div className="grid gap-2 border-b pb-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {active ? (
+        {held && execution ? (
+          <>
+            <p role="status">
+              {execution.state === "running"
+                ? "VM running · Check only"
+                : "Unconfirmed · Hardware held"}
+            </p>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => act("inspect")}
+              >
+                Inspect
+              </Button>
+              <Button
+                size="sm"
+                type="button"
+                disabled={busy}
+                onClick={() => act("stop")}
+              >
+                Stop VM
+              </Button>
+            </div>
+          </>
+        ) : active ? (
           <>
             <div>
               <p role="status">
@@ -333,6 +375,16 @@ function StartControls({
                 </p>
               )}
             </div>
+            {allowCheck && start.state === "reserved" && (
+              <Button
+                size="sm"
+                type="button"
+                disabled={busy}
+                onClick={() => act("start")}
+              >
+                Start VM check
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -354,7 +406,12 @@ function StartControls({
                 "Compute allowance exhausted · "}
               {start?.reason === "size" && "Size unavailable · "}
               {start?.state === "expired" && "Wait expired · "}
-              {start?.state === "released" && "Reservation released · "}
+              {execution?.state === "failed" &&
+                "VM check failed · Cleaned up · "}
+              {execution?.state === "stopped" && "VM stopped · "}
+              {start?.state === "released" &&
+                !execution &&
+                "Reservation released · "}
               Not running
             </p>
             {start?.reason === "allowance" && (
@@ -382,6 +439,31 @@ function StartControls({
           </>
         )}
       </div>
+      {allowCheck && start?.state === "reserved" && (
+        <p className="text-xs text-muted-foreground">
+          Checks isolation for up to two minutes. Your code and data stay
+          untouched.
+        </p>
+      )}
+      {execution && (
+        <details className="min-w-0 text-xs text-muted-foreground">
+          <summary className="cursor-pointer">Execution details</summary>
+          <dl className="mt-2 grid gap-1">
+            <dt>Execution</dt>
+            <dd className="break-all font-mono">{execution.executionId}</dd>
+            {execution.bootId && (
+              <>
+                <dt>Guest boot</dt>
+                <dd className="break-all font-mono">{execution.bootId}</dd>
+              </>
+            )}
+            <dt>Temporary volume</dt>
+            <dd className="break-all font-mono">{execution.volumeId}</dd>
+            <dt>Time limit</dt>
+            <dd>{new Date(execution.expiresAt).toLocaleString()}</dd>
+          </dl>
+        </details>
+      )}
       {error && (
         <p role="alert" className="text-destructive">
           {error.message}

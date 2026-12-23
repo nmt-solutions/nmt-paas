@@ -99,12 +99,13 @@ export function startDemand(request: Start, evidence: unknown) {
   const terms = planTerms(request.plan);
   const { hardware, workload } = request;
   const profiles = Option.getOrUndefined(decodeEvidence(evidence))?.profiles;
-  const measurements = profiles?.find(
+  const report = profiles?.find(
     (item) =>
       item.workload === workload &&
       item.profileId === hardware.profileId &&
       item.storageBytes === hardware.storageBytes,
-  )?.measurements;
+  );
+  const measurements = report?.measurements;
   if (!measurements) return null;
 
   const { p99 } = measurements;
@@ -165,6 +166,7 @@ export function startDemand(request: Start, evidence: unknown) {
   };
 
   return {
+    storageVerified: report.passed.includes("P07"),
     hostId: measurements.hostId,
     bundleDigest: measurements.bundleDigest,
     platform,

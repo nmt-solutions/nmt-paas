@@ -28,6 +28,17 @@ export type PhysicalReservation = {
   protectedBytes: number;
 };
 
+export type Execution = {
+  executionId: string;
+  volumeId: string;
+  operationId: string;
+  expiresAt: number;
+  issuedAt: number;
+  state: "unknown" | "running" | "stopped" | "failed";
+  bootId?: string;
+  credentialId?: string;
+};
+
 export const ResourceStarts = pgTable(
   "ResourceStarts",
   {
@@ -71,11 +82,27 @@ export const ResourceStarts = pgTable(
     deadline: timestamp({ withTimezone: true }).notNull(),
     plan: text().notNull(),
     nodeId: uuid().references(() => WorkloadNodes.id),
+    execution: jsonb().$type<Execution>(),
     nodeRevision: integer(),
     allocation: jsonb().$type<PhysicalReservation>(),
   },
   (start) => [
     primaryKey({ columns: [start.ownerId, start.requestId] }),
+    uniqueIndex("unique_execution").on(
+      sql`(${start.execution}->>'executionId')`,
+    ),
+    uniqueIndex("unique_volume").on(sql`(${start.execution}->>'volumeId')`),
+    uniqueIndex("unique_boot").on(sql`(${start.execution}->>'bootId')`),
+    uniqueIndex("unique_guest_credential").on(
+      sql`(${start.execution}->>'credentialId')`,
+    ),
+    check(
+      "execution_hold",
+      sql`${start.execution} is null or (
+      (${start.state} = 'recovery' and ${start.execution}->>'state' in ('unknown','running')) or
+      (${start.state} = 'released' and ${start.execution}->>'state' in ('stopped','failed'))
+    )`,
+    ),
     index("start_history").on(start.serviceId, start.workload, start.createdAt),
     index("pending_starts")
       .on(start.deadline)

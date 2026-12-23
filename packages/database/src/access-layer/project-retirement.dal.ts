@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { Client } from "pg";
 import { database } from "..";
 import env from "../env/vars";
@@ -67,6 +67,20 @@ export async function deactivateOwnedProject(
         )
         .for("update");
       if (!project) return undefined;
+      // Keep the active owner's inspect/stop path reachable until the node
+      // confirms cleanup. The exclusive lifecycle lock excludes new claims.
+      const [issued] = await tx
+        .select({ id: ResourceStarts.requestId })
+        .from(ResourceStarts)
+        .where(
+          and(
+            eq(ResourceStarts.projectId, project.id),
+            eq(ResourceStarts.state, "recovery"),
+            isNotNull(ResourceStarts.execution),
+          ),
+        )
+        .limit(1);
+      if (issued) throw new Error("Execution cleanup pending");
       // These holds have never issued execution authority. Keep uncertain
       // reservations and retained volumes, even after project retirement.
       await tx

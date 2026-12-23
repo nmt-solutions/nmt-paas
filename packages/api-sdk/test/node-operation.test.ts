@@ -151,3 +151,86 @@ test("preflight accepts only a fresh receipt signed by the pinned host for that 
     assert.equal(await check(), null);
   }
 });
+
+test("execution receipts require the right node, scope, independent identities and proof of cleanup", async (t) => {
+  const approved = testNode();
+  const rogue = testNode();
+  const command = {
+    action: "start" as const,
+    operationId: crypto.randomUUID(),
+    nodeId: crypto.randomUUID(),
+    operatorId: "operator",
+    hostId: "a".repeat(64),
+    bundleDigest: "b".repeat(64),
+    ownerId: "user",
+    projectId: 1,
+    serviceId: crypto.randomUUID(),
+    environmentId: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    workload: "task-attempt" as const,
+    executionId: crypto.randomUUID(),
+    volumeId: crypto.randomUUID(),
+    issuedAt: 1,
+    expiresAt: 120001,
+    cpuMillicores: 500,
+    memoryBytes: 256000000,
+    storageBytes: 256000000,
+    hostCpuMillicores: 750,
+    hostMemoryBytes: 1329741824,
+    filesystemBytes: 67108864,
+    maxPids: 128,
+    maxOpenFiles: 1024,
+    logRate: 100000,
+    logBytes: 10000000,
+  };
+  let reply = rogue.execute(command);
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    assert.equal(req.url, "/api/v1/node/executions");
+    assert.ok(req.headers.authorization?.startsWith("NMT "));
+    await json(req);
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(reply));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
+  });
+  const { requestExecution } = await import("../src/node-execution");
+  const start = () =>
+    Effect.runPromise(requestExecution(command, approved.publicKey));
+  assert.equal(await start(), null);
+  reply = approved.execute({ ...command, volumeId: crypto.randomUUID() });
+  assert.equal(await start(), null);
+  reply = approved.execute(command);
+  assert.equal((await start())?.state, "running");
+  const stop = {
+    ...command,
+    action: "stop" as const,
+    operationId: crypto.randomUUID(),
+  };
+  assert.equal(
+    await Effect.runPromise(requestExecution(stop, approved.publicKey)),
+    null,
+  );
+  reply = approved.execute(stop);
+  assert.deepEqual(
+    await Effect.runPromise(requestExecution(stop, approved.publicKey)),
+    { state: "stopped", cleaned: true },
+  );
+  const shared = { ...command, volumeId: command.executionId };
+  reply = approved.execute(shared);
+  assert.equal(
+    await Effect.runPromise(requestExecution(shared, approved.publicKey)),
+    null,
+  );
+});
