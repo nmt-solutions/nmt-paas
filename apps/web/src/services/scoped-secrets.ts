@@ -99,6 +99,7 @@ export const SecretCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("revoke"),
     ...reference,
+    backupVersion: Schema.optional(reference.version),
   }),
   Schema.Struct({
     action: Schema.Literal("recover"),
@@ -733,8 +734,9 @@ async function manageBackup(
     .where(and(owned(scope), eq(secrets.id, command.id)));
   if (!row) throw new SecretError({ status: 404 });
   const { local, envelope } = row;
-  const expectedVersion =
-    command.action === "recover" ? command.backupVersion : command.version;
+  // Pin both copies. A stale form that has never seen the newer backup
+  // cannot revoke it, even if it matches the restored local version.
+  const expectedVersion = command.backupVersion ?? command.version;
   if (
     local.revokedAt ||
     local.version !== command.version ||
@@ -753,7 +755,7 @@ async function manageBackup(
   if (command.action === "revoke") {
     await tx
       .update(secrets)
-      .set({ revokedAt: sql`statement_timestamp()` })
+      .set({ version: backup.version, revokedAt: sql`statement_timestamp()` })
       .where(and(owned(scope), eq(secrets.id, local.id)));
     const event = await audit(tx, scope, "revoke", backup);
     return custody.revoke(backup, event);

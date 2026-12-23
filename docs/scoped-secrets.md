@@ -7,8 +7,9 @@
   private bindings, reloads, checks access and sees denials for a sibling
   service and after losing ownership. Check desktop and phone layouts,
   masked entry, exact private multiline paste and rejection of pastes that
-  would be truncated or joined in a single-line field. Disable traces, screenshots and
-  video. This cannot establish encryption, lock ordering or disposal.
+  would be truncated or joined in a single-line field. Disable traces,
+  screenshots and video. This cannot establish encryption, lock ordering
+  or disposal.
 - The authenticated HTTP route checks session, scope, service kind, command
   validation, metadata-only private reads and safe errors. It cannot prove
   persistence or key custody.
@@ -23,17 +24,21 @@
 
 ### Rotation and recovery (Story 15)
 
-- The primary browser journey rotates a key, tries a stale check, revokes
-  access and reloads the consumer and recovery status. It cannot establish
+- The primary browser journey opens the actions menu on desktop and phone,
+  rotates a key, tries a stale check, revokes access from a stale restore
+  and reloads the consumer and recovery status. It cannot establish
   independent custody or termination of a running workload.
 - The authenticated secrets API checks scope, stale commands, safe replies
   and denial after revocation. It cannot prove concurrency or recovery.
 - Disposable PostgreSQL and the one-use delivery adapter exercise competing
-  changes, audit failure, interrupted operations and stale restored data
-  against current authority. They cannot establish live provider behavior.
+  changes, audit failure, interrupted operations and revocation from a
+  stale restore with no decryption key. They cannot establish live
+  provider behavior.
 - The custody and artifact adapters use separately held synthetic keys and
   identified disposable resources to check recovery, failed cleanup and
   preservation of unrelated copies. They cannot prove external erasure.
+- The authenticated initialization workflow must reject an incomplete
+  inventory after an application restore, before any host work or removal.
 
 ## Owner workflow
 
@@ -62,8 +67,9 @@ access setting. Use a separate credential for each purpose.
 | Server runtime | Frontend, backend      | Server process only                                                       |
 | Job tasks      | Job                    | Task execution only                                                       |
 
-**Access** creates a new version with the same value and a different
-consumer. **Update** replaces the value and keeps its binding. A concurrent
+Use the **More actions** menu for access changes, key rotation and
+revocation. **Access** creates a new version with the same value and a
+different consumer. **Update** replaces the value and keeps its binding. A concurrent
 edit requires reviewing the latest version before retrying. If a reply is
 lost, reopen the dialog to inspect the saved version. Neither action starts
 or changes a workload. NMT credentials for identity, source access, image
@@ -91,6 +97,9 @@ A saved binding, submitted operation ID or client credential is insufficient.
   verification and recovery. It removes the independent recovery copy
   and leaves an enduring revocation record. This works even if the
   current envelope is damaged or the decryption key is unavailable.
+  After a stale restore, review the backup version and affected consumer
+  in the confirmation. You can revoke it without restoring the value.
+  A form opened before the rotation cannot revoke the new version.
   Use a new name for a replacement after revocation. No operation
   recalls values a recipient already copied.
 
@@ -109,6 +118,9 @@ blocks access. [Disposable initialization](disposable-targets.md) checks
 both parents, removes public rows, counts each secret once and removes
 all its versions. The independent store must match every scoped secret,
 service and version before it retires the corresponding recovery copies.
+Initialization checks for unlisted active backups even when the restored
+project has no secrets. An outage or mismatch stops cleanup. Reconcile
+any missing records before retrying the approved operation.
 If the application commit then fails, retry the same approved cleanup.
 
 The HTTP route requires an authenticated management session and rejects

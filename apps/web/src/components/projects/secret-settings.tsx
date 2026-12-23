@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { EllipsisVerticalIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { SecretList } from "@/services/scoped-secrets";
 import { allowedConsumers } from "@/utils/secret-consumers";
@@ -14,6 +15,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 export function SecretSettings({
   projectId,
@@ -84,11 +92,10 @@ function confirmationCopy({ action, item }: Confirmation) {
       button: "Confirm rotation",
     };
   }
-  const impact = item.consumer
-    ? accessLabels[item.consumer] + " will lose access. "
-    : "";
+  const consumer = item.backup?.consumer ?? item.consumer;
+  const impact = consumer ? accessLabels[consumer] + " will lose access. " : "";
   return {
-    title: `Revoke ${item.name}?`,
+    title: `Revoke ${item.name} version ${item.backup?.version ?? item.version}?`,
     description:
       impact +
       "This cannot be undone. Revoke the credential at its issuer too.",
@@ -332,7 +339,7 @@ function SecretForm({ url }: { url: string }) {
                   key={item.id}
                   className="flex flex-wrap items-center gap-1 py-2"
                 >
-                  <div className="mb-1 min-w-0 basis-full">
+                  <div className="min-w-0 basis-full space-y-0.5 sm:flex-1">
                     <p className="font-medium wrap-anywhere">{item.name}</p>
                     <p className="text-xs text-muted-foreground">
                       Version {item.version}
@@ -352,15 +359,26 @@ function SecretForm({ url }: { url: string }) {
                       )}
                   </div>
                   {item.backup && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      aria-label={`Recover ${item.name}`}
-                      onClick={() => confirm("recover", item)}
-                    >
-                      Recover
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={pending}
+                        aria-label={`Recover ${item.name}`}
+                        onClick={() => confirm("recover", item)}
+                      >
+                        Recover
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending}
+                        aria-label={`Revoke ${item.name}`}
+                        onClick={() => confirm("revoke", item)}
+                      >
+                        Revoke
+                      </Button>
+                    </>
                   )}
                   {(item.recovery === "saved" ||
                     item.recovery === "recovered") && (
@@ -385,17 +403,6 @@ function SecretForm({ url }: { url: string }) {
                       >
                         Check
                       </Button>
-                      {options.length > 0 && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={pending}
-                          aria-label={`Access for ${item.name}`}
-                          onClick={() => edit(item, true)}
-                        >
-                          Access
-                        </Button>
-                      )}
                       <Button
                         size="sm"
                         variant="outline"
@@ -405,30 +412,40 @@ function SecretForm({ url }: { url: string }) {
                       >
                         Update
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={pending}
-                        aria-label={`Rotate key for ${item.name}`}
-                        onClick={() => confirm("rotate", item)}
-                      >
-                        Rotate key
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={pending}
+                            aria-label={`More actions for ${item.name}`}
+                            title="More actions"
+                          >
+                            <EllipsisVerticalIcon />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {options.length > 0 && (
+                            <DropdownMenuItem onSelect={() => edit(item, true)}>
+                              Access
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            onSelect={() => confirm("rotate", item)}
+                          >
+                            Rotate key
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => confirm("revoke", item)}
+                          >
+                            Revoke
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </>
                   )}
-                  {!item.revokedAt &&
-                    item.recovery !== "unavailable" &&
-                    (!item.backup || item.backup.version === item.version) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={pending}
-                        aria-label={`Revoke ${item.name}`}
-                        onClick={() => confirm("revoke", item)}
-                      >
-                        Revoke
-                      </Button>
-                    )}
                 </li>
               ))}
             </ul>
@@ -444,8 +461,7 @@ function SecretForm({ url }: { url: string }) {
                   action,
                   id: item.id,
                   version: item.version,
-                  backupVersion:
-                    action === "recover" ? item.backup?.version : undefined,
+                  backupVersion: item.backup?.version,
                   environmentId: data.environmentId,
                 });
                 void submit(body, undefined, true);

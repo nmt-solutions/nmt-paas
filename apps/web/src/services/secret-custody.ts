@@ -73,19 +73,28 @@ function authority(client: ReturnType<typeof session>) {
     ) {
       // Reconcile the entire approved set before changing any row. A retry
       // after a lost application commit also accepts existing tombstones.
-      const result = await client.query(
-        `WITH approved AS (
-           SELECT a.id FROM "SecretAuthority" a
+      const result = await client.query<{ complete: boolean }>(
+        `WITH inventory AS (
+           SELECT id, "serviceId", version, "revokedAt" FROM "SecretAuthority"
+           WHERE "projectId" = $2 AND "ownerId" = $3 AND "environmentId" = $4
+           FOR UPDATE
+         ), approved AS (
+           SELECT a.id FROM inventory a
            JOIN jsonb_to_recordset($1::jsonb) s(id uuid, "serviceId" uuid, version integer)
              ON a.id = s.id AND a."serviceId" = s."serviceId" AND a.version = s.version
-           WHERE a."projectId" = $2 AND a."ownerId" = $3 AND a."environmentId" = $4
-           FOR UPDATE OF a
+         ), verified AS (
+           SELECT (SELECT count(*) FROM approved) = $6 AND NOT EXISTS (
+             SELECT 1 FROM inventory
+             WHERE "revokedAt" IS NULL AND id NOT IN (SELECT id FROM approved)
+           ) AS complete
+         ), retired AS (
+           UPDATE "SecretAuthority" SET ciphertext = NULL,
+             "operationId" = CASE WHEN "revokedAt" IS NULL THEN $5 ELSE "operationId" END,
+             "revokedAt" = COALESCE("revokedAt", statement_timestamp())
+           WHERE id IN (SELECT id FROM approved) AND (SELECT complete FROM verified)
+           RETURNING id
          )
-         UPDATE "SecretAuthority" SET ciphertext = NULL,
-           "operationId" = CASE WHEN "revokedAt" IS NULL THEN $5 ELSE "operationId" END,
-           "revokedAt" = COALESCE("revokedAt", statement_timestamp())
-         WHERE id IN (SELECT id FROM approved)
-           AND (SELECT count(*) FROM approved) = $6`,
+         SELECT complete AND (SELECT count(*) FROM retired) = $6 AS complete FROM verified`,
         [
           JSON.stringify(items),
           approval.projectId,
@@ -95,8 +104,7 @@ function authority(client: ReturnType<typeof session>) {
           items.length,
         ],
       );
-      if (result.rowCount !== items.length)
-        throw new SecretError({ status: 409 });
+      if (!result.rows[0]?.complete) throw new SecretError({ status: 409 });
     },
     async exposure(
       scope: Scope,

@@ -289,11 +289,9 @@ async function fence(
   );
   await tx.delete(Projects).where(eq(Projects.id, projectId));
   const [retained] = await tx.select({ total: count() }).from(Projects);
-  if (scoped.length) {
-    // The independent store must deny stale restores even if the primary
-    // commit is lost. Only fence after validating every dependent owner.
-    await custody.retireCopies(approval, environmentId, scoped);
-  }
+  // An empty inventory can also come from a stale restore. Check it against
+  // independent custody after validating every dependent owner.
+  await custody.retireCopies(approval, environmentId, scoped);
   return {
     approval,
     host,

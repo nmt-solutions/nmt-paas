@@ -197,8 +197,13 @@ test("an owner chooses a private consumer and cannot use the binding on a siblin
     await access.selectOption("job");
     await pasteSecret(dialog);
     await dialog.getByRole("button", { name: "Save secret" }).click();
-    const change = dialog.getByRole("button", { name: "Access for MAIL" });
-    await change.click();
+    const changeAccess = async () => {
+      await dialog
+        .getByRole("button", { name: "More actions for MAIL" })
+        .click({ timeout: 5000 });
+      await page.getByRole("menuitem", { name: "Access" }).click();
+    };
+    await changeAccess();
     await expect(access).toHaveValue("job");
     await access.selectOption("build");
     await dialog.getByRole("button", { name: "Save access" }).click();
@@ -214,7 +219,7 @@ test("an owner chooses a private consumer and cannot use the binding on a siblin
 
     // Redirect just the target of a real form submission to a sibling.
     // Both services allow builds and share the same production environment.
-    await change.click();
+    await changeAccess();
     await access.selectOption("none");
     await page.route("**/secrets", async (route) => {
       if (route.request().method() === "POST") {
@@ -226,7 +231,7 @@ test("an owner chooses a private consumer and cannot use the binding on a siblin
     await expect(dialog.getByRole("alert")).toContainText("Could not save");
     await page.reload();
     await open("Job service");
-    await change.click();
+    await changeAccess();
     await expect(access).toHaveValue("build");
   } finally {
     host.identity.id = "user_owner";
@@ -373,9 +378,11 @@ test("an owner rotates a key and only the new version can serve the saved consum
     const check = dialog.getByRole("button", { name: "Check ARCHIVE_TOKEN" });
     await check.click();
     await expect(dialog.getByRole("status")).toHaveText("Version 1 verified");
-    await dialog
-      .getByRole("button", { name: "Rotate key for ARCHIVE_TOKEN" })
-      .click({ timeout: 5000 });
+    const more = dialog.getByRole("button", {
+      name: "More actions for ARCHIVE_TOKEN",
+    });
+    await more.click({ timeout: 5000 });
+    await page.getByRole("menuitem", { name: "Rotate key" }).click();
     await expect(dialog).toContainText("No running workloads");
     await dialog.getByRole("button", { name: "Confirm rotation" }).click();
     await expect(dialog).toContainText("Version 2 · Key 2");
@@ -388,6 +395,11 @@ test("an owner rotates a key and only the new version can serve the saved consum
       .getByRole("listitem")
       .filter({ hasText: "ARCHIVE_TOKEN" });
     await expect(row).toContainText("Server runtime");
+    await more.click();
+    await page.getByRole("menuitem", { name: "Revoke" }).click();
+    await expect(dialog).toContainText("Revoke ARCHIVE_TOKEN version 2?");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(check).toBeVisible();
     expect(
       await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
     ).toBe(true);
@@ -409,16 +421,18 @@ test("an owner rotates a key and only the new version can serve the saved consum
     await check.click();
     await expect(dialog.getByRole("status")).toHaveText("Version 2 verified");
 
-    // Restore the primary store to the copy that predates rotation.
-    await db.exec(`
-      UPDATE "ServiceSecrets" SET version = 1 WHERE "ownerId" = 'user_rotation';
-      DELETE FROM "ServiceSecretVersions" WHERE version = 2 AND "secretId" IN
-        (SELECT id FROM "ServiceSecrets" WHERE "ownerId" = 'user_rotation');
-    `);
-    await page.reload();
-    await open.click();
-    await expect(row).toContainText("Recovery required");
-    await expect(check).toHaveCount(0);
+    const restoreOldCopy = async () => {
+      await db.exec(`
+        UPDATE "ServiceSecrets" SET version = 1 WHERE "ownerId" = 'user_rotation';
+        DELETE FROM "ServiceSecretVersions" WHERE version = 2 AND "secretId" IN
+          (SELECT id FROM "ServiceSecrets" WHERE "ownerId" = 'user_rotation');
+      `);
+      await page.reload();
+      await open.click();
+      await expect(row).toContainText("Recovery required");
+      await expect(check).toHaveCount(0);
+    };
+    await restoreOldCopy();
     await row.getByRole("button", { name: "Recover ARCHIVE_TOKEN" }).click();
     await expect(dialog).toContainText("Saved access will be Server runtime");
     await dialog.getByRole("button", { name: "Recover version 2" }).click();
@@ -430,9 +444,12 @@ test("an owner rotates a key and only the new version can serve the saved consum
     await check.click();
     await expect(dialog.getByRole("status")).toHaveText("Version 2 verified");
 
+    // A restored owner may need to revoke access before keys are recovered.
+    await restoreOldCopy();
     await dialog
       .getByRole("button", { name: "Revoke ARCHIVE_TOKEN" })
       .click({ timeout: 5000 });
+    await expect(dialog).toContainText("Revoke ARCHIVE_TOKEN version 2?");
     await expect(dialog).toContainText("Server runtime will lose access");
     await dialog.getByRole("button", { name: "Confirm revocation" }).click();
     await expect(dialog).toContainText("Revoked");
@@ -440,14 +457,13 @@ test("an owner rotates a key and only the new version can serve the saved consum
     await open.click();
     await expect(dialog).toContainText("Revoked");
     await expect(row).toContainText("No access");
+    await expect(row).toContainText("Version 2");
     await expect(row).not.toContainText("Server runtime");
     await expect(
       row.getByRole("button", { name: "Recover ARCHIVE_TOKEN" }),
     ).toHaveCount(0);
     await expect(check).toHaveCount(0);
-    await expect(
-      dialog.getByRole("button", { name: "Access for ARCHIVE_TOKEN" }),
-    ).toHaveCount(0);
+    await expect(more).toHaveCount(0);
     await expect(
       dialog.getByRole("button", { name: "Update ARCHIVE_TOKEN" }),
     ).toHaveCount(0);

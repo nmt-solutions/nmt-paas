@@ -298,6 +298,56 @@ test("revocation can retire a damaged copy without a decryption key or restoring
   assert.equal(current?.backup, null);
 });
 
+test("a restored owner can revoke the current backup without first decrypting or restoring it", async () => {
+  const { consumer, target, secret, inventory } = await setup();
+  const reference = {
+    environmentId: consumer.environmentId,
+    id: secret.id,
+    version: secret.version,
+  };
+  await Effect.runPromise(
+    manageSecret(target, consumer.ownerId, {
+      ...reference,
+      action: "rotate",
+    }).pipe(
+      Effect.provide(SecretRoot.layer),
+      Effect.provide(SecretChecks.layer),
+    ),
+  );
+  await db.query('UPDATE "ServiceSecrets" SET version = 1 WHERE id = $1', [
+    secret.id,
+  ]);
+  await db.query(
+    'DELETE FROM "ServiceSecretVersions" WHERE "secretId" = $1 AND version = 2',
+    [secret.id],
+  );
+
+  const revoke = (backupVersion?: number) =>
+    Effect.runPromise(
+      manageSecret(target, consumer.ownerId, {
+        ...reference,
+        action: "revoke",
+        backupVersion,
+      }).pipe(
+        Effect.provideService(SecretRoot, {
+          legacy: Redacted.make(""),
+          service: Redacted.make(""),
+        }),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  await assert.rejects(revoke());
+  await assert.rejects(revoke(3));
+  const pending = (await inventory()).items[0];
+  assert.equal(pending?.backup?.version, 2);
+  await revoke(2);
+  const revoked = (await inventory()).items[0];
+  assert.equal(revoked?.version, 2);
+  assert.equal(revoked?.recovery, "revoked");
+  assert.equal(revoked?.backup, null);
+  await assert.rejects(verify(consumer, secret));
+});
+
 test("a custody outage denies private access without disabling public configuration", async () => {
   const { target, consumer, secret, inventory, value } =
     await setup("frontend");

@@ -267,6 +267,28 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await db.exec(
     `UPDATE "ProjectServices" SET "createdBy" = 'user_owner' WHERE "projectId" = 6`,
   );
+  // A restore can predate the first secret. Never drop the project while
+  // independent custody still authorizes a version absent from the inventory.
+  const service = await db.query<{ id: string; environmentId: string }>(`
+    SELECT s.id, p."productionEnvironmentId" AS "environmentId"
+    FROM "ProjectServices" s JOIN "Projects" p ON p.id = s."projectId"
+    WHERE p.id = 6
+  `);
+  const missing = await custody!.query<{ id: string }>(
+    `INSERT INTO "SecretAuthority" (id, "ownerId", "projectId", "serviceId", "environmentId", name, version, "keyVersion", "operationId", ciphertext)
+     VALUES (gen_random_uuid(), 'user_owner', 6, $1, $2, 'MISSING', 1, 1, gen_random_uuid(), 'fixture')
+     RETURNING id`,
+    [service.rows[0]!.id, service.rows[0]!.environmentId],
+  );
+  expect((await start(selected)).status()).toBe(412);
+  expect(host.containers.has(scopeRuntime)).toBe(true);
+  // A trusted operator reconciles the missing entry before retrying.
+  const reconciliation = await custody!.query(
+    `UPDATE "SecretAuthority" SET "revokedAt" = now(), ciphertext = NULL
+     WHERE id = $1 AND "revokedAt" IS NULL RETURNING id`,
+    [missing.rows[0]!.id],
+  );
+  expect(reconciliation.rows).toHaveLength(1);
   await db.exec(`
     WITH secret AS (
       INSERT INTO "ServiceSecrets" ("projectId", "serviceId", "environmentId", "ownerId", name, version)

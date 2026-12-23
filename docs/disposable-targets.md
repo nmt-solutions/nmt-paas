@@ -72,6 +72,12 @@ service credentials, apps, encrypted bindings and the project, and records
 the cleanup intent. The credential count includes both service credentials
 and encrypted bindings. Any service credential that disagrees with the
 approved owner, project or app membership stops cleanup.
+The console also checks [independent custody](scoped-secrets.md#independent-custody-and-recovery)
+before committing, even if a restored project lists no private values.
+An unavailable custody database or an active backup outside the approved
+inventory stops initialization before host cleanup. Reconcile the records
+and retry the same approval. If the application commit failed after backup
+revocation, the approved retry accepts the existing revocations.
 It never resets a sequence. The saved report permanently fences retired
 project, app, deployment and owner/submission IDs. Old BullMQ deliveries
 cannot resolve eligible records. Former domains stay reserved until cleanup
