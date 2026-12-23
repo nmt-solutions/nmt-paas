@@ -171,6 +171,12 @@ test("an AuthKit context without a user cannot enter protected workflows", async
   const workflows = [
     () => caller.account.plan(),
     () => caller.project.list(),
+    () => caller.project.create({ name: "Studio", services: [] }),
+    () =>
+      caller.project.addServices({
+        projectId: 1,
+        services: [{ kind: "job", name: "Sync" }],
+      }),
     () => caller.project.deleteProject({ projectId: 1 }),
     () => caller.app.get({ appId: 1 }),
     () => caller.app.getLatestSuccessDeployment({ appId: 1 }),
@@ -195,6 +201,116 @@ test("an AuthKit context without a user cannot enter protected workflows", async
   ];
   for (const workflow of workflows)
     await assert.rejects(workflow(), { code: "UNAUTHORIZED" });
+});
+
+test("project and service names must be nonempty, single-line text", async () => {
+  const caller = owner("invalid-definitions");
+
+  for (const name of [
+    "  ",
+    "a".repeat(81),
+    "line\nbreak",
+    "invalid\u0000text",
+  ]) {
+    await assert.rejects(caller.project.create({ name, services: [] }), {
+      code: "BAD_REQUEST",
+    });
+    await assert.rejects(
+      caller.project.create({
+        name: "Studio",
+        services: [{ name, kind: "job" }],
+      }),
+      { code: "BAD_REQUEST" },
+    );
+  }
+  assert.deepEqual(await caller.project.list(), []);
+});
+
+test("a repeated singleton rolls back the entire new project", async () => {
+  const caller = owner("duplicate-project-service");
+  for (const kind of ["frontend", "backend", "database"] as const) {
+    await assert.rejects(
+      caller.project.create({
+        name: "Invoices",
+        services: [
+          { kind: "job", name: "Send" },
+          { kind, name: "One" },
+          { kind, name: "Two" },
+        ],
+      }),
+      { code: "CONFLICT" },
+    );
+  }
+  assert.deepEqual(await caller.project.list(), []);
+});
+
+test("concurrent requests claim each project singleton once and roll back the losing jobs", async () => {
+  const caller = owner("concurrent-service-owner");
+  const project = await caller.project.create({ name: "Store", services: [] });
+  const expected = new Set<string>();
+
+  for (const kind of ["frontend", "backend", "database"] as const) {
+    const requests = Array.from({ length: 12 }, (_, index) =>
+      caller.project.addServices({
+        projectId: project.id,
+        services: [
+          { kind: "job", name: `Sync ${kind} ${index}` },
+          { kind, name: `${kind} ${index}` },
+        ],
+      }),
+    );
+    const results = await Promise.allSettled(requests);
+    const winners = results.filter((result) => result.status === "fulfilled");
+    assert.equal(winners.length, 1);
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        assert.equal(result.reason.code, "CONFLICT");
+      } else {
+        expected.add(`${kind} ${index}`);
+        expected.add(`Sync ${kind} ${index}`);
+      }
+    }
+  }
+
+  const [saved] = await caller.project.list();
+  assert.ok(saved);
+  assert.equal(saved.services.length, 6);
+  assert.deepEqual(
+    new Set(saved.services.map((service) => service.name)),
+    expected,
+  );
+});
+
+test("only the active project owner can add services and a changed owner cannot see prior definitions", async () => {
+  const first = owner("original-project-owner");
+  const other = owner("other-project-owner");
+  const project = await first.project.create({
+    name: "Shop",
+    services: [{ name: "Private backend", kind: "backend" }],
+  });
+  const input = {
+    projectId: project.id,
+    services: [{ name: "Sync", kind: "job" }],
+  } as const;
+  await assert.rejects(other.project.addServices(input), { code: "NOT_FOUND" });
+  assert.deepEqual(await other.project.list(), []);
+
+  await fixtures.query(
+    `UPDATE "Projects" SET "userId" = 'other-project-owner' WHERE id = $1`,
+    [project.id],
+  );
+  await assert.rejects(first.project.addServices(input), { code: "NOT_FOUND" });
+  assert.deepEqual(await first.project.list(), []);
+  assert.deepEqual((await other.project.list())[0]?.services, []);
+
+  await fixtures.query(
+    `UPDATE "Projects" SET "userId" = 'original-project-owner' WHERE id = $1`,
+    [project.id],
+  );
+  assert.equal((await first.project.list())[0]?.services.length, 1);
+  await first.project.deleteProject({ projectId: project.id });
+  await assert.rejects(first.project.addServices(input), { code: "NOT_FOUND" });
+  assert.deepEqual(await first.project.list(), []);
 });
 
 test("simultaneous account reads grant Free compute once and preserve usage", async () => {

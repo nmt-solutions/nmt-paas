@@ -257,6 +257,15 @@ test("an operator cannot broaden or retarget an approval, and conflicting owners
   await db.exec(
     `UPDATE "ServiceClientCredentials" SET "ownerId" = 'user_owner' WHERE "projectId" = 6`,
   );
+  await db.exec(`
+    INSERT INTO "ProjectServices" ("projectId", kind, name, "createdBy")
+    VALUES (6, 'job', 'Nightly report', 'user_other')
+  `);
+  expect((await start(selected)).status()).toBe(412);
+  expect(host.containers.has(scopeRuntime)).toBe(true);
+  await db.exec(
+    `UPDATE "ProjectServices" SET "createdBy" = 'user_owner' WHERE "projectId" = 6`,
+  );
   await expect(
     db.exec(
       `UPDATE "DisposableTargets" SET "hostId" = 'replacement' WHERE "projectId" = 6`,

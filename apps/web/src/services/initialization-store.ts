@@ -25,6 +25,7 @@ import {
   EnvVars,
   FrameworkConfig,
   Projects,
+  ProjectServices,
   ServiceClientCredentials,
   TargetInitializations as operations,
 } from "@repo/database/schema";
@@ -237,6 +238,11 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
     .where(eq(EnvVars.projectId, projectId))
     .returning({ creator: EnvVars.createdBy });
   requireMatch(secrets.every((item) => item.creator === ownerId));
+  const definitions = await tx
+    .delete(ProjectServices)
+    .where(eq(ProjectServices.projectId, projectId))
+    .returning({ creator: ProjectServices.createdBy });
+  requireMatch(definitions.every((item) => item.creator === ownerId));
   await tx.delete(Projects).where(eq(Projects.id, projectId));
   const [retained] = await tx.select({ total: count() }).from(Projects);
   return {

@@ -13,6 +13,7 @@ const resetDate = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 const hours = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 3 });
+const gigabyte = 1_000_000_000;
 
 export default function AccountPage() {
   const trpc = useTRPC();
@@ -38,6 +39,41 @@ export default function AccountPage() {
       </div>
     );
   }
+
+  const { limits } = data;
+  const groups = [
+    {
+      title: "Compute",
+      values: [
+        `${limits.maxActiveCu} CU active`,
+        `${limits.maxSteadyLongLivedCu} CU for apps and databases`,
+        `${limits.maxConcurrentBuilds} build at a time`,
+        `${limits.maxConcurrentTasksAndHooks} task or hook at a time`,
+      ],
+    },
+    {
+      title: "Storage",
+      values: [
+        `${limits.maxPersistentDataBytes / gigabyte} GB persistent data`,
+        `${limits.maxArtifactAndTaskObjectBytes / gigabyte} GB artifacts and task data`,
+        `${limits.maxBackupObjectBytes / gigabyte} GB backups`,
+        `${limits.maxActiveScratchBytes / gigabyte} GB temporary storage`,
+      ],
+    },
+    {
+      title: "Transfer",
+      values: [
+        `${limits.monthlyPublicEgressBytes / gigabyte} GB outbound per month`,
+      ],
+    },
+    {
+      title: "Rate limits",
+      values: [
+        `${limits.serviceCreationsPerHour} new services per hour`,
+        `${limits.managementRequestsPerMinute} management requests per minute`,
+      ],
+    },
+  ];
 
   return (
     <section
@@ -66,6 +102,25 @@ export default function AccountPage() {
           {resetDate.format(new Date(data.resetsAt))} UTC
         </time>
       </p>
+      <h3 className="mt-7 border-t pt-5 text-lg font-semibold">
+        Shared limits
+      </h3>
+      <p className="mt-1 text-sm text-muted-foreground">
+        There’s no account limit on the number of projects or services. Adding
+        them doesn’t increase your compute allowance.
+      </p>
+      <dl className="mt-3 grid gap-5 text-sm sm:grid-cols-2">
+        {groups.map(({ title, values }) => (
+          <div key={title} className="space-y-1">
+            <dt className="font-semibold">{title}</dt>
+            {values.map((value) => (
+              <dd key={value} className="text-muted-foreground tabular-nums">
+                {value}
+              </dd>
+            ))}
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }

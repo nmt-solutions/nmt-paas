@@ -18,6 +18,11 @@ export const getUserProjects = async (userId: string) => {
   return database.query.Projects.findMany({
     where: { userId, resourceStatus: "active" },
     with: {
+      services: {
+        columns: { id: true, name: true, kind: true },
+        where: { createdBy: userId },
+        orderBy: { createdAt: "asc", kind: "asc", id: "asc" },
+      },
       apps: {
         where: activeAppEligibility(userId),
         with: {
