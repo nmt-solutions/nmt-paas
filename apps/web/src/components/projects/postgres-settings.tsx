@@ -340,6 +340,19 @@ function ComputeSettings({
   );
 }
 
+function backupSize(bytes: number) {
+  if (bytes < 1000) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
+  const units = ["KB", "MB", "GB"];
+  let amount = bytes / 1000;
+  let index = 0;
+  while (amount >= 1000 && index < units.length - 1) {
+    amount /= 1000;
+    index++;
+  }
+  // Don't round the available space up to the next billing unit.
+  return `${Math.floor(amount * 100) / 100} ${units[index]}`;
+}
+
 function Backups({
   target,
   data,
@@ -351,6 +364,7 @@ function Backups({
 }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const free = Math.max(0, data.limit - data.bytes);
   const pending = data.points.some((point) =>
     ["queued", "writing", "checking"].includes(point.state),
   );
@@ -380,7 +394,7 @@ function Backups({
           <p role="alert">
             {data.failure === "space"
               ? "Backup space full. New backups may fail."
-              : "Archive check failed. Only verified backups are available."}
+              : "Backup check failed. Only verified copies are available."}
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -410,10 +424,15 @@ function Backups({
           {data.intervalHours === 1 ? "hour" : data.intervalHours + " hours"}{" "}
           while running. Kept for {data.days} days or longer for recovery.
         </p>
-        <p className="text-xs text-muted-foreground">
-          Account backup storage · {data.bytes.toLocaleString("en-US")} of{" "}
-          {data.limit.toLocaleString("en-US")} bytes
-        </p>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">
+            Backup storage · {backupSize(free)} free
+          </summary>
+          <p className="mt-1">
+            {data.bytes.toLocaleString("en-US")} of{" "}
+            {data.limit.toLocaleString("en-US")} bytes used across your account.
+          </p>
+        </details>
         <ul className="grid max-h-52 gap-2 overflow-auto">
           {data.points.map((point) => (
             <li key={point.id} className="border-t pt-2">
@@ -443,8 +462,8 @@ function Backups({
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                {new Date(point.createdAt).toLocaleString()} ·{" "}
-                {point.bytes.toLocaleString("en-US")} bytes
+                {new Date(point.createdAt).toLocaleString()}
+                {point.bytes > 0 && ` · ${backupSize(point.bytes)}`}
               </p>
               {point.state === "verified" && point.verifiedAt && (
                 <p className="text-xs text-muted-foreground">

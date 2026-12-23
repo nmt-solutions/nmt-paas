@@ -1,5 +1,11 @@
 import "server-only";
+import type { PostgresBackups } from "@repo/database/schema";
 import { planTerms } from "./platform-catalog";
+
+type RetainedPoint = Pick<
+  typeof PostgresBackups.$inferSelect,
+  "id" | "state" | "createdAt" | "expiresAt" | "pinned"
+>;
 
 export function backupPolicy(
   plan: string,
@@ -10,6 +16,14 @@ export function backupPolicy(
   const limit = terms.maxBackupObjectBytes;
   const slots = terms.postgresql.maxManualSnapshots;
   const interval = terms.backupIntervalSeconds * 1000;
+
+  function canExpire(
+    point: Pick<RetainedPoint, "expiresAt" | "pinned">,
+    verifiedReplacement: boolean,
+  ) {
+    return verifiedReplacement && !point.pinned && point.expiresAt <= now;
+  }
+
   return {
     limit,
     slots,
@@ -25,11 +39,24 @@ export function backupPolicy(
     due(last: number | undefined) {
       return last === undefined || now - last >= interval;
     },
-    canExpire(
-      point: { expiresAt: number; pinned: boolean },
-      verifiedReplacement: boolean,
-    ) {
-      return verifiedReplacement && !point.pinned && point.expiresAt <= now;
+    canExpire,
+    recheckForExpiry(points: readonly RetainedPoint[]) {
+      // Inventory is newest first for a single volume. An earlier check
+      // selects a candidate, but only a fresh read can authorize deletion.
+      // A full account may have only expired points left after a long
+      // suspension. Keep the newest readable one until a new upload fits.
+      const newer = points.find(
+        (point) =>
+          point.state === "verified" &&
+          (point.expiresAt > now || usage.bytes >= limit),
+      );
+      if (!newer) return;
+      const expired = points.some(
+        (point) =>
+          (point.state === "verified" || point.state === "unavailable") &&
+          canExpire(point, point.createdAt < newer.createdAt),
+      );
+      if (expired) return newer.id;
     },
   };
 }

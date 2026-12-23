@@ -137,6 +137,19 @@ function claim(attachment: Attachment) {
     }
     const check = items.find((item) => item.state === "checking");
     if (check) return check;
+
+    // Expiry and history pin changes can happen between uploads. Reuse
+    // the full readback path even when no new backup fits in the account.
+    const replacement = policy.recheckForExpiry(items);
+    if (replacement) {
+      const [point] = await tx
+        .update(backups)
+        .set({ state: "checking" })
+        .where(and(eq(backups.id, replacement), eq(backups.state, "verified")))
+        .returning();
+      return point;
+    }
+
     const scheduled = items.find(
       (item) => item.kind === "scheduled" && item.verifiedAt,
     );

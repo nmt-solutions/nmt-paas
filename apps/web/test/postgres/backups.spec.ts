@@ -96,9 +96,12 @@ test("an owner keeps an encrypted, recoverable snapshot of committed rows", asyn
   FROM prior`,
     [retained, 7_999_999_999 - firstBytes],
   );
-  await expect(
-    dialog.getByText(/7,999,999,999 of 8,000,000,000 bytes/),
-  ).toBeVisible();
+  const storage = dialog.getByText("Backup storage · 1 byte free");
+  await expect(storage).toBeVisible();
+  const exactBytes = dialog.getByText(/7,999,999,999 of 8,000,000,000 bytes/);
+  await expect(exactBytes).toBeHidden();
+  await storage.click();
+  await expect(exactBytes).toBeVisible();
   const replies = await Promise.all(
     [randomUUID(), randomUUID()].map((submissionId) =>
       command({ action: "snapshot", submissionId }),
@@ -110,7 +113,10 @@ test("an owner keeps an encrypted, recoverable snapshot of committed rows", asyn
   await reload();
   await expect(full).toBeVisible();
   expect([...bucket.objects.keys()]).toEqual(original);
-  await db.query(`DELETE FROM "PostgresBackups" WHERE id=$1`, [retained]);
+  await db.query(
+    `UPDATE "PostgresBackups" SET state='expired', bytes=0 WHERE id=$1`,
+    [retained],
+  );
   await expect(dialog.getByText(/7,999,999,999 of/)).toHaveCount(0);
   const client = await sql.client("private", password);
   await client.query("CREATE TABLE records (id integer PRIMARY KEY)");
@@ -189,7 +195,7 @@ test("an owner keeps an encrypted, recoverable snapshot of committed rows", asyn
   await expect(unavailable).toBeVisible({ timeout: 30_000 });
   await reload();
   await expect(unavailable).toBeVisible();
-  await expect(dialog.getByText(/Archive check failed/)).toBeVisible();
+  await expect(dialog.getByText(/Backup check failed/)).toBeVisible();
   await expect(dialog.getByText("Automatic · Verified")).toBeVisible();
   bucket.objects.set(pathToChunk, object);
   await check();
@@ -238,11 +244,11 @@ test("an owner keeps an encrypted, recoverable snapshot of committed rows", asyn
       WHERE "serviceId"=$1 AND kind='scheduled'`,
     [serviceId],
   );
-  await expect(dialog.getByText(/Archive check failed/)).toBeVisible({
+  await expect(dialog.getByText(/Backup check failed/)).toBeVisible({
     timeout: 30_000,
   });
   await reload();
-  await expect(dialog.getByText(/Archive check failed/)).toBeVisible();
+  await expect(dialog.getByText(/Backup check failed/)).toBeVisible();
   const afterLoss = (await (await command({ action: "read" })).json()).backups;
   expect(afterLoss.points).toHaveLength(2);
   expect(afterLoss.bytes).toBeGreaterThan(saved.bytes);
@@ -260,4 +266,31 @@ test("an owner keeps an encrypted, recoverable snapshot of committed rows", asyn
     (await client.query("SELECT id FROM records ORDER BY id")).rows,
   ).toEqual([{ id: 69 }, { id: 70 }]);
   await client.end();
+
+  // The account fills before the old snapshot's history pin is released.
+  // Reclaim it only after checking the newer base again, without a new PUT.
+  const scheduled = afterLoss.points.find(
+    (point: { kind: string }) => point.kind === "scheduled",
+  );
+  const siblingBytes = 8_000_000_000 - afterLoss.bytes;
+  await db.query(
+    `UPDATE "PostgresBackups" SET state='verified', bytes=$2::bigint,
+      manifest=jsonb_build_object('bytes',$2::bigint) WHERE id=$1`,
+    [retained, siblingBytes],
+  );
+  await expect(full).toBeVisible();
+  expect(bucket.objects.has(pathToChunk)).toBe(true);
+  await db.query(`UPDATE "PostgresBackups" SET pinned=false WHERE id=$1`, [id]);
+  await expect
+    .poll(() => bucket.objects.has(pathToChunk), { timeout: 30_000 })
+    .toBe(false);
+  await reload();
+  await expect(dialog.getByText("Automatic · Verified")).toBeVisible();
+  await expect(dialog.getByText("0 of 1 snapshots")).toBeVisible();
+  const cleaned = (await (await command({ action: "read" })).json()).backups;
+  expect(cleaned.points).toHaveLength(1);
+  expect(cleaned.points[0].id).toBe(scheduled.id);
+  expect(cleaned.points[0].verifiedAt).toBeGreaterThan(scheduled.verifiedAt);
+  expect(cleaned.bytes).toBe(siblingBytes + accountBytes());
+  expect(cleaned.bytes).toBeLessThan(8_000_000_000);
 });

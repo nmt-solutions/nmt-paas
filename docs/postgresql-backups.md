@@ -39,8 +39,11 @@ Missed intervals lead to one due backup. The catalog sets these limits.
 
 Manual slots are counted across the owner's databases. Both kinds retain
 their original expiry. A verified replacement must exist on the same
-volume before expiry can remove an older unpinned point. Keep a base
-pinned for any future continuous history that depends on it. The ledger
+volume before expiry can remove an older unpinned point. If a point expires
+or loses its history pin between uploads, the broker checks the newer copy
+again before freeing space. This also works when the account is full.
+If all points have expired and storage is full, keep the newest readable
+copy until a new upload fits. Keep any base needed by history pinned. The ledger
 charges actual encrypted bytes including nonce and tag overhead. Uncertain
 transfers and deletes hold capacity. Retirement denies access and retains
 the objects and their charge. No backup action deletes or stops a writer.

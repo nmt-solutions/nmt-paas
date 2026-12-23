@@ -42,6 +42,40 @@ test("the owner shares backup bytes and manual slots across databases without sh
   }
 });
 
+test("a full account can recheck a newer backup before expiring an older one", () => {
+  const policy = backupPolicy("Free", 100, {
+    bytes: 8_000_000_000,
+    snapshots: 1,
+  });
+  const oldest = {
+    id: "old",
+    state: "verified" as const,
+    createdAt: 1,
+    expiresAt: 100,
+    pinned: false,
+  };
+  const newer = { ...oldest, id: "new", createdAt: 50, expiresAt: 150 };
+  assert.equal(policy.canStore(1), false);
+  assert.equal(policy.recheckForExpiry([newer, oldest]), "new");
+  assert.equal(
+    policy.recheckForExpiry([{ ...newer, expiresAt: 100 }, oldest]),
+    "new",
+  );
+  assert.equal(policy.recheckForExpiry([oldest]), undefined);
+  assert.equal(
+    policy.recheckForExpiry([newer, { ...oldest, pinned: true }]),
+    undefined,
+  );
+  assert.equal(
+    policy.recheckForExpiry([{ ...newer, state: "unavailable" }, oldest]),
+    undefined,
+  );
+  assert.equal(
+    policy.recheckForExpiry([newer, { ...oldest, expiresAt: 101 }]),
+    undefined,
+  );
+});
+
 test("a multi-object archive requires private signatures, the exact owner, every byte and separate recovery custody", async (t) => {
   const bucket = await backupBucket();
   t.after(bucket.close);
