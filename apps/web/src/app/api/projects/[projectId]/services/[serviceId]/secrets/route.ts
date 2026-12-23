@@ -2,12 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { consoleSession } from "@/services/console-session";
+import { SecretCustody, SecretError } from "@/services/secret-custody";
 import {
   listSecrets,
   manageSecret,
   SecretChecks,
   SecretCommand,
-  SecretError,
   SecretRoot,
   SecretTarget,
 } from "@/services/scoped-secrets";
@@ -30,7 +30,9 @@ async function handle(request: Request, context: Context) {
     const target = yield* Schema.decodeUnknownEffect(SecretTarget)(params);
     const owner = session.user.id;
     if (request.method !== "POST") {
-      const result = yield* listSecrets(target, owner);
+      const result = yield* listSecrets(target, owner).pipe(
+        Effect.provide(SecretCustody.layer),
+      );
       return Response.json(result, { headers });
     }
 
@@ -41,7 +43,9 @@ async function handle(request: Request, context: Context) {
       catch: () => new SecretError({ status: 400 }),
     });
     if (Option.isNone(command)) return yield* new SecretError({ status: 400 });
-    yield* manageSecret(target, owner, command.value);
+    yield* manageSecret(target, owner, command.value).pipe(
+      Effect.provide(SecretCustody.layer),
+    );
     return new Response(null, { status: 204, headers });
   });
 

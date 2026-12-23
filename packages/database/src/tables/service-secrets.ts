@@ -9,7 +9,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import { timestampDefault } from "../common";
+import { timestamp, timestampDefault } from "../common";
 import { Projects, ProjectServices } from "./project";
 
 const consumers = ["build", "runtime", "job"] as const;
@@ -55,6 +55,7 @@ export const ServiceSecrets = pgTable(
     environmentId: uuid().notNull(),
     name: text().notNull(),
     version: integer().notNull().default(1),
+    revokedAt: timestamp("revokedAt"),
   },
   (secret) => [
     unique("service_secret_name").on(
@@ -106,7 +107,16 @@ export const SecretAccessEvents = pgTable(
     keyVersion: integer(),
     consumer: text({ enum: consumers }),
     action: text({
-      enum: ["list", "create", "update", "verify", "bind"],
+      enum: [
+        "list",
+        "create",
+        "update",
+        "verify",
+        "bind",
+        "rotate",
+        "revoke",
+        "recover",
+      ],
     }).notNull(),
     createdAt: timestampDefault("createdAt"),
   },

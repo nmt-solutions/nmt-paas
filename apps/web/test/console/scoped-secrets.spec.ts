@@ -2,7 +2,12 @@ import { expect, type Locator } from "@playwright/test";
 import { openConsole, test } from "./fixture";
 
 test.setTimeout(120_000);
-test.use({ trace: "off", screenshot: "off", video: "off" });
+test.use({
+  integrations: "secrets",
+  trace: "off",
+  screenshot: "off",
+  video: "off",
+});
 
 test.beforeAll(async ({ consoleApp: { db } }) => {
   await db.exec(
@@ -326,11 +331,15 @@ test("an owner saves a production secret and sees only its metadata after reload
     await check.click({ timeout: 5000 });
     await expect(dialog.getByRole("alert")).toContainText("Could not verify");
     await expect(dialog.getByRole("status")).toHaveCount(0);
-    await expect(check).toBeEnabled();
+    const repair = dialog.getByRole("button", {
+      name: "Recover ORCHARD_TOKEN",
+    });
+    await expect(repair).toBeEnabled();
     await db.exec(
       `UPDATE "Projects" SET "userId" = 'user_other' WHERE "userId" = 'user_scoped'`,
     );
-    await check.click({ timeout: 5000 });
+    await repair.click();
+    await dialog.getByRole("button", { name: "Recover version 2" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
       "Secrets are unavailable",
     );
@@ -339,6 +348,110 @@ test("an owner saves a production secret and sees only its metadata after reload
     await db.exec(
       `UPDATE "Projects" SET "userId" = 'user_scoped' WHERE "createdBy" = 'user_scoped'`,
     );
+    host.identity.id = "user_owner";
+  }
+});
+
+test("an owner rotates a key and only the new version can serve the saved consumer", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_rotation";
+  try {
+    await openConsole(page, origin);
+    await page.getByRole("link", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill("Archive");
+    await page.getByRole("checkbox", { name: "Backend" }).check();
+    await page.getByRole("button", { name: "Create project" }).click();
+    const open = page.getByRole("button", { name: "Secrets for Backend" });
+    await open.click({ timeout: 15_000 });
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Secret name").fill("ARCHIVE_TOKEN");
+    await dialog.getByLabel("Used by").selectOption("runtime");
+    const value = await enterSecret(dialog);
+    await dialog.getByRole("button", { name: "Save secret" }).click();
+    const check = dialog.getByRole("button", { name: "Check ARCHIVE_TOKEN" });
+    await check.click();
+    await expect(dialog.getByRole("status")).toHaveText("Version 1 verified");
+    await dialog
+      .getByRole("button", { name: "Rotate key for ARCHIVE_TOKEN" })
+      .click({ timeout: 5000 });
+    await expect(dialog).toContainText("No running workloads");
+    await dialog.getByRole("button", { name: "Confirm rotation" }).click();
+    await expect(dialog).toContainText("Version 2 · Key 2");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await open.click();
+    await expect(dialog).toContainText("Version 2 · Key 2");
+    const row = dialog
+      .getByRole("listitem")
+      .filter({ hasText: "ARCHIVE_TOKEN" });
+    await expect(row).toContainText("Server runtime");
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    expect((await page.content()).includes(value)).toBe(false);
+
+    // A client may still have the previous version open.
+    await page.route(
+      "**/secrets",
+      (route) => {
+        const body = route.request().postDataJSON();
+        return route.continue({
+          postData: JSON.stringify({ ...body, version: 1 }),
+        });
+      },
+      { times: 1 },
+    );
+    await check.click();
+    await expect(dialog.getByRole("alert")).toContainText("Could not verify");
+    await check.click();
+    await expect(dialog.getByRole("status")).toHaveText("Version 2 verified");
+
+    // Restore the primary store to the copy that predates rotation.
+    await db.exec(`
+      UPDATE "ServiceSecrets" SET version = 1 WHERE "ownerId" = 'user_rotation';
+      DELETE FROM "ServiceSecretVersions" WHERE version = 2 AND "secretId" IN
+        (SELECT id FROM "ServiceSecrets" WHERE "ownerId" = 'user_rotation');
+    `);
+    await page.reload();
+    await open.click();
+    await expect(row).toContainText("Recovery required");
+    await expect(check).toHaveCount(0);
+    await row.getByRole("button", { name: "Recover ARCHIVE_TOKEN" }).click();
+    await expect(dialog).toContainText("Saved access will be Server runtime");
+    await dialog.getByRole("button", { name: "Recover version 2" }).click();
+    await expect(row).toContainText("Recovered");
+    await page.reload();
+    await open.click();
+    await expect(row).toContainText("Version 2 · Key 2");
+    await expect(row).toContainText("Recovered");
+    await check.click();
+    await expect(dialog.getByRole("status")).toHaveText("Version 2 verified");
+
+    await dialog
+      .getByRole("button", { name: "Revoke ARCHIVE_TOKEN" })
+      .click({ timeout: 5000 });
+    await expect(dialog).toContainText("Server runtime will lose access");
+    await dialog.getByRole("button", { name: "Confirm revocation" }).click();
+    await expect(dialog).toContainText("Revoked");
+    await page.reload();
+    await open.click();
+    await expect(dialog).toContainText("Revoked");
+    await expect(row).toContainText("No access");
+    await expect(row).not.toContainText("Server runtime");
+    await expect(
+      row.getByRole("button", { name: "Recover ARCHIVE_TOKEN" }),
+    ).toHaveCount(0);
+    await expect(check).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Access for ARCHIVE_TOKEN" }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Update ARCHIVE_TOKEN" }),
+    ).toHaveCount(0);
+  } finally {
     host.identity.id = "user_owner";
   }
 });
@@ -393,6 +506,9 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
       const check = { action: "verify", id, version };
       const bind = { action: "bind", id, version, consumer: "runtime" };
       const bound = { action: "check", id, version: 2, consumer: "runtime" };
+      const rotate = { action: "rotate", id, version: 2 };
+      const revoke = { action: "revoke", id, version: 3 };
+      const restore = { action: "recover", id, version: 3, backupVersion: 3 };
       return {
         created,
         metadata: Object.keys(items[0]).sort(),
@@ -424,6 +540,29 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
           operationId: crypto.randomUUID(),
         }),
         authorized: await send(bound),
+        forgedKey: await send({ ...rotate, keyVersion: 7 }),
+        foreignRotation: await send(rotate, sibling!),
+        rotation: await send(rotate),
+        repeatedRotation: await send(rotate),
+        staleCheck: await send(bound),
+        siblingRevoke: await send(revoke, sibling!),
+        oldRevoke: await send({ ...revoke, version: 2 }),
+        wrongEnvironmentRevoke: await send({
+          ...revoke,
+          environmentId: crypto.randomUUID(),
+        }),
+        siblingRestore: await send(restore, sibling!),
+        unnecessaryRestore: await send(restore),
+        revoked: await send(revoke),
+        revokedCheck: await send({ ...bound, version: 3 }),
+        revokedBind: await send({ ...bind, version: 3 }),
+        revokedUpdate: await send({ ...revoke, action: "update", value }),
+        revokedRecovery: await send(restore),
+        forgedRemoval: await send({
+          ...revoke,
+          action: "removeArtifact",
+          artifactId: crypto.randomUUID(),
+        }),
         malformed: await send({
           ...create,
           name: "BAD",
@@ -433,7 +572,16 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
     }, endpoints);
     expect(results).toEqual({
       created: 204,
-      metadata: ["consumer", "id", "name", "version"],
+      metadata: [
+        "backup",
+        "consumer",
+        "id",
+        "keyVersion",
+        "name",
+        "recovery",
+        "revokedAt",
+        "version",
+      ],
       reveal: 400,
       override: 400,
       client: 401,
@@ -452,6 +600,22 @@ test("the secrets endpoint denies value reads, foreign IDs and client credential
       wrongEnvironment: 404,
       forgedOperation: 400,
       authorized: 204,
+      forgedKey: 400,
+      foreignRotation: 404,
+      rotation: 204,
+      repeatedRotation: 409,
+      staleCheck: 409,
+      siblingRevoke: 404,
+      oldRevoke: 409,
+      wrongEnvironmentRevoke: 404,
+      siblingRestore: 404,
+      unnecessaryRestore: 409,
+      revoked: 204,
+      revokedCheck: 409,
+      revokedBind: 409,
+      revokedUpdate: 409,
+      revokedRecovery: 409,
+      forgedRemoval: 400,
       malformed: 400,
     });
   } finally {

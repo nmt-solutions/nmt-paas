@@ -32,6 +32,7 @@ import {
   TargetInitializations as operations,
 } from "@repo/database/schema";
 import { HostReport, HostScope } from "@repo/api-sdk/models/initialization";
+import { SecretCustody } from "./secret-custody";
 
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
@@ -182,7 +183,12 @@ async function lockScope(tx: Transaction, approval: Approval) {
 // Deleting the dispatch, worker lookup and encrypted bindings in the same
 // commit as the cleanup intent fences old messages even after a process crash.
 // Any foreign dependent aborts the entire transaction before host mutation.
-async function fence(tx: Transaction, approval: Approval, host: HostReport) {
+async function fence(
+  tx: Transaction,
+  approval: Approval,
+  host: HostReport,
+  custody: SecretCustody["Service"],
+) {
   const { projectId, ownerId } = approval;
   const { appIds, deploymentIds, environmentId } = await lockScope(
     tx,
@@ -253,6 +259,8 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
     .delete(ServiceSecrets)
     .where(eq(ServiceSecrets.projectId, projectId))
     .returning({
+      id: ServiceSecrets.id,
+      version: ServiceSecrets.version,
       owner: ServiceSecrets.ownerId,
       serviceId: ServiceSecrets.serviceId,
       environmentId: ServiceSecrets.environmentId,
@@ -281,6 +289,11 @@ async function fence(tx: Transaction, approval: Approval, host: HostReport) {
   );
   await tx.delete(Projects).where(eq(Projects.id, projectId));
   const [retained] = await tx.select({ total: count() }).from(Projects);
+  if (scoped.length) {
+    // The independent store must deny stale restores even if the primary
+    // commit is lost. Only fence after validating every dependent owner.
+    await custody.retireCopies(approval, environmentId, scoped);
+  }
   return {
     approval,
     host,
@@ -299,8 +312,13 @@ const store = {
       (await registration(database).orderBy(targets.projectId)).map(decode),
     ),
   read: (id: string) => persist(() => readTarget(database, id)),
-  start: (approval: Approval, operatorId: string, host: HostReport) =>
-    persist(() =>
+  start: Effect.fnUntraced(function* (
+    approval: Approval,
+    operatorId: string,
+    host: HostReport,
+  ) {
+    const custody = yield* SecretCustody;
+    return yield* persist(() =>
       database.transaction(async (tx) => {
         await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
         // Serialize duplicate starts without requiring UPDATE grants on the
@@ -313,13 +331,14 @@ const store = {
         if (current.report) {
           return current;
         }
-        const report = await fence(tx, approval, host);
+        const report = await fence(tx, approval, host, custody);
         await tx
           .insert(operations)
           .values({ targetId: approval.id, operatorId, report });
         return readTarget(tx, approval.id);
       }),
-    ),
+    );
+  }, Effect.provide(SecretCustody.layer)),
   finish: (report: Report, host: HostReport) =>
     persist(() =>
       database

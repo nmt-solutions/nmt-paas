@@ -21,6 +21,20 @@
   committed image, runtime and diagnostics through the Docker fixture. This
   covers accidental inheritance but cannot validate a real sandbox or image.
 
+### Rotation and recovery (Story 15)
+
+- The primary browser journey rotates a key, tries a stale check, revokes
+  access and reloads the consumer and recovery status. It cannot establish
+  independent custody or termination of a running workload.
+- The authenticated secrets API checks scope, stale commands, safe replies
+  and denial after revocation. It cannot prove concurrency or recovery.
+- Disposable PostgreSQL and the one-use delivery adapter exercise competing
+  changes, audit failure, interrupted operations and stale restored data
+  against current authority. They cannot establish live provider behavior.
+- The custody and artifact adapters use separately held synthetic keys and
+  identified disposable resources to check recovery, failed cleanup and
+  preservation of unrelated copies. They cannot prove external erasure.
+
 ## Owner workflow
 
 In **Projects**, choose **Secrets** on a production service. A frontend
@@ -64,19 +78,38 @@ and isolated publication remain separate gates. Future workload adapters
 must establish execution authority from an admitted operation of their own.
 A saved binding, submitted operation ID or client credential is insufficient.
 
+### Rotate or revoke
+
+- **Rotate key** encrypts the same value with a fresh key generation.
+  Confirm the change and check the new version. Its saved consumer stays
+  the same. Older checks and delayed handoffs lose access. There are no
+  admitted workloads to restart or release for these service definitions.
+- For a leaked credential, replace or revoke it at its issuer. Rotating
+  the encryption key alone leaves a disclosed value usable elsewhere.
+  Use **Update** to save a replacement while retaining the binding.
+- **Revoke** ends access permanently for this secret, including owner
+  verification and recovery. It removes the independent recovery copy
+  and leaves an enduring revocation record. This works even if the
+  current envelope is damaged or the decryption key is unavailable.
+  Use a new name for a replacement after revocation. No operation
+  recalls values a recipient already copied.
+
 ## Access and storage
 
-Apply the additive `service_secrets` and `service_configuration` migrations.
-There is no import, backfill or re-encryption of existing values. The
+Apply the additive `service_secrets`, `service_configuration` and
+`secret_revocation` migrations and provision independent custody below. The
 server takes the shared project lifecycle lock, locks the active owner
 and checks membership, creator, kind and production environment before
 each operation. The project row lock serializes claims across the private
 and public namespaces. The separate `FrontendConfiguration` table stores
 public values. Each secret has a stable ID in `ServiceSecrets` and one
-immutable `ServiceSecretVersions` row per accepted version. Retirement
+distinct `ServiceSecretVersions` row per accepted version. Recovery may
+repair only the current authenticated copy. Retirement
 blocks access. [Disposable initialization](disposable-targets.md) checks
 both parents, removes public rows, counts each secret once and removes
-all its versions.
+all its versions. The independent store must match every scoped secret,
+service and version before it retires the corresponding recovery copies.
+If the application commit then fails, retry the same approved cleanup.
 
 The HTTP route requires an authenticated management session and rejects
 bearer credentials. GET returns service kind, production environment ID,
@@ -88,13 +121,15 @@ A check compares the requested purpose with the current stored binding
 and the service kind. A mismatched owner, scope, version or purpose cannot
 obtain material. A committed `SecretAccessEvents` ID identifies the
 operation. A server-selected receiver may take the exact version once
-during that check. The scope clears the buffer and invalidates the
+during that check. Taking it rechecks the current owner, service, purpose,
+version and independent authority after the audit commits. The scope clears
+the buffer and invalidates the
 redacted handle on completion, failure or cancellation. A receiver
 deliberately copying its input can still disclose it. JavaScript cannot
 guarantee erasure of strings in request parsing or external libraries.
 
-Lists, private creates, updates, access changes and checks require a
-transactional audit. A failed audit prevents a committed change or release.
+Lists, private writes, rotations, revocations, recovery and checks require a
+transactional audit. A failed audit prevents application commit and release.
 Events record the actor, operation, time and scope, plus the secret version,
 key version and consumer when applicable. They survive disposable cleanup.
 Protect events against mutation and retain them for the catalog's 365-day
@@ -115,8 +150,71 @@ Unbound versions retain the original verifier purpose. The separate
 [legacy import path](deployment-environment-credentials.md) has no access
 to these rows.
 
+Supply an independent 32-byte hex `SERVICE_SECRET_KEY` through the same
+protected delivery process. Rotated versions use this second root with
+HKDF-SHA-256 scoped to the secret ID and key generation. Changing access
+or replacing the value preserves the key generation. An owner rotates the
+individual encryption key. Root replacement after root compromise requires
+a separate operator migration and replacement of affected credentials.
+Never replace the dispatch key as part of this procedure.
+
+### Independent custody and recovery
+
+1. Apply [secret-custody.sql](../packages/database/database/secret-custody.sql)
+   to a separate, access-controlled PostgreSQL database. Supply its
+   `SECRET_AUTHORITY_DATABASE_URL` only to the console and the trusted
+   maintenance process. Keep it outside the application restore domain.
+   Protect the latest state independently, including revocations, and
+   fence old application writers before restoring. Never restore both
+   databases to the same stale point. Neither database stores root keys.
+2. Each new private secret registers its current encrypted envelope and
+   authority together. For a pre-existing installation, stop writers
+   before cutover and enroll only independently verified current records
+   from the original primary. Match owner, project, service, production
+   environment, ID, name, current version, key version, binding and
+   ciphertext. Use the matching write event ID as `operationId`. Do not
+   bootstrap from a restore. Unknown authority fails closed. Public
+   configuration stays separate during custody outages.
+3. A private change writes its application audit, then conditionally
+   advances the independent record before the application commit.
+   Only matching active copies can release a value. A lost reply or
+   interrupted commit can leave the independent copy ahead. **Recovery
+   required** indicates that the saved version or envelope differs.
+   **Backup unavailable** blocks private use until current authority can
+   be established. A revocation in either store denies use.
+4. Restore application data including the stable secret identities, then
+   supply the separately held keys. In **Secrets**, review the affected
+   consumer and choose **Recover**. Only the latest active backup can
+   repair a missing, corrupt or older version. The server authenticates
+   it in the original context before saving. Reload, check **Recovered**
+   and use **Check**. Never roll authority back to fix a key error.
+   An interrupted first create with no surviving local identity needs
+   operator reconciliation. The console cannot reconstruct a missing
+   project, service or secret identity from a submission.
+
+### Identified exposure cleanup
+
+After revocation or replacement, a trusted operator can remove individual
+quarantined files using the server-only `removeExposedArtifact` adapter.
+Use an exclusive private directory with no concurrent writers or name
+reuse. After retention review, register the canonical directory, immutable
+file UUID, SHA-256 digest, secret ID and exposed version in
+`ApprovedSecretExposures`. The filename must be exactly the UUID. Restrict
+registration to the approving role. The cleanup role may read approvals
+and update only their start and removal timestamps.
+
+Supply the owned target, owner, environment, secret ID, retired version,
+file UUID and directory. Both stores must agree the version has retired.
+The adapter records the attempt before checking the regular file and
+its digest. Retry the same approval after interruption. Absence completes
+the receipt and a completed approval cannot delete a replacement.
+There is no console path input, directory sweep or automatic deletion
+of history, logs, images or external provider data. Real registry
+and object-store cleanup need their own verified adapters.
+
 Verify real custody, restore controls and execution isolation separately
 before activation. The loopback tests use disposable credentials only.
 Run `npm run test:console` from the root. After building the database and
-API SDK, set `AUTH_TEST_DATABASE_URL` to disposable loopback PostgreSQL and
+API SDK, set `AUTH_TEST_DATABASE_URL` to disposable loopback PostgreSQL
+with permission to create and drop an isolated custody database and
 run `npm run test:auth --workspace web -- tests/scoped-secrets.test.ts`.

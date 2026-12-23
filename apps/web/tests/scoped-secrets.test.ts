@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -16,7 +19,29 @@ assert.match(
 );
 const db = new Client({ connectionString });
 await db.connect();
-after(() => db.end());
+
+const custodyDatabase = "custody_" + randomUUID().replaceAll("-", "");
+await db.query(`CREATE DATABASE "${custodyDatabase}"`);
+after(async () => {
+  try {
+    await independent.end();
+    await db.query(`DROP DATABASE "${custodyDatabase}"`);
+  } finally {
+    await db.end();
+  }
+});
+const custodyUrl = new URL("/" + custodyDatabase, url);
+const independent = new Client({ connectionString: custodyUrl.href });
+await independent.connect();
+await independent.query(
+  await readFile(
+    new URL(
+      "../../../packages/database/database/secret-custody.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 
 Object.assign(process.env, {
   DB_ENV: "development",
@@ -25,9 +50,20 @@ Object.assign(process.env, {
   PROD_DATABASE_URL: "postgres://fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.invalid",
   ENV_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+  SERVICE_SECRET_KEY: randomBytes(32).toString("hex"),
+  SECRET_AUTHORITY_DATABASE_URL: custodyUrl.href,
 });
-const { listSecrets, manageSecret, SecretRoot, SecretChecks } =
-  await import("../src/services/scoped-secrets");
+const { SecretCustody } = await import("../src/services/secret-custody");
+const {
+  listSecrets: list,
+  manageSecret: manage,
+  SecretRoot,
+  SecretChecks,
+} = await import("../src/services/scoped-secrets");
+const manageSecret = (...args: Parameters<typeof manage>) =>
+  manage(...args).pipe(Effect.provide(SecretCustody.layer));
+const listSecrets = (...args: Parameters<typeof list>) =>
+  list(...args).pipe(Effect.provide(SecretCustody.layer));
 const { getEnvVars } = await import("@repo/database/access-layer/env-vars.dal");
 
 async function setup(kind: "frontend" | "backend" = "backend") {
@@ -103,7 +139,7 @@ async function verify(
       Effect.provideService(SecretChecks, {
         ...SecretChecks.verifier,
         async unbound(operation, take) {
-          const value = take(operation.operationId);
+          const value = await take(operation.operationId);
           if (!value || !expected) return;
           matches =
             Redacted.value(value).toString() === Redacted.value(expected) &&
@@ -115,6 +151,344 @@ async function verify(
   );
   return matches;
 }
+
+test("an older application backup cannot reinstate a revoked version or its authority to rotate", async () => {
+  const { consumer, target, secret, value, inventory } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const change = (action: "revoke" | "rotate") =>
+    Effect.runPromise(
+      manageSecret(target, ownerId, {
+        action,
+        environmentId,
+        id: secret.id,
+        version: 1,
+      }).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  await db.query(
+    `CREATE TEMP TABLE before_revoke AS SELECT * FROM "ServiceSecrets" WHERE id = $1`,
+    [secret.id],
+  );
+  await change("revoke");
+  await assert.rejects(verify(consumer, secret, value));
+  // Restore the affected rows, including the application audit, to their
+  // pre-revocation contents. The independent authority must still deny use.
+  await db.query(
+    `DELETE FROM "SecretAccessEvents" WHERE "secretId" = $1 AND action = 'revoke'`,
+    [secret.id],
+  );
+  await db.query(
+    `UPDATE "ServiceSecrets" s SET "revokedAt" = b."revokedAt" FROM before_revoke b WHERE s.id = b.id`,
+  );
+  await assert.rejects(verify(consumer, secret, value));
+  await assert.rejects(change("rotate"));
+  await assert.rejects(
+    Effect.runPromise(
+      manageSecret(target, ownerId, {
+        action: "recover",
+        id: secret.id,
+        environmentId,
+        version: 1,
+        backupVersion: 1,
+      }).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    ),
+  );
+  assert.ok((await inventory()).items[0]?.revokedAt);
+});
+
+test("an interrupted rotation fences the old check and only the independently held key can recover the latest backup", async () => {
+  const { consumer, target, secret, value, inventory } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const run = (command: Parameters<typeof manageSecret>[2]) =>
+    Effect.runPromise(
+      manageSecret(target, ownerId, command).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  const reference = { environmentId, id: secret.id, version: 1 };
+  const rotate = () => run({ ...reference, action: "rotate" });
+  const siblingValue = Redacted.make(randomUUID());
+  await run({
+    action: "create",
+    environmentId,
+    name: "OTHER",
+    value: siblingValue,
+  });
+  const other = (await inventory()).items.find((item) => item.name === "OTHER");
+  assert.ok(other);
+  // Fail the application COMMIT after the independent write succeeded.
+  await db.query(`
+    CREATE FUNCTION fail_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'interrupted rotation'; END $$;
+    CREATE CONSTRAINT TRIGGER interrupt_rotation AFTER INSERT ON "SecretAccessEvents"
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.action = 'rotate')
+      EXECUTE FUNCTION fail_rotation()
+  `);
+  try {
+    await assert.rejects(rotate());
+  } finally {
+    await db.query(`DROP TRIGGER interrupt_rotation ON "SecretAccessEvents"`);
+  }
+  await assert.rejects(rotate());
+  await assert.rejects(verify(consumer, secret, value));
+  assert.equal(await verify(consumer, other, siblingValue), true);
+  const latest = () =>
+    inventory().then(({ items }) =>
+      items.find((item) => item.id === secret.id),
+    );
+  assert.equal((await latest())?.recovery, "required");
+  const restore = (backupVersion: number) =>
+    run({ ...reference, action: "recover", backupVersion });
+  await assert.rejects(restore(1));
+  const offline = process.env.SERVICE_SECRET_KEY!;
+  try {
+    process.env.SERVICE_SECRET_KEY = randomBytes(32).toString("hex");
+    await assert.rejects(restore(2));
+    assert.equal((await latest())?.version, 1);
+  } finally {
+    process.env.SERVICE_SECRET_KEY = offline;
+  }
+  await restore(2);
+  const current = await latest();
+  assert.ok(current);
+  assert.equal(current.keyVersion, 2);
+  assert.equal(current.recovery, "recovered");
+  assert.equal(await verify(consumer, current, value), true);
+  await db.query(
+    `DELETE FROM "ServiceSecretVersions" WHERE "secretId" = $1 AND version = 2`,
+    [secret.id],
+  );
+  assert.equal((await latest())?.recovery, "required");
+  await run({ ...reference, action: "recover", version: 2, backupVersion: 2 });
+  assert.equal(await verify(consumer, current, value), true);
+  assert.equal(await verify(consumer, other, siblingValue), true);
+});
+
+test("revocation can retire a damaged copy without a decryption key or restoring access first", async () => {
+  const { consumer, target, secret, inventory } = await setup();
+  const reference = {
+    environmentId: consumer.environmentId,
+    id: secret.id,
+    version: 1,
+  };
+  await db.query(
+    `UPDATE "ServiceSecretVersions" SET ciphertext = 'damaged' WHERE "secretId" = $1`,
+    [secret.id],
+  );
+  await Effect.runPromise(
+    manageSecret(target, consumer.ownerId, {
+      ...reference,
+      action: "revoke",
+    }).pipe(
+      Effect.provideService(SecretRoot, {
+        legacy: Redacted.make(""),
+        service: Redacted.make(""),
+      }),
+      Effect.provide(SecretChecks.layer),
+    ),
+  );
+  const current = (await inventory()).items[0];
+  assert.equal(current?.recovery, "revoked");
+  assert.equal(current?.backup, null);
+});
+
+test("a custody outage denies private access without disabling public configuration", async () => {
+  const { target, consumer, secret, inventory, value } =
+    await setup("frontend");
+  const { ownerId, environmentId } = consumer;
+  const connection = process.env.SECRET_AUTHORITY_DATABASE_URL;
+  try {
+    process.env.SECRET_AUTHORITY_DATABASE_URL =
+      "postgres://fixture@127.0.0.1:1/unused";
+    await assert.rejects(verify(consumer, secret, value));
+    await Effect.runPromise(
+      manageSecret(target, ownerId, {
+        action: "createPublic",
+        name: "REGION",
+        environmentId,
+        value: "Mumbai",
+      }).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+    const { publicValues, items } = await inventory();
+    assert.equal(publicValues[0]?.value, "Mumbai");
+    assert.equal(items[0]?.recovery, "unavailable");
+    assert.equal(items[0]?.consumer, null);
+  } finally {
+    process.env.SECRET_AUTHORITY_DATABASE_URL = connection;
+  }
+  assert.equal(await verify(consumer, secret, value), true);
+});
+
+test("competing rotations commit one new key for the same job consumer and preserve its private bytes", async () => {
+  const { target, consumer, siblingId, secret, value } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const job = { ...target, serviceId: siblingId };
+  const run = (command: Parameters<typeof manageSecret>[2]) =>
+    Effect.runPromise(
+      manageSecret(job, ownerId, command).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  const input = Redacted.make(randomUUID());
+  await run({
+    action: "create",
+    name: secret.name,
+    value: input,
+    environmentId,
+    consumer: "job",
+  });
+  const {
+    items: [item],
+  } = await Effect.runPromise(listSecrets(job, ownerId));
+  assert.ok(item);
+  const reference = { id: item.id, version: 1, environmentId };
+  const rotate = () => run({ ...reference, action: "rotate" });
+  const attempts = await Promise.allSettled([rotate(), rotate()]);
+  assert.equal(
+    attempts.filter((attempt) => attempt.status === "fulfilled").length,
+    1,
+  );
+  const check = { ...reference, action: "check", consumer: "job" } as const;
+  await assert.rejects(run(check));
+  let matches = false;
+  await Effect.runPromise(
+    manageSecret(job, ownerId, { ...check, version: 2 }).pipe(
+      Effect.provideService(SecretRoot, {
+        legacy: Redacted.make(randomBytes(32).toString("hex")),
+        service: Redacted.make(process.env.SERVICE_SECRET_KEY!),
+      }),
+      Effect.provideService(SecretChecks, {
+        ...SecretChecks.verifier,
+        async job(operation, take) {
+          const material = await take(operation.operationId);
+          matches = Boolean(
+            material &&
+            Redacted.value(material).toString() === Redacted.value(input),
+          );
+        },
+      }),
+    ),
+  );
+  assert.equal(matches, true);
+  assert.equal(await verify(consumer, secret, value), true);
+  await run({ ...reference, version: 2, action: "revoke" });
+  await assert.rejects(run({ ...check, version: 2 }));
+  assert.equal(await verify(consumer, secret, value), true);
+  const history = await db.query(
+    `
+    SELECT action, consumer, version, "keyVersion" FROM "SecretAccessEvents"
+    WHERE "secretId" = $1 AND action IN ('rotate','revoke') ORDER BY "createdAt"
+  `,
+    [item.id],
+  );
+  assert.deepEqual(history.rows, [
+    { action: "rotate", consumer: "job", version: 2, keyVersion: 2 },
+    { action: "revoke", consumer: "job", version: 2, keyVersion: 2 },
+  ]);
+});
+
+test("a check waiting to take its value loses access when that version is revoked", async () => {
+  const { target, consumer, secret } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const reference = { environmentId, id: secret.id, version: 1 };
+  let revoked = false;
+  let delivered = false;
+  const result = Effect.runPromise(
+    manageSecret(target, ownerId, { ...reference, action: "verify" }).pipe(
+      Effect.provideService(SecretChecks, {
+        ...SecretChecks.verifier,
+        async unbound(operation, take) {
+          await Effect.runPromise(
+            manageSecret(target, ownerId, {
+              ...reference,
+              action: "revoke",
+            }).pipe(
+              Effect.provide(SecretRoot.layer),
+              Effect.provide(SecretChecks.layer),
+            ),
+          );
+          revoked = true;
+          delivered = Boolean(await take(operation.operationId));
+        },
+      }),
+      Effect.provide(SecretRoot.layer),
+    ),
+  );
+  await assert.rejects(result);
+  assert.equal(revoked, true);
+  assert.equal(delivered, false);
+});
+
+test("only the approved exposed artifact for a retired version can be removed", async (t) => {
+  const { target, consumer, secret, siblingId } = await setup();
+  const { ownerId, environmentId } = consumer;
+  const dir = await mkdtemp(join(tmpdir(), "secret-exposure-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const artifactId = randomUUID();
+  const unrelated = join(dir, randomUUID());
+  const artifact = join(dir, artifactId);
+  const bytes = randomBytes(256);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(artifact, bytes);
+  await writeFile(unrelated, bytes);
+  await independent.query(
+    `
+    INSERT INTO "ApprovedSecretExposures" (id, "secretId", version, digest, directory)
+    VALUES ($1, $2, 1, $3, $4)`,
+    [artifactId, secret.id, digest, dir],
+  );
+  const { removeExposedArtifact } =
+    await import("../src/services/scoped-secrets");
+  const request = { environmentId, id: secret.id, version: 1, artifactId };
+  const remove = (
+    input = request,
+    serviceId = target.serviceId,
+    user = ownerId,
+  ) =>
+    Effect.runPromise(
+      removeExposedArtifact({ ...target, serviceId }, user, input, dir).pipe(
+        Effect.provide(SecretCustody.layer),
+      ),
+    );
+  await assert.rejects(remove());
+  await Effect.runPromise(
+    manageSecret(target, ownerId, {
+      action: "rotate",
+      environmentId,
+      id: secret.id,
+      version: 1,
+    }).pipe(
+      Effect.provide(SecretRoot.layer),
+      Effect.provide(SecretChecks.layer),
+    ),
+  );
+  await assert.rejects(remove(request, siblingId));
+  await assert.rejects(remove(request, target.serviceId, randomUUID()));
+  await assert.rejects(remove({ ...request, environmentId: randomUUID() }));
+  await assert.rejects(remove({ ...request, version: 2 }));
+  await assert.rejects(remove({ ...request, artifactId: randomUUID() }));
+  await access(artifact);
+  await writeFile(artifact, randomBytes(256));
+  await assert.rejects(remove());
+  await access(artifact);
+  await writeFile(artifact, bytes);
+  await remove();
+  await assert.rejects(access(artifact), { code: "ENOENT" });
+  assert.ok((await readFile(unrelated)).equals(bytes));
+  await writeFile(artifact, bytes);
+  await remove();
+  await access(artifact);
+});
 
 test("a build check delivers just its bound version once, after audit, then clears the bytes", async () => {
   const { target, consumer, value, secret } = await setup();
@@ -154,8 +528,8 @@ test("a build check delivers just its bound version once, after audit, then clea
             [operation.operationId, secret.id, consumer.ownerId],
           );
           audited = event.rowCount === 1;
-          wrongOperationDenied = take(randomUUID()) === undefined;
-          const material = take(operation.operationId);
+          wrongOperationDenied = (await take(randomUUID())) === undefined;
+          const material = await take(operation.operationId);
           if (!material) return;
           bytes = Redacted.value(material);
           authorized =
@@ -163,7 +537,7 @@ test("a build check delivers just its bound version once, after audit, then clea
             !JSON.stringify({ operation, material }).includes(
               Redacted.value(value),
             );
-          spent = take(operation.operationId) === undefined;
+          spent = (await take(operation.operationId)) === undefined;
         },
       }),
       Effect.provide(SecretRoot.layer),
@@ -218,7 +592,7 @@ test("receiver failure and cancellation discard runtime access without leaking d
     );
   let bytes: Buffer | undefined;
   const failure = await check(async (operation, take) => {
-    const material = take(operation.operationId);
+    const material = await take(operation.operationId);
     if (!material) return;
     bytes = Redacted.value(material);
     throw new Error(bytes.toString());
@@ -235,10 +609,10 @@ test("receiver failure and cancellation discard runtime access without leaking d
   );
 
   const abort = new AbortController();
-  let readable = () => false;
+  let readable = async () => false;
   let finish!: () => void;
   const attempt = check(async (operation, take) => {
-    readable = () => take(operation.operationId) !== undefined;
+    readable = async () => (await take(operation.operationId)) !== undefined;
     await new Promise<void>((resolve) => {
       finish = resolve;
       setImmediate(() => abort.abort());
@@ -246,7 +620,7 @@ test("receiver failure and cancellation discard runtime access without leaking d
   }, abort.signal);
   await assert.rejects(attempt);
   finish();
-  assert.equal(readable(), false);
+  assert.equal(await readable(), false);
 });
 
 test("a job check rejects changed consumer metadata and retirement without recording a successful verification", async () => {

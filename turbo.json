@@ -69,6 +69,11 @@
       "cache": false,
       "persistent": true
     },
+    "web#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["SERVICE_SECRET_KEY", "SECRET_AUTHORITY_DATABASE_URL"]
+    },
     "db-gen": {
       "cache": false,
       "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]

@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq } from "@repo/database/drizzle-orm";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   FrontendConfiguration as config,
   ProjectServices,
@@ -20,6 +20,8 @@ import {
   ServiceSecretVersions as versions,
 } from "@repo/database/schema";
 import { lockProject, ProjectUnavailable } from "./project-definitions";
+import { SecretCustody, SecretError, type Secret } from "./secret-custody";
+import { removeApprovedCopy } from "./secret-artifacts";
 import {
   allowedConsumers,
   consumers,
@@ -91,6 +93,19 @@ export const SecretCommand = Schema.Union([
     value,
   }),
   Schema.Struct({
+    action: Schema.Literal("rotate"),
+    ...reference,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("revoke"),
+    ...reference,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("recover"),
+    ...reference,
+    backupVersion: reference.version,
+  }),
+  Schema.Struct({
     action: Schema.Literal("verify"),
     ...reference,
   }),
@@ -101,41 +116,40 @@ export const SecretCommand = Schema.Union([
   }),
 ]);
 
-export class SecretError extends Schema.TaggedError<SecretError>()(
-  "SecretError",
-  {
-    status: Schema.Literals([400, 404, 409, 503]),
-  },
-) {}
-
-const keyVersion = 1;
-
-export class SecretRoot extends Context.Service<
-  SecretRoot,
-  Redacted.Redacted<string>
->()("web/services/SecretRoot") {
-  static readonly layer = Layer.sync(SecretRoot, () =>
-    Redacted.make(process.env.ENV_ENCRYPTION_KEY ?? ""),
-  );
-}
-
-type Secret = typeof secrets.$inferSelect & {
-  consumer: PrivateConsumer | null;
+type Roots = {
+  legacy: Redacted.Redacted<string>;
+  service: Redacted.Redacted<string>;
 };
 
-function encryptionContext(secret: Secret, root: Redacted.Redacted<string>) {
-  const hex = Redacted.value(root);
-  if (!/^[0-9a-f]{64}$/i.test(hex)) {
+export class SecretRoot extends Context.Service<SecretRoot, Roots>()(
+  "web/services/SecretRoot",
+) {
+  static readonly layer = Layer.sync(SecretRoot, () => ({
+    legacy: Redacted.make(process.env.ENV_ENCRYPTION_KEY ?? ""),
+    service: Redacted.make(process.env.SERVICE_SECRET_KEY ?? ""),
+  }));
+}
+
+function encryptionContext(secret: Secret, root: Roots) {
+  const { keyVersion } = secret;
+  const legacy = Redacted.value(root.legacy);
+  const hex = keyVersion === 1 ? legacy : Redacted.value(root.service);
+  if (
+    !/^[0-9a-f]{64}$/i.test(hex) ||
+    (keyVersion !== 1 && hex.toLowerCase() === legacy.toLowerCase())
+  ) {
     throw new SecretError({ status: 503 });
   }
 
-  // A purpose-specific key keeps the legacy EnvVars and dispatch protocols
-  // unchanged. The ordered tuple is reconstructed from the authorized row.
+  // Keep existing envelopes readable. Rotated keys use an independent root
+  // and a different key per secret and generation.
   const key = hkdfSync(
     "sha256",
     Buffer.from(hex, "hex"),
     "nmt/service-secrets",
-    "aes-256-gcm/v1",
+    keyVersion === 1
+      ? "aes-256-gcm/v1"
+      : `aes-256-gcm/${secret.id}/v${keyVersion}`,
     32,
   );
   const aad = Buffer.from(
@@ -159,12 +173,13 @@ function encryptionContext(secret: Secret, root: Redacted.Redacted<string>) {
 
 function seal(
   secret: Secret,
-  root: Redacted.Redacted<string>,
+  root: Roots,
   input: Redacted.Redacted<string | Buffer>,
 ) {
   const { key, aad } = encryptionContext(secret, root);
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  key.fill(0);
   cipher.setAAD(aad);
   const plain = Redacted.value(input);
   const encrypted =
@@ -179,11 +194,7 @@ function seal(
   ]).toString("base64");
 }
 
-function recover(
-  secret: Secret,
-  root: Redacted.Redacted<string>,
-  ciphertext: string,
-) {
+function recover(secret: Secret, root: Roots, ciphertext: string) {
   // Buffer accepts truncated and non-canonical base64. Reject those before
   // splitting off the fixed 12-byte nonce and full 16-byte authentication tag.
   const bytes = Buffer.from(ciphertext, "base64");
@@ -194,6 +205,7 @@ function recover(
   const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12), {
     authTagLength: 16,
   });
+  key.fill(0);
   decipher.setAAD(aad);
   decipher.setAuthTag(bytes.subarray(-16));
   const plaintext = decipher.update(bytes.subarray(12, -16));
@@ -284,7 +296,7 @@ async function audit(
       action,
       secretId: secret?.id,
       version: secret?.version,
-      keyVersion: secret && keyVersion,
+      keyVersion: secret?.keyVersion,
       consumer: secret?.consumer,
     })
     .returning({ id: SecretAccessEvents.id });
@@ -292,17 +304,30 @@ async function audit(
   return event.id;
 }
 
-export function listSecrets(target: Target, ownerId: string) {
-  return withService(target, ownerId, async (tx, scope, kind) => {
+export const listSecrets = Effect.fnUntraced(function* (
+  target: Target,
+  ownerId: string,
+) {
+  const custody = yield* SecretCustody;
+  return yield* withService(target, ownerId, async (tx, scope, kind) => {
     const items = await tx
       .select({
         id: secrets.id,
         name: secrets.name,
         version: secrets.version,
+        keyVersion: versions.keyVersion,
+        revokedAt: secrets.revokedAt,
         consumer: versions.consumer,
+        digest: sql<string>`encode(sha256(convert_to(${versions.ciphertext}, 'UTF8')), 'hex')`,
+        recovered: sql<boolean>`EXISTS (
+          SELECT 1 FROM ${SecretAccessEvents}
+          WHERE ${SecretAccessEvents.secretId} = ${secrets.id}
+            AND ${SecretAccessEvents.version} = ${secrets.version}
+            AND ${SecretAccessEvents.action} = 'recover'
+        )`,
       })
       .from(secrets)
-      .innerJoin(
+      .leftJoin(
         versions,
         and(
           eq(secrets.id, versions.secretId),
@@ -325,18 +350,114 @@ export function listSecrets(target: Target, ownerId: string) {
             .orderBy(config.name)
         : [];
     await audit(tx, scope, "list");
-    return { environmentId: scope.environmentId, kind, items, publicValues };
+    const authority = items.length
+      ? await custody.list(scope).catch(() => undefined)
+      : undefined;
+    const metadata = items.map(({ digest, recovered, ...item }) => {
+      const current = authority?.get(item.id);
+      const revokedAt = current?.revokedAt ?? item.revokedAt;
+      const inactive = {
+        ...item,
+        consumer: null,
+        revokedAt: revokedAt?.toISOString() ?? null,
+        backup: null,
+      };
+      if (revokedAt) {
+        return {
+          ...inactive,
+          version: current?.revokedAt ? current.version : item.version,
+          keyVersion: current?.revokedAt ? current.keyVersion : item.keyVersion,
+          recovery: "revoked",
+        } as const;
+      }
+      if (
+        !current ||
+        current.name !== item.name ||
+        current.version < item.version
+      ) {
+        return { ...inactive, recovery: "unavailable" } as const;
+      }
+      if (
+        current.version !== item.version ||
+        current.keyVersion !== item.keyVersion ||
+        current.consumer !== item.consumer ||
+        current.digest !== digest
+      ) {
+        return {
+          ...inactive,
+          recovery: "required",
+          backup: { version: current.version, consumer: current.consumer },
+        } as const;
+      }
+      return {
+        ...item,
+        revokedAt: null,
+        backup: null,
+        recovery: recovered ? "recovered" : "saved",
+      } as const;
+    });
+    return {
+      environmentId: scope.environmentId,
+      kind,
+      items: metadata,
+      publicValues,
+    };
   });
-}
+});
 
 export type SecretList = Effect.Success<ReturnType<typeof listSecrets>>;
 
 type Reference = Pick<Secret, "id" | "version">;
 
+// Operator adapter only. The owner API cannot register an exposure, supply
+// paths or choose arbitrary artifacts. The independent approval records the
+// attempt before filesystem work and survives an interrupted response.
+export const removeExposedArtifact = Effect.fnUntraced(function* (
+  target: Target,
+  ownerId: string,
+  request: Reference & { environmentId: string; artifactId: string },
+  directory: string,
+) {
+  const custody = yield* SecretCustody;
+  return yield* withService(target, ownerId, async (tx, scope) => {
+    if (scope.environmentId !== request.environmentId)
+      throw new SecretError({ status: 404 });
+    const [item] = await tx
+      .select({ version: secrets.version, revokedAt: secrets.revokedAt })
+      .from(secrets)
+      .innerJoin(
+        versions,
+        and(
+          eq(versions.secretId, secrets.id),
+          eq(versions.version, request.version),
+        ),
+      )
+      .where(and(owned(scope), eq(secrets.id, request.id)));
+    if (
+      !item ||
+      item.version < request.version ||
+      (item.version === request.version && !item.revokedAt)
+    ) {
+      throw new SecretError({ status: 409 });
+    }
+    const approval = await custody.exposure(
+      scope,
+      request.id,
+      request.version,
+      request.artifactId,
+      directory,
+    );
+    if (approval.removedAt) return;
+    await removeApprovedCopy(directory, approval);
+    await custody.removed(approval.id);
+  });
+});
+
 async function currentVersion(
   tx: Transaction,
   scope: Scope,
   reference: Reference,
+  custody: SecretCustody["Service"],
 ) {
   const [row] = await tx
     .select({ secret: secrets, version: versions })
@@ -351,25 +472,28 @@ async function currentVersion(
     .where(and(owned(scope), eq(secrets.id, reference.id)))
     .for("share");
   if (!row) throw new SecretError({ status: 404 });
-  if (row.secret.version !== reference.version) {
+  if (row.secret.revokedAt || row.secret.version !== reference.version) {
     throw new SecretError({ status: 409 });
   }
-  if (row.version.keyVersion !== keyVersion) {
-    throw new SecretError({ status: 503 });
-  }
-
-  const secret = { ...row.secret, consumer: row.version.consumer };
+  const secret = {
+    ...row.secret,
+    consumer: row.version.consumer,
+    keyVersion: row.version.keyVersion,
+  };
+  await custody.requireCurrent(secret, row.version.ciphertext);
   return { secret, ciphertext: row.version.ciphertext };
 }
 
 type CheckOperation = Readonly<Scope & Reference & { operationId: string }>;
-type Take = (operationId: string) => Redacted.Redacted<Buffer> | undefined;
+type Take = (
+  operationId: string,
+) => Promise<Redacted.Redacted<Buffer> | undefined>;
 type Receiver = (operation: CheckOperation, take: Take) => Promise<void>;
 
 // Check is the only admitted operation for service definitions. Its receiver
 // runs in management, with no workload launch or provider credentials.
 const verify: Receiver = async (operation, take) => {
-  const material = take(operation.operationId);
+  const material = await take(operation.operationId);
   if (!material || !Redacted.value(material).length) {
     throw new SecretError({ status: 503 });
   }
@@ -394,19 +518,26 @@ const checkSecret = Effect.fnUntraced(function* (
   command: Extract<typeof SecretCommand.Type, { action: "check" | "verify" }>,
 ) {
   const root = yield* SecretRoot;
+  const custody = yield* SecretCustody;
   const checks = yield* SecretChecks;
   let pending: Redacted.Redacted<Buffer> | undefined;
   let available = true;
   const release = Effect.sync(() => {
     available = false;
     if (pending) dispose(pending);
+    pending = undefined;
   });
 
   const admit = withService(target, ownerId, async (tx, scope, kind) => {
     if (command.environmentId !== scope.environmentId) {
       throw new SecretError({ status: 404 });
     }
-    const { secret, ciphertext } = await currentVersion(tx, scope, command);
+    const { secret, ciphertext } = await currentVersion(
+      tx,
+      scope,
+      command,
+      custody,
+    );
     const expected = command.action === "check" ? command.consumer : null;
     if (
       secret.consumer !== expected ||
@@ -425,23 +556,50 @@ const checkSecret = Effect.fnUntraced(function* (
       version: secret.version,
       operationId,
     });
-    return { operation, receive: checks[secret.consumer ?? "unbound"], value };
+    return {
+      operation,
+      receive: checks[secret.consumer ?? "unbound"],
+      ciphertext,
+    };
   });
 
   // Only committed audit IDs can open a one-use handoff. A receiver cannot
   // select another version, replay it or leave a readable handle behind.
   return yield* Effect.acquireUseRelease(
     admit.pipe(Effect.onError(() => release)),
-    ({ operation, receive, value }) =>
+    ({ operation, receive, ciphertext }) =>
       Effect.tryPromise({
         try: async () => {
-          const take: Take = (id) => {
+          let delivered = false;
+          const take: Take = async (id) => {
             if (!available || id !== operation.operationId) return;
             available = false;
-            return value;
+            // The receiver may have waited since the audit committed. Claim
+            // once, then recheck the exact binding under current ownership.
+            await database.transaction(async (tx) => {
+              const { scope, kind } = await authorize(tx, target, ownerId);
+              if (scope.environmentId !== operation.environmentId)
+                throw new SecretError({ status: 404 });
+              const current = await currentVersion(
+                tx,
+                scope,
+                operation,
+                custody,
+              );
+              const consumer = current.secret.consumer;
+              if (
+                current.ciphertext !== ciphertext ||
+                (consumer && !allowedConsumers(kind).includes(consumer))
+              ) {
+                throw new SecretError({ status: 409 });
+              }
+            });
+            if (!pending) return;
+            delivered = true;
+            return pending;
           };
           await receive(operation, take);
-          if (available) throw new SecretError({ status: 503 });
+          if (!delivered) throw new SecretError({ status: 503 });
         },
         catch: () => new SecretError({ status: 503 }),
       }),
@@ -451,7 +609,7 @@ const checkSecret = Effect.fnUntraced(function* (
 
 type SaveCommand = Extract<
   typeof SecretCommand.Type,
-  { action: "create" | "update" | "bind" }
+  { action: "create" | "update" | "bind" | "rotate" }
 >;
 
 // lockProject serializes both namespaces. A public edit must never resolve a
@@ -505,7 +663,8 @@ async function saveVersion(
   tx: Transaction,
   scope: Scope,
   command: SaveCommand,
-  root: Redacted.Redacted<string>,
+  root: Roots,
+  custody: SecretCustody["Service"],
 ) {
   if (command.action === "create") {
     await requireUnusedName(tx, scope, config, command.name);
@@ -515,12 +674,16 @@ async function saveVersion(
       .onConflictDoNothing()
       .returning();
     if (!created) throw new SecretError({ status: 409 });
-    const secret = { ...created, consumer: command.consumer ?? null };
+    const secret = {
+      ...created,
+      consumer: command.consumer ?? null,
+      keyVersion: 1,
+    };
     return { secret, ciphertext: seal(secret, root, command.value) };
   }
 
   // Never silently advance past a copied envelope or a mismatched root.
-  const current = await currentVersion(tx, scope, command);
+  const current = await currentVersion(tx, scope, command, custody);
   const previous = recover(current.secret, root, current.ciphertext);
   try {
     const consumer =
@@ -537,12 +700,97 @@ async function saveVersion(
       )
       .returning();
     if (!updated) throw new SecretError({ status: 409 });
-    const secret = { ...updated, consumer };
-    const value = command.action === "bind" ? previous : command.value;
+    const keyVersion =
+      command.action === "rotate"
+        ? current.secret.keyVersion + 1
+        : current.secret.keyVersion;
+    const secret = { ...updated, consumer, keyVersion };
+    const value = command.action === "update" ? command.value : previous;
     return { secret, ciphertext: seal(secret, root, value) };
   } finally {
     dispose(previous);
   }
+}
+
+async function manageBackup(
+  tx: Transaction,
+  scope: Scope,
+  kind: Kind,
+  command: Extract<typeof SecretCommand.Type, { action: "recover" | "revoke" }>,
+  root: Roots,
+  custody: SecretCustody["Service"],
+) {
+  const [row] = await tx
+    .select({ local: secrets, envelope: versions })
+    .from(secrets)
+    .leftJoin(
+      versions,
+      and(
+        eq(secrets.id, versions.secretId),
+        eq(secrets.version, versions.version),
+      ),
+    )
+    .where(and(owned(scope), eq(secrets.id, command.id)));
+  if (!row) throw new SecretError({ status: 404 });
+  const { local, envelope } = row;
+  const expectedVersion =
+    command.action === "recover" ? command.backupVersion : command.version;
+  if (
+    local.revokedAt ||
+    local.version !== command.version ||
+    local.version > expectedVersion
+  ) {
+    throw new SecretError({ status: 409 });
+  }
+  const backup = await custody.backup(
+    scope,
+    local.id,
+    local.name,
+    expectedVersion,
+  );
+  // A compromised value must be revocable even when its local copy or
+  // decryption key is lost. The independent record pins the consumer.
+  if (command.action === "revoke") {
+    await tx
+      .update(secrets)
+      .set({ revokedAt: sql`statement_timestamp()` })
+      .where(and(owned(scope), eq(secrets.id, local.id)));
+    const event = await audit(tx, scope, "revoke", backup);
+    return custody.revoke(backup, event);
+  }
+  if (
+    envelope?.version === backup.version &&
+    envelope.consumer === backup.consumer &&
+    envelope.keyVersion === backup.keyVersion &&
+    envelope.ciphertext === backup.ciphertext
+  ) {
+    throw new SecretError({ status: 409 });
+  }
+  if (backup.consumer && !allowedConsumers(kind).includes(backup.consumer)) {
+    throw new SecretError({ status: 409 });
+  }
+  // Authenticate the exact current backup before repairing any records.
+  dispose(recover(backup, root, backup.ciphertext));
+  const { consumer, keyVersion, ciphertext, version } = backup;
+  await tx
+    .insert(versions)
+    .values({
+      secretId: local.id,
+      version,
+      keyVersion,
+      consumer,
+      ciphertext,
+    })
+    .onConflictDoUpdate({
+      target: [versions.secretId, versions.version],
+      set: { keyVersion, consumer, ciphertext },
+    });
+  await tx
+    .update(secrets)
+    .set({ version })
+    .where(and(owned(scope), eq(secrets.id, local.id)));
+  await audit(tx, scope, "recover", backup);
+  return;
 }
 
 export const manageSecret = Effect.fnUntraced(function* (
@@ -555,6 +803,7 @@ export const manageSecret = Effect.fnUntraced(function* (
   }
 
   const root = yield* SecretRoot;
+  const custody = yield* SecretCustody;
   return yield* withService(target, ownerId, async (tx, scope, kind) => {
     if (command.environmentId !== scope.environmentId)
       throw new SecretError({ status: 404 });
@@ -565,26 +814,37 @@ export const manageSecret = Effect.fnUntraced(function* (
       if (kind !== "frontend") throw new SecretError({ status: 400 });
       return savePublic(tx, scope, command);
     }
+    if (command.action === "recover" || command.action === "revoke") {
+      return manageBackup(tx, scope, kind, command, root, custody);
+    }
+
     if (
-      command.action !== "update" &&
+      "consumer" in command &&
       command.consumer &&
       !allowedConsumers(kind).includes(command.consumer)
     ) {
       throw new SecretError({ status: 400 });
     }
-    const { secret, ciphertext } = await saveVersion(tx, scope, command, root);
+    const { secret, ciphertext } = await saveVersion(
+      tx,
+      scope,
+      command,
+      root,
+      custody,
+    );
 
     const [stored] = await tx
       .insert(versions)
       .values({
         secretId: secret.id,
         version: secret.version,
-        keyVersion,
+        keyVersion: secret.keyVersion,
         consumer: secret.consumer,
         ciphertext,
       })
       .returning({ version: versions.version });
     if (!stored) throw new SecretError({ status: 503 });
-    await audit(tx, scope, command.action, secret);
+    const event = await audit(tx, scope, command.action, secret);
+    await custody.save(secret, event, ciphertext);
   });
 });
