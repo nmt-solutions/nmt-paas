@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { providers } from "./providers";
 import { domainRecords } from "./domain-records";
+import { ConsoleDatabase } from "./console-database";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -235,7 +236,8 @@ export const test = base.extend<object, ConsoleWorker>({
             }),
           );
         }
-        const db = await PGlite.create(join(dir, "data"));
+        const db = new ConsoleDatabase(join(dir, "data"));
+        await db.waitReady;
         cleanup.defer(() => db.close());
         await seed(db);
         const postgres = new PGLiteSocketServer({
