@@ -3,7 +3,6 @@
 import {
   ArrowLeft,
   Copy,
-  ExternalLink,
   FileText,
   ChevronDown,
   Loader2,
@@ -312,16 +311,9 @@ export default function AppDetails({
           {app.appDomains
             .filter((domain) => domain.env === "production")
             .map((domain) => (
-              <a
-                key={domain.id}
-                className="inline-flex min-w-0 items-center gap-2 break-all text-primary hover:underline"
-                href={`http://${domain.domain}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <ExternalLink className="size-4 shrink-0" />
+              <span key={domain.id} className="break-all">
                 {domain.domain}
-              </a>
+              </span>
             ))}
         </div>
         {selectedDispatch && selectedDeployment ? (

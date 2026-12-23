@@ -16,6 +16,7 @@ import {
 import { join, resolve } from "node:path";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { providers } from "./providers";
+import { domainRecords } from "./domain-records";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -51,6 +52,7 @@ interface ConsoleFixture {
   activation: { publicWorkloads: boolean };
   db: PGlite;
   custody?: PGlite;
+  records?: Map<string, string[]>;
   host: Awaited<ReturnType<typeof providers>>;
 }
 
@@ -65,6 +67,7 @@ type ConsoleWorker = {
     | "kvm"
     | "execution"
     | "bindings"
+    | "domains"
     | "capacity";
 };
 
@@ -103,6 +106,7 @@ export const test = base.extend<object, ConsoleWorker>({
                 integrations === "capacity" ||
                 integrations === "execution" ||
                 integrations === "bindings" ||
+                integrations === "domains" ||
                 integrations === "kvm",
             }),
           );
@@ -139,6 +143,21 @@ export const test = base.extend<object, ConsoleWorker>({
           );
         }
 
+        let records;
+        if (integrations === "domains") {
+          const dns = cleanup.use(await domainRecords());
+          records = dns.records;
+          const path = join(dir, "src/config/domains.json");
+          await writeFile(
+            path,
+            JSON.stringify({
+              ...JSON.parse(await readFile(path, "utf8")),
+              verification: true,
+              routing: true,
+              nameservers: [dns.address],
+            }),
+          );
+        }
         const db = await PGlite.create(join(dir, "data"));
         cleanup.defer(() => db.close());
         await seed(db);
@@ -259,7 +278,15 @@ export const test = base.extend<object, ConsoleWorker>({
         const activation = JSON.parse(
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
-        await use({ origin, db, host, custody, databaseURL, activation });
+        await use({
+          origin,
+          db,
+          host,
+          custody,
+          databaseURL,
+          activation,
+          records,
+        });
       } finally {
         await cleanup.disposeAsync();
       }

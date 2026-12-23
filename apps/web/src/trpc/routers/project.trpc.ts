@@ -8,6 +8,15 @@ import {
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
 import {
+  DomainChange,
+  DomainService,
+  DomainUnavailable,
+  changeDomain,
+  serviceDomains,
+  DomainProbe,
+  checkDomainHTTPS,
+} from "@/services/service-domains";
+import {
   BindingSource,
   BindingChange,
   BindingConflict,
@@ -56,6 +65,7 @@ function definitionError(
   error:
     | ProjectUnavailable
     | BindingConflict
+    | DomainUnavailable
     | ServiceConflict
     | CreationLimit
     | DefinitionUnavailable
@@ -64,6 +74,12 @@ function definitionError(
     | StorageLimit
     | SourceUnavailable,
 ) {
+  if (error._tag === "DomainUnavailable") {
+    return new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Use a domain you control, without a protocol, port or path.",
+    });
+  }
   if (error._tag === "BindingConflict") {
     return new TRPCError({
       code: "CONFLICT",
@@ -144,6 +160,39 @@ export const projectRouter = createTRPCRouter({
     .input(Schema.toStandardSchemaV1(AddServices, strict))
     .mutation(({ ctx, input, signal }) =>
       save(ctx.userInfo.user.id, input, signal),
+    ),
+
+  domains: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(DomainService, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        serviceDomains(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  checkDomainHTTPS: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(DomainProbe, strict))
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        checkDomainHTTPS(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  changeDomain: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(DomainChange, strict))
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        changeDomain(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
     ),
 
   privateBindings: authenticatedProcedure

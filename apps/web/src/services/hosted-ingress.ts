@@ -1,0 +1,239 @@
+import { once } from "node:events";
+import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import { TLSSocket } from "node:tls";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { Pool } from "pg";
+import { customDomain, type DomainPolicy } from "./domain-policy";
+
+// Only the infrastructure supplying a ready service attachment can open the
+// destination. A claim, public DNS answer or request header is never a dialer.
+export type HostedTarget = {
+  readonly projectId: number;
+  readonly serviceId: string;
+  readonly environmentId: string;
+  readonly ownerId: string;
+  readonly port: number;
+  readonly open: () => Socket;
+  readonly signal: AbortSignal;
+};
+
+type IngressPolicy = DomainPolicy & {
+  verification: boolean;
+  routing: boolean;
+  trustedProxies: readonly string[];
+  proofHours: number;
+  ports: { frontend: number; backend: number };
+};
+
+class NoRoute extends Schema.TaggedError<NoRoute>()("NoRoute", {}) {}
+
+function authority(client: IncomingMessage, policy: IngressPolicy) {
+  const hosts = client.headersDistinct.host;
+  if (hosts?.length !== 1 || !hosts[0]) return;
+  const name = customDomain(hosts[0].replace(/:443$/, ""), policy);
+  if (!name) return;
+  const peer = client.socket;
+  const trusted =
+    peer.remoteAddress && policy.trustedProxies.includes(peer.remoteAddress);
+  // The socket identifies the last hop. A forwarded IP never establishes trust.
+  // A terminating proxy must preserve Host and replace all forwarding headers.
+  if (trusted) {
+    if (
+      client.headers.forwarded !== undefined ||
+      client.headers["x-forwarded-proto"] !== "https" ||
+      client.headers["x-forwarded-host"] !== hosts[0] ||
+      (client.headers["x-forwarded-port"] ?? "443") !== "443"
+    ) {
+      return;
+    }
+  } else if (!(peer instanceof TLSSocket) || peer.servername !== name) {
+    return;
+  }
+  return name;
+}
+
+function routeFor(
+  pool: Pool,
+  activation: { publicWorkloads: boolean },
+  policy: IngressPolicy,
+  targets: readonly HostedTarget[],
+  name: string,
+) {
+  const enabled = () =>
+    activation.publicWorkloads &&
+    policy.verification &&
+    policy.routing &&
+    customDomain(name, policy) === name;
+  return Effect.fnUntraced(function* () {
+    if (!enabled()) return yield* new NoRoute();
+    const { rows } = yield* Effect.tryPromise({
+      try: () =>
+        pool.query<{
+          id: string;
+          ownerId: string;
+          projectId: number;
+          environmentId: string;
+          serviceId: string;
+          kind: "frontend" | "backend";
+        }>(
+          `
+        SELECT d.id, d."ownerId", d."projectId", d."environmentId", d."serviceId", s.kind
+        FROM "DomainNames" n
+        JOIN "ServiceDomains" d ON d.id=n."serviceDomainId" AND d.domain=n.domain
+        JOIN "Projects" p ON p.id=d."projectId" AND p."userId"=d."ownerId"
+          AND p."productionEnvironmentId"=d."environmentId" AND p."resourceStatus"='active'
+        JOIN "ProjectServices" s ON s.id=d."serviceId" AND s."projectId"=p.id
+          AND s."createdBy"=d."ownerId" AND s.kind IN ('frontend','backend')
+        WHERE n.domain=$1 AND d.attempt IS NULL AND d.failure IS NULL
+          AND n."verifiedAt" <= statement_timestamp()
+          AND n."verifiedAt" > statement_timestamp() - $2 * interval '1 hour'
+      `,
+          [name, policy.proofHours],
+        ),
+      catch: () => new NoRoute(),
+    }).pipe(Effect.timeout("1 second"));
+    const row = rows[0];
+    if (!enabled() || !row) return yield* new NoRoute();
+    const matches = targets.filter(
+      (target) =>
+        target.ownerId === row.ownerId &&
+        target.projectId === row.projectId &&
+        target.environmentId === row.environmentId &&
+        target.serviceId === row.serviceId &&
+        target.port === policy.ports[row.kind] &&
+        !target.signal.aborted,
+    );
+    const target = matches[0];
+    if (!target || matches.length !== 1) return yield* new NoRoute();
+    return { target, id: row.id };
+  });
+}
+
+function send(
+  client: IncomingMessage,
+  response: ServerResponse,
+  name: string,
+  socket: Socket,
+  signal: AbortSignal,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const headers: Record<string, string> = {
+      host: name,
+      "x-forwarded-proto": "https",
+      "x-forwarded-host": name,
+    };
+    // Reconstruct origin and framing. Do not forward console credentials,
+    // proxy chains or hop-by-hop headers to a customer service.
+    for (const key of [
+      "accept",
+      "content-type",
+      "accept-language",
+      "user-agent",
+    ]) {
+      const value = client.headers[key];
+      if (typeof value === "string") headers[key] = value;
+    }
+    const upstream = request(
+      {
+        method: client.method,
+        path: client.url,
+        headers,
+        signal,
+        createConnection: () => socket,
+      },
+      (reply) => {
+        reply.once("error", reject);
+        response.statusCode = reply.statusCode ?? 502;
+        response.setHeader(
+          "content-type",
+          reply.headers["content-type"] ?? "application/octet-stream",
+        );
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.once("finish", resolve);
+        reply.pipe(response);
+      },
+    );
+    upstream.once("error", reject);
+    client.pipe(upstream);
+  });
+}
+
+const forward = Effect.fn("forwardHostedRequest")(function* (
+  check: ReturnType<typeof routeFor>,
+  client: IncomingMessage,
+  response: ServerResponse,
+  name: string,
+) {
+  const { target, id } = yield* check();
+  const socket = yield* Effect.acquireRelease(
+    Effect.try({ try: () => target.open(), catch: () => new NoRoute() }),
+    (socket) => Effect.sync(() => socket.destroy()),
+  );
+  socket.on("error", () => socket.destroy());
+  yield* Effect.tryPromise({
+    try: (signal) => once(socket, "connect", { signal }),
+    catch: () => new NoRoute(),
+  }).pipe(Effect.timeout("5 seconds"));
+
+  const confirm = Effect.fnUntraced(function* () {
+    const route = yield* check();
+    if (route.target !== target || route.id !== id) return yield* new NoRoute();
+  });
+  // A slow handshake or long response must not outlive the binding.
+  yield* confirm();
+  const transfer = Effect.tryPromise({
+    try: (signal) =>
+      send(
+        client,
+        response,
+        name,
+        socket,
+        AbortSignal.any([signal, target.signal]),
+      ),
+    catch: () => new NoRoute(),
+  });
+  const monitor = Effect.gen(function* () {
+    while (true) {
+      yield* Effect.sleep("500 millis");
+      yield* confirm();
+    }
+  });
+  yield* Effect.raceFirst(transfer, monitor);
+});
+
+export function hostedIngress(
+  pool: Pool,
+  activation: { publicWorkloads: boolean },
+  policy: IngressPolicy,
+  targets: readonly HostedTarget[],
+) {
+  return (client: IncomingMessage, response: ServerResponse) => {
+    response.setHeader("Cache-Control", "no-store");
+    const deny = () => {
+      if (response.writableEnded) return;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(404).end("Domain unavailable.");
+    };
+    const name = authority(client, policy);
+    if (
+      !name ||
+      !client.url?.startsWith("/") ||
+      client.url.startsWith("//") ||
+      client.url.includes("\\")
+    ) {
+      deny();
+      return;
+    }
+    const closed = new AbortController();
+    response.once("close", () => closed.abort());
+    const check = routeFor(pool, activation, policy, targets, name);
+    const task = forward(check, client, response, name);
+    void Effect.runPromiseExit(Effect.scoped(task), {
+      signal: closed.signal,
+    }).then((exit) => {
+      if (exit._tag === "Failure") deny();
+    });
+  };
+}

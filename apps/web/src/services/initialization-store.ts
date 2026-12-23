@@ -20,6 +20,7 @@ import {
   DeploymentDispatches,
   DeploymentLogs,
   DeploymentPublications,
+  DomainNames,
   Deployments,
   DisposableTargets as targets,
   EnvVars,
@@ -29,6 +30,7 @@ import {
   ProjectServices,
   ResourceStarts,
   ServiceBindings,
+  ServiceDomains,
   ServiceClientCredentials,
   ServiceSecrets,
   TargetInitializations as operations,
@@ -293,12 +295,33 @@ async function fence(
       sourceId: ServiceBindings.sourceId,
       targetId: ServiceBindings.targetId,
     });
+  const assigned = await tx
+    .select({ name: DomainNames.domain, requested: ServiceDomains.domain })
+    .from(DomainNames)
+    .innerJoin(
+      ServiceDomains,
+      eq(DomainNames.serviceDomainId, ServiceDomains.id),
+    )
+    .where(eq(ServiceDomains.projectId, projectId));
+  requireMatch(assigned.every((item) => item.name === item.requested));
+  const claims = await tx
+    .delete(ServiceDomains)
+    .where(eq(ServiceDomains.projectId, projectId))
+    .returning();
   const definitions = await tx
     .delete(ProjectServices)
     .where(eq(ProjectServices.projectId, projectId))
     .returning({ id: ProjectServices.id, creator: ProjectServices.createdBy });
   requireMatch(definitions.every((item) => item.creator === ownerId));
   const ids = new Set(definitions.map((item) => item.id));
+  requireMatch(
+    claims.every(
+      (item) =>
+        item.ownerId === ownerId &&
+        item.environmentId === environmentId &&
+        ids.has(item.serviceId),
+    ),
+  );
   requireMatch(
     bindings.every(
       (binding) =>
@@ -336,7 +359,8 @@ async function fence(
     approval,
     host,
     retainedProjects: retained!.total,
-    domains: domains.map((item) => item.name),
+    // Pending proof requests never reserved their names.
+    domains: [...domains, ...assigned].map((item) => item.name),
     submissions: dispatches.map((item) => item.id),
     credentials: secrets.length + clients.length + scoped.length,
     logs: logs.rowCount ?? 0,

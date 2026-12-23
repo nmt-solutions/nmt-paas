@@ -7,14 +7,18 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { promisify } from "node:util";
 import { generateKeyPairSync } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, get } from "node:http";
+import { createConnection } from "node:net";
 import { json } from "node:stream/consumers";
 import { testNode } from "../../../tests/preflight-fixture";
 import { isolatedNetwork } from "../test/console/private-network-fixture";
+import { domainRecords } from "../test/console/domain-records";
+import domainSettings from "../src/config/domains.json";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
 import * as Effect from "effect/Effect";
-import { Client } from "pg";
+import { Client, Pool } from "pg";
+import { hostedIngress } from "../src/services/hosted-ingress";
 
 assert.ok(
   process.env.AUTH_TEST_DATABASE_URL,
@@ -567,6 +571,299 @@ test("only the active project owner can add services and a changed owner cannot 
   await first.project.deleteProject({ projectId: project.id });
   await assert.rejects(first.project.addServices(input), { code: "NOT_FOUND" });
   assert.deepEqual(await first.project.list(), []);
+});
+
+test("only one current service can verify a name, including across legacy imports", async (t) => {
+  await using dns = await domainRecords();
+  const original = { ...domainSettings };
+  t.after(() => {
+    Object.assign(domainSettings, original);
+  });
+  Object.assign(domainSettings, {
+    verification: true,
+    nameservers: [dns.address],
+  });
+  const domain = "portal.customer.test";
+  async function request(userId: string) {
+    const caller = owner(userId);
+    const { id: projectId } = await caller.project.create({
+      name: "Portal",
+      services: [{ kind: "frontend", name: "Shop" }],
+    });
+    const [project] = await caller.project.list();
+    const serviceId = project!.services[0]!.id;
+    const read = () => caller.project.domains({ projectId, serviceId });
+    const { environmentId, verification } = await read();
+    assert.equal(verification, true);
+    const scope = { projectId, serviceId, environmentId };
+    await caller.project.changeDomain({
+      ...scope,
+      action: "add",
+      domain: domain.toUpperCase(),
+    });
+    const [claim] = (await read()).entries;
+    assert.ok(claim);
+    const input = { ...scope, id: claim.id };
+    return {
+      caller,
+      read,
+      scope,
+      input,
+      proof: "nmt-verification=" + claim.id,
+      verify: () => caller.project.changeDomain({ ...input, action: "verify" }),
+      remove: () => caller.project.changeDomain({ ...input, action: "remove" }),
+    };
+  }
+
+  const first = await request("owner_one");
+  const second = await request("owner_two");
+  assert.notEqual(first.proof, second.proof);
+  dns.records.set("_nmt." + domain, [first.proof, second.proof]);
+  await Promise.all([first.verify(), second.verify()]);
+  const winner = (await first.read()).entries[0]?.current ? first : second;
+  const loser = winner === first ? second : first;
+  assert.equal((await winner.read()).entries[0]?.current, true);
+  assert.equal((await loser.read()).entries[0]?.failure, "conflict");
+  await assert.rejects(
+    loser.caller.project.changeDomain({ ...winner.input, action: "remove" }),
+    { code: "NOT_FOUND" },
+  );
+
+  const app = await fixtures.query(
+    `INSERT INTO "Apps" ("appName","projectId","repoId","gitProvider","createdBy")
+    VALUES ('catalog',$1,1,'github','owner_one') RETURNING id`,
+    [first.scope.projectId],
+  );
+  const legacy = () =>
+    fixtures.query(
+      `INSERT INTO "AppDomains" ("appId",domain,env,"userId","createdBy")
+    VALUES ($1,'PORTAL.Customer.test.','production','owner_one','owner_one')`,
+      [app.rows[0].id],
+    );
+  await assert.rejects(legacy(), { code: "23505" });
+  await winner.remove();
+  await assert.rejects(winner.verify(), { code: "NOT_FOUND" });
+  await legacy();
+  await loser.verify();
+  assert.equal((await loser.read()).entries[0]?.failure, "conflict");
+});
+
+test(
+  "a delayed domain check cannot keep routing eligible or resurrect revoked proof",
+  { timeout: 15000 },
+  async (t) => {
+    await using dns = await domainRecords();
+    const original = { ...domainSettings };
+    t.after(() => {
+      Object.assign(domainSettings, original);
+    });
+    Object.assign(domainSettings, {
+      verification: true,
+      nameservers: [dns.address],
+    });
+    const caller = owner("check_owner");
+    const { id: projectId } = await caller.project.create({
+      name: "Shop",
+      services: [
+        { kind: "frontend", name: "Store" },
+        { kind: "database", name: "Books" },
+      ],
+    });
+    const services = (await caller.project.list())[0]!.services;
+    const serviceId = services.find((item) => item.kind === "frontend")!.id;
+    const read = () => caller.project.domains({ projectId, serviceId });
+    const { environmentId } = await read();
+    const scope = { projectId, serviceId, environmentId };
+    const domain = "store.customer.test";
+    const add = { ...scope, domain, action: "add" } as const;
+    await assert.rejects(
+      caller.project.changeDomain({ ...add, environmentId: serviceId }),
+      { code: "NOT_FOUND" },
+    );
+    await assert.rejects(
+      caller.project.changeDomain({
+        ...add,
+        serviceId: services.find((item) => item.kind === "database")!.id,
+      }),
+      { code: "NOT_FOUND" },
+    );
+    const forged = { ...add, port: 8080, url: "http://127.0.0.1/" };
+    await assert.rejects(caller.project.changeDomain(forged), {
+      code: "BAD_REQUEST",
+    });
+    await caller.project.changeDomain(add);
+    const id = (await read()).entries[0]!.id;
+    const verify = () =>
+      caller.project.changeDomain({ ...scope, id, action: "verify" });
+    dns.records.set("_nmt." + domain, ["nmt-verification=" + id]);
+    await verify();
+    assert.equal((await read()).entries[0]?.current, true);
+    const held = dns.holdNextReply();
+    const pending = verify();
+    const release = await held;
+    const during = await read();
+    await caller.project.changeDomain({ ...scope, id, action: "remove" });
+    await caller.project.changeDomain(add);
+    release();
+    await assert.rejects(pending, { code: "NOT_FOUND" });
+    assert.equal(during.entries[0]?.current, false);
+    const replacement = (await read()).entries[0]!;
+    assert.notEqual(replacement.id, id);
+    assert.equal(replacement.current, false);
+    await caller.project.changeDomain({
+      ...scope,
+      id: replacement.id,
+      action: "verify",
+    });
+    assert.equal((await read()).entries[0]?.failure, "record");
+  },
+);
+
+test("domain ownership, the immediate proxy and a current ready attachment are all required for HTTPS", async (t) => {
+  const ownerId = "ingress_user";
+  const caller = owner(ownerId);
+  const { id: projectId } = await caller.project.create({
+    name: "Portal",
+    services: [{ kind: "backend", name: "Shop" }],
+  });
+  const serviceId = (await caller.project.list())[0]!.services[0]!.id;
+  const { environmentId } = await caller.project.domains({
+    projectId,
+    serviceId,
+  });
+  const domain = "api.customer.test";
+  await caller.project.changeDomain({
+    projectId,
+    serviceId,
+    environmentId,
+    action: "add",
+    domain,
+  });
+  const [claim] = (await caller.project.domains({ projectId, serviceId }))
+    .entries;
+  await fixtures.query(
+    'INSERT INTO "DomainNames" (domain,"serviceDomainId","verifiedAt") VALUES ($1,$2,now())',
+    [domain, claim!.id],
+  );
+  const pool = new Pool({
+    connectionString: process.env.AUTH_TEST_DATABASE_URL,
+  });
+  t.after(() => pool.end());
+  const traffic: string[] = [];
+  const backend = createServer((req, res) => {
+    traffic.push(req.url!);
+    res.end(JSON.stringify(req.headers));
+  });
+  backend.listen(0, "127.0.0.1");
+  await once(backend, "listening");
+  t.after(() => {
+    backend.close();
+  });
+  const backendAddress = backend.address();
+  assert.ok(backendAddress && typeof backendAddress !== "string");
+  const target = {
+    ownerId,
+    projectId,
+    serviceId,
+    environmentId,
+    port: 8080,
+    signal: new AbortController().signal,
+    open: () =>
+      createConnection({ host: "127.0.0.1", port: backendAddress.port }),
+  };
+  const policy = {
+    ...domainSettings,
+    verification: true,
+    routing: true,
+    consoleHost: "console.customer.test",
+    hostedZone: "apps.example.test",
+    trustedProxies: ["::1"],
+  };
+  const activation = { publicWorkloads: true };
+  const ingress = createServer(
+    hostedIngress(pool, activation, policy, [target]),
+  );
+  ingress.listen(0, "127.0.0.1");
+  await once(ingress, "listening");
+  t.after(() => {
+    ingress.close();
+  });
+  const address = ingress.address();
+  assert.ok(address && typeof address !== "string");
+  const ingressPort = address.port;
+
+  function visit(extra: Record<string, string> = {}) {
+    return new Promise<{ status: number | undefined; body: string }>(
+      (resolve, reject) => {
+        get(
+          {
+            host: "127.0.0.1",
+            port: ingressPort,
+            path: "/stock",
+            headers: {
+              host: domain,
+              "x-forwarded-proto": "https",
+              "x-forwarded-host": domain,
+              "x-forwarded-for": "::1",
+              cookie: "__Host-nmt-session=synthetic",
+              ...extra,
+            },
+          },
+          (res) => {
+            let body = "";
+            res.on("data", (data) => {
+              body += data;
+            });
+            res.on("end", () => resolve({ status: res.statusCode, body }));
+          },
+        ).on("error", reject);
+      },
+    );
+  }
+  assert.equal((await visit()).status, 404);
+  policy.trustedProxies = ["127.0.0.1"];
+  const accepted = await visit();
+  assert.equal(accepted.status, 200);
+  const headers = JSON.parse(accepted.body);
+  assert.equal(headers.host, domain);
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers["x-forwarded-for"], undefined);
+  for (const extra of [
+    { host: "console.customer.test" },
+    { "x-forwarded-host": "console.customer.test" },
+    { "x-forwarded-proto": "https,http" },
+    { "x-forwarded-port": "8080" },
+    { forwarded: "host=console.customer.test" },
+  ] as Record<string, string>[]) {
+    assert.equal((await visit(extra)).status, 404);
+  }
+  activation.publicWorkloads = false;
+  assert.equal((await visit()).status, 404);
+  activation.publicWorkloads = true;
+  for (const change of [
+    { ownerId: "other" },
+    { projectId: projectId + 1 },
+    { serviceId: environmentId },
+    { environmentId: serviceId },
+    { port: 3000 },
+  ]) {
+    const saved = { ...target };
+    Object.assign(target, change);
+    assert.equal((await visit()).status, 404);
+    Object.assign(target, saved);
+  }
+  await fixtures.query('UPDATE "Projects" SET "userId"=$1 WHERE id=$2', [
+    "other",
+    projectId,
+  ]);
+  assert.equal((await visit()).status, 404);
+  await fixtures.query('UPDATE "Projects" SET "userId"=$1 WHERE id=$2', [
+    ownerId,
+    projectId,
+  ]);
+  await caller.project.deleteProject({ projectId });
+  assert.equal((await visit()).status, 404);
+  assert.deepEqual(traffic, ["/stock"]);
 });
 
 test("concurrent private grants converge and an old tab cannot undo revocation", async () => {

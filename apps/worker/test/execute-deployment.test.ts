@@ -58,6 +58,36 @@ test("a fresh executor preserves a recorded start when acquisition fails before 
   );
 });
 
+test("an imported runtime cannot create a route from ambiguous or unsafe stored names", async (t) => {
+  const fixture = await deploymentFixture();
+  t.after(fixture.close);
+  const deployment = await fixture.database.getDeployment(deploymentId);
+  assert.ok(deployment);
+  const execute = createDeploymentExecutor(fixture.dependencies);
+  for (const domain of [
+    "store.invalid`) || Host(`console.invalid",
+    "127.0.0.1",
+    "store.invalid:80",
+    "*.invalid",
+    "shop.customer.test",
+  ]) {
+    deployment.app.appDomains = [{ domain, env: "production" }];
+    await assert.rejects(
+      execute({ userId, deploymentId }),
+      /Invalid application domain/,
+    );
+  }
+  deployment.app.appDomains = ["a.invalid", "b.invalid"].map((domain) => ({
+    domain,
+    env: "production",
+  }));
+  await assert.rejects(
+    execute({ userId, deploymentId }),
+    /Invalid application domain/,
+  );
+  assert.equal(fixture.images.size, 0);
+});
+
 test("a production deployment starts its image and replaces only its previous runtime", async (t) => {
   const fixture = await deploymentFixture();
   t.after(fixture.close);

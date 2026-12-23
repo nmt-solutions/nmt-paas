@@ -1,0 +1,87 @@
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import { createServer as createTLS } from "node:https";
+import { createConnection } from "node:net";
+import { Pool } from "pg";
+import { chromium } from "@playwright/test";
+import settings from "../../src/config/domains.json" with { type: "json" };
+import { hostedIngress } from "../../src/services/hosted-ingress";
+import { domainTLS } from "./domain-tls";
+
+async function listen(server: Server, cleanup: AsyncDisposableStack) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  cleanup.defer(async () => {
+    server.closeAllConnections();
+    server.close();
+    await once(server, "close");
+  });
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("No fixture port");
+  return address.port;
+}
+
+export async function hostedFixture(
+  cleanup: AsyncDisposableStack,
+  databaseURL: string,
+  activation: { publicWorkloads: boolean },
+  scope: {
+    ownerId: string;
+    projectId: number;
+    serviceId: string;
+    environmentId: string;
+  },
+  channel?: string,
+) {
+  const pool = new Pool({ connectionString: databaseURL });
+  cleanup.defer(() => pool.end());
+  const accepted: string[] = [];
+  const backend = await listen(
+    createServer((request, response) => {
+      if (
+        request.headers.cookie ||
+        request.headers.authorization ||
+        request.headers.forwarded
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+      accepted.push(request.url!);
+      response.setHeader("content-type", "text/plain");
+      response.end(
+        `Inventory on ${request.headers.host} via ${request.headers["x-forwarded-proto"]}`,
+      );
+    }),
+    cleanup,
+  );
+  const target = {
+    ...scope,
+    port: 8080,
+    signal: new AbortController().signal,
+    open: () => createConnection({ host: "127.0.0.1", port: backend }),
+  };
+  const policy = {
+    ...settings,
+    verification: true,
+    routing: true,
+    consoleHost: "localhost",
+    hostedZone: "example.invalid",
+    trustedProxies: [] as string[],
+  };
+  const receive = hostedIngress(pool, activation, policy, [target]);
+  const tls = domainTLS();
+  const port = await listen(createTLS(tls, receive), cleanup);
+  const browser = await chromium.launch({
+    channel,
+    args: [
+      "--no-proxy-server",
+      `--ignore-certificate-errors-spki-list=${tls.pin}`,
+      `--host-resolver-rules=MAP shop.customer.test 127.0.0.1:${port}, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1`,
+    ],
+  });
+  cleanup.defer(() => browser.close());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  return { page, accepted };
+}

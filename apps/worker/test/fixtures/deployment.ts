@@ -493,6 +493,7 @@ export async function deploymentFixture({
     },
   };
   const dependencies: DeploymentExecutionDependencies = {
+    hostedZones: ["invalid", "example.test", "fixture.localhost"],
     ...database,
     getDocker: async () => docker,
     ...createDockerCommandAdapter({
