@@ -105,17 +105,22 @@ export const serviceDomains = Effect.fn("serviceDomains")(function* (
   input: typeof DomainService.Type,
 ) {
   return yield* ownedDomains(ownerId, input, async (tx, scope) => {
+    const expiresAt =
+      sql`${names.verifiedAt} + ${settings.proofHours} * interval '1 hour'`.mapWith(
+        names.verifiedAt,
+      );
     const entries = await tx
       .select({
         id: domains.id,
         domain: domains.domain,
         failure: domains.failure,
         verifiedAt: names.verifiedAt,
+        expiresAt,
         incomplete: sql<boolean>`${domains.attempt} is not null`,
         current: sql<boolean>`coalesce(
           ${domains.attempt} is null and ${domains.failure} is null
           and ${names.verifiedAt} <= statement_timestamp()
-          and ${names.verifiedAt} > statement_timestamp() - ${settings.proofHours} * interval '1 hour',
+          and ${expiresAt} > statement_timestamp(),
           false
         )`,
       })
@@ -136,6 +141,7 @@ export const serviceDomains = Effect.fn("serviceDomains")(function* (
       verification: settings.verification,
       entries: entries.map((entry) => ({
         ...entry,
+        expiresAt: entry.current ? entry.expiresAt : null,
         url:
           routing &&
           entry.current &&

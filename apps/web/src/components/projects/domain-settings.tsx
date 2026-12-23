@@ -118,6 +118,17 @@ function Domains(service: { projectId: number; serviceId: string }) {
                 Remove
               </Button>
             </div>
+            {entry.expiresAt && (
+              <p className="text-xs text-muted-foreground">
+                Recheck by{" "}
+                <time dateTime={entry.expiresAt.toISOString()}>
+                  {entry.expiresAt.toLocaleString(undefined, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                </time>
+              </p>
+            )}
             {failure && !entry.incomplete && (
               <p className="text-xs">
                 {failure === "conflict"

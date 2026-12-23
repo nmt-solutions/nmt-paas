@@ -1,11 +1,5 @@
 # Agent instructions
 
-## Product context
-
-NMT Solutions is building and will operate its own self-service platform as a service (PaaS), NMT Deploy. Customers will deploy their own applications, PostgreSQL databases and background jobs. NMT owns the control plane, workload isolation, access rules and billing.
-
-Include this context in every coding agent brief. For external integrations, use the relevant [provider description](docs/provider-context.md) when an onboarding form asks what we are building or whose workloads we host. Keep submitted information and provider approval separate from local test results.
-
 ## Code quality
 
 - Write simple, human-readable code that is easy to debug and edit.
