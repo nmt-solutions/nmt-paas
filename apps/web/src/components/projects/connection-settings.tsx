@@ -86,26 +86,18 @@ function Connections(source: { projectId: number; serviceId: string }) {
           <div className="min-w-0 flex-1 basis-32">
             <p className="font-medium wrap-anywhere">{target.name}</p>
             <p className="text-xs text-muted-foreground">
-              {target.kind === "database" ? "PostgreSQL" : "Backend"} · TCP{" "}
+              {target.kind === "database" ? "PostgreSQL" : "Backend"} · Port{" "}
               {target.port}
             </p>
             <p role="status" className="mt-1">
               {target.verifiedAt
-                ? "IPv4 and IPv6 verified"
+                ? "Connection verified"
                 : target.enabled
                   ? "Saved · Not verified"
                   : target.version
                     ? "Revoked"
                     : "Blocked"}
             </p>
-            {target.verifiedAt && (
-              <p className="text-xs text-muted-foreground">
-                Last check{" "}
-                <time dateTime={target.verifiedAt.toISOString()}>
-                  {target.verifiedAt.toLocaleString()}
-                </time>
-              </p>
-            )}
           </div>
           <Button
             size="sm"
@@ -125,6 +117,17 @@ function Connections(source: { projectId: number; serviceId: string }) {
           >
             {target.enabled ? "Revoke" : "Allow"}
           </Button>
+          {target.verifiedAt && (
+            <details className="basis-full border-t pt-2 text-xs text-muted-foreground">
+              <summary className="cursor-pointer">
+                Last check ·{" "}
+                <time dateTime={target.verifiedAt.toISOString()}>
+                  {target.verifiedAt.toLocaleString()}
+                </time>
+              </summary>
+              <p className="mt-2">TCP · IPv4 and IPv6 verified</p>
+            </details>
+          )}
         </div>
       ))}
       {change.isError && (
@@ -135,8 +138,7 @@ function Connections(source: { projectId: number; serviceId: string }) {
         </p>
       )}
       <p className="text-xs leading-5 text-muted-foreground">
-        Only the selected ports are allowed. Saving access doesn’t start a
-        service.
+        Allowing a connection won’t start either service.
       </p>
     </div>
   );

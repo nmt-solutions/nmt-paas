@@ -602,7 +602,23 @@ test("concurrent private grants converge and an old tab cannot undo revocation",
   assert.deepEqual((await read()).targets, [
     { ...sales, version: 1, enabled: true },
   ]);
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    { publicWorkloads: true },
+    { ...source, environmentId, ownerId: "private-owner" },
+    sales,
+  );
+  for (const address of ["10.231.0.7", "fd4e:4d54:1::7"]) {
+    assert.equal((await network.send(address, 8080)).result, "denied");
+    const database = await network.send(address, 5432);
+    assert.equal(database.result, "Sales");
+    database.client.destroy();
+  }
+  assert.equal((await network.send("10.231.0.2", 5432)).result, "denied");
+  assert.equal((await network.send("fd4e:4d54:1::2", 5432)).result, "denied");
   await caller.project.changeBinding({ ...grant, version: 1, enabled: false });
+  assert.equal((await network.send("10.231.0.7", 5432)).result, "denied");
+  assert.deepEqual(network.accepted, ["stock", "stock"]);
   await assert.rejects(caller.project.changeBinding(grant), {
     code: "CONFLICT",
   });
@@ -650,7 +666,7 @@ test("a private connection loses verification when dual-stack readiness fails", 
     process.env.AUTH_TEST_DATABASE_URL!,
     { publicWorkloads: true },
     scope,
-    target.id,
+    target,
   );
   const opened = await network.send("fd4e:4d54:1::7");
   assert.equal(opened.result, "Inventory");
@@ -664,6 +680,37 @@ test("a private connection loses verification when dual-stack readiness fails", 
   ]);
 });
 
+test("a denied connection cannot appear verified after the policy store recovers", async () => {
+  const { caller, scope, grant, target, read } = await privateProject(
+    "private-delayed-observation",
+  );
+  await caller.project.changeBinding(grant);
+  await using network = await isolatedNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    { publicWorkloads: true },
+    scope,
+    target,
+  );
+
+  // Reads still succeed, but the final authority check cannot record a result.
+  const lock = `SELECT 1 FROM "ServiceBindings"
+    WHERE "sourceId" = $1 AND "targetId" = $2 FOR UPDATE`;
+  const ids = [scope.serviceId, target.id];
+  await fixtures.query("BEGIN");
+  try {
+    await fixtures.query(lock, ids);
+    assert.equal((await network.send("10.231.0.7")).result, "denied");
+  } finally {
+    await fixtures.query("ROLLBACK");
+  }
+  // Wait for any earlier writer before asking the public API for the result.
+  await fixtures.query(lock, ids);
+  assert.deepEqual(network.accepted, []);
+  assert.equal((await read()).targets[0]?.verifiedAt, null);
+  assert.equal((await network.send("10.231.0.7")).result, "Inventory");
+  assert.ok((await read()).targets[0]?.verifiedAt);
+});
+
 test("private grants cannot outlive infrastructure authority", async () => {
   const { caller, scope, grant, target } =
     await privateProject("private-lifetime");
@@ -673,7 +720,7 @@ test("private grants cannot outlive infrastructure authority", async () => {
     process.env.AUTH_TEST_DATABASE_URL!,
     admission,
     scope,
-    target.id,
+    target,
   );
   const send = () => network.send("10.231.0.7");
   assert.equal((await send()).result, "denied");
@@ -695,7 +742,7 @@ test("private streams close across a quick regrant and a stalled policy store", 
     process.env.AUTH_TEST_DATABASE_URL!,
     { publicWorkloads: true },
     scope,
-    target.id,
+    target,
   );
   const first = await network.send("10.231.0.7");
   assert.equal(first.result, "Inventory");
@@ -762,7 +809,7 @@ test("private access checks current ownership, both services and production on e
     process.env.AUTH_TEST_DATABASE_URL!,
     { publicWorkloads: true },
     scope,
-    target.id,
+    target,
   );
   const open = async () => {
     const connection = await network.send("10.231.0.7");

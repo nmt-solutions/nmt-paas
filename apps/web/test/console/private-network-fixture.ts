@@ -29,7 +29,7 @@ export async function isolatedNetwork(
     environmentId: string;
     serviceId: string;
   },
-  targetId: string,
+  target: { id: string; name: string; port: PrivateTarget["port"] },
   foreign?: { projectId: number; serviceId: string; environmentId: string },
 ) {
   const lifetime = new AbortController();
@@ -39,7 +39,7 @@ export async function isolatedNetwork(
     socket.on("error", () => socket.destroy());
     socket.on("data", (data) => {
       accepted.push(data.toString());
-      socket.write("Inventory");
+      socket.write(target.name);
     });
   }
   const ipv4 = await listener("127.0.0.1", peer);
@@ -59,9 +59,9 @@ export async function isolatedNetwork(
   const targets: PrivateTarget[] = [
     {
       ...scope,
-      serviceId: targetId,
+      serviceId: target.id,
       slot: 7,
-      port: 8080,
+      port: target.port,
       signal: lifetime.signal,
       open: (family) => {
         if (family === 6 && !health.ipv6) {

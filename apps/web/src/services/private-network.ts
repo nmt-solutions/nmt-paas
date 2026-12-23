@@ -65,6 +65,39 @@ const authority = `
       )
   )`;
 
+// A timeout stops the caller waiting, but it cannot cancel a queued pg query.
+// Keep the write provisional until the request still has authority to commit.
+async function recordObservation(
+  pool: Pool,
+  admission: Admission,
+  signal: AbortSignal,
+  values: readonly (string | number | boolean)[],
+) {
+  const client = await pool.connect();
+  let committed = false;
+  try {
+    signal.throwIfAborted();
+    await client.query("BEGIN; SET LOCAL statement_timeout = '900ms'");
+    signal.throwIfAborted();
+    const result = await client.query<{ version: number }>(
+      `UPDATE "ServiceBindings" b
+       SET "verifiedAt" = CASE WHEN $8 THEN statement_timestamp() ELSE NULL END
+       WHERE ${authority} AND b.version = $7 RETURNING b.version`,
+      [...values],
+    );
+    signal.throwIfAborted();
+    if (!admission.publicWorkloads) {
+      throw new AccessDenied();
+    }
+    await client.query("COMMIT");
+    committed = true;
+    return result;
+  } finally {
+    // Discard a failed transaction so it rolls back and cannot reach another user.
+    client.release(!committed);
+  }
+}
+
 function policy(
   pool: Pool,
   admission: Admission,
@@ -88,15 +121,17 @@ function policy(
       return yield* new AccessDenied();
     }
     const result = yield* Effect.tryPromise({
-      try: () =>
-        pool.query<{ version: number }>(
-          observation
-            ? `UPDATE "ServiceBindings" b
-             SET "verifiedAt" = CASE WHEN $8 THEN statement_timestamp() ELSE NULL END
-             WHERE ${authority} AND b.version = $7 RETURNING b.version`
-            : `SELECT b.version FROM "ServiceBindings" b WHERE ${authority}`,
-          observation ? [...scope, version, observation === "ready"] : scope,
-        ),
+      try: (signal) =>
+        observation && version !== undefined
+          ? recordObservation(pool, admission, signal, [
+              ...scope,
+              version,
+              observation === "ready",
+            ])
+          : pool.query<{ version: number }>(
+              `SELECT b.version FROM "ServiceBindings" b WHERE ${authority}`,
+              scope,
+            ),
       catch: () => new AccessDenied(),
     }).pipe(Effect.timeout("1 second"));
     const current = result.rows[0]?.version;

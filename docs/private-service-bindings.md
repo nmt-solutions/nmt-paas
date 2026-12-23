@@ -4,15 +4,19 @@
 
 - The primary Chromium journey signs in, opens a production service in Projects,
   attempts a foreign selection, grants a single connection, reloads and revokes
-  access. This checks visible state and the real project API. It cannot prove
-  concurrent write ordering.
+  access. On a phone, the service, port and status stay visible while the
+  owner can expand the last check for protocol details. This checks visible
+  state and the real project API. It cannot prove concurrent write ordering.
 - The authenticated project API and disposable PostgreSQL check owner, project,
   environment, service and port restrictions, stale changes and lifecycle locks.
-  They cannot prove network enforcement.
-- The infrastructure adapter and isolated TCP peers check actual IPv4 and IPv6
-  traffic, default denial, protected and foreign destinations, loss of authority
-  and closure of existing connections. Fixtures cannot establish Kata isolation,
-  host routing, production readiness or approval to activate workloads.
+  The API tests cannot prove network enforcement. A stalled verification
+  write must leave a new connection unverified after a denial, even when the
+  database becomes available again.
+- The infrastructure adapter and isolated TCP peers check IPv4 and IPv6
+  traffic for the backend and database ports, default denial, protected and
+  foreign destinations, loss of authority and closure of existing connections.
+  The database peer checks transport only. Fixtures cannot establish SQL
+  access, Kata isolation, host routing or approval to activate workloads.
 
 ## Scope
 
@@ -33,7 +37,9 @@ ingress supplies the intercepted destination. Only exact virtual addresses
 for a unique attached slot and the correct family and port can select a
 handle. The adapter has no general dialer or DNS fallback. It checks both
 families within ten seconds before forwarding any payload and rechecks
-authority after the handshake. Established streams check the same grant
+authority after the handshake. Verification writes use a transaction with
+a 900 ms statement timeout. A cancelled request or withdrawn admission
+discards the pending write before commit. Established streams check the same grant
 version every 500 ms with a one-second database deadline. Failed checks
 close both ends. A revocation commits immediately and existing streams
 drain on their next check.

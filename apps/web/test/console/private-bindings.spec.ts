@@ -34,7 +34,7 @@ test("a production service grants and revokes a private connection across reload
       environmentId: environment,
       serviceId: source,
     },
-    target,
+    { id: target, name: "Inventory", port: 8080 },
     { projectId: 602, environmentId: otherEnvironment, serviceId: foreign },
   );
   await openConsole(page, origin);
@@ -47,7 +47,7 @@ test("a production service grants and revokes a private connection across reload
   await expect(open).toBeVisible({ timeout: 15000 });
   await open.click();
   await expect(dialog.getByText("Other API")).toHaveCount(0);
-  await expect(dialog.getByText(/TCP 8080/)).toBeVisible();
+  await expect(dialog.getByText("Backend · Port 8080")).toBeVisible();
   await expect(state).toHaveText("Blocked");
   expect((await network.send("10.231.0.7")).result).toBe("denied");
   // Forge an otherwise valid selection from another project of the same owner.
@@ -95,10 +95,15 @@ test("a production service grants and revokes a private connection across reload
   expect((await network.send("10.231.0.7", 8080, true)).result).toBe("denied");
   expect(network.foreignTraffic).toEqual(["ready", "ready"]);
   expect(network.accepted).toEqual(["stock", "stock"]);
-  await expect(state).toHaveText("IPv4 and IPv6 verified", { timeout: 10000 });
+  await expect(state).toHaveText("Connection verified", { timeout: 10000 });
   await page.reload();
   await open.click();
-  await expect(state).toHaveText("IPv4 and IPv6 verified");
+  await expect(state).toHaveText("Connection verified");
+  const details = dialog.getByText("TCP · IPv4 and IPv6 verified");
+  await expect(details).toBeHidden();
+  await dialog.getByText("Last check").click();
+  await expect(details).toBeInViewport();
+  await expect(dialog.locator("time")).toHaveCount(1);
   await expect(revoke).toBeInViewport();
   expect(ipv4.client.destroyed || ipv6.client.destroyed).toBe(false);
   await revoke.click();
