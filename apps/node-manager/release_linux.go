@@ -185,7 +185,6 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 	volume := mounts[len(mounts)-1]
 	volume["destination"] = "/data"
 	process["args"] = []string{"/nmt/entry"}
-	process["env"] = []string{"PORT=8080"}
 	if cmd.Workload == "build" {
 		volume["destination"] = "/scratch"
 		volume["options"] = []string{"bind", "rw", "nodev", "nosuid"}
@@ -198,6 +197,8 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 		mounts[0]["options"] = []string{"nosuid", "nodev", "noexec"}
 		spec["mounts"] = append(mounts, obj{"destination": "/context", "type": "bind", "source": fs + "/context",
 			"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+	} else {
+		process["env"] = []string{"PORT=" + decimal(cmd.Release.Port)}
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {

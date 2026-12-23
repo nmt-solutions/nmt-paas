@@ -20,6 +20,9 @@ const Release = Schema.Struct({
   archiveLimit: positive,
   unpackedLimit: positive,
   image: Schema.optionalKey(digest),
+  port: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65535 })),
+  ),
 });
 const Publication = Schema.Struct({
   image: digest,
@@ -165,8 +168,11 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     if (
       payload &&
       (scope.workload === "build"
-        ? payload.image !== undefined || payload.id !== scope.requestId
+        ? payload.image !== undefined ||
+          payload.port !== undefined ||
+          payload.id !== scope.requestId
         : !payload.image ||
+          payload.port === undefined ||
           payload.id === scope.requestId ||
           (scope.workload !== "frontend" && scope.workload !== "backend"))
     )

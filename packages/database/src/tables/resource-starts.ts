@@ -68,6 +68,7 @@ export type SourceRelease = {
   archiveLimit: number;
   unpackedLimit: number;
   image?: string;
+  port?: number;
 };
 
 export const ResourceStarts = pgTable(

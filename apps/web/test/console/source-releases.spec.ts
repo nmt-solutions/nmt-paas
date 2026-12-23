@@ -42,6 +42,7 @@ test("an owner builds a selected production commit and serves only its published
     },
   });
   expect(builder!.expiresAt - builder!.issuedAt).toBe(600000);
+  expect(builder!.release).not.toHaveProperty("port");
   await page.reload();
   await button("Release Store").click();
   await dialog.getByText("Build log").click();
@@ -53,6 +54,7 @@ test("an owner builds a selected production commit and serves only its published
   expect(host.workload.vms.size).toBe(1);
   expect(service!.executionId).not.toBe(builder!.executionId);
   expect(service!.workload).toBe("frontend");
+  expect(service!.release).toHaveProperty("port", 3000);
   expect(service!.release!.image).toBe(host.releases.digest);
   await expect(dialog).toContainText(host.releases.digest);
   const result = await page.request.get(host.releases.url);

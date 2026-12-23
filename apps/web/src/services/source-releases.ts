@@ -15,6 +15,7 @@ import {
   type SourceRelease,
 } from "@repo/database/schema";
 import activation from "../config/activation.json";
+import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
@@ -233,6 +234,7 @@ export function releasePayload(release: SourceRelease) {
     archiveLimit: release.archiveLimit,
     unpackedLimit: release.unpackedLimit,
     ...(release.image ? { image: release.image } : {}),
+    ...(release.port !== undefined ? { port: release.port } : {}),
   };
 }
 
@@ -312,7 +314,11 @@ export async function validateRelease(
     throw new SizeUnavailable();
 
   if (request.workload === "build") {
-    if (release.image || release.id !== request.requestId)
+    if (
+      release.image ||
+      release.port !== undefined ||
+      release.id !== request.requestId
+    )
       throw new SizeUnavailable();
     return;
   }
@@ -333,9 +339,11 @@ export async function validateRelease(
         eq(starts.state, "released"),
       ),
     );
-  const { image, ...source } = release;
+  const { image, port, ...source } = release;
   if (
     !image ||
+    (request.workload !== "frontend" && request.workload !== "backend") ||
+    port !== ports[request.workload] ||
     release.buildOnly ||
     !origin?.execution?.cleanupReceipt ||
     origin.execution.state !== "stopped" ||
@@ -380,7 +388,9 @@ export async function queueImage(
     build,
     service.kind,
     hardware,
-    { ...release, image },
+    // Persist the port with the image so a policy edit cannot change the
+    // signed scope of a subsequent heartbeat or stop.
+    { ...release, image, port: ports[service.kind] },
     evidence,
   );
 }

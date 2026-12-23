@@ -88,6 +88,7 @@ func TestReleaseLosesAuthorityOnLocalLeaseExpiry(t *testing.T) {
 	cmd := sampleCheck()
 	cmd.Release = &releaseScope{
 		ID: "877aec51-b5bb-4189-8efa-65e26f128c41", RepoID: 12,
+		Port:   3000,
 		Commit: strings.Repeat("a", 40), SourceDigest: strings.Repeat("b", 64),
 		ArchiveLimit: 1000000000, UnpackedLimit: 2000000000, Image: "sha256:" + strings.Repeat("c", 64),
 	}
@@ -105,6 +106,13 @@ func TestReleaseLosesAuthorityOnLocalLeaseExpiry(t *testing.T) {
 	cmd.Action = "renew"
 	cmd.LeaseIssuedAt += 30000
 	cmd.LeaseExpiresAt += 30000
+	changedPort := *cmd.Release
+	changedPort.Port = 8080
+	changed := cmd
+	changed.Release = &changedPort
+	if _, err := manageAt(context.Background(), root, vm, changed, cmd.LeaseIssuedAt); err == nil {
+		t.Fatal("port changed at renewal")
+	}
 	forged := *cmd.Release
 	forged.Image = "sha256:" + strings.Repeat("e", 64)
 	other := cmd

@@ -135,6 +135,35 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
     await Effect.runPromise(requestExecutionProof(other, node.publicKey, pin)),
     null,
   );
+
+  const runtime = {
+    ...command,
+    action: "renew" as const,
+    workload: "backend" as const,
+    requestId: randomUUID(),
+    executionId: randomUUID(),
+    operationId: randomUUID(),
+    volumeId: randomUUID(),
+    leaseIssuedAt: 30001,
+    leaseExpiresAt: 330001,
+    release: { ...command.release, image, port: 8080 },
+  };
+  const ready = {
+    state: "running",
+    bootId: randomUUID(),
+    credentialId: "9".repeat(64),
+    stage: "ready",
+    image,
+  };
+  const renew = () =>
+    Effect.runPromise(requestExecutionProof(runtime, node.publicKey, pin));
+  reply = node.attest(runtime, ready);
+  assert.deepEqual((await renew())?.observation, ready);
+  reply = node.attest(
+    { ...runtime, release: { ...runtime.release, port: 3000 } },
+    ready,
+  );
+  assert.equal(await renew(), null);
 });
 
 test("a source handoff uses separate broker authority and rejects a changed context", async (t) => {
