@@ -97,6 +97,13 @@ function Storage({ limit, reserve, usage }: Policy["storage"]) {
   );
 }
 
+function idleLabel(seconds: number | null) {
+  if (seconds === null) return "Always on";
+  if (seconds % 60 !== 0) return `Suspend after ${seconds} seconds`;
+  const minutes = seconds / 60;
+  return `Suspend after ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
+
 function IdleSettings({
   target,
   idle,
@@ -110,10 +117,7 @@ function IdleSettings({
   const [seconds, setSeconds] = useState(String(idle.seconds ?? idle.minimum));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const label =
-    idle.seconds === null
-      ? "Always on"
-      : `Suspend after ${idle.seconds} seconds`;
+  const label = idleLabel(idle.seconds);
   if (idle.alwaysOn || !idle.canDisable) {
     return <p className="text-xs text-muted-foreground">{label} · Required</p>;
   }
@@ -142,23 +146,27 @@ function IdleSettings({
           <input
             type="checkbox"
             checked={always}
+            disabled={busy}
             onChange={(event) => setAlways(event.target.checked)}
           />
           Keep running
         </label>
         {!always && (
           <label className="grid gap-1">
-            Idle seconds (minimum {idle.minimum})
+            Idle time in seconds (minimum {idle.minimum})
             <Input
               type="number"
               min={idle.minimum}
+              disabled={busy}
               value={seconds}
               onChange={(event) => setSeconds(event.target.value)}
             />
           </label>
         )}
         <p className="text-xs text-muted-foreground">
-          Idle connections close. Reconnect to wake the database.
+          {always
+            ? "Idle time counts toward your compute allowance."
+            : "Idle connections close. Reconnect to wake the database."}
         </p>
         {failed && (
           <p role="alert">Check the latest idle settings and try again.</p>

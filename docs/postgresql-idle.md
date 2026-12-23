@@ -19,10 +19,11 @@ prerequisites, including the separate Linux host.
 
 ## Owner workflow
 
-Open Database hardware in Projects. Free suspends after 300 idle seconds.
-Starter and Pro default to 300 seconds and can stay running. Starter accepts
-at least 300 seconds and Pro accepts at least 60. A fixed size above 16 CU
-stays on. Saving a setting does not change another service or its size.
+Open Database hardware in Projects. Free suspends after 5 idle minutes.
+Starter and Pro default to 5 minutes and can stay running. Enter a custom
+timeout in seconds, with a minimum of 300 on Starter and 60 on Pro.
+A fixed size above 16 CU stays on. Saving a setting does not change
+another service or its size.
 
 Idle client connections close on suspension. Active statements and open
 transactions keep the database running. Reconnect using the same private
@@ -62,6 +63,7 @@ authentication over TLS followed by the cluster's SCRAM exchange. The
 gateway verifies the writer's private certificate on a separate TLS
 connection before forwarding the startup packet. Provision the certificate,
 private key and trust roots independently of the sleeping writer. Protect
-them like the broker's other credentials. The loopback test uses node-postgres.
-Verify other client authentication policies and certificates on the approved
-host before activation.
+them like the broker's other credentials. The browser journey uses node-postgres.
+A separate loopback check used libpq 18.6 with `sslmode=verify-full` to read
+the same committed row before and after an idle stop. Verify client
+authentication policies and certificates on the approved host before activation.

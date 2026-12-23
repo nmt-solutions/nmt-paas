@@ -40,7 +40,8 @@ test("only an authorized connection wakes an idle writer on its retained volume"
   await expect(dialog.getByText("PostgreSQL 18.6 running")).toBeVisible({
     timeout: 30000,
   });
-  await dialog.getByText("Suspend after 300 seconds").click({ timeout: 10000 });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await dialog.getByText("Suspend after 5 minutes").click({ timeout: 10000 });
   const guest = [...host.workload.vms.values()].find((item) => item.postgres)!;
   const { projectId, serviceId, environmentId, requestId, executionId } = guest;
   const path = `${origin}/api/projects/${projectId}/services/${serviceId}/postgres`;
@@ -65,9 +66,13 @@ test("only an authorized connection wakes an idle writer on its retained volume"
   await hardware.click();
   await dialog.getByText("Always on").click();
   await dialog.getByLabel("Keep running").uncheck();
-  await dialog.getByLabel("Idle seconds").fill("360");
+  await dialog.getByLabel("Idle time in seconds").fill("360");
   await click("Save idle settings");
-  await expect(dialog.getByText("Suspend after 360 seconds")).toBeVisible();
+  await expect(dialog.getByText("Suspend after 6 minutes")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await page.setViewportSize({ width: 1280, height: 820 });
   await click("Show password");
   const password = await dialog.getByLabel("Consumer password").inputValue();
   await click("Hide password");
@@ -165,7 +170,7 @@ test("only an authorized connection wakes an idle writer on its retained volume"
   await page.reload();
   await hardware.click();
   await expect(dialog.getByText("PostgreSQL 18.6 running")).toBeVisible();
-  await expect(dialog.getByText("Suspend after 360 seconds")).toBeVisible();
+  await expect(dialog.getByText("Suspend after 6 minutes")).toBeVisible();
   await expect(
     dialog.getByText(`${serviceId}.postgres.internal:5432`),
   ).toBeVisible();
@@ -209,6 +214,18 @@ test("only an authorized connection wakes an idle writer on its retained volume"
   await resumed.end();
   expect(host.workload.vms.get(uncertain.executionId)).toEqual(uncertain);
   await postgres.advanceIdle(361);
+  await expect(dialog.getByRole("status")).toContainText(
+    "Suspended after inactivity",
+  );
+  // A sleeping database must accept revocation without starting the writer.
+  await dialog.getByText("External access on").click();
+  await click("Disable external access");
+  await expect(dialog.getByText("External access off")).toBeVisible();
+  await page.reload();
+  await hardware.click();
+  await expect(dialog.getByText("External access off")).toBeVisible();
+  expect(await postgres.denied("external", password)).toBe(true);
+  expect([...host.workload.vms.values()]).toEqual([sibling]);
   await expect(dialog.getByRole("status")).toContainText(
     "Suspended after inactivity",
   );
