@@ -10,6 +10,7 @@ import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   TaskRuns as runs,
   TaskRunOutbox as outbox,
+  type TaskSchedules,
   UserAccounts as accounts,
 } from "@repo/database/schema";
 import { catalog, planTerms } from "./platform-catalog";
@@ -109,6 +110,7 @@ type Child = {
 type Caller =
   | { kind: "console" }
   | { kind: "submission"; consumerId: string; scope: string }
+  | { kind: "schedule"; scheduleId: string; scheduledFor: Date; scope: string }
   | Child;
 
 async function checkFanout(
@@ -144,10 +146,14 @@ async function accept(
 ) {
   const { projectId, serviceId, environmentId, taskId, idempotencyKey } = input;
   const target = { ownerId, projectId, environmentId, serviceId };
-  const origin: PinRequest["origin"] =
-    caller.kind === "console"
-      ? caller
-      : { kind: "submission", consumerId: caller.consumerId };
+  let origin: PinRequest["origin"];
+  if (caller.kind === "schedule") {
+    origin = { kind: "schedule", scheduleId: caller.scheduleId };
+  } else if (caller.kind === "console") {
+    origin = caller;
+  } else {
+    origin = { kind: "submission", consumerId: caller.consumerId };
+  }
   const keyHash = digest(idempotencyKey);
   const [existing] = await tx
     .select({
@@ -176,6 +182,8 @@ async function accept(
   );
   if (caller.kind === "submission" && caller.scope !== pin.settingsScope)
     throw new InvalidTaskKey();
+  if (caller.kind === "schedule" && caller.scope !== pin.settingsScope)
+    throw new PinUnavailable({ reason: "scope" });
   let payload: string;
   try {
     payload = serialize(input.payload, pin.maxPayloadBytes);
@@ -207,6 +215,8 @@ async function accept(
   await tx.insert(runs).values({
     ...target,
     runId,
+    scheduleId: caller.kind === "schedule" ? caller.scheduleId : null,
+    scheduledFor: caller.kind === "schedule" ? caller.scheduledFor : null,
     parentRunId,
     rootRunId: caller.kind === "child" ? caller.rootRunId : runId,
     depth: caller.kind === "child" ? caller.depth : 0,
@@ -225,6 +235,30 @@ async function accept(
     state: "queued" as const,
     expired: false,
   };
+}
+
+// Only a locked database schedule can supply this origin. The separator is
+// outside the printable client key alphabet, so callers cannot preempt a slot.
+export function acceptOccurrence(
+  tx: Tx,
+  schedule: typeof TaskSchedules.$inferSelect,
+  scheduledFor: Date,
+) {
+  const { ownerId, projectId, environmentId, serviceId, taskId, id, scope } =
+    schedule;
+  return accept(
+    tx,
+    ownerId,
+    {
+      projectId,
+      environmentId,
+      serviceId,
+      taskId,
+      idempotencyKey: `schedule\0${id}\0${scheduledFor.toISOString()}`,
+      payload: JSON.parse(schedule.payload),
+    },
+    { kind: "schedule", scheduleId: id, scheduledFor, scope },
+  );
 }
 
 function failure(cause: unknown) {

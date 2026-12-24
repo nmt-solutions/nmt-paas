@@ -96,6 +96,7 @@ type ConsoleWorker = {
     | "taskSubmission"
     | "taskExecution"
     | "taskRetries"
+    | "taskSchedules"
     | "push"
     | "replacement"
     | "lifecycle"
@@ -136,6 +137,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskSubmission" ||
             suite === "taskExecution" ||
             suite === "taskRetries" ||
+            suite === "taskSchedules" ||
             suite === "push" ||
             suite === "replacement" ||
             suite === "lifecycle" ||
@@ -369,7 +371,9 @@ export const test = base.extend<object, ConsoleWorker>({
 
         const encryptionKey = randomBytes(32).toString("hex");
         const redis =
-          suite === "taskExecution" || suite === "taskRetries"
+          suite === "taskExecution" ||
+          suite === "taskRetries" ||
+          suite === "taskSchedules"
             ? cleanup.use(await taskRedis())
             : undefined;
         if (redis) {

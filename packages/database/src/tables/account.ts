@@ -32,6 +32,7 @@ export const MonthlyComputeGrants = pgTable(
     includedMilliCuMs: bigint({ mode: "number" }).notNull(),
     usedMilliCuMs: bigint({ mode: "number" }).notNull().default(0),
     grantedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    restoredAt: timestamp({ withTimezone: true }),
   },
   (grant) => [
     primaryKey({ columns: [grant.ownerId, grant.monthStart] }),

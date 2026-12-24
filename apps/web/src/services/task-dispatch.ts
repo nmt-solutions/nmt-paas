@@ -2,12 +2,14 @@ import "server-only";
 import { Queue, Worker } from "bullmq";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
 import { dispatchTask } from "./bounded-executions";
 import { DefinitionUnavailable } from "./project-definitions";
 import { tasksEnabled } from "./task-attempt";
+import { sweepSchedules } from "./task-schedules";
 
 // Never couple a PostgreSQL transaction to a Redis connection. A crash before
 // or after addBulk has the same recovery path. Replacing the notification
@@ -127,6 +129,14 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
     port: config.REDIS_PORT,
     password: config.REDIS_PASSWORD,
   };
+  // A Redis outage must not stop PostgreSQL from advancing due schedules.
+  yield* sweepSchedules().pipe(
+    Effect.catch(() =>
+      Effect.sync(() => console.warn("Schedule check failed. Retrying.")),
+    ),
+    Effect.repeat(Schedule.spaced("1 second")),
+    Effect.forkScoped,
+  );
   const queue = yield* Effect.acquireRelease(
     Effect.sync(() =>
       new Queue("task-runs", {

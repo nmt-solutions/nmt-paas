@@ -5,6 +5,7 @@ import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   JobReleases as releases,
   TaskRuns as runs,
+  TaskSchedules as schedules,
   TaskAttempts as attempts,
   TaskReleasePins as pins,
   ResourceStarts as starts,
@@ -40,6 +41,27 @@ type TimelineEntry = Pick<Attempt, "number" | "outcome" | "decision"> & {
   retryAt: string | null;
 };
 
+export function serviceSchedules(tx: Tx, scope: Scope) {
+  return tx
+    .select({
+      id: schedules.id,
+      taskId: schedules.taskId,
+      intervalMinutes: schedules.intervalMinutes,
+      nextAt: schedules.nextAt,
+      lastSkipped: schedules.lastSkipped,
+    })
+    .from(schedules)
+    .where(
+      and(
+        eq(schedules.ownerId, scope.ownerId),
+        eq(schedules.projectId, scope.projectId),
+        eq(schedules.environmentId, scope.environmentId),
+        eq(schedules.serviceId, scope.serviceId),
+      ),
+    )
+    .orderBy(schedules.createdAt, schedules.id);
+}
+
 export function recentTaskRuns(tx: Tx, scope: Scope) {
   return tx
     .select({
@@ -47,6 +69,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
       taskId: pins.taskId,
       version: releases.version,
       deadline: runs.deadline,
+      scheduledFor: runs.scheduledFor,
       state: runs.state,
       retryLimit: runs.retryLimit,
       retryHold: sql<"compatibility" | "allowance" | null>`case

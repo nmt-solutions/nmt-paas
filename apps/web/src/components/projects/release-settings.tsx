@@ -539,6 +539,7 @@ export function ReleaseSettings({
                 enabled={data.enabled}
                 registration={data.registration}
                 recentRuns={data.recentRuns}
+                schedules={data.schedules}
                 refresh={status.refetch}
               />
             )}

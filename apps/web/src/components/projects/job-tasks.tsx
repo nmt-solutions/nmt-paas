@@ -7,6 +7,7 @@ import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
 import { selectStyle, sizeLabel } from "./hardware-settings";
 import { SubmitTask } from "./submit-task";
+import { ScheduleList, ScheduleTime, type Schedules } from "./task-schedules";
 
 type Registration = NonNullable<
   inferRouterOutputs<AppRouter>["project"]["releaseStatus"]["registration"]
@@ -240,11 +241,13 @@ export function JobTasks({
   registration,
   enabled,
   recentRuns,
+  schedules,
   refresh,
 }: {
   registration: Registration;
   enabled: boolean;
   recentRuns: inferRouterOutputs<AppRouter>["project"]["releaseStatus"]["recentRuns"];
+  schedules: Schedules | null;
   refresh: () => Promise<unknown>;
 }) {
   const trpc = useTRPC();
@@ -330,11 +333,20 @@ export function JobTasks({
               </span>
             )}
             {target && enabled && (
-              <SubmitTask taskId={task.id} target={target} refresh={refresh} />
+              <SubmitTask
+                key={registration.scope}
+                taskId={task.id}
+                target={target}
+                refresh={refresh}
+                schedule={schedules?.enabled ? schedules : null}
+              />
             )}
           </div>
         );
       })}
+      {schedules && schedules.items.length > 0 && (
+        <ScheduleList schedules={schedules} refresh={refresh} />
+      )}
       {recentRuns.length > 0 && (
         <div className="grid min-w-0 gap-2">
           <h4 className="font-medium">Recent runs</h4>
@@ -345,6 +357,11 @@ export function JobTasks({
                   {run.taskId} · {runLabel(run)} · Version {run.version}
                 </span>
                 <code className="break-all">{run.id}</code>
+                {run.scheduledFor && (
+                  <span className="text-muted-foreground">
+                    Scheduled for <ScheduleTime value={run.scheduledFor} />
+                  </span>
+                )}
                 <AttemptHistory run={run} />
                 {run.status === "succeeded" && !run.expired && (
                   <TaskResult id={run.id} />
