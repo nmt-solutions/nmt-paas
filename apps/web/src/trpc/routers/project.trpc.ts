@@ -27,7 +27,9 @@ import {
   ApiDependencyChange,
   appStatuses,
   changeApiDependency,
+  changeJobCompatibility,
   changeTaskSettings,
+  JobCompatibilityChange,
   jobHistory,
   JobHistoryTarget,
   ReleaseTarget,
@@ -344,6 +346,16 @@ export const projectRouter = createTRPCRouter({
           Effect.mapError(definitionError),
         ),
         { signal },
+      ),
+    ),
+
+  changeJobCompatibility: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(JobCompatibilityChange, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        changeJobCompatibility(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
       ),
     ),
 

@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { deliverWhileHeld, openConsole, simulateReview, test } from "./fixture";
+import { deliverWhileHeld, openConsole, resumeVersion, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 
@@ -99,7 +99,7 @@ test("the owner sees independent failure and cancellation hooks through holds an
   await expect(latest).toContainText("Compatibility review needed");
   await refresh();
   await deliverWhileHeld(consoleApp, id);
-  await simulateReview(db, id);
+  await resumeVersion(page, 1);
   await tasks!.resume();
   await expect(latest).toContainText("Cancellation hook · Failed", {
     timeout: 55000,

@@ -220,8 +220,14 @@ export type SourceRelease = {
   compatibilityHold?: {
     id: string;
     dependencies: Record<string, string | null>;
+    externalChange?: string;
     apiChange?: ApiChange;
     jobRelease?: { releaseId: string; version: number };
+  };
+  compatibilityReview?: {
+    holdId: string;
+    dependencies: Record<string, string | null>;
+    reviewedAt: string;
   };
   apply?: {
     decision: "apply" | "acknowledge" | "force";

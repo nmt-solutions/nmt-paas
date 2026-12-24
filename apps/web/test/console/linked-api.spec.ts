@@ -129,6 +129,24 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
   await active.getByText("Attempt history").click();
   await expect(active).toContainText("Attempt 1 · Failed");
   expect(host.workload.vms.size).toBe(1);
+  const mailbox = await db.query<{ serviceId: string; releaseId: string }>(
+    `SELECT j."serviceId", m."releaseId"
+     FROM "ApiReviewEmailOutbox" m JOIN "JobReleases" j
+       ON m."ownerId"=j."ownerId" AND j."releaseId"=ANY(m."heldReleaseIds")
+     WHERE m."ownerId"='user_capacity'`,
+  );
+  expect(mailbox.rows).toHaveLength(1);
+  const { serviceId, releaseId } = mailbox.rows[0]!;
+  const before = await page.request.get(
+    origin + "/api/trpc/project.jobHistory",
+    {
+      params: {
+        input: JSON.stringify({ json: { projectId: 501, serviceId } }),
+      },
+    },
+  );
+  const old = (await before.json()).result.data.json[0].compatibility;
+  expect(old.linked.target.releaseId).toBe(releaseId);
   await close.click();
   await replace("c");
   await button("Roll back").click();
@@ -147,8 +165,23 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
   await history.getByText(/Version 1/).click();
   const [restored] = host.workload.vms.values();
   await expect(history).toContainText("API release " + restored!.release!.id);
+  expect(restored!.release!.id).toBe(releaseId);
+  const replay = await page.request.post(
+    restarted + "/api/trpc/project.changeJobCompatibility",
+    {
+      headers: { Origin: restarted },
+      data: { json: { ...old.target, action: "resume" } },
+    },
+  );
+  expect(replay.status()).toBe(409);
+  const confirm = history.getByLabel("I reviewed version 1 for production");
+  await confirm.check();
   await link.click();
   await expect(link).not.toBeChecked();
+  await expect(history).toContainText("No linked production API", {
+    timeout: 10000,
+  });
+  await expect(confirm).not.toBeChecked();
   await expect(active).toContainText("Retry paused");
   await button("Run sync").click();
   await button("Submit run").click();
@@ -168,4 +201,15 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
   expect(
     await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);
+  await tasks!.pause();
+  await link.click();
+  await expect(link).toBeChecked();
+  await expect(history).toContainText("Production API release " + releaseId, {
+    timeout: 10000,
+  });
+  await confirm.check();
+  await button("Resume version 1").click();
+  await expect(queued).toContainText("sync · Queued · Version 1");
+  await expect(active).toContainText("Retry queued");
+  await expect(active).toContainText(deadline);
 });

@@ -29,8 +29,8 @@ wait for compatibility review. The owner can still cancel a run.
 
 Unlinking stops future changes from placing new holds. Existing holds
 survive unlinking, force apply, allowance restoration and worker restart.
-The original deadline and data retention clock keep running. Explicit
-review and changes to external APIs belong to Story 48.
+The original deadline and data retention clock keep running. Owners can
+[review a hold or flag an external API change](job-compatibility-review.md).
 
 ## Transaction boundaries
 
