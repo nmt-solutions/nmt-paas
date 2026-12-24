@@ -101,6 +101,7 @@ function HoldNotice({ run }: { run: RecentRun }) {
   return (
     <span className="text-muted-foreground">
       Compatibility review needed
+      {run.externalChange && " · External API changed"}
       {run.apiChange && ` · ${apiChangeLabel(run.apiChange)}`}
       {run.heldByVersion && ` · Version ${run.heldByVersion} was published`}
     </span>

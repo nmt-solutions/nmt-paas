@@ -125,7 +125,24 @@ test("a job release lets running work finish and holds queued starts across rest
   expect(host.releases.assigned.size).toBe(2);
   expect(host.workload.vms.size).toBe(0);
   await page.setViewportSize({ width: 375, height: 812 });
+  await dialog.getByText("Release history", { exact: true }).click();
+  const history = dialog.getByRole("list", { name: "Job releases" });
+  await history.getByText(/^Version 1 ·/).click();
+  await expect(history).toContainText("Version 2 was published");
+  await expect(button("Resume version 1")).toBeDisabled();
+  await dialog.getByLabel("I reviewed version 1 for production").check();
   expect(
     await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);
+  await button("Resume version 1").click();
+  await expect(history).not.toContainText("On hold");
+  await expect(queued).toContainText("greet · Succeeded · Version 1", {
+    timeout: 55000,
+  });
+  await queued.getByText("Result", { exact: true }).click();
+  await expect(
+    queued.getByRole("region", { name: "Task result" }),
+  ).toContainText("Hello, Asha!");
+  expect(host.releases.assigned.size).toBe(3);
+  expect(host.workload.vms.size).toBe(0);
 });

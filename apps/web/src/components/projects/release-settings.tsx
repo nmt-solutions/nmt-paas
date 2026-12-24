@@ -402,6 +402,7 @@ export function ReleaseSettings({
                 {data.proposal.held === 1 ? "release" : "releases"} on hold
                 {data.proposal.apiChange &&
                   ` · ${apiChangeLabel(data.proposal.apiChange)}`}
+                {data.proposal.job && ". Review in Release history."}
               </p>
             )}
             {data.provenance?.problem && (
@@ -572,8 +573,8 @@ export function ReleaseSettings({
                 )}
               </div>
             )}
-            {data.proposal.job && data.provenance && (
-              <JobHistory target={target} />
+            {data.proposal.job && (data.provenance || data.registration) && (
+              <JobHistory target={target} refresh={status.refetch} />
             )}
             {data.registration && (
               <JobTasks

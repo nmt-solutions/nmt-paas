@@ -1228,10 +1228,156 @@ async function pushHistory(
   };
 }
 
-export const JobHistoryTarget = Schema.Struct({
+const jobTarget = {
   projectId: ProjectId,
   serviceId: uuid,
+};
+
+export const JobHistoryTarget = Schema.Struct({
+  ...jobTarget,
+  before: Schema.optionalKey(uuid),
 });
+
+export const JobCompatibilityChange = Schema.Struct({
+  ...jobTarget,
+  environmentId: uuid,
+  releaseId: uuid,
+  review: digest,
+  action: Schema.Literals(["flag", "resume"]),
+});
+
+// History and the write both resolve the same owned builds and live API
+// while publication, routing and assignment are ordered by the project lock.
+async function jobBuilds(
+  tx: Tx,
+  ownerId: string,
+  target: typeof JobHistoryTarget.Type,
+) {
+  const project = await lockProject(tx, ownerId, target.projectId);
+  const [service] = await tx
+    .select()
+    .from(services)
+    .where(and(owned(ownerId, target), eq(services.kind, "job")))
+    .for("share");
+  if (!service) throw new ProjectUnavailable();
+  const api = await jobApi(tx, service, project.environmentId);
+  const builds = and(
+    eq(starts.ownerId, ownerId),
+    eq(starts.projectId, project.id),
+    eq(starts.environmentId, project.environmentId),
+    eq(starts.serviceId, service.id),
+    eq(starts.workload, "build"),
+    sql`${starts.release}->>'id' = ${starts.requestId}::text`,
+  );
+  return { project, service, api, builds };
+}
+
+// Use the live declaration, including an API awaiting its first release.
+// Historical reasons on a hold can outlive the link that caused them.
+function jobCompatibility(
+  build: Start,
+  job: Service,
+  api: Awaited<ReturnType<typeof jobApi>>,
+) {
+  const { ownerId, projectId, environmentId, serviceId, requestId } = build;
+  const scope = { projectId, environmentId, serviceId, releaseId: requestId };
+  const linked = api?.linked ? api : null;
+  const dependencies = linked
+    ? { [linked.target.backendId]: linked.target.releaseId }
+    : {};
+  const hold = build.release?.compatibilityHold;
+  const review = fingerprint([
+    ownerId,
+    scope,
+    job.jobApi,
+    dependencies,
+    build.release?.apiDependencies,
+    hold,
+    // A delayed flag from before the last review cannot reopen the hold.
+    build.release?.compatibilityReview?.holdId,
+  ]);
+  return {
+    target: { ...scope, review },
+    dependencies,
+    linked,
+    reviewedAt: build.release?.compatibilityReview?.reviewedAt,
+    externalChange: hold?.externalChange,
+    heldByVersion: hold?.jobRelease?.version,
+  };
+}
+
+function reviewedRelease(
+  action: (typeof JobCompatibilityChange.Type)["action"],
+  hold: SourceRelease["compatibilityHold"],
+  current: ReturnType<typeof jobCompatibility>,
+) {
+  const dependencies = JSON.stringify(current.dependencies);
+  if (action === "flag") {
+    // Preserve all reasons. A second external deployment needs fresh review
+    // even when the job and its NMT backend have not changed.
+    const prior = sql`${starts.release}->'compatibilityHold'`;
+    return sql`jsonb_set(${starts.release}, '{compatibilityHold}',
+      coalesce(${prior}, '{}'::jsonb) || jsonb_build_object(
+        'id', gen_random_uuid(),
+        'externalChange', clock_timestamp(),
+        'dependencies', coalesce(${prior}->'dependencies', '{}'::jsonb)
+          || ${dependencies}::jsonb
+      ))`;
+  }
+  if (action !== "resume" || !hold) throw new ReviewChanged();
+
+  // Remove only the compatibility gate. Normal delivery still checks
+  // the accepted pin, deadline, retry decision, allowance and capacity.
+  return sql`(${starts.release} - 'compatibilityHold') || jsonb_build_object(
+    'apiDependencies', ${dependencies}::jsonb,
+    'compatibilityReview', jsonb_build_object(
+      'holdId', ${hold.id}::uuid,
+      'dependencies', ${dependencies}::jsonb,
+      'reviewedAt', clock_timestamp()
+    )
+  )`;
+}
+
+export const changeJobCompatibility = Effect.fn("changeJobCompatibility")(
+  function* (ownerId: string, input: typeof JobCompatibilityChange.Type) {
+    return yield* Effect.tryPromise({
+      try: () =>
+        database.transaction(async (tx) => {
+          const { project, service, api, builds } = await jobBuilds(
+            tx,
+            ownerId,
+            input,
+          );
+          if (project.environmentId !== input.environmentId)
+            throw new ProjectUnavailable();
+          const target = and(
+            builds,
+            eq(starts.requestId, input.releaseId),
+            eq(starts.state, "released"),
+          );
+          const [row] = await tx
+            .select({ build: starts })
+            .from(starts)
+            .innerJoin(JobReleases, releaseBuild)
+            .where(target)
+            .for("update", { of: starts });
+          if (!row) throw new ProjectUnavailable();
+          const current = jobCompatibility(row.build, service, api);
+          const hold = row.build.release?.compatibilityHold;
+          if (current.target.review !== input.review) throw new ReviewChanged();
+
+          await tx
+            .update(starts)
+            .set({ release: reviewedRelease(input.action, hold, current) })
+            .where(target);
+        }),
+      catch: (cause) =>
+        cause instanceof ReviewChanged || cause instanceof ProjectUnavailable
+          ? cause
+          : new DefinitionUnavailable(),
+    });
+  },
+);
 
 function jobOutcome(build: Start, version?: number) {
   if (version) return "Version " + version;
@@ -1257,25 +1403,27 @@ export const jobHistory = Effect.fn("jobHistory")(function* (
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const project = await lockProject(tx, ownerId, target.projectId);
-        const [service] = await tx
-          .select({ id: services.id })
-          .from(services)
-          .where(and(owned(ownerId, target), eq(services.kind, "job")));
-        if (!service) throw new ProjectUnavailable();
+        const { project, service, api, builds } = await jobBuilds(
+          tx,
+          ownerId,
+          target,
+        );
         const rows = await tx
           .select({ build: starts, published: JobReleases })
           .from(starts)
           .leftJoin(JobReleases, releaseBuild)
           .where(
             and(
-              eq(starts.ownerId, ownerId),
-              eq(starts.projectId, project.id),
-              eq(starts.serviceId, service.id),
-              eq(starts.environmentId, project.environmentId),
-              eq(starts.workload, "build"),
+              builds,
               sql`${starts.state} in ('released', 'rejected', 'expired')`,
-              sql`${starts.release}->>'id' = ${starts.requestId}::text`,
+              target.before
+                ? sql`(${starts.createdAt}, ${starts.requestId}) < (
+                    select b."createdAt", b."requestId" from "ResourceStarts" b
+                    where b."ownerId"=${ownerId} and b."projectId"=${project.id}
+                      and b."serviceId"=${service.id} and b."environmentId"=${project.environmentId}
+                      and b.workload='build' and b."requestId"=${target.before}
+                  )`
+                : undefined,
             ),
           )
           .orderBy(desc(starts.createdAt), desc(starts.requestId))
@@ -1289,6 +1437,9 @@ export const jobHistory = Effect.fn("jobHistory")(function* (
             automatic: !!build.release?.push,
             label: jobOutcome(build, published?.version),
             held: !!build.release?.compatibilityHold,
+            compatibility: published
+              ? jobCompatibility(build, service, api)
+              : null,
             apiDependencies: build.release?.apiDependencies,
             apiChange: build.release?.compatibilityHold?.apiChange,
             repository: code?.repository ?? provenance?.repository,
@@ -1314,7 +1465,7 @@ export const jobHistory = Effect.fn("jobHistory")(function* (
 });
 
 export const ApiDependencyChange = Schema.Struct({
-  ...JobHistoryTarget.fields,
+  ...jobTarget,
   environmentId: uuid,
   backendId: uuid,
   releaseId: Schema.NullOr(uuid),

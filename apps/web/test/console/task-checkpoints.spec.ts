@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { deliverWhileHeld, openConsole, simulateReview, test } from "./fixture";
+import { deliverWhileHeld, openConsole, resumeVersion, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 
@@ -107,7 +107,7 @@ test("a released wait costs no runtime CU and the restarted handler receives its
   await deliverWhileHeld(consoleApp, id);
   expect(await usage()).toBe(beforeResume);
   expect(host.releases.assigned.size).toBe(1);
-  await simulateReview(db, id);
+  await resumeVersion(page, 1);
   await tasks!.resume();
   await expect(runs).toContainText("sync · Resumed · Version 1", {
     timeout: 45000,

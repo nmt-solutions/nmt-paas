@@ -1,5 +1,10 @@
 import { expect } from "@playwright/test";
-import { openConsole, test } from "./fixture";
+import {
+  flagExternalChange,
+  openConsole,
+  resumeVersion,
+  test,
+} from "./fixture";
 import { seed } from "./capacity-fixture";
 
 test.use({
@@ -203,7 +208,7 @@ test("only the owner can cancel a task run", async ({
     await db.exec(`
       CREATE FUNCTION "shortRun"() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
-        NEW.deadline := clock_timestamp() + interval '5 seconds';
+        NEW.deadline := clock_timestamp() + interval '10 seconds';
         RETURN NEW;
       END;
       $$;
@@ -219,9 +224,9 @@ test("only the owner can cancel a task run", async ({
       DROP FUNCTION "shortRun"();
       UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
         WHERE "ownerId"='user_capacity';
-      UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb
-        WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1);
     `);
+    await flagExternalChange(page, 1);
+    await expect(latest).toContainText("External API changed");
     await expect(latest).toContainText("Deadline passed", { timeout: 15000 });
     await expect(cancel).toHaveCount(0);
     await db.query(
@@ -229,8 +234,8 @@ test("only the owner can cancel a task run", async ({
       WHERE "ownerId"='user_capacity'`,
       [baseline],
     );
-    await db.exec(`UPDATE "ResourceStarts" SET release=release-'compatibilityHold'
-      WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1)`);
+    await expect(dialog).toContainText("1 job release on hold");
+    await resumeVersion(page, 1);
     await tasks!.resume();
     await page.reload();
     await button("Release Reports").click();

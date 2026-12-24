@@ -101,6 +101,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
       id: runs.runId,
       taskId: pins.taskId,
       version: releases.version,
+      externalChange: sql<boolean>`${review}->>'externalChange' is not null`,
       apiChange: sql<ApiChange | null>`${review}->'apiChange'`,
       heldByVersion: sql<
         number | null

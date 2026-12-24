@@ -1,5 +1,11 @@
 import { expect } from "@playwright/test";
-import { deliverWhileHeld, openConsole, simulateReview, test } from "./fixture";
+import {
+  deliverWhileHeld,
+  flagExternalChange,
+  openConsole,
+  resumeVersion,
+  test,
+} from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 
@@ -95,7 +101,7 @@ test("an owner follows one retry through restart, sees exhaustion and reviews an
   host.releases.taskDependencyDown = false;
   await refresh();
   await deliverWhileHeld(consoleApp, runId);
-  await simulateReview(db, runId);
+  await resumeVersion(page, 1);
   await tasks!.resume();
   await expect(latest).toContainText("sync · Succeeded · Version 1", {
     timeout: 45000,
@@ -130,8 +136,13 @@ test("an owner follows one retry through restart, sees exhaustion and reviews an
     { timeout: 25000 },
   );
   host.releases.loseTaskReply = false;
+  await flagExternalChange(page, 2);
+  await resumeVersion(page, 2);
   await page.reload();
   await button("Release Reports").click();
+  await expect(latest).toContainText(
+    "Interrupted · Review before running again",
+  );
   await expect(latest).toContainText("Retries off");
   await latest.getByText("Attempt history").click();
   await expect(latest).toContainText("Attempt 1 · Interrupted");

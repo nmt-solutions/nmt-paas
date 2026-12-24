@@ -95,6 +95,7 @@ type ConsoleWorker = {
     | "jobReleases"
     | "taskSubmission"
     | "taskExecution"
+    | "jobCompatibility"
     | "linkedApi"
     | "taskRetries"
     | "taskCheckpoints"
@@ -141,6 +142,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
             suite === "taskExecution" ||
+            suite === "jobCompatibility" ||
             suite === "linkedApi" ||
             suite === "taskRetries" ||
             suite === "taskCheckpoints" ||
@@ -383,6 +385,7 @@ export const test = base.extend<object, ConsoleWorker>({
         const encryptionKey = randomBytes(32).toString("hex");
         const redis =
           suite === "taskExecution" ||
+          suite === "jobCompatibility" ||
           suite === "linkedApi" ||
           suite === "taskRetries" ||
           suite === "taskCheckpoints" ||
@@ -593,18 +596,41 @@ export async function deliverWhileHeld(app: ConsoleFixture, runId: string) {
   expect(host.workload.vms.size).toBe(0);
 }
 
-// Only the disposable test database models the result of a later review.
-// Keep exercising the original pinned guest after the hold is lifted.
-export async function simulateReview(db: PGlite, runId: string) {
-  await db.query(
-    `UPDATE "ResourceStarts" b SET release=b.release-'compatibilityHold'
-     FROM "TaskReleasePins" p WHERE p."runId"=$1
-       AND b."ownerId"=p."ownerId" AND b."requestId"=p."releaseId"`,
-    [runId],
-  );
-  await db.query('UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1', [
-    runId,
-  ]);
+export async function flagExternalChange(page: Page, version: number) {
+  const dialog = page.getByRole("dialog");
+  const history = dialog.getByText("Release history", { exact: true });
+  await history.click();
+  const releases = dialog.getByRole("list", { name: "Job releases" });
+  const summary = releases.getByText(new RegExp(`^Version ${version} ·`));
+  await summary.click();
+  const selected = releases.getByRole("listitem").filter({
+    has: page.getByText(new RegExp(`^Version ${version} ·`)),
+  });
+  await selected
+    .getByRole("button", { name: "Flag external API change" })
+    .click();
+  await expect(summary).toContainText("On hold");
+  await summary.click();
+  await history.click();
+}
+
+export async function resumeVersion(page: Page, version: number) {
+  const dialog = page.getByRole("dialog");
+  const history = dialog.getByText("Release history", { exact: true });
+  await history.click();
+  const releases = dialog.getByRole("list", { name: "Job releases" });
+  const summary = releases.getByText(new RegExp(`^Version ${version} ·`));
+  await expect(summary).toContainText("On hold");
+  await summary.click();
+  await releases
+    .getByLabel(`I reviewed version ${version} for production`)
+    .check();
+  await releases
+    .getByRole("button", { name: `Resume version ${version}`, exact: true })
+    .click();
+  await expect(summary).not.toContainText("On hold");
+  await summary.click();
+  await history.click();
 }
 
 export async function signIn(page: Page, origin: string) {

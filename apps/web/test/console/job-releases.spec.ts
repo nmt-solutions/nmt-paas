@@ -352,14 +352,10 @@ test("Apply and branch updates keep immutable job versions through failed public
     ]);
     expect(one).toEqual(two);
     expect(one?.version).toBe(2);
-    await db.query(
-      `UPDATE "ResourceStarts" SET release=jsonb_set(release, '{compatibilityHold}', $2::jsonb)
-       WHERE "requestId"=$1`,
-      [
-        one!.releaseId,
-        JSON.stringify({ id: crypto.randomUUID(), dependencies: {} }),
-      ],
-    );
+    await rows
+      .first()
+      .getByRole("button", { name: "Flag external API change" })
+      .click();
     await expect(dialog).toContainText("1 job release on hold");
     await expect(
       taskRelease({

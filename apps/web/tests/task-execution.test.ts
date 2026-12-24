@@ -27,6 +27,25 @@ const { submitTask } = await import("../src/services/task-submission");
 const { publishTaskNotifications } =
   await import("../src/services/task-dispatch");
 
+async function changeCompatibility(
+  ownerId: string,
+  target: { projectId: number; serviceId: string },
+  releaseId: string,
+  action: "flag" | "resume",
+) {
+  const { jobHistory, changeJobCompatibility } =
+    await import("../src/services/source-releases");
+  const versions = await Effect.runPromise(jobHistory(ownerId, target));
+  const selected = versions.find((version) => version.releaseId === releaseId);
+  assert.ok(selected?.compatibility);
+  await Effect.runPromise(
+    changeJobCompatibility(ownerId, {
+      ...selected.compatibility.target,
+      action,
+    }),
+  );
+}
+
 test("PostgreSQL rebuilds a lost intent and replaces a lost BullMQ delivery after restart", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
@@ -975,17 +994,11 @@ test("confirmed failure schedules one durable retry, with fresh authority and on
   await publish();
   const next = (await redis.queue.getJob(run.id))!.data;
   assert.notEqual(next, original);
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"hold"}}'::jsonb WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "flag");
   await dispatch(next);
   assert.equal((await status()).retryHold, "compatibility");
   assert.equal(node.tickets.length, 1);
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "resume");
   const previous = await db.query(
     `SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1`,
     [ownerId],
@@ -1533,16 +1546,10 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   await publish();
   const next = (await redis.queue.getJob(run.id))!.data;
   assert.notEqual(next, original);
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "flag");
   await dispatch(next);
   assert.equal((await status()).retryHold, "compatibility");
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "resume");
   const grant = await db.query(
     'SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1',
     [ownerId],
@@ -1793,10 +1800,7 @@ test("a held wait expires on its original deadline and only terminal retention c
   const [vm] = node.vms.values();
   assert.ok(vm);
   const { bootId, credentialId, ...command } = vm;
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "flag");
   await Effect.runPromise(
     submitTaskResult(
       { command, bootId, credentialId },
@@ -1811,10 +1815,7 @@ test("a held wait expires on its original deadline and only terminal retention c
   assert.equal(await read(), "42");
   assert.equal((await replay()).state, "queued");
   await delay(4050);
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "resume");
   await Effect.runPromise(dispatchTask(due));
   await publish();
   await assert.rejects(read());
@@ -1929,10 +1930,7 @@ test("the same absolute deadline stops active work and fences delayed capacity, 
     [ownerId],
   );
   await deliver(waiting.id);
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "flag");
   await delay(Math.max(0, queued.deadline.getTime() - Date.now()) + 20);
   // No outbox worker is polling. A stale view must not advertise
   // another start or offer cancellation once the deadline has passed.
@@ -1954,10 +1952,7 @@ test("the same absolute deadline stops active work and fences delayed capacity, 
     `UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="includedMilliCuMs"+3600000000 WHERE "ownerId"=$1`,
     [ownerId],
   );
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "resume");
   // The old notification is still valid in Redis. Try it before the sweep.
   await deliver(waiting.id);
   await db.query(
@@ -2023,13 +2018,11 @@ test("a hold, exhausted allowance and busy Free slot keep accepted runs queued w
     );
     await Effect.runPromise(dispatchTask(rows[0].notificationId));
   };
-  await db.query(
-    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"hold"}}'::jsonb WHERE "requestId"=$1`,
-    [releaseId],
-  );
+  await changeCompatibility(ownerId, input, releaseId, "flag");
   await dispatch(first.id);
+  await changeCompatibility(ownerId, input, releaseId, "resume");
   await db.query(
-    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold', execution=execution-'cleanupReceipt' WHERE "requestId"=$1`,
+    `UPDATE "ResourceStarts" SET execution=execution-'cleanupReceipt' WHERE "requestId"=$1`,
     [releaseId],
   );
   await dispatch(first.id);
