@@ -22,6 +22,7 @@ import {
   WorkloadNodes as nodes,
   type ServiceHardware,
 } from "@repo/database/schema";
+import { persistentBytes } from "./account-capacity";
 import {
   grantExhausted,
   lockAccountPlan,
@@ -58,7 +59,6 @@ import {
   requireIdle,
   selectedHardware,
   workload,
-  persistentBytes,
 } from "./service-hardware";
 
 export const StartRequest = Schema.Struct({

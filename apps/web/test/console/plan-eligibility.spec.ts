@@ -67,6 +67,14 @@ test("paid expiry pauses an incompatible app without a dashboard visit and the o
   await expect(status).toHaveText("Paused · Size unavailable on Free");
   await expect(button("Start service")).toHaveCount(0);
   await button("Close dialog").click();
+  await page.getByRole("link", { name: "Account", exact: true }).click();
+  const hardware = page.getByRole("region", { name: "Hardware" });
+  await expect(hardware).toContainText("Size unavailable on Free");
+  await expect(hardware).toContainText("Data retained");
+  await hardware.getByText("Verified sizes", { exact: true }).click();
+  await expect(hardware).toContainText("0.5 vCPU · 256 MB · 0.5 CU");
+  await expect(hardware).not.toContainText("1 vCPU · 1 GB · 1 CU");
+  await hardware.getByRole("link", { name: "Shop · Store" }).click();
   await button("Hardware for Store").click();
   await expect(dialog.getByLabel("CPU and memory")).toHaveValue("");
   await dialog.getByLabel("CPU and memory").selectOption("free-256");

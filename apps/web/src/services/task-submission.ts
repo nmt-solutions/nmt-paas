@@ -12,9 +12,8 @@ import {
   TaskRuns as runs,
   TaskRunOutbox as outbox,
   type TaskSchedules,
-  UserAccounts as accounts,
 } from "@repo/database/schema";
-import { effectivePlan } from "./account";
+import { queueUsage } from "./account-capacity";
 import { catalog, planTerms } from "./platform-catalog";
 import { inputExpired } from "./job-releases";
 import {
@@ -84,38 +83,7 @@ export async function checkQueue(
   payloadBytes: number,
   returningRunId?: string,
 ) {
-  const [usage] = await tx
-    .select({
-      plan: effectivePlan,
-      count: sql<number>`count(${runs.runId})::int`,
-      bytes: sql<number>`coalesce(sum(${runs.payloadBytes}),0)`.mapWith(Number),
-    })
-    .from(accounts)
-    .leftJoin(
-      runs,
-      and(
-        eq(runs.ownerId, accounts.ownerId),
-        // A checkpoint can convert an existing retry reservation into a
-        // wait. Exclude its own slot before charging it once below.
-        returningRunId ? sql`${runs.runId} <> ${returningRunId}` : undefined,
-        sql`(${runs.state} = 'queued' or ${runs.hookState} in ('queued','running') or (
-          ${runs.state} = 'running' and (
-            ${runs.hooks} is not null or ${runs.retryLimit} > (
-              select count(*) from "TaskAttempts" a
-              where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
-                and a.decision='retry'
-            ) or exists (
-              select 1 from "TaskAttempts" a
-              join "TaskCheckpoints" c using ("ownerId","runId",number)
-              where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
-                and a."finishedAt" is null
-            )
-          )
-        ))`,
-      ),
-    )
-    .where(eq(accounts.ownerId, ownerId))
-    .groupBy(accounts.ownerId);
+  const usage = await queueUsage(tx, ownerId, returningRunId);
   if (!usage) throw new ProjectUnavailable();
   const terms = planTerms(usage.plan);
   if (usage.count >= terms.maxQueuedRuns)

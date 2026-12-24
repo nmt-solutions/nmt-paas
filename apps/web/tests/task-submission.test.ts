@@ -199,6 +199,12 @@ test("two projects compete for the last Free queue slot and the winner can still
   assert.equal(refused[0]?.reason.reason, "count");
   const winner = attempts[0]?.status === "fulfilled" ? input : sibling.input;
   assert.deepEqual(await submit(winner), accepted[0]?.value);
+  const { accountPlan } = await import("../src/services/account");
+  const plan = await Effect.runPromise(accountPlan(ownerId));
+  assert.equal(plan.capacity.queueSlots, 100);
+  assert.equal(plan.capacity.queueBytes, 1_500);
+  assert.equal(plan.limits.maxQueuedRuns, 100);
+  assert.equal(plan.limits.maxQueuedPayloadBytes, 32_000_000);
 });
 
 test("a downgrade retains the previous queue and admits exactly 32 MB across projects", async () => {

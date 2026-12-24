@@ -446,7 +446,83 @@ function MonthlyRenewal({
   );
 }
 
-export function Quotes() {
+function BillingStatus({ billing }: { billing: Billing }) {
+  const { payment, renewal, quote, lastChange, renewalCharges } = billing;
+  const issue = renewalCharges[0];
+  const pending = payment && !["granted", "expired"].includes(payment.state);
+  const changing =
+    lastChange && ["review", "replacing"].includes(lastChange.state);
+  if (!pending && !renewal && !quote && !issue && !changing) {
+    return null;
+  }
+
+  return (
+    <div
+      role="status"
+      className="mt-4 space-y-1 rounded-xl bg-muted px-4 py-3 text-sm"
+    >
+      {pending && (
+        <p className="font-semibold">{paymentLabels[payment.state]}</p>
+      )}
+      {issue && (
+        <p>
+          {chargeLabels[issue.state]} · {rupees.format(issue.amount / 100)}
+        </p>
+      )}
+      {changing && (
+        <p>
+          {lastChange.state === "review"
+            ? "Renewal needs review."
+            : "Cancellation still pending."}
+        </p>
+      )}
+      {renewal && (
+        <>
+          <p className="font-semibold">
+            {renewal.state === "ready" ||
+            (renewal.state === "incomplete" && renewal.previousState)
+              ? `${renewal.plan} renewal needs authorization.`
+              : renewalLabels[renewal.state]}
+          </p>
+          <p>
+            {renewal.plan === "Free" && renewal.state === "cancelled"
+              ? "Free from "
+              : "Paid until "}
+            {utc(renewal.startsAt)}.
+          </p>
+          {renewal.state === "authorized" && (
+            <p>
+              Next · {renewal.plan} at{" "}
+              {rupees.format(renewal.monthlyPaise / 100)} per month.
+            </p>
+          )}
+          {renewal.previousState && renewal.previousState !== "cancelled" && (
+            <p>{renewal.previousPlan} may still renew.</p>
+          )}
+        </>
+      )}
+      {quote && quote.id !== payment?.quoteId && (
+        <p>
+          Quote · {rupees.format(quote.immediatePaise / 100)} · Expires{" "}
+          {utc(quote.expiresAt)}
+        </p>
+      )}
+      {(pending ||
+        changing ||
+        issue ||
+        (renewal &&
+          ["ready", "incomplete", "pending", "unknown", "review"].includes(
+            renewal.state,
+          ))) && (
+        <p className="text-muted-foreground">
+          Open Billing to review the next step.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function Quotes({ expanded }: { expanded: boolean }) {
   const trpc = useTRPC();
   const billing = useQuery(
     trpc.account.billing.queryOptions(undefined, {
@@ -478,7 +554,7 @@ export function Quotes() {
             ? 5000
             : 15000;
         if (current) return Math.min(current.validForMs, interval);
-        return renewal ? interval : false;
+        return interval;
       },
     }),
   );
@@ -525,13 +601,26 @@ export function Quotes() {
   );
   const [selected, setSelected] = useState("");
   if (billing.isPending) {
-    return <p role="status">Checking offers…</p>;
+    return expanded ? <p role="status">Checking offers…</p> : null;
   }
   if (billing.isError) {
     return (
-      <p role="alert">Quotes are unavailable. Refresh Account to try again.</p>
+      <div className="mt-3 space-y-2">
+        <p role="alert">
+          Quotes are unavailable. Check billing status before paying.
+        </p>
+        <Button size="sm" variant="outline" onClick={() => billing.refetch()}>
+          Try again
+        </Button>
+      </div>
     );
   }
+  // The overview reads persisted status only. Load Checkout and show consent
+  // controls only after the owner opens Billing.
+  if (!expanded) {
+    return <BillingStatus billing={billing.data} />;
+  }
+
   const { offers, checkoutReason, quote, payment, renewal, lastChange } =
     billing.data;
   const selection =
@@ -690,7 +779,13 @@ export function Quotes() {
           </Button>
         </div>
       )}
-      {review.isError && <p role="alert">{review.error.message}</p>}
+      {review.isError && (
+        <p role="alert" className="mt-2">
+          {review.error.data?.code === "CONFLICT"
+            ? "Offers changed. Review the new terms."
+            : "Check the latest quote before trying again."}
+        </p>
+      )}
       {billing.data.expired && (
         <p role="status" className="mt-3">
           Quote expired. Review a new quote for current terms.

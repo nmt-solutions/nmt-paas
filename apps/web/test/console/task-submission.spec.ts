@@ -144,6 +144,18 @@ test("an owner submits a task and can find the queued run after reload", async (
   await expect(runs).toContainText(runId);
   await expect(runs).toContainText("greet · Paused · Version 1");
   await expect(runs).toContainText("Compatibility review needed");
+  await test.step("Account includes the paused run in the shared task queue", async () => {
+    const account = await page.context().newPage();
+    try {
+      await account.goto(origin + "/account");
+      const queue = account.getByRole("region", { name: "Task queue" });
+      await expect(queue).toContainText("2 of 100 slots");
+      await expect(queue).toContainText("30 bytes of 32 MB");
+      await expect(account.locator("body")).not.toContainText("Asha");
+    } finally {
+      await account.close();
+    }
+  });
   await test.step("a foreign definition and forged callers cannot submit", async () => {
     const foreign = crypto.randomUUID();
     await db.query(

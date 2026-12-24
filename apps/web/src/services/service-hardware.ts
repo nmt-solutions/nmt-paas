@@ -1,19 +1,21 @@
 import "server-only";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, isNull, ne, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   Projects,
   ProjectServices as services,
-  NodeOccupancy,
   ResourceStarts as starts,
   UserAccounts,
 } from "@repo/database/schema";
-import reports from "../config/hardware-evidence.json";
+import { persistentBytes } from "./account-capacity";
 import { effectivePlan, lockAccountPlan } from "./account";
-import { hardwareChoices, planAllowsSize } from "./hardware-profiles";
+import {
+  hardwareChoices,
+  planAllowsSize,
+  RuntimeEvidence,
+} from "./hardware-profiles";
 import { planTerms } from "./platform-catalog";
 import {
   DefinitionUnavailable,
@@ -22,12 +24,7 @@ import {
   ProjectUnavailable,
 } from "./project-definitions";
 
-export const RuntimeEvidence = Context.Reference<unknown>(
-  "web/services/RuntimeEvidence",
-  {
-    defaultValue: () => reports,
-  },
-);
+export { RuntimeEvidence };
 
 export const HardwareTarget = Schema.Struct({
   projectId: ProjectId,
@@ -69,91 +66,6 @@ export function selectedHardware(
 ) {
   if (request?.release?.resume?.resize) return request.hardware;
   return hook ? service.hookHardware : service.hardware;
-}
-
-export async function persistentBytes(
-  tx: Transaction,
-  ownerId: string,
-  excludeService?: string,
-) {
-  // Active choices already include stopped services. Count separate retained
-  // volumes as well as quarantined data on retired services and projects.
-  const [choices] = await tx
-    .select({
-      bytes: sql<string>`coalesce(sum((${services.hardware}->>'storageBytes')::bigint),0)`,
-    })
-    .from(services)
-    .innerJoin(Projects, eq(Projects.id, services.projectId))
-    .where(
-      and(
-        eq(Projects.userId, ownerId),
-        eq(Projects.resourceStatus, "active"),
-        eq(services.createdBy, ownerId),
-        isNull(services.retirement),
-        excludeService ? ne(services.id, excludeService) : undefined,
-        ne(services.kind, "job"),
-      ),
-    );
-  const [retained] = await tx
-    .select({ bytes: sql<string>`coalesce(sum(${NodeOccupancy.dataBytes}),0)` })
-    .from(NodeOccupancy)
-    .where(eq(NodeOccupancy.ownerId, ownerId));
-  // A restarted guest can have several cleanup receipts for the same
-  // volume. Count it once, even after the active project choice is gone.
-  const volume = sql<string>`coalesce(${starts.execution}->>'retainedVolumeId',
-    ${starts.execution}->>'volumeId',${starts.requestId}::text)`;
-  const detached = tx
-    .selectDistinctOn([volume], {
-      bytes: sql<string>`(${starts.allocation}->>'dataBytes')::bigint`.as(
-        "dataBytes",
-      ),
-    })
-    .from(starts)
-    .where(
-      and(
-        eq(starts.ownerId, ownerId),
-        sql`${starts.execution}->>'postgresDataRemoved' is distinct from 'true'`,
-        sql`(${starts.state}='recovery' or (${starts.state}='released'
-        and ${starts.execution}->>'retainedVolumeId' is not null))`,
-        sql`not exists (select 1 from ${Projects} join ${services}
-          on ${services.projectId} = ${Projects.id}
-          where ${Projects.id} = ${starts.projectId}
-          and ${Projects.userId} = ${ownerId} and ${Projects.resourceStatus} = 'active'
-          and ${services.id} = ${starts.serviceId} and ${services.createdBy} = ${ownerId}
-          and ${services.retirement} is null)`,
-      ),
-    )
-    .as("detached");
-  const [unassigned] = await tx
-    .select({
-      bytes: sql<string>`coalesce(sum(${detached.bytes}),0)`,
-    })
-    .from(detached);
-  // Each restore adds one physical volume beyond the active service choice.
-  // During detach the source holds the second disk. After issue, the target
-  // records it even on failure. Retirement already counts each detached disk.
-  const pendingDisk = sql`${starts.state}='recovery' and ${starts.execution}->'postgresRestore'->>'state'='fencing'`;
-  const extraDisk = sql`${starts.execution}->'postgresOrigin' is not null
-    and ${Projects.resourceStatus}='active' and ${services.retirement} is null
-    and ${Projects.userId}=${ownerId} and ${services.createdBy}=${ownerId}`;
-  const [copies] = await tx
-    .select({
-      bytes: sql<string>`coalesce(sum((${starts.hardware}->>'storageBytes')::bigint *
-        ((case when ${pendingDisk} then 1 else 0 end) +
-         (case when ${extraDisk} then 1 else 0 end))),0)`,
-    })
-    .from(starts)
-    .innerJoin(services, eq(services.id, starts.serviceId))
-    .innerJoin(Projects, eq(Projects.id, starts.projectId))
-    .where(and(eq(starts.ownerId, ownerId), eq(starts.workload, "database")));
-  if (!choices || !retained || !unassigned || !copies)
-    throw new DefinitionUnavailable();
-  return (
-    BigInt(choices.bytes) +
-    BigInt(copies.bytes) +
-    BigInt(retained.bytes) +
-    BigInt(unassigned.bytes)
-  );
 }
 
 // Call after locking the service. A lost response or stale dialog must never

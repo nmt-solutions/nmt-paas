@@ -7,6 +7,7 @@ test.setTimeout(120_000);
 
 test("competing starts share capacity, survive reload and never imply a running service", async ({
   page,
+  browser,
   consoleApp: { db, host, origin },
 }) => {
   await seed(db, host);
@@ -46,6 +47,36 @@ test("competing starts share capacity, survive reload and never imply a running 
   await other.click();
   await expect(dialog.locator("time")).toHaveAttribute("datetime", deadline!);
   await close.click();
+  const account = await page.context().newPage();
+  await account.goto(origin + "/account");
+  const capacity = account.getByRole("region", { name: "Shared limits" });
+  await expect(capacity).toContainText("0.5 of 4 CU active");
+  await expect(capacity).toContainText("512 MB of 2 GB persistent data");
+  const waiting = account.getByRole("region", { name: "Waiting for capacity" });
+  await expect(waiting).toContainText("Support · Help");
+  await expect(waiting.locator("time")).toHaveAttribute("datetime", deadline!);
+  await expect(account.getByText("0 of 200 CU-hours used")).toBeVisible();
+  const otherOwner = await browser.newPage();
+  try {
+    host.identity.id = "user_capacity_neighbor";
+    await openConsole(otherOwner, origin);
+    await otherOwner.goto(origin + "/account?ownerId=user_capacity");
+    const limits = otherOwner.getByRole("region", { name: "Shared limits" });
+    await expect(limits).toContainText("0 of 4 CU active");
+    await expect(limits).toContainText("0 MB of 2 GB persistent data");
+    await expect(otherOwner.locator("body")).not.toContainText(
+      "Support · Help",
+    );
+    const response = await otherOwner.request.get(
+      origin + "/api/trpc/account.plan",
+    );
+    expect((await response.json()).result.data.json.capacity.waiting).toEqual(
+      [],
+    );
+  } finally {
+    host.identity.id = "user_capacity";
+    await otherOwner.close();
+  }
   await hardware.click();
   const secondTab = await page.context().newPage();
   try {
@@ -74,6 +105,10 @@ test("competing starts share capacity, survive reload and never imply a running 
   await other.click();
   await expect(state).toContainText("Hardware reserved", { timeout: 15_000 });
   await expect(state).toContainText("Not running");
+  await account.reload();
+  await expect(capacity).toContainText("0.5 of 4 CU active");
+  await expect(waiting).toHaveCount(0);
+  await account.close();
 
   await close.click();
   await page.setViewportSize({ width: 375, height: 812 });

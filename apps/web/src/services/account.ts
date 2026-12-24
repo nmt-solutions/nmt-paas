@@ -14,7 +14,14 @@ import {
   UserAccounts as accounts,
 } from "@repo/database/schema";
 import { billingPlan, catalog, planNames, planTerms } from "./platform-catalog";
-import { planSizes } from "./hardware-profiles";
+import { planSizes, RuntimeEvidence } from "./hardware-profiles";
+import { accountAllocation } from "./capacity-policy";
+import {
+  accountHardware,
+  persistentBytes,
+  queueUsage,
+  waitingStarts,
+} from "./account-capacity";
 import {
   collectionStatus,
   effectivePlan,
@@ -357,7 +364,7 @@ async function monthlyUsage(
   return { usedMilliCuMs, unattributedMilliCuMs, projects };
 }
 
-function currentGrant(ownerId: string) {
+function currentGrant(ownerId: string, evidence: unknown) {
   return database.transaction(async (tx) => {
     const account = await lockAccountPlan(tx, ownerId);
     const monthStart = account.monthStart ?? (await currentMonth(tx, ownerId));
@@ -396,6 +403,20 @@ function currentGrant(ownerId: string) {
       };
     });
     const holds = await ownerReservations(tx, ownerId);
+    const allocation = accountAllocation(holds);
+    const hardware = await accountHardware(
+      tx,
+      ownerId,
+      account.terms,
+      evidence,
+    );
+    const persistent = Number(await persistentBytes(tx, ownerId));
+    const waiting = await waitingStarts(tx, ownerId);
+    const queue = await queueUsage(tx, ownerId);
+    if (!queue) {
+      throw new AccountUnavailable();
+    }
+
     const reservedMilliCuMs = await reservedCompute(
       tx,
       ownerId,
@@ -410,6 +431,18 @@ function currentGrant(ownerId: string) {
       exhausted: grant.remaining === 0,
       extensions: history,
       usage: breakdown,
+      hardware,
+      capacity: {
+        activeCu: allocation.active / 1000,
+        steadyCu: allocation.steady / 1000,
+        builds: allocation.builds,
+        attempts: allocation.attempts,
+        scratchBytes: allocation.scratch,
+        persistentBytes: persistent,
+        waiting,
+        queueSlots: queue.count,
+        queueBytes: queue.bytes,
+      },
       balance: { reservedMilliCuMs, availableMilliCuMs },
     };
   });
@@ -418,8 +451,9 @@ function currentGrant(ownerId: string) {
 export const accountPlan = Effect.fn("accountPlan")(function* (
   ownerId: string,
 ) {
+  const evidence = yield* RuntimeEvidence;
   const grant = yield* Effect.tryPromise({
-    try: () => currentGrant(ownerId),
+    try: () => currentGrant(ownerId, evidence),
     catch: () => new AccountUnavailable(),
   }).pipe(
     Effect.timeoutOrElse({
@@ -435,6 +469,8 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     collection: collectionStatus(grant.renewalState, start),
     limits: {
       maxActiveCu: terms.maxActiveCu,
+      maxQueuedRuns: terms.maxQueuedRuns,
+      maxQueuedPayloadBytes: terms.maxQueuedPayloadBytes,
       maxSteadyLongLivedCu: terms.maxSteadyLongLivedCu,
       maxConcurrentBuilds: terms.maxConcurrentBuilds,
       maxConcurrentTasksAndHooks: terms.maxConcurrentTasksAndHooks,
@@ -459,6 +495,8 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     })),
     extensionPacks: catalog.providers.billing.extensionPackCuHours,
     usage: grant.usage,
+    hardware: grant.hardware,
+    capacity: grant.capacity,
     balance: grant.balance,
     monthStart,
     resetsAt: DateTime.formatIso(DateTime.add(start, { months: 1 })),

@@ -1,9 +1,18 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
+import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ServiceHardware, ProjectServices } from "@repo/database/schema";
 import { catalog, planTerms } from "./platform-catalog";
+import reports from "../config/hardware-evidence.json";
+
+export const RuntimeEvidence = Context.Reference<unknown>(
+  "web/services/RuntimeEvidence",
+  {
+    defaultValue: () => reports,
+  },
+);
 
 const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));

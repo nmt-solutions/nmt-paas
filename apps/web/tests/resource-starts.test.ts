@@ -1753,7 +1753,14 @@ test("late cleanup stays in the original grant after a UTC reset and loss of pro
   transport.send = (command) => node.execute(command);
   await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
   assert.equal((await pg.read())?.state, "released");
-  assert.deepEqual(await nextMonth(), renewed);
+  // A late stop releases hardware now but settles compute in the old month.
+  assert.equal(renewed.capacity.activeCu, 0.25);
+  assert.equal(renewed.capacity.steadyCu, 0.25);
+  assert.equal(renewed.capacity.persistentBytes, 1_000_000_000);
+  assert.deepEqual(await nextMonth(), {
+    ...renewed,
+    capacity: { ...renewed.capacity, activeCu: 0, steadyCu: 0 },
+  });
   const nextOwner = randomUUID();
   await db.query(
     `UPDATE "Projects" SET "userId"=$1, name='Private rename' WHERE id=$2`,
