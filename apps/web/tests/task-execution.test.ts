@@ -118,6 +118,7 @@ test("PostgreSQL rebuilds a lost intent and replaces a lost BullMQ delivery afte
 async function machine(t: TestContext) {
   const node = Object.assign(testNode(), {
     output: undefined as string | undefined,
+    beforeStartReply: undefined as (() => Promise<void>) | undefined,
     loseAssignment: false,
     loseStop: false,
     replayStop: false,
@@ -189,6 +190,7 @@ async function machine(t: TestContext) {
           credentialId: guest.credentialId,
         })
       : response;
+    if (command.action === "start") await node.beforeStartReply?.();
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(JSON.stringify(receipt));
@@ -351,6 +353,58 @@ test("delayed notifications cannot claim, concurrent deliveries create one pinne
   assert.ok(Number(usage.rows[0].charged) > 0);
   assert.equal(usage.rows[0].charged, usage.rows[0].expected);
   await assert.rejects(submit(ticket.token));
+});
+
+test("a late startup receipt cannot assign a cancelled task to its guest", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const status = async () => {
+    const [current] = await database.transaction((tx) =>
+      recentTaskRuns(tx, { ownerId, ...input }),
+    );
+    return current?.status;
+  };
+
+  // The node has started a guest, but the worker has not seen its receipt.
+  let reportStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    reportStarted = resolve;
+  });
+  let sendReply!: () => void;
+  const reply = new Promise<void>((resolve) => {
+    sendReply = resolve;
+  });
+  node.beforeStartReply = () => {
+    reportStarted();
+    return reply;
+  };
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const notification = (await redis.queue.getJob(run.id))!.data;
+  const delivery = Effect.runPromise(dispatchTask(notification));
+  try {
+    await Promise.race([started, delivery]);
+    assert.equal(node.vms.size, 1);
+    assert.equal(await status(), "starting");
+    await Effect.runPromise(cancelTask(ownerId, { runId: run.id }));
+    assert.equal(await status(), "cancelling");
+    await Effect.runPromise(reconcileExecutions());
+    assert.equal(node.vms.size, 0);
+    assert.equal(await status(), "cancelled");
+  } finally {
+    sendReply();
+    await delivery;
+  }
+  await Effect.runPromise(dispatchTask(notification));
+  assert.equal(node.tickets.length, 0);
+  assert.equal(node.vms.size, 0);
+  assert.equal(await status(), "cancelled");
 });
 
 test("owner cancellation fences a running retryable task until signed cleanup", async (t) => {

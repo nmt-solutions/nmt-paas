@@ -7,9 +7,9 @@
   Reload, delayed output and disposable machine and usage observations
   exercise persistent outcomes. They cannot verify Linux isolation.
 - The authenticated console API, PostgreSQL, BullMQ and the private guest
-  and signed node contracts exercise concurrent actions, stale authority,
-  time limits, recovery, capacity and billing. These fixtures cannot prove
-  physical termination or authorize public activation.
+  and signed node contracts exercise concurrent actions, delayed startup
+  receipts, stale authority, time limits, recovery, capacity and billing.
+  Physical termination and public activation require separate host checks.
 
 ## Stop a run
 
