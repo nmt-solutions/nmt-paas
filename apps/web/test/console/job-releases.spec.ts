@@ -84,13 +84,14 @@ test("Apply and branch updates keep immutable job versions through failed public
   expect(firstArchive).toMatch(/^Source archive (sha256:)?[a-f0-9]{64}$/);
 
   const scope = { projectId: 501, serviceId, requestId: crypto.randomUUID() };
-  const response = await page.request.get(
-    origin + "/api/trpc/project.releaseStatus",
-    {
-      params: { input: JSON.stringify({ json: scope }) },
-    },
-  );
-  const review = (await response.json()).result.data.json;
+  async function releaseStatus() {
+    const response = await page.request.get(
+      origin + "/api/trpc/project.releaseStatus",
+      { params: { input: JSON.stringify({ json: scope }) } },
+    );
+    return (await response.json()).result.data.json;
+  }
+  const review = await releaseStatus();
   const target = {
     ownerId: "user_capacity",
     projectId: 501,
@@ -140,6 +141,44 @@ test("Apply and branch updates keep immutable job versions through failed public
   expect(host.releases.digest).toBe(firstImage);
   const scheduled = await taskRelease({ action: "pin", input: occurrence });
   expect(scheduled?.releaseId).toBe(first?.releaseId);
+  await test.step("the owner can revoke access while a newer commit is broken", async () => {
+    await expect(consumer).toBeEnabled();
+    await consumer.click();
+    await expect(consumer).not.toBeChecked();
+    await expect(consumer).toBeDisabled();
+    await reopen();
+    await expect(consumer).not.toBeChecked();
+    await expect(consumer).toBeDisabled();
+    const { registration } = await releaseStatus();
+    expect(registration.target.registrationId).toBe(first!.releaseId);
+    const change = (data: object) =>
+      page.request.post(origin + "/api/trpc/project.changeTaskSettings", {
+        headers: { Origin: origin },
+        data: { json: { ...registration.target, ...data } },
+      });
+    expect(
+      (await change({ consumerId: backend, enabled: true })).status(),
+    ).toBe(409);
+    expect(
+      (
+        await change({
+          taskId: "daily",
+          catalogVersion: "2026-11-07.3",
+          profileId: "free-256",
+          storageBytes: 256000000,
+        })
+      ).status(),
+    ).toBe(409);
+    await expect(
+      taskRelease({
+        action: "pin",
+        input: { ...submission, runId: crypto.randomUUID() },
+      }),
+    ).rejects.toThrow("scope");
+    expect(await taskRelease({ action: "read", input: submission })).toEqual(
+      first,
+    );
+  });
   await expect(publish).toBeDisabled();
   await refresh();
   host.releases.failPublication = false;
@@ -151,7 +190,10 @@ test("Apply and branch updates keep immutable job versions through failed public
   const secondImage = host.releases.digest;
   expect(secondImage).not.toBe(firstImage);
   await reopen();
+  await expect(consumer).not.toBeChecked();
+  await consumer.click();
   await expect(consumer).toBeChecked();
+  await expect(consumer).toBeEnabled();
   await dialog.getByText("Release history", { exact: true }).click();
   await expect(rows).toHaveText([
     /Version 2.*bbbbbbbb/,

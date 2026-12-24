@@ -37,8 +37,9 @@ executable identity and discovery result. Rebuilding identical code can
 produce the same digest under a distinct release ID.
 
 Changes to consumer access and task sizes remain separate. When another
-commit on the same branch fails, the previous bindings remain visible. The
-owner can edit settings only for the exact current selection. Changing the
+commit on the same branch fails, the previous bindings remain visible. Owners
+can revoke a caller immediately. Granting access or changing hardware requires
+a successful build of the current selection. Changing the
 installation, repository, branch selection or root does not transfer access.
 
 ## Private transaction contract

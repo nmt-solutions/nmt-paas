@@ -77,8 +77,9 @@ this project's production environment may call the job service. Services with
 the same name show their types and, when needed, IDs to distinguish them.
 Access starts empty. No access token is issued here. Changes to a
 task's size or consumer access start no work. A failed build keeps the last
-successful definitions visible with their original source. Only the current
-verified selection can change settings.
+successful definitions visible with their original source. You can remove
+access while a newer commit on the same branch is unpublished. New grants
+and size changes require a successful build of the current selection.
 
 Verified publication and cleanup create an [immutable job release](job-releases.md).
 The trigger and execution examples below describe later stories. Registration

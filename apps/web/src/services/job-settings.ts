@@ -100,18 +100,16 @@ export async function jobRegistration(
 
   const saved =
     service.jobSettings?.scope === scope ? service.jobSettings : null;
-  // A failed push leaves the previous bindings visible. Only the exact
-  // reviewed selection can edit them.
-  const target =
-    release.implementation.sourceDigest === selection
-      ? {
-          projectId: service.projectId,
-          serviceId: service.id,
-          environmentId,
-          registrationId: release.releaseId,
-          revision: saved?.revision ?? null,
-        }
-      : null;
+  // A failed push leaves this version callable. Its owner must still be
+  // able to revoke access while the next commit is waiting for a good build.
+  const revokeOnly = release.implementation.sourceDigest !== selection;
+  const target = {
+    projectId: service.projectId,
+    serviceId: service.id,
+    environmentId,
+    registrationId: release.releaseId,
+    revision: saved?.revision ?? null,
+  };
 
   // Only active server workloads can be consumers. Never infer callers
   // from private networking, shared source code or build credentials.
@@ -128,7 +126,7 @@ export async function jobRegistration(
     ...task,
     hardware: overrides.get(task.id) ?? task.hardware,
   }));
-  return { ...summary, tasks, target, consumers, scope, choices };
+  return { ...summary, tasks, target, revokeOnly, consumers, scope, choices };
 }
 
 // Only the console needs a project-wide list. A submission locks just its

@@ -1336,7 +1336,9 @@ export const changeTaskSettings = Effect.fn("changeTaskSettings")(function* (
         if (
           !registration?.target ||
           registration.target.registrationId !== input.registrationId ||
-          registration.target.revision !== input.revision
+          registration.target.revision !== input.revision ||
+          (registration.revokeOnly &&
+            (!("consumerId" in input) || input.enabled))
         ) {
           throw new ReviewChanged();
         }

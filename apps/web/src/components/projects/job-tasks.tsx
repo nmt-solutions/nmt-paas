@@ -55,6 +55,7 @@ export function JobTasks({
     consumers,
     choices,
   } = registration;
+  const revokeOnly = target && registration.revokeOnly;
   return (
     <section
       aria-label="Registered tasks"
@@ -79,7 +80,9 @@ export function JobTasks({
                 {task.timeoutSeconds} seconds
               </span>
             </div>
-            {target && (choices.length > 1 || selected === -1) ? (
+            {target &&
+            !revokeOnly &&
+            (choices.length > 1 || selected === -1) ? (
               <select
                 className={selectStyle}
                 aria-label={`Hardware for ${task.id}`}
@@ -139,6 +142,7 @@ export function JobTasks({
                   type="checkbox"
                   className="size-4 shrink-0 accent-primary"
                   checked={consumer.enabled}
+                  disabled={!!revokeOnly && !consumer.enabled}
                   onChange={(event) =>
                     target &&
                     change.mutate({
@@ -163,10 +167,17 @@ export function JobTasks({
           {change.isError && <p role="alert">{change.error.message}</p>}
         </fieldset>
       )}
-      {!target && (
+      {revokeOnly ? (
         <p className="text-muted-foreground">
-          Build the current source to edit task settings.
+          You can remove access now. Publish the new version to grant access or
+          change hardware.
         </p>
+      ) : (
+        !target && (
+          <p className="text-muted-foreground">
+            Build the current source to edit task settings.
+          </p>
+        )
       )}
       <details className="min-w-0 text-xs text-muted-foreground">
         <summary className="cursor-pointer">Source and limits</summary>
