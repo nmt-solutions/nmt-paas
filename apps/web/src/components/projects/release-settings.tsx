@@ -6,7 +6,7 @@ import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
 import { selectStyle, sizeLabel } from "./hardware-settings";
 import { JobTasks } from "./job-tasks";
-import { JobHistory } from "./job-history";
+import { apiChangeLabel, JobHistory } from "./job-history";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -130,6 +130,14 @@ export function ReleaseSettings({
     }),
   );
   const data = status.isError ? null : status.data;
+  const api = data?.api;
+  const dependency = useMutation(
+    trpc.project.changeApiDependency.mutationOptions({
+      onSettled: async () => {
+        await status.refetch();
+      },
+    }),
+  );
   const lifecycle = useMutation(
     trpc.project.controlService.mutationOptions({
       onSettled: async (_, error, command) => {
@@ -389,9 +397,11 @@ export function ReleaseSettings({
               </p>
             )}
             {data.proposal.held > 0 && (
-              <p className="-mt-2 text-muted-foreground">
+              <p className="-mt-2 text-muted-foreground wrap-anywhere">
                 {data.proposal.held} job{" "}
                 {data.proposal.held === 1 ? "release" : "releases"} on hold
+                {data.proposal.apiChange &&
+                  ` · ${apiChangeLabel(data.proposal.apiChange)}`}
               </p>
             )}
             {data.provenance?.problem && (
@@ -530,6 +540,37 @@ export function ReleaseSettings({
               <p role="alert">
                 Couldn’t confirm the request. Check the current status.
               </p>
+            )}
+            {api && (
+              <div className="grid min-w-0 gap-1 border-t pt-3 wrap-anywhere">
+                <label className="flex min-h-9 items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0 accent-primary"
+                    checked={api.linked}
+                    disabled={dependency.isPending}
+                    onChange={(event) =>
+                      dependency.mutate({
+                        ...api.target,
+                        linked: event.target.checked,
+                      })
+                    }
+                  />
+                  Depends on {api.name}
+                  {api.commit && (
+                    <code className="text-xs font-normal text-muted-foreground">
+                      {api.commit.slice(0, 8)}
+                    </code>
+                  )}
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  API releases pause future attempts for review. Unlinking keeps
+                  existing holds.
+                </p>
+                {dependency.isError && (
+                  <p role="alert">{dependency.error.message}</p>
+                )}
+              </div>
             )}
             {data.proposal.job && data.provenance && (
               <JobHistory target={target} />

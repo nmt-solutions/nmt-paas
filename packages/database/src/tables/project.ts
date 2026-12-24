@@ -83,6 +83,12 @@ export const ProjectServices = pgTable(
     lastPushId: uuid(),
     hardware: jsonb().$type<ServiceHardware>(),
     hookHardware: jsonb().$type<ServiceHardware>(),
+    jobApi: jsonb().$type<{
+      environmentId: string;
+      backendId: string;
+      linked: boolean;
+      revision: string;
+    }>(),
     jobSettings: jsonb().$type<{
       revision: string;
       scope: string;
@@ -97,6 +103,10 @@ export const ProjectServices = pgTable(
     createdBy: text().notNull(),
   },
   (service) => [
+    check(
+      "only_jobs_have_api_dependencies",
+      sql`${service.kind} = 'job' OR ${service.jobApi} IS NULL`,
+    ),
     check(
       "only_jobs_have_task_settings",
       sql`${service.kind} = 'job' OR ${service.jobSettings} IS NULL`,

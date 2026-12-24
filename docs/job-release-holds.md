@@ -45,7 +45,8 @@ The same commit queues one owner review request in `JobReviewEmailOutbox`
 for the publication, listing the affected release IDs. No input, checkpoint,
 result or email address is copied. A future delivery worker must resolve
 the current owner and verify the project and service before sending. Email
-delivery, linked API changes and owner acknowledgment are separate work.
+delivery and owner acknowledgment are separate work. [Linked production
+APIs](linked-api-holds.md) have a separate outbox for routing changes.
 
 ## Disposable verification
 

@@ -28,6 +28,7 @@ import activation from "../config/activation.json";
 import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
+import { bindJobApi, jobApi } from "./job-api";
 import {
   currentJobRelease,
   publishJobRelease,
@@ -216,7 +217,9 @@ async function compatibilityHolds(
   service: Service,
 ) {
   if (service.kind !== "job" && service.kind !== "backend") return [];
-  const hold = sql`${starts.release}->'compatibilityHold'`;
+  const hold = sql<
+    SourceRelease["compatibilityHold"]
+  >`${starts.release}->'compatibilityHold'`;
   return tx
     .select({ releaseId: starts.requestId, hold })
     .from(starts)
@@ -547,6 +550,7 @@ async function reviewRelease(
   const holds = await compatibilityHolds(tx, ownerId, environmentId, service);
   const job = service.kind === "job";
   const confirmed = job ? await currentJobRelease(tx, scope) : undefined;
+  const api = await jobApi(tx, service, environmentId);
   const requiresForce =
     holds.length > 0 ||
     !!confirmed ||
@@ -569,6 +573,7 @@ async function reviewRelease(
       installationId,
       previous?.id,
       ...(job ? [confirmed?.releaseId] : []),
+      ...(api?.linked ? [api.target] : []),
       service.kind,
       service.lastPushId,
       serving?.id,
@@ -582,6 +587,7 @@ async function reviewRelease(
     inputs,
     installationId,
     confirmed,
+    api,
     target,
     apps,
     lifecycle,
@@ -599,6 +605,10 @@ async function reviewRelease(
       decision,
       job,
       held: holds.length,
+      apiChange: job
+        ? holds.find((row) => row.releaseId === confirmed?.releaseId)?.hold
+            ?.apiChange
+        : undefined,
     },
   };
 }
@@ -1279,6 +1289,8 @@ export const jobHistory = Effect.fn("jobHistory")(function* (
             automatic: !!build.release?.push,
             label: jobOutcome(build, published?.version),
             held: !!build.release?.compatibilityHold,
+            apiDependencies: build.release?.apiDependencies,
+            apiChange: build.release?.compatibilityHold?.apiChange,
             repository: code?.repository ?? provenance?.repository,
             branch: code?.branch ?? provenance?.branch,
             commit: code?.commit ?? build.release!.commit,
@@ -1298,6 +1310,60 @@ export const jobHistory = Effect.fn("jobHistory")(function* (
       }),
     catch: (cause) =>
       cause instanceof ProjectUnavailable ? cause : new DefinitionUnavailable(),
+  });
+});
+
+export const ApiDependencyChange = Schema.Struct({
+  ...JobHistoryTarget.fields,
+  environmentId: uuid,
+  backendId: uuid,
+  releaseId: Schema.NullOr(uuid),
+  revision: Schema.NullOr(uuid),
+  linked: Schema.Boolean,
+});
+
+export const changeApiDependency = Effect.fn("changeApiDependency")(function* (
+  ownerId: string,
+  input: typeof ApiDependencyChange.Type,
+) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const project = await lockProject(tx, ownerId, input.projectId);
+        if (project.environmentId !== input.environmentId)
+          throw new ProjectUnavailable();
+        const [job] = await tx
+          .select()
+          .from(services)
+          .where(and(owned(ownerId, input), eq(services.kind, "job")))
+          .for("update");
+        if (!job) throw new ProjectUnavailable();
+        const api = await jobApi(tx, job, project.environmentId);
+        if (!api || api.target.backendId !== input.backendId)
+          throw new ProjectUnavailable();
+        if (
+          api.target.revision !== input.revision ||
+          api.target.releaseId !== input.releaseId
+        )
+          throw new ReviewChanged();
+        if (api.linked === input.linked) return;
+        await tx
+          .update(services)
+          .set({
+            jobApi: {
+              environmentId: project.environmentId,
+              backendId: api.target.backendId,
+              linked: input.linked,
+              revision: randomUUID(),
+            },
+          })
+          .where(eq(services.id, job.id));
+        await bindJobApi(tx, job, { ...api, linked: input.linked });
+      }),
+    catch: (cause) =>
+      cause instanceof ReviewChanged || cause instanceof ProjectUnavailable
+        ? cause
+        : new DefinitionUnavailable(),
   });
 });
 
@@ -1377,6 +1443,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           target,
           lifecycle,
           confirmed,
+          api,
           installationId,
         } = await reviewRelease(
           tx,
@@ -1531,6 +1598,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             : null;
         return {
           enabled: releasesEnabled,
+          api,
           lifecycle,
           ...history,
           requested: requested ? operation(requested) : null,

@@ -76,8 +76,8 @@ one of them. Keep existing publication, host and ingress approvals separate.
   `apiDependencies` or the existing `compatibilityHold.dependencies` map,
   keyed by API service ID. Rollback updates the version and creates a fresh
   hold ID, even when returning to the original version. No release action
-  resumes a job. Job dependency authoring, attempts, notification and
-  acknowledgment remain separate stories.
+  resumes a job. See [Linked production APIs](linked-api-holds.md) for
+  declaration, affected attempts and durable review requests.
 
 ## Verification
 

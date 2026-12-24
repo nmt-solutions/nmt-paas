@@ -24,7 +24,9 @@ import {
   ServiceCommand,
 } from "@/services/service-lifecycle";
 import {
+  ApiDependencyChange,
   appStatuses,
+  changeApiDependency,
   changeTaskSettings,
   jobHistory,
   JobHistoryTarget,
@@ -342,6 +344,16 @@ export const projectRouter = createTRPCRouter({
           Effect.mapError(definitionError),
         ),
         { signal },
+      ),
+    ),
+
+  changeApiDependency: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ApiDependencyChange, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        changeApiDependency(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
       ),
     ),
 

@@ -18,8 +18,10 @@ import {
   TaskAttempts as attempts,
   TaskReleasePins as pins,
   ResourceStarts as starts,
+  type ApiChange,
   type ProjectServices,
 } from "@repo/database/schema";
+import { bindJobApi, jobApi } from "./job-api";
 import { jobSettingsScope } from "./job-settings";
 import { catalog } from "./platform-catalog";
 import {
@@ -99,6 +101,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
       id: runs.runId,
       taskId: pins.taskId,
       version: releases.version,
+      apiChange: sql<ApiChange | null>`${review}->'apiChange'`,
       heldByVersion: sql<
         number | null
       >`(${review}->'jobRelease'->>'version')::integer`,
@@ -332,7 +335,8 @@ async function holdOlderRuns(tx: Tx, build: Start, version: number) {
   const heldReleases = await tx
     .update(starts)
     .set({
-      release: sql`jsonb_set(${starts.release}, '{compatibilityHold}', jsonb_build_object(
+      release: sql`jsonb_set(${starts.release}, '{compatibilityHold}',
+        coalesce(${starts.release}->'compatibilityHold', '{}'::jsonb) || jsonb_build_object(
         'id', gen_random_uuid(),
         'jobRelease', jsonb_build_object('releaseId', ${requestId}::uuid, 'version', ${version}::integer),
         'dependencies', coalesce(${starts.release}->'apiDependencies', '{}'::jsonb)
@@ -428,5 +432,10 @@ export async function publishJobRelease(
     })
     .onConflictDoNothing({ target: [releases.ownerId, releases.releaseId] })
     .returning({ id: releases.releaseId });
-  if (published && previous) await holdOlderRuns(tx, build, version);
+  if (!published) return;
+  if (service.jobApi?.linked) {
+    const api = await jobApi(tx, service, environmentId);
+    if (api?.linked) await bindJobApi(tx, service, api, requestId);
+  }
+  if (previous) await holdOlderRuns(tx, build, version);
 }

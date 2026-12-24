@@ -54,20 +54,43 @@ test("an API replacement must become ready before production or compatibility ch
   const [original] = host.workload.vms.values();
   const prior = original!.release!.id;
   const linked = { [api]: prior };
+  const affected = [randomUUID(), randomUUID()];
+  const published = { releaseId: randomUUID(), version: 2 };
   for (const record of [
-    { compatibilityHold: { id: randomUUID(), dependencies: linked } },
-    { apiDependencies: linked },
-    { apiDependencies: { [randomUUID()]: prior } },
+    {
+      id: affected[0]!,
+      compatibilityHold: {
+        id: randomUUID(),
+        dependencies: linked,
+        jobRelease: published,
+      },
+    },
+    { id: affected[1]!, apiDependencies: linked },
+    { id: randomUUID(), apiDependencies: { [randomUUID()]: prior } },
   ]) {
-    const held = randomUUID();
     await db.query(
       `INSERT INTO "ResourceStarts"
     ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan,release)
     SELECT p."userId",$1,p.id,p."productionEnvironmentId",$2,'build',s.hardware,'released',now(),'Free',$3::jsonb
     FROM "Projects" p JOIN "ProjectServices" s ON p.id=s."projectId" WHERE s.id=$4`,
-      [held, job, JSON.stringify({ id: held, ...record }), api],
+      [record.id, job, JSON.stringify(record), api],
     );
   }
+  // A disposable mailbox reads the committed requests. It never sends mail.
+  const mailbox = async () => {
+    const result = await db.query<{
+      ownerId: string;
+      requestId: string;
+      transition: string;
+      releaseId: string;
+      heldReleaseIds: string[];
+    }>(`SELECT "ownerId","requestId",transition,"releaseId","heldReleaseIds"
+      FROM "ApiReviewEmailOutbox" ORDER BY "createdAt"`);
+    return result.rows.map((row) => ({
+      ...row,
+      heldReleaseIds: row.heldReleaseIds.sort(),
+    }));
+  };
   const reviewId = randomUUID();
   const review = async () => {
     const reply = await page.request.get(
@@ -148,6 +171,7 @@ test("an API replacement must become ready before production or compatibility ch
   expect(await response()).toBe("Store at aaaaaaaa");
   expect([...host.workload.vms.keys()]).toEqual([original!.executionId]);
   expect(await review()).toBe(before);
+  expect(await mailbox()).toEqual([]);
 
   // Lose readiness only after the replacement actually receives traffic.
   host.releases.starting = "";
@@ -155,6 +179,9 @@ test("an API replacement must become ready before production or compatibility ch
   await expect(status).toHaveText("Verifying release", { timeout: 30000 });
   expect(await response()).toBe("Store at bbbbbbbb");
   host.releases.starting = "b".repeat(40);
+  const promoted = Array.from(host.workload.vms.values()).find(
+    (vm) => vm.executionId !== original!.executionId,
+  )!;
   const changed = await review();
   expect(changed).not.toBe(before);
   await expect(dialog).toContainText("2 job releases on hold");
@@ -168,6 +195,25 @@ test("an API replacement must become ready before production or compatibility ch
   await expect(dialog).toContainText("Serving release " + prior);
   expect(await review()).not.toBe(changed);
   expect(await review()).not.toBe(before);
+  const cutover = {
+    ownerId: "user_capacity",
+    requestId: promoted.requestId,
+    transition: "cutover",
+    releaseId: promoted.release!.id,
+    heldReleaseIds: [...affected].sort(),
+  };
+  expect(await mailbox()).toEqual([
+    cutover,
+    { ...cutover, transition: "rollback", releaseId: prior },
+  ]);
+  const held = await db.query(
+    `SELECT release->'compatibilityHold' AS hold
+    FROM "ResourceStarts" WHERE "requestId"=$1`,
+    [affected[0]],
+  );
+  expect(held.rows[0]).toMatchObject({
+    hold: { jobRelease: published, dependencies: linked },
+  });
   expect(await response()).toBe("Store at aaaaaaaa");
   expect([...host.workload.vms.keys()]).toEqual([original!.executionId]);
 
@@ -200,6 +246,7 @@ test("an API replacement must become ready before production or compatibility ch
   await dialog.getByText("Service log").click();
   expect(await response()).toBe("Store at aaaaaaaa");
   expect(await review()).toBe(afterRollback);
+  expect(await mailbox()).toHaveLength(2);
 
   host.releases.beforeReady = undefined;
   host.releases.starting = "";
@@ -212,6 +259,12 @@ test("an API replacement must become ready before production or compatibility ch
   await expect(status).toHaveText("Rolled back", { timeout: 15000 });
   expect(await response()).toBe("Store at aaaaaaaa");
   expect(await review()).not.toBe(beforeManualRollback);
+  expect((await mailbox()).map((row) => row.transition)).toEqual([
+    "cutover",
+    "rollback",
+    "cutover",
+    "rollback",
+  ]);
 
   // The standby can lose its heartbeat while the dialog is still open.
   await replace();
@@ -265,6 +318,7 @@ test("an API replacement must become ready before production or compatibility ch
   expect([...host.workload.vms.keys()]).toEqual([restarted!.executionId]);
   expect(restarted!.release).toEqual(current.release);
   expect(restarted!.volumeId).toBe(current.volumeId);
+  expect(await mailbox()).toHaveLength(5);
   expect(await response()).toBe("Store at bbbbbbbb");
   expect(await review()).toBe(duringVerification);
 });

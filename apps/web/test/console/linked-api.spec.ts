@@ -1,0 +1,171 @@
+import { expect } from "@playwright/test";
+import { openConsole, test } from "./fixture";
+import { seed } from "./capacity-fixture";
+
+test.use({
+  integrations: "linkedApi",
+  trace: "off",
+  video: "off",
+  screenshot: "off",
+});
+
+test("a linked API pauses queued work and retries while an assigned attempt can finish", async ({
+  page,
+  consoleApp,
+}) => {
+  test.setTimeout(240000);
+  const { db, host, origin, tasks } = consoleApp;
+  const refresh = await seed(db, host, 8000);
+  host.releases.files = {
+    "tasks/greet.ts": `import {task} from "@nmt/jobs";
+      export const sync = task({
+        id: "sync",
+        retry: {safe:true, maxAdditionalAttempts:1},
+        run() { throw new Error("Offline"); }
+      });`,
+  };
+  await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ('user_capacity','user_capacity',456,'completed');
+    INSERT INTO "ProjectServices" ("projectId",name,kind,"createdBy")
+    VALUES (501,'Reports','job','user_capacity'),
+           (501,'Ledger','backend','user_capacity'),
+           (502,'Support API','backend','user_capacity');`);
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const link = dialog.getByRole("checkbox", { name: "Depends on Ledger" });
+  await openConsole(page, origin);
+  await page.goto(origin + "/projects");
+  await button("Source for Reports").click();
+  await dialog.getByLabel("GitHub repository").selectOption("4567");
+  await button("Save source").click();
+  await expect(dialog).toBeHidden();
+  await button("Release Reports").click();
+  await expect(link).toBeVisible();
+  await expect(dialog).not.toContainText("Support API");
+  await link.click();
+  await expect(link).toBeChecked();
+  await expect(link).toBeEnabled();
+  await page.reload();
+  await button("Release Reports").click();
+  await expect(link).toBeChecked();
+  await button("Publish job image").click();
+  await expect(dialog.getByText(/^Current version 1/)).toBeVisible({
+    timeout: 25000,
+  });
+  await expect(
+    dialog.getByRole("checkbox", { name: "Ledger", exact: true }),
+  ).not.toBeChecked();
+  await link.click();
+  await expect(link).not.toBeChecked();
+  await button("Run sync").click();
+  await button("Submit run").click();
+  const runs = dialog.getByRole("list", { name: "Recent runs" });
+  await expect(runs).toContainText("sync · Queued · Version 1");
+  const runId = await runs.locator("code").innerText();
+  const rows = runs.locator(":scope > li");
+  const active = rows.filter({ hasText: runId });
+  const deadline = await active.getByText(/^Deadline/).innerText();
+  const close = button("Close dialog");
+  await close.click();
+  await button("Hardware for Ledger").click();
+  await button("Save hardware").click();
+  await button("Source for Ledger").click();
+  await dialog.getByLabel("GitHub repository").selectOption("4567");
+  await button("Save source").click();
+  await expect(dialog).toBeHidden();
+  const ledger = button("Release Ledger");
+  const reports = button("Release Reports");
+  const status = dialog.getByRole("status");
+  await ledger.click();
+  await button("Build and run").click();
+  await expect(status).toHaveText("Running", { timeout: 30000 });
+  await close.click();
+  await reports.click();
+  await expect(active).toContainText("sync · Queued · Version 1");
+  await expect(dialog).not.toContainText("on hold");
+  await link.click();
+  await expect(link).toBeChecked();
+  host.releases.deferTaskResults = true;
+  await tasks!.resume();
+  await expect
+    .poll(() => host.releases.assigned.size, { timeout: 20000 })
+    .toBe(1);
+  await tasks!.pause();
+  await expect(active).toContainText("sync · Running · Version 1");
+  await button("Run sync").click();
+  await button("Submit run").click();
+  await expect(rows).toHaveCount(2);
+  const queued = rows.first();
+  const queuedId = await queued.locator("code").innerText();
+  await close.click();
+
+  async function replace(letter: string) {
+    await refresh();
+    await consoleApp.setBranchHead(letter.repeat(40));
+    await button("Source for Ledger").click();
+    await button("Save source").click();
+    await expect(dialog).toBeHidden();
+    await ledger.click();
+    await dialog.getByLabel("Force apply").check();
+    await button("Build and replace").click();
+    await expect(status).toHaveText("Verifying release", { timeout: 30000 });
+    expect(await (await page.request.get(host.releases.url)).text()).toBe(
+      "Store at " + letter.repeat(8),
+    );
+  }
+  await replace("b");
+  await expect(status).toHaveText("Running", { timeout: 25000 });
+  await close.click();
+  await reports.click();
+  await expect(active).toContainText("sync · Running · Version 1");
+  await expect(active).not.toContainText("Compatibility review needed");
+  await expect(queued).toContainText("sync · Paused · Version 1");
+  await expect(queued).toContainText("Ledger changed to bbbbbbbb");
+  host.releases.deferTaskResults = false;
+  await expect(active).toContainText("Retry paused", { timeout: 25000 });
+  await expect(active).toContainText("Ledger changed to bbbbbbbb");
+  await expect(active).toContainText(deadline);
+  await active.getByText("Attempt history").click();
+  await expect(active).toContainText("Attempt 1 · Failed");
+  expect(host.workload.vms.size).toBe(1);
+  await close.click();
+  await replace("c");
+  await button("Roll back").click();
+  await expect(status).toHaveText("Rolled back", { timeout: 25000 });
+  await page.goto("about:blank");
+  const restarted = await consoleApp.restart();
+  await page.goto(restarted + "/projects");
+  await reports.click();
+  await expect(active).toContainText(deadline);
+  await expect(active).toContainText("Ledger rolled back to bbbbbbbb");
+  await expect(queued).toContainText(queuedId);
+  await expect(queued).toContainText("Ledger rolled back to bbbbbbbb");
+  await expect(dialog).toContainText("1 job release on hold");
+  await dialog.getByText("Release history", { exact: true }).click();
+  const history = dialog.getByRole("list", { name: "Job releases" });
+  await history.getByText(/Version 1/).click();
+  const [restored] = host.workload.vms.values();
+  await expect(history).toContainText("API release " + restored!.release!.id);
+  await link.click();
+  await expect(link).not.toBeChecked();
+  await expect(active).toContainText("Retry paused");
+  await button("Run sync").click();
+  await button("Submit run").click();
+  await expect(dialog).toContainText("This version is on hold.");
+  await expect(rows).toHaveCount(2);
+  await tasks!.drain();
+  await db.exec(`UPDATE "TaskRunOutbox" SET "dueAt"=now()`);
+  await expect.poll(async () => await tasks!.getWaitingCount()).toBe(2);
+  await tasks!.resume();
+  for (const id of [queuedId, runId]) {
+    await expect.poll(async () => !!(await tasks!.getJob(id))).toBe(false);
+  }
+  await expect(queued).toContainText("sync · Paused · Version 1");
+  expect(host.releases.assigned.size).toBe(1);
+  expect(host.workload.vms.size).toBe(1);
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(
+    await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+});
