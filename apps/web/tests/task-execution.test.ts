@@ -122,7 +122,12 @@ async function machine(t: TestContext) {
     loseStop: false,
     replayStop: false,
     lastStop: null as ReturnType<ReturnType<typeof testNode>["execute"]>,
-    tickets: [] as { token: string; payload: unknown }[],
+    tickets: [] as {
+      token: string;
+      payload: unknown;
+      checkpoint?: unknown;
+      maxCheckpointBytes: number;
+    }[],
   });
   const scope = {
     nodeId: crypto.randomUUID(),
@@ -531,6 +536,390 @@ test("confirmed failure schedules one durable retry, with fresh authority and on
   );
   assert.ok(Number(usage.rows[0].charged) > 0);
   assert.equal(usage.rows[0].charged, usage.rows[0].expected);
+});
+
+test("a signed stop releases a durable wait once and the pinned guest resumes after loss of the outbox", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published();
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  const status = async () => {
+    const [current] = await database.transaction((tx) =>
+      recentTaskRuns(tx, { ownerId, ...input }),
+    );
+    assert.ok(current);
+    return current;
+  };
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const dispatch = (id: string) => Effect.runPromise(dispatchTask(id));
+  const reconcile = () => Effect.runPromise(reconcileExecutions());
+  function guest() {
+    assert.equal(node.vms.size, 1);
+    const [vm] = node.vms.values();
+    assert.ok(vm);
+    const { bootId, credentialId, ...command } = vm;
+    return { command, bootId, credentialId };
+  }
+  const before = await status();
+  await publish();
+  const original = (await redis.queue.getJob(run.id))!.data;
+  await dispatch(original);
+  const first = guest();
+  const ticket = node.tickets[0]!;
+  const report = (body: string, scope = first) =>
+    Effect.runPromise(submitTaskResult(scope, ticket.token + "\n" + body));
+  const wait = 'wait:1:{"page":2}';
+  await assert.rejects(report(wait, { ...first, bootId: crypto.randomUUID() }));
+  await assert.rejects(
+    report(wait, {
+      ...first,
+      command: { ...first.command, ownerId: crypto.randomUUID() },
+    }),
+  );
+  for (const invalid of [
+    "wait:0:null",
+    "wait:1:",
+    "wait:1:NaN",
+    "wait:1:1e999",
+    "wait:2.5:0",
+    "wait:1:" + JSON.stringify("é".repeat(32000)),
+    "wait:604800:null",
+  ]) {
+    await assert.rejects(report(invalid));
+  }
+  const signals = await Promise.allSettled([report(wait), report(wait)]);
+  assert.equal(
+    signals.filter((signal) => signal.status === "fulfilled").length,
+    1,
+  );
+  assert.equal(ticket.maxCheckpointBytes, 64000);
+  const readCheckpoint = (owner = ownerId, number = 1) =>
+    Effect.runPromise(readTaskResult(owner, run.id, number));
+  await assert.rejects(readCheckpoint());
+  node.loseStop = true;
+  await reconcile();
+  await publish();
+  await dispatch(original);
+  assert.equal((await status()).state, "running");
+  assert.equal(node.tickets.length, 1);
+  node.loseStop = false;
+  await reconcile();
+  const waiting = await status();
+  assert.equal(waiting.status, "waiting");
+  assert.equal(waiting.attempts[0]?.decision, "resume");
+  assert.equal(await readCheckpoint(), '{"page":2}');
+  await assert.rejects(readCheckpoint("foreign-owner"));
+  await assert.rejects(readCheckpoint(ownerId, 2));
+  await assert.rejects(
+    db.query('DELETE FROM "TaskCheckpoints" WHERE "runId"=$1', [run.id]),
+    /retention/,
+  );
+  await assert.rejects(
+    db.query(
+      'UPDATE "TaskCheckpoints" SET progress=\'false\' WHERE "runId"=$1',
+      [run.id],
+    ),
+    /immutable/,
+  );
+  assert.equal(node.vms.size, 0);
+  await redis.queue.obliterate({ force: true });
+  await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [run.id]);
+  await publish();
+  assert.ok(!(await redis.queue.getJob(run.id)));
+  await delay(1050);
+  await publish();
+  const next = (await redis.queue.getJob(run.id))!.data;
+  assert.notEqual(next, original);
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await dispatch(next);
+  assert.equal((await status()).retryHold, "compatibility");
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  const grant = await db.query(
+    'SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  await dispatch(next);
+  assert.equal((await status()).retryHold, "allowance");
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=$2 WHERE "ownerId"=$1',
+    [ownerId, grant.rows[0].usedMilliCuMs],
+  );
+  await db.query(
+    'INSERT INTO "NodeOccupancy" ("nodeId","cpuMillicores") VALUES ($1,$2)',
+    [first.command.nodeId, node.evidence.cpuMillicores],
+  );
+  await dispatch(next);
+  assert.deepEqual((await status()).attempts, waiting.attempts);
+  await db.query('DELETE FROM "NodeOccupancy" WHERE "nodeId"=$1', [
+    first.command.nodeId,
+  ]);
+  const proof = node.lastStop;
+  assert.ok(proof);
+  const replaceReceipt = (receipt: typeof proof) =>
+    db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{cleanupReceipt}',$2::jsonb) WHERE "requestId"=$1`,
+      [run.id, receipt],
+    );
+  await replaceReceipt({ ...proof, report: proof.report + " " });
+  await dispatch(next);
+  assert.equal(node.vms.size, 0);
+  await replaceReceipt(proof);
+  await Promise.all([dispatch(next), dispatch(next), dispatch(original)]);
+  const second = guest();
+  assert.equal(node.tickets.length, 2);
+  assert.equal(second.command.release?.id, releaseId);
+  assert.equal(second.command.cpuMillicores, 500);
+  assert.ok(second.command.generation > first.command.generation);
+  assert.deepEqual(node.tickets[1]!.payload, { name: "Asha" });
+  assert.deepEqual(node.tickets[1]!.checkpoint, { page: 2 });
+  await assert.rejects(report(wait));
+  await assert.rejects(report(wait, second));
+  // Two other retained images consume the owner's remaining object budget.
+  for (const digit of ["c", "d"]) {
+    const sibling = await published(ownerId);
+    await db.query(
+      `UPDATE "ResourceStarts" SET release=jsonb_set(release, '{provenance,receipt}', $2::jsonb)
+      WHERE "requestId"=$1`,
+      [
+        sibling.releaseId,
+        { image: "sha256:" + digit.repeat(64), bytes: 999999856 },
+      ],
+    );
+  }
+  await assert.rejects(
+    Effect.runPromise(
+      submitTaskResult(second, node.tickets[1]!.token + "\n" + wait),
+    ),
+  );
+  await Effect.runPromise(
+    submitTaskResult(second, node.tickets[1]!.token + "\n42"),
+  );
+  await reconcile();
+  const done = await status();
+  assert.deepEqual(done.deadline, before.deadline);
+  assert.equal(done.status, "succeeded");
+  assert.equal(await Effect.runPromise(readTaskResult(ownerId, run.id)), "42");
+  assert.equal(await readCheckpoint(), '{"page":2}');
+});
+
+test("a durable wait reserves a queue slot before cleanup and preserves the retry budget", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    {
+      safe: true,
+      maxAdditionalAttempts: 1,
+    },
+  );
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  const deliver = async () => {
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const job = await redis.queue.getJob(run.id);
+    assert.ok(job);
+    await Effect.runPromise(dispatchTask(job.data));
+    const [vm] = node.vms.values();
+    assert.ok(vm);
+    const { bootId, credentialId, ...command } = vm;
+    const ticket = node.tickets.at(-1)!;
+    return (output: string) =>
+      Effect.runPromise(
+        submitTaskResult(
+          { command, bootId, credentialId },
+          ticket.token + "\n" + output,
+        ),
+      );
+  };
+  const reconcile = () => Effect.runPromise(reconcileExecutions());
+  const first = await deliver();
+  await first("wait:1:null");
+  await reconcile();
+  await delay(1050);
+  const second = await deliver();
+  assert.equal(node.tickets.at(-1)!.checkpoint, null);
+  const other = await published(ownerId);
+  const submit = (key: number) =>
+    Effect.runPromise(
+      submitTask(ownerId, { ...other.input, idempotencyKey: String(key) }),
+    );
+  for (let n = 1; n < 100; n++) await submit(n);
+  await assert.rejects(submit(100), { reason: "count" });
+  await second("");
+  await reconcile();
+  await delay(5050);
+  const retry = await deliver();
+  assert.equal(node.tickets.at(-1)!.checkpoint, null);
+  await retry('wait:1:{"page":3}');
+  await assert.rejects(submit(100), { reason: "count" });
+  await reconcile();
+  await delay(1050);
+  const resumed = await deliver();
+  assert.deepEqual(node.tickets.at(-1)!.checkpoint, { page: 3 });
+  await submit(100);
+  await assert.rejects(resumed('wait:1:"no slot"'));
+  await resumed("42");
+  await reconcile();
+  assert.equal(await Effect.runPromise(readTaskResult(ownerId, run.id)), "42");
+});
+
+test("Free permits 100 voluntary waits and a final execution with retries off", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  // Bring only this fixture's wake time forward. Keep the real claims,
+  // signed stops and catalog limits for every guest.
+  await db.query(`
+    CREATE FUNCTION "wakeFixture"() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW."resumeAt" := clock_timestamp();
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER "wakeFixture" BEFORE INSERT ON "TaskCheckpoints"
+      FOR EACH ROW EXECUTE FUNCTION "wakeFixture"();
+  `);
+  t.after(async () => {
+    await db.query(
+      'DROP TRIGGER "wakeFixture" ON "TaskCheckpoints"; DROP FUNCTION "wakeFixture"()',
+    );
+  });
+  for (let page = 0; page <= 100; page++) {
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const job = await redis.queue.getJob(run.id);
+    assert.ok(job);
+    await Effect.runPromise(dispatchTask(job.data));
+    const [vm] = node.vms.values();
+    assert.ok(vm);
+    const { bootId, credentialId, ...command } = vm;
+    const ticket = node.tickets.at(-1)!;
+    assert.equal(ticket.checkpoint, page || undefined);
+    const report = (body: string) =>
+      Effect.runPromise(
+        submitTaskResult(
+          { command, bootId, credentialId },
+          ticket.token + "\n" + body,
+        ),
+      );
+    if (page === 100) {
+      await assert.rejects(report("wait:1:101"));
+      await report("100");
+    } else {
+      await report("wait:1:" + (page + 1));
+    }
+    await Effect.runPromise(reconcileExecutions());
+  }
+  assert.equal(await Effect.runPromise(readTaskResult(ownerId, run.id)), "100");
+  assert.equal(node.tickets.length, 101);
+});
+
+test("a held wait expires on its original deadline and only terminal retention collects progress", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published();
+  // Age the disposable run at acceptance and at expiry. Keep the ordinary
+  // immutability, execution, hold and retention checks enabled.
+  await db.query(`
+    CREATE FUNCTION "ageFixtureRun"() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF TG_OP='INSERT' THEN
+        NEW."acceptedAt" := now() - interval '9 days';
+        NEW.deadline := now() + interval '5 seconds';
+      ELSIF OLD.state <> 'terminal' AND NEW.state='terminal' THEN
+        NEW."terminalAt" := now() - interval '8 days';
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER "ageFixtureRun" BEFORE INSERT OR UPDATE ON "TaskRuns"
+      FOR EACH ROW EXECUTE FUNCTION "ageFixtureRun"();
+  `);
+  t.after(async () => {
+    await db.query(
+      'DROP TRIGGER "ageFixtureRun" ON "TaskRuns"; DROP FUNCTION "ageFixtureRun"()',
+    );
+  });
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const replay = () => Effect.runPromise(submitTask(ownerId, input));
+  const read = () => Effect.runPromise(readTaskResult(ownerId, run.id, 1));
+  await publish();
+  await Effect.runPromise(
+    dispatchTask((await redis.queue.getJob(run.id))!.data),
+  );
+  const [vm] = node.vms.values();
+  assert.ok(vm);
+  const { bootId, credentialId, ...command } = vm;
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await Effect.runPromise(
+    submitTaskResult(
+      { command, bootId, credentialId },
+      node.tickets[0]!.token + "\nwait:1:42",
+    ),
+  );
+  await Effect.runPromise(reconcileExecutions());
+  await delay(1050);
+  await publish();
+  const due = (await redis.queue.getJob(run.id))!.data;
+  await Effect.runPromise(dispatchTask(due));
+  assert.equal(await read(), "42");
+  assert.equal((await replay()).state, "queued");
+  await delay(4050);
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await Effect.runPromise(dispatchTask(due));
+  await publish();
+  await assert.rejects(read());
+  await publish();
+  assert.deepEqual(await replay(), {
+    ...run,
+    state: "terminal",
+    expired: true,
+  });
+  assert.equal(node.tickets.length, 1);
+  const retained = await db.query(
+    'SELECT 1 FROM "TaskCheckpoints" WHERE "runId"=$1',
+    [run.id],
+  );
+  assert.equal(retained.rowCount, 0);
 });
 
 test("a retryable running task reserves its queue space until its last attempt", async (t) => {

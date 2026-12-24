@@ -1,8 +1,23 @@
 import type { resources, retryPolicy } from "./contract.js";
 
-type Task<Input, Output> = {
+export class TaskWait {
+  constructor(
+    readonly seconds: number,
+    readonly checkpoint: unknown,
+  ) {}
+}
+
+export type TaskContext<Progress = unknown> = {
+  checkpoint: Progress | undefined;
+  waitFor: (seconds: number, progress: Progress) => TaskWait;
+};
+
+type Task<Input, Output, Progress> = {
   id: string;
-  run: (payload: Input) => Output | Promise<Output>;
+  run: (
+    payload: Input,
+    context: TaskContext<Progress>,
+  ) => Output | TaskWait | Promise<Output | TaskWait>;
   resources?: typeof resources.Type;
   retry?: typeof retryPolicy.Type;
   serialization?: "json";
@@ -12,7 +27,9 @@ type Task<Input, Output> = {
 // with matching fields and ordinary helpers must stay ordinary exports.
 export const definitions = new WeakSet<object>();
 
-export function task<Input, Output>(options: Task<Input, Output>) {
+export function task<Input, Output, Progress = unknown>(
+  options: Task<Input, Output, Progress>,
+) {
   const definition = Object.freeze({ ...options });
   definitions.add(definition);
   return definition;

@@ -458,7 +458,8 @@ export const taskExchange = Effect.fn("taskExchange")(function* (
         })),
         signal,
         responseType: "arraybuffer",
-        maxBodyLength: 5500000,
+        // Base64 assignment with a 4 MB input and 1 MB checkpoint.
+        maxBodyLength: 6900000,
         maxContentLength: 16000065,
       }),
     catch: () => invalid,

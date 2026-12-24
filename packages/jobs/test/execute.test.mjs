@@ -20,6 +20,19 @@ async function guest(t, input = {}) {
       run: async ({ name }) => ({ message: "Hello, " + name + "!" }),
     });
     export const other = task({id: "other", run(){throw Error("private")}});
+    export const batch = task({
+      id: "batch",
+      run({ name }, { checkpoint, waitFor }) {
+        if (checkpoint === undefined) return waitFor(60, { page: 2 });
+        return { name, page: checkpoint.page };
+      }
+    });
+    export const pause = task({
+      id: "pause",
+      run({ seconds, progress }, { waitFor }) {
+        return waitFor(seconds, progress);
+      }
+    });
   `,
   );
   const token = randomBytes(32).toString("hex");
@@ -51,6 +64,15 @@ test("the guest calls only the selected task export with the accepted JSON", asy
   assert.equal(await guest(t), '{"message":"Hello, Asha!"}');
 });
 
+test("a durable wait restarts the selected export with saved progress and the original input", async (t) => {
+  const job = { id: "batch", exportName: "batch", maxCheckpointBytes: 64000 };
+  assert.equal(await guest(t, job), 'wait:60:{"page":2}');
+  assert.equal(
+    await guest(t, { ...job, checkpoint: { page: 2 } }),
+    '{"name":"Asha","page":2}',
+  );
+});
+
 test("wrong identities, rejected values and handler errors return a bounded failure without details", async (t) => {
   for (const input of [
     { id: "other" },
@@ -58,5 +80,20 @@ test("wrong identities, rejected values and handler errors return a bounded fail
     { id: "other", exportName: "other" },
   ]) {
     assert.equal(await guest(t, input), "");
+  }
+});
+
+test("the guest refuses invalid durations, missing progress and oversized UTF-8 checkpoints", async (t) => {
+  const job = { id: "pause", exportName: "pause", maxCheckpointBytes: 4 };
+  const pause = (payload) => guest(t, { ...job, payload });
+  assert.equal(await pause({ seconds: 1, progress: "é" }), 'wait:1:"é"');
+  for (const payload of [
+    { seconds: 0, progress: null },
+    { seconds: 1.2, progress: null },
+    { seconds: "2", progress: null },
+    { seconds: 2 },
+    { seconds: 2, progress: "éé" },
+  ]) {
+    assert.equal(await pause(payload), "");
   }
 });

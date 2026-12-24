@@ -17,7 +17,7 @@ import {
 } from "@repo/database/schema";
 import { lockAccountPlan } from "./account";
 import { verifyBudget } from "./bounded-executions";
-import { catalog, planTerms } from "./platform-catalog";
+import { catalog } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
 import { RuntimeEvidence } from "./service-hardware";
 import {
@@ -27,6 +27,7 @@ import {
   requirePublishedBuild,
 } from "./task-attempt";
 import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
+import { guestProgress, saveCheckpoint } from "./task-checkpoints";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type TaskGuest = {
@@ -51,7 +52,7 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
   const { runId } = attempt;
   const target = { ownerId, projectId, environmentId, serviceId, runId };
   const pin = await Effect.runPromise(readTaskRelease(tx, target));
-  const { plan } = await lockAccountPlan(tx, ownerId);
+  const { plan, terms } = await lockAccountPlan(tx, ownerId);
   const [run] = await tx
     .select()
     .from(runs)
@@ -133,10 +134,12 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
     execution,
     pin,
     run,
-    maxResultBytes: Math.min(
-      pin.maxResultBytes,
-      planTerms(plan).maxResultBytes,
+    attempt,
+    maxCheckpointBytes: Math.min(
+      pin.maxCheckpointBytes,
+      terms.maxCheckpointBytes,
     ),
+    maxResultBytes: Math.min(pin.maxResultBytes, terms.maxResultBytes),
   };
 }
 
@@ -147,11 +150,14 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const { execution, guard, run, pin, maxResultBytes } = await authorize(
-          tx,
-          guest,
-          evidence,
-        );
+        const {
+          execution,
+          guard,
+          run,
+          pin,
+          maxResultBytes,
+          maxCheckpointBytes,
+        } = await authorize(tx, guest, evidence);
         if (
           guest.command.action !== "start" ||
           execution.taskVerifier ||
@@ -159,6 +165,7 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
         )
           throw new ProjectUnavailable();
         await requirePublishedBuild(tx, run, pin);
+        const checkpoint = await guestProgress(tx, run, maxCheckpointBytes);
         const token = randomBytes(32).toString("hex");
         const [saved] = await tx
           .update(starts)
@@ -178,6 +185,8 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
           module,
           exportName,
           maxResultBytes,
+          maxCheckpointBytes,
+          checkpoint,
           payload: JSON.parse(run.payload!) as unknown,
         };
       }),
@@ -185,8 +194,8 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
   });
 });
 
-// The guest writes a single line credential followed by compact JSON. Empty
-// output after the newline denotes handler failure. Never retain diagnostics.
+// A wait prefix cannot collide with a JSON result. An empty body denotes
+// handler failure. Never retain guest diagnostics.
 export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
   guest: TaskGuest,
   output: string,
@@ -195,11 +204,14 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const { execution, guard, run, maxResultBytes } = await authorize(
-          tx,
-          guest,
-          evidence,
-        );
+        const {
+          execution,
+          guard,
+          run,
+          attempt,
+          maxResultBytes,
+          maxCheckpointBytes,
+        } = await authorize(tx, guest, evidence);
         const token = output.slice(0, 64);
         if (
           !execution.taskVerifier ||
@@ -211,7 +223,17 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
         )
           throw new ProjectUnavailable();
         const result = output.slice(65);
-        if (result) {
+        const waiting = result.startsWith("wait:");
+        if (waiting) {
+          await saveCheckpoint(
+            tx,
+            run,
+            attempt,
+            execution,
+            result,
+            maxCheckpointBytes,
+          );
+        } else if (result) {
           if (
             Buffer.byteLength(result) > maxResultBytes ||
             serialize(JSON.parse(result), maxResultBytes) !== result
@@ -230,7 +252,11 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           .set({
             execution: {
               ...execution,
-              taskOutcome: result ? "succeeded" : "failed",
+              taskOutcome: waiting
+                ? "checkpointed"
+                : result
+                  ? "succeeded"
+                  : "failed",
               taskVerifier: undefined,
             },
           })

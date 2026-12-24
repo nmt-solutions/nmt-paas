@@ -19,17 +19,22 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
     const batch = yield* Effect.tryPromise({
       try: () =>
         database.transaction(async (tx) => {
-          // Expire the two customer values together. The acceptance row, key
+          // Expire the customer values together. The acceptance row, key
           // and release pin have a separate, longer lifetime.
           await tx.execute(sql`
           WITH expired AS (
             SELECT r."ownerId",r."runId" FROM "TaskRuns" r
             LEFT JOIN "TaskResults" t USING ("ownerId","runId")
-            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t.result IS NOT NULL)
+            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t.result IS NOT NULL OR EXISTS (
+              SELECT 1 FROM "TaskCheckpoints" c
+              WHERE c."ownerId"=r."ownerId" AND c."runId"=r."runId"
+            ))
               AND r."terminalAt" + r."retentionDays" * interval '24 hours' <= clock_timestamp()
             ORDER BY r."terminalAt" LIMIT 100 FOR UPDATE OF r SKIP LOCKED
           ), collected AS (
             DELETE FROM "TaskResults" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
+          ), progress AS (
+            DELETE FROM "TaskCheckpoints" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
           )
           UPDATE "TaskRuns" SET payload=NULL WHERE ("ownerId","runId") IN (SELECT * FROM expired)
         `);
@@ -50,7 +55,8 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
           await tx.execute(sql`
           INSERT INTO "TaskRunOutbox" ("ownerId","runId","dueAt")
           SELECT "ownerId","runId",coalesce((
-            SELECT a."retryAt" FROM "TaskAttempts" a
+            SELECT coalesce(a."retryAt", c."resumeAt") FROM "TaskAttempts" a
+            LEFT JOIN "TaskCheckpoints" c USING ("ownerId","runId",number)
             WHERE a."ownerId"=r."ownerId" AND a."runId"=r."runId"
             ORDER BY a.number DESC LIMIT 1
           ),clock_timestamp()) FROM "TaskRuns" r
@@ -68,8 +74,9 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
             WHERE r.state='queued' AND r.deadline>clock_timestamp() AND o."dueAt" <= clock_timestamp()
               AND NOT EXISTS (
                 SELECT 1 FROM "TaskAttempts" a
+                LEFT JOIN "TaskCheckpoints" c USING ("ownerId","runId",number)
                 WHERE a."ownerId"=r."ownerId" AND a."runId"=r."runId"
-                  AND a."retryAt" > clock_timestamp()
+                  AND coalesce(a."retryAt", c."resumeAt") > clock_timestamp()
               )
             ORDER BY o."dueAt" LIMIT 100 FOR UPDATE OF o SKIP LOCKED
           ) RETURNING "notificationId" AS id,"runId"

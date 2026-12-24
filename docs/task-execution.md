@@ -54,7 +54,8 @@ private authenticated task channel.
 The guest receives the selected module, export, task ID, input, result limit
 and a single-use random credential in a read-only assignment. Only its digest
 is stored with the execution. The guest writes the credential, a newline and
-compact JSON to a temporary file and atomically publishes it in scratch.
+compact JSON or a [durable wait](task-checkpoints.md) to a temporary file
+and atomically publishes it in scratch.
 An empty body means the handler failed. Customer exceptions stay in the VM.
 The control plane checks scope, generation, command, lease, heartbeat,
 allowance, caller and credential again before accepting one bounded result.
@@ -64,7 +65,7 @@ receipt and version pin intact.
 
 ## Disposable verification
 
-Use the development migrations through `20261224054200_task_retries` in a fresh
+Use the development migrations through `20261224064841_task_checkpoints` in a fresh
 loopback PostgreSQL database. The test runner applies the migration chain in
 a private schema. Set `AUTH_TEST_DATABASE_URL` to the disposable server.
 Provide `redis-server` (Redis 7) on PATH for the tests. They create

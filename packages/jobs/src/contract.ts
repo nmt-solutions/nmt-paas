@@ -4,6 +4,9 @@ export const taskId = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
 );
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
+export const waitSeconds = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 604800 }),
+);
 export const trigger = Schema.Struct({
   taskId,
   idempotencyKey: Schema.String.check(Schema.isPattern(/^[!-~]{1,128}$/)),
