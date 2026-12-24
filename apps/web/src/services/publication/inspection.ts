@@ -19,7 +19,7 @@ const indexSchema = Schema.Struct({
   manifests: Schema.Tuple([descriptor]),
 });
 const manifestType = "application/vnd.oci.image.manifest.v1+json";
-const manifestSchema = Schema.Struct({
+export const manifestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(2),
   mediaType: Schema.Literal(manifestType),
   config: descriptor,

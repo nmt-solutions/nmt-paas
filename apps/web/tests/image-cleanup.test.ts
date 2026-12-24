@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { generateKeyPairSync, randomUUID, createHash, sign } from "node:crypto";
+import * as Effect from "effect/Effect";
+import { testNode } from "../../../tests/preflight-fixture";
+import { db, published, stageJobRelease } from "./task-submission-fixture";
+import cleanup from "../src/config/image-cleanup.json";
+import releases from "../src/config/releases.json";
+import { publicationMessage } from "@repo/api-sdk/node-execution";
+
+cleanup.enabled = true;
+const publisher = generateKeyPairSync("ed25519");
+releases.publisherPublicKey = publisher.publicKey
+  .export({ type: "spki", format: "der" })
+  .subarray(-32)
+  .toString("hex");
+const { RegistryCleaner } = await import("../src/services/registry-cleaner");
+const { database } = await import("@repo/database");
+const { checkTaskStorage } = await import("../src/services/task-submission");
+const { imageCleanup, removeImage } =
+  await import("../src/services/image-cleanup");
+const { submitTask } = await import("../src/services/task-submission");
+const digest = (digit: string) => "sha256:" + digit.repeat(64);
+
+async function fixture() {
+  const job = await published();
+  const { ownerId, target, releaseId } = job;
+  const node = testNode();
+  const operator = randomUUID();
+  const nodeId = randomUUID();
+  const hostId = createHash("sha256").update(nodeId).digest("hex");
+  const bundleDigest = "2".repeat(64);
+  await db.query(
+    `insert into "WorkloadNodes" (id,"hostId","ownerId",name,"publicKey","bundleDigest","enrolledAt")
+ values($1,$2,$3,'Test',$4,$5,now())`,
+    [nodeId, hostId, operator, node.publicKey, bundleDigest],
+  );
+  async function attest(requestId: string, image: string) {
+    const { hardware, release } = (
+      await db.query(
+        'select hardware,release from "ResourceStarts" where "requestId"=$1',
+        [requestId],
+      )
+    ).rows[0];
+    const allocation = (
+      await db.query(
+        `select '{"cpuMillicores":1500,"memoryBytes":2000000000,"filesystemBytes":4096}'::jsonb as allocation`,
+      )
+    ).rows[0].allocation;
+    const now = Date.now();
+    const command = {
+      ...target,
+      ownerId,
+      requestId,
+      operatorId: operator,
+      nodeId,
+      hostId,
+      bundleDigest,
+      action: "inspect" as const,
+      workload: "build" as const,
+      release: {
+        id: requestId,
+        repoId: 4567,
+        commit: release.commit,
+        sourceDigest: release.sourceDigest,
+        archiveLimit: 1000000000,
+        unpackedLimit: 2000000000,
+      },
+      operationId: randomUUID(),
+      volumeId: randomUUID(),
+      executionId: randomUUID(),
+      generation: 1,
+      sequence: 2,
+      issuedAt: now,
+      expiresAt: now + 600000,
+      leaseIssuedAt: now,
+      leaseExpiresAt: now + 300000,
+      cpuMillicores: 500,
+      memoryBytes: 256000000,
+      storageBytes: 256000000,
+      hostCpuMillicores: 1500,
+      hostMemoryBytes: 2000000000,
+      filesystemBytes: 4096,
+      maxPids: 128,
+      maxOpenFiles: 1024,
+      logRate: 100000,
+      logBytes: 10000000,
+    };
+    const content = { image, bytes: 256, unpacked: 512 };
+    const signature = sign(
+      null,
+      Buffer.from(publicationMessage(command, content)),
+      publisher.privateKey,
+    ).toString("base64url");
+    const publication = { ...content, signature };
+    const observation = {
+      state: "stopped",
+      cleaned: true,
+      runningMs: 10,
+      publication,
+    };
+    const identity = [
+      ownerId,
+      target.projectId,
+      target.environmentId,
+      target.serviceId,
+      requestId,
+      "build",
+      nodeId,
+      "Free",
+      hardware,
+      allocation,
+      command.release,
+      command.executionId,
+      1,
+      command.volumeId,
+      now,
+      now + 600000,
+    ];
+    const execution = {
+      ...command,
+      ...observation,
+      confirmedAt: now,
+      pending: false,
+      issuedIdentity: createHash("sha256")
+        .update(JSON.stringify(identity))
+        .digest("hex"),
+      cleanupReceipt: node.attest(command, observation),
+    };
+    const proof = {
+      ...release.provenance,
+      archive: digest("c"),
+      receipt: publication,
+    };
+    await db.query(
+      `update "ResourceStarts" set "nodeId"=$2,allocation=$3,release=$4,execution=$5 where "requestId"=$1`,
+      [
+        requestId,
+        nodeId,
+        allocation,
+        { ...release, ...command.release, provenance: proof },
+        execution,
+      ],
+    );
+  }
+  await attest(releaseId, digest("b"));
+  async function build(image: string) {
+    const next = await stageJobRelease(job);
+    await attest(next.requestId, image);
+    return next;
+  }
+  const plan = () => Effect.runPromise(imageCleanup(operator));
+  return { operator, job, build, plan };
+}
+
+test("the current job release and a compatibility-held queued run keep their separate images", async () => {
+  const { job, plan, build } = await fixture();
+  assert.equal((await plan())[0]?.reason, "Current job release");
+  await Effect.runPromise(submitTask(job.ownerId, job.input));
+  const next = await build(digest("a"));
+  await next.publish();
+  const images = await plan();
+  assert.equal(
+    images.find((item) => item.image === digest("b"))?.reason,
+    "Pinned task run",
+  );
+  assert.equal(
+    images.find((item) => item.image === digest("a"))?.reason,
+    "Current job release",
+  );
+});
+
+test("the shared allowance keeps duplicate publications charged once through uncertain removal and charges a later reuse", async () => {
+  const { operator, plan, job, build } = await fixture();
+  await build(digest("a"));
+  await build(digest("a"));
+  const usage = (bytes: number) =>
+    database.transaction((tx) => checkTaskStorage(tx, job.ownerId, 0, bytes));
+  await usage(512);
+  await assert.rejects(usage(511), { reason: "objects" });
+  const images = await plan();
+  assert.equal(images.length, 2);
+  const initial = images.find((item) => item.image === digest("a"))?.selection;
+  assert.ok(initial);
+  let present = true;
+  let verified = false;
+  const remove = (selection: typeof initial) =>
+    Effect.runPromise(
+      removeImage(operator, selection!).pipe(
+        Effect.provideService(RegistryCleaner, {
+          async locate() {
+            return 507;
+          },
+          async remove(_target, id, _signal, checkOnly) {
+            if (id !== 507) throw new Error();
+            if (!checkOnly) present = false;
+            return !present && verified ? "removed" : "uncertain";
+          },
+        }),
+      ),
+    );
+  await remove(initial);
+  await assert.rejects(usage(511), { reason: "objects" });
+  const check = (await plan()).find(
+    (item) => item.image === digest("a"),
+  )?.selection;
+  assert.ok(check);
+  verified = true;
+  await remove(check);
+  await usage(256);
+  await build(digest("a"));
+  await assert.rejects(usage(511), { reason: "objects" });
+  await assert.rejects(remove(initial));
+});
+
+test("publication wins a stale preview, while an unresolved cleanup prevents a late release from becoming current", async () => {
+  const { operator, plan, job, build } = await fixture();
+  const first = await build(digest("a"));
+  const selection = async (image: string) => {
+    const target = (await plan()).find(
+      (item) => item.image === image,
+    )?.selection;
+    assert.ok(target);
+    return target;
+  };
+  let deletions = 0;
+  const cleaner = {
+    async locate() {
+      return 33;
+    },
+    async remove() {
+      deletions++;
+      return "uncertain" as const;
+    },
+  };
+  const remove = (
+    input: Awaited<ReturnType<typeof selection>>,
+    as = operator,
+  ) =>
+    Effect.runPromise(
+      removeImage(as, input).pipe(
+        Effect.provideService(RegistryCleaner, cleaner),
+      ),
+    );
+  const stale = await selection(digest("a"));
+  await assert.rejects(remove(stale, randomUUID()));
+  await first.publish();
+  await assert.rejects(remove(stale));
+  assert.equal(deletions, 0);
+  const late = await build(digest("c"));
+  const current = await selection(digest("c"));
+  await Promise.allSettled([remove(current), remove(current)]);
+  assert.equal(deletions, 1);
+  await late.publish();
+  const receipt = await Effect.runPromise(submitTask(job.ownerId, job.input));
+  assert.equal(receipt.version, 2);
+});
+
+test("a racing manifest upload blocks a stale selection and uncertain content still consumes the shared allowance", async () => {
+  const { job, plan, build, operator } = await fixture();
+  await build(digest("a"));
+  const review = (await plan()).find(
+    (item) => item.image === digest("a"),
+  )?.selection;
+  assert.ok(review);
+  const { ownerId } = job;
+  const upload = await stageJobRelease(job);
+  await db.query(
+    `update "ResourceStarts" set release=jsonb_set(release,'{provenance}',$2),execution=null
+   where "requestId"=$1`,
+    [
+      upload.requestId,
+      { outcome: "publishing", upload: { image: digest("a"), bytes: 384 } },
+    ],
+  );
+  const cleaner = {
+    async locate() {
+      return 11;
+    },
+    async remove() {
+      return "removed" as const;
+    },
+  };
+  await assert.rejects(
+    Effect.runPromise(
+      removeImage(operator, review).pipe(
+        Effect.provideService(RegistryCleaner, cleaner),
+      ),
+    ),
+  );
+  await db.query(
+    `update "ResourceStarts" set release=jsonb_set(release,'{provenance,outcome}','"unconfirmed"') where "requestId"=$1`,
+    [upload.requestId],
+  );
+  assert.equal(
+    (await plan()).find((item) => item.image === digest("a"))?.selection,
+    null,
+  );
+  await assert.rejects(
+    database.transaction((tx) => checkTaskStorage(tx, ownerId, 0, 639)),
+    { reason: "objects" },
+  );
+  await database.transaction((tx) => checkTaskStorage(tx, ownerId, 0, 640));
+});
+
+test("an unrelated environment cannot displace the currently selectable job release", async () => {
+  const { operator, plan, job, build } = await fixture();
+  const next = await build(digest("a"));
+  await next.publish();
+  await db.query(
+    'update "ResourceStarts" set "environmentId"=gen_random_uuid() where "requestId"=$1',
+    [next.requestId],
+  );
+  assert.deepEqual(await Effect.runPromise(imageCleanup(randomUUID())), []);
+  const visible = await plan();
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0]?.reason, "Current job release");
+  assert.equal(visible[0]?.selection, null);
+  await db.query('update "Projects" set "userId"=$1 where id=$2', [
+    operator,
+    job.target.projectId,
+  ]);
+  assert.deepEqual(await plan(), []);
+});
+
+test("a rollback record keeps every publication of its original digest even after standby stops", async () => {
+  const { job, build, plan } = await fixture();
+  const first = await build(digest("a"));
+  await build(digest("a"));
+  await db.query(`update "ProjectServices" set kind='frontend' where id=$1`, [
+    job.target.serviceId,
+  ]);
+  await db.query(
+    `INSERT INTO "ResourceStarts"
+   ("ownerId","projectId","environmentId","serviceId","requestId",workload,hardware,state,deadline,plan,release)
+   SELECT "ownerId","projectId","environmentId","serviceId",gen_random_uuid(),'frontend',hardware,'released',now(),plan,
+     jsonb_build_object('id',gen_random_uuid(),'replaces',$2::uuid,'image',$3::text)
+   FROM "ResourceStarts" WHERE "requestId"=$1`,
+    [job.releaseId, first.requestId, digest("d")],
+  );
+  const kept = (await plan()).find((item) => item.image === digest("a"));
+  assert.equal(kept?.reason, "Rollback version");
+  assert.equal(kept?.selection, null);
+});
+
+test("a partial publication record cannot hide another copy of the same digest", async () => {
+  const { job, plan, build } = await fixture();
+  const image = digest("a");
+  await build(image);
+  const duplicate = await build(image);
+  await db.query(
+    `update "ResourceStarts" set release=release #- '{provenance,receipt}'
+ where "ownerId"=$1 and "requestId"=$2`,
+    [job.ownerId, duplicate.requestId],
+  );
+  assert.equal(
+    (await plan()).find((item) => item.image === image)?.selection,
+    null,
+  );
+  // The independently signed execution survives a missing metadata block.
+  await db.query(
+    `update "ResourceStarts" set release=release - 'provenance'
+    where "ownerId"=$1 and "requestId"=$2`,
+    [job.ownerId, duplicate.requestId],
+  );
+  assert.equal(
+    (await plan()).find((item) => item.image === image)?.selection,
+    null,
+  );
+});
+
+test("a partial restore cannot mint a new task pin to a version already removed", async () => {
+  const { operator, plan, job, build } = await fixture();
+  const newer = await build(digest("a"));
+  await newer.publish();
+  const old = (await plan()).find(
+    (item) => item.image === digest("b"),
+  )?.selection;
+  assert.ok(old);
+  await Effect.runPromise(
+    removeImage(operator, old).pipe(
+      Effect.provideService(RegistryCleaner, {
+        async locate() {
+          return 292;
+        },
+        async remove() {
+          return "removed";
+        },
+      }),
+    ),
+  );
+  await db.query(
+    'update "ResourceStarts" set "environmentId"=gen_random_uuid() where "requestId"=$1',
+    [newer.requestId],
+  );
+  await assert.rejects(Effect.runPromise(submitTask(job.ownerId, job.input)));
+});
+
+test("an upload that contradicts its signed publication cannot authorize cleanup", async () => {
+  const { plan, build } = await fixture();
+  const created = await build(digest("a"));
+  await db.query(
+    `update "ResourceStarts" set release=jsonb_set(release,'{provenance,upload}',$2)
+  where "requestId"=$1`,
+    [created.requestId, { image: digest("d"), bytes: 256 }],
+  );
+  const item = (await plan()).find((row) => row.image === digest("a"));
+  assert.equal(item?.selection, null);
+  assert.equal(item?.reason, "Unverified publication");
+});
+
+test("losing ownership during package resolution cancels the removal", async () => {
+  const { operator, plan, job, build } = await fixture();
+  await build(digest("a"));
+  const selection = (await plan()).find(
+    (item) => item.image === digest("a"),
+  )?.selection;
+  assert.ok(selection);
+  let deleted = false;
+  await assert.rejects(
+    Effect.runPromise(
+      removeImage(operator, selection).pipe(
+        Effect.provideService(RegistryCleaner, {
+          async locate() {
+            await db.query('update "Projects" set "userId"=$1 where id=$2', [
+              randomUUID(),
+              job.target.projectId,
+            ]);
+            return 14;
+          },
+          async remove() {
+            deleted = true;
+            return "removed";
+          },
+        }),
+      ),
+    ),
+  );
+  assert.equal(deleted, false);
+  assert.deepEqual(await plan(), []);
+});
+
+test("a signed execution still counts toward storage if its provenance is missing", async () => {
+  const { job } = await fixture();
+  await db.query(
+    `update "ResourceStarts" set release=release - 'provenance'
+    where "ownerId"=$1 and "requestId"=$2`,
+    [job.ownerId, job.releaseId],
+  );
+  await assert.rejects(
+    database.transaction((tx) => checkTaskStorage(tx, job.ownerId, 0, 255)),
+    { reason: "objects" },
+  );
+});

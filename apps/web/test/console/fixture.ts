@@ -23,6 +23,7 @@ import { taskRedis } from "../task-redis";
 import { razorpayFixture } from "./razorpay";
 import { artifactBucket } from "./artifact-store";
 import { noticeMailbox } from "./notice-mail";
+import { ociServer } from "./oci-server";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -53,6 +54,7 @@ async function seed(db: PGlite) {
 }
 
 export interface ConsoleFixture {
+  registry?: Awaited<ReturnType<typeof ociServer>>;
   artifacts?: Awaited<ReturnType<typeof artifactBucket>>;
   payments?: Awaited<ReturnType<typeof razorpayFixture>>;
   mail?: Awaited<ReturnType<typeof noticeMailbox>>;
@@ -102,6 +104,7 @@ type ConsoleWorker = {
     | "execution"
     | "recovery"
     | "release"
+    | "images"
     | "apply"
     | "jobs"
     | "jobReleases"
@@ -163,7 +166,8 @@ export const test = base.extend<object, ConsoleWorker>({
         upgrade;
       const integrations = postgresSuite
         ? "capacity"
-        : suite === "apply" ||
+        : suite === "images" ||
+            suite === "apply" ||
             suite === "jobs" ||
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
@@ -207,6 +211,18 @@ export const test = base.extend<object, ConsoleWorker>({
           await cp(file, join(dir, file), { recursive: true });
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
+        const registry =
+          suite === "images" ? cleanup.use(await ociServer()) : undefined;
+        if (registry) {
+          await writeFile(
+            join(dir, "registry.json"),
+            JSON.stringify(registry.manager),
+          );
+          await writeFile(
+            join(dir, "src/config/image-cleanup.json"),
+            JSON.stringify({ enabled: true }),
+          );
+        }
         const artifacts =
           suite === "artifacts" || suite === "taskExecution"
             ? cleanup.use(await artifactBucket())
@@ -439,6 +455,7 @@ export const test = base.extend<object, ConsoleWorker>({
         if (!address || typeof address === "string")
           throw new Error("No provider port");
         if (integrations === "release") {
+          host.releases.registry = !!registry;
           host.releases.url = "http://127.0.0.1:" + address.port + "/result";
         }
 
@@ -526,6 +543,7 @@ export const test = base.extend<object, ConsoleWorker>({
           env: {
             NODE_ENV: "development",
             ...payments?.env,
+            ...(registry && { REGISTRY_CLEANUP_TOKEN: registry.cleanup }),
             ...mail?.env,
             ...(artifacts && {
               ARTIFACT_ENDPOINT: artifacts.settings.endpoint,
@@ -606,6 +624,7 @@ export const test = base.extend<object, ConsoleWorker>({
         );
         await use({
           artifacts,
+          registry,
           tasks: redis?.queue,
           async disconnectRun(runId) {
             const reply = once(child, "message");

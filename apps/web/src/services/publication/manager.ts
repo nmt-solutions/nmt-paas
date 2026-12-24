@@ -33,7 +33,7 @@ import { SecretCustody } from "../secret-custody";
 import { currentBuild, type Target, type Provenance } from "./authority";
 import { extractSource } from "./archive";
 import { inspectOutput, SecretDetected, sha256 } from "./inspection";
-import { publishManifest, registryClient } from "./registry";
+import { imagePartition, publishManifest, registryClient } from "./registry";
 import { fetchCommit } from "./source";
 import { scanRelease } from "./scanner";
 
@@ -69,21 +69,8 @@ function signature(key: KeyObject, message: string) {
   return sign(null, Buffer.from(message), key).toString("base64url");
 }
 
-function keyFor(target: Target) {
-  return sha256(
-    Buffer.from(
-      JSON.stringify([
-        target.ownerId,
-        target.projectId,
-        target.environmentId,
-        target.serviceId,
-      ]),
-    ),
-  ).slice(7);
-}
-
 function contextKey(target: Target) {
-  return keyFor(target) + ":" + target.requestId;
+  return imagePartition(target) + ":" + target.requestId;
 }
 
 async function recipe(
@@ -398,14 +385,14 @@ export function releaseManager(adapters: ManagementAdapters) {
               await current.inputs();
               await verifyCustody();
               if (phase === "building") {
-                await current.save("publishing");
+                await current.reserveImage(inspected.image, inspected.bytes);
               }
             });
             bounded.throwIfAborted();
             failure = "unconfirmed";
           };
           await authorizeUpload("building");
-          const partition = keyFor(scope);
+          const partition = imagePartition(scope);
           await publishManifest(
             registryClient(
               await adapters.registryBearer(
@@ -414,6 +401,7 @@ export function releaseManager(adapters: ManagementAdapters) {
               ),
               bounded,
               adapters.request,
+              { partition, role: "publisher" },
             ),
             partition,
             inspected,

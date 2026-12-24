@@ -987,6 +987,7 @@ export async function verifiedAppImage(tx: Tx, request: Start) {
   return (
     !!origin.execution?.cleanupReceipt &&
     origin.execution.state === "stopped" &&
+    !origin.release?.imageCleanup &&
     origin.execution.publication?.image === image &&
     origin.release?.provenance?.outcome === "published" &&
     isDeepStrictEqual(
@@ -1132,6 +1133,7 @@ export async function queueImage(
     release.supersededBy ||
     (release.push && service.lastPushId !== release.id) ||
     release.provenance?.outcome !== "published" ||
+    !!release.imageCleanup ||
     release.provenance.receipt?.image !== image ||
     release.provenance.port !== selectedAppPort(service) ||
     !hardware ||
@@ -1787,7 +1789,10 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
                     ? "Job image published"
                     : jobOutcome(current.item);
               } else {
-                status = "Image ready · Service unchanged";
+                status =
+                  current.item.release?.imageCleanup?.state === "removed"
+                    ? "Image removed · Service unchanged"
+                    : "Image ready · Service unchanged";
               }
             } else if (
               run?.stopRequested ||

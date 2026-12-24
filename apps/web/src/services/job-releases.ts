@@ -302,7 +302,11 @@ export async function recentTaskRuns(
 
 export async function currentJobRelease(tx: Tx, scope: Scope) {
   const [row] = await tx
-    .select({ release: releases, held })
+    .select({
+      release: releases,
+      held,
+      imageFenced: sql<boolean>`${starts.release}->'imageCleanup' is not null`,
+    })
     .from(releases)
     .innerJoin(starts, releaseBuild)
     .where(
@@ -316,7 +320,9 @@ export async function currentJobRelease(tx: Tx, scope: Scope) {
     )
     .orderBy(desc(releases.version))
     .limit(1);
-  return row && { ...row.release, held: row.held };
+  return (
+    row && { ...row.release, held: row.held, imageFenced: row.imageFenced }
+  );
 }
 
 // Include running guests because their signed stop can still queue a retry,
@@ -404,6 +410,7 @@ export async function publishJobRelease(
     !execution.publication ||
     release?.id !== requestId ||
     !release.buildOnly ||
+    !!release.imageCleanup ||
     !proof?.registration ||
     !proof.archive ||
     proof.outcome !== "published" ||

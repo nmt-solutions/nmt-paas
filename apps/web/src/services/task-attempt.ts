@@ -112,6 +112,7 @@ export async function requirePublishedBuild(
   const dependencies = await readyDependencies(tx, target);
   if (
     !release?.buildOnly ||
+    !!release.imageCleanup ||
     release.compatibilityHold ||
     !dependencies ||
     !isDeepStrictEqual(release.apiDependencies ?? {}, dependencies) ||

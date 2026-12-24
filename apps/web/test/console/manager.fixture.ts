@@ -40,6 +40,26 @@ const implementation: typeof import("../../src/services/publication/manager") =
     pathToFileURL(resolve("src/services/publication/manager.ts")).href
   );
 const registry = localRegistry();
+const local: { origin: string; publisher: string; reader: string } | undefined =
+  existsSync("registry.json")
+    ? JSON.parse(await readFile("registry.json", "utf8"))
+    : undefined;
+if (local && !/^http:\/\/127\.0\.0\.1:\d+$/.test(local.origin))
+  throw new Error();
+const broker: typeof import("../../src/services/publication/image-broker") =
+  await import(
+    pathToFileURL(resolve("src/services/publication/image-broker.ts")).href
+  );
+const pull = broker.imageBroker({
+  async pullBearer() {
+    return local!.reader;
+  },
+  async request(input, init) {
+    const url = new URL(String(input));
+    if (!local || url.origin !== "https://ghcr.io") throw new Error();
+    return fetch(local.origin + url.pathname + url.search, init);
+  },
+});
 const routing: typeof import("../../src/services/production") = await import(
   pathToFileURL(resolve("src/services/production.ts")).href
 );
@@ -62,20 +82,24 @@ const manager = implementation.releaseManager({
     return "synthetic-app";
   },
   async registryBearer() {
-    return "synthetic-registry";
+    return local?.publisher ?? "synthetic-registry";
   },
   async request(input, init) {
     const url = new URL(String(input));
     const auth = new Headers(init?.headers).get("Authorization");
     if (
       url.origin === "https://ghcr.io" &&
-      auth === "Bearer synthetic-registry"
+      auth === "Bearer " + (local?.publisher ?? "synthetic-registry")
     ) {
-      const response = await registry.request(
-        url,
-        init!.method!,
-        init?.body instanceof Uint8Array ? Buffer.from(init.body) : undefined,
-      );
+      const response = local
+        ? await fetch(local.origin + url.pathname + url.search, init)
+        : await registry.request(
+            url,
+            init!.method!,
+            init?.body instanceof Uint8Array
+              ? Buffer.from(init.body)
+              : undefined,
+          );
       if (init?.method === "HEAD" && !checkedBlob) {
         checkedBlob = true;
         await new Promise<void>((resolve) => {
@@ -213,6 +237,7 @@ process.on(
       | "continue"
       | {
           id: string;
+          pull?: boolean;
           operation?: PinOperation;
           files?: Record<string, string>;
           context?: Parameters<typeof manager.context>[0];
@@ -230,6 +255,26 @@ process.on(
       return;
     }
     const { id, context, scope } = message;
+    if (message.pull) {
+      const altered = await Effect.runPromise(
+        pull({
+          ...scope,
+          release: { ...scope.release!, image: "sha256:" + "c".repeat(64) },
+        }),
+      );
+      const image = await Effect.runPromise(pull(scope));
+      if (altered || !image) {
+        process.send!({ id, failure: "Image unavailable" });
+        return;
+      }
+      const manifest = JSON.parse(image.manifest.toString());
+      const layer = image.blobs.get(manifest.layers.at(-1).digest)!;
+      const content = readArchive(gunzipSync(layer))
+        .get("app/output")!
+        .data.toString();
+      process.send!({ id, content });
+      return;
+    }
     if (message.operation) {
       const operation = message.operation;
       const rollback = new Error("Rollback");
@@ -306,8 +351,8 @@ process.on(
       digest,
       removed: !!secretPath && !existsSync(secretPath),
     };
-    if (!publication) {
-      process.send!({ id, ...observations });
+    if (!publication || local) {
+      process.send!({ id, publication, ...observations });
       return;
     }
     const manifest = JSON.parse(

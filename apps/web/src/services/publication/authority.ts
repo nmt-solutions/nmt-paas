@@ -14,7 +14,8 @@ import {
   WorkloadNodes,
   type SourceRelease,
 } from "@repo/database/schema";
-import { effectivePlan } from "../account";
+import { checkTaskStorage } from "../task-submission";
+import { effectivePlan, lockAccountPlan } from "../account";
 import { lockProject } from "../project-definitions";
 import { releasePayload, validateRelease } from "../source-releases";
 import { buildInputs } from "../scoped-secrets";
@@ -136,6 +137,43 @@ export async function currentBuild(
       const actual = await buildInputs(tx, target);
       if (!isDeepStrictEqual(actual, release.buildInputs)) throw denied();
       return actual;
+    },
+    async reserveImage(image: string, bytes: number) {
+      // This is the same project lock used by cleanup. Commit the digest
+      // before any registry I/O, including a possible lost manifest reply.
+      const { terms } = await lockAccountPlan(tx, target.ownerId);
+      const [fenced] = await tx
+        .select({ id: starts.requestId })
+        .from(starts)
+        .where(
+          and(
+            eq(starts.serviceId, target.serviceId),
+            eq(starts.workload, "build"),
+            sql`${starts.release} #>> '{provenance,receipt,image}'=${image}`,
+            sql`${starts.release} #>> '{imageCleanup,state}' <> 'removed'`,
+          ),
+        )
+        .limit(1);
+      if (fenced) throw denied();
+      await tx
+        .update(starts)
+        .set({
+          release: {
+            ...release,
+            provenance: {
+              ...proof,
+              outcome: "publishing",
+              upload: { image, bytes },
+            },
+          },
+        })
+        .where(key);
+      await checkTaskStorage(
+        tx,
+        target.ownerId,
+        0,
+        terms.maxArtifactAndTaskObjectBytes,
+      );
     },
     async save(
       outcome: Provenance["outcome"],
