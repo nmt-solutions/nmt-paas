@@ -56,12 +56,11 @@ console, database package and `20261223155812_app_resize` migration together.
 The node journals the running interval per execution. Its signed cleanup
 report must include the retained volume and integer running milliseconds
 within the lease. The SDK rejects new cleanup replies without duration.
-The cleanup transaction records the duration and adds it at the original
-guest's milli-CU rate to the owner's original UTC grant. A later inspection
+The cleanup transaction adds any time since the last [usage
+observation](compute-usage.md) at the original guest's milli-CU rate
+to the owner's original UTC grant. A later inspection
 uses the same interval. Unissued reservations, stopped time and the delay
 before confirmation add no usage. The next guest has its own rate.
-This covers app cleanup. Account-wide live metering and quota suspension
-remain separate work.
 
 Public activation stays closed. The isolated console uses synthetic
 Starter evidence. Repeat the native tests and storage, isolation, resource

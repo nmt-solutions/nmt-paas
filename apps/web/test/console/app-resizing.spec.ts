@@ -132,13 +132,21 @@ test("resize preserves the serving image, data and independent sibling sizes", a
      WHERE "requestId"=$2`,
     [JSON.stringify(publication.rows[0]!.proof), store.release!.id],
   );
-  const usage = async () => {
+  const usage = async (workload?: string) => {
     const response = await page.request.get(origin + "/api/trpc/account.plan");
     expect(response.ok()).toBe(true);
-    const account = (await response.json()).result.data.json;
-    return Math.round(account.usedCuHours * 3_600_000_000);
+    const { usage } = (await response.json()).result.data.json;
+    if (!workload) return usage.usedMilliCuMs;
+    return (
+      usage.projects[0].resources.find(
+        (entry: { workload: string }) => entry.workload === workload,
+      )?.usedMilliCuMs ?? 0
+    );
   };
-  const before = await usage();
+  // The backend keeps accruing independently. Freeze only the new size's
+  // clock until its stop, so a duplicate resize would be observable.
+  host.workload.elapsed = (scope, ms) =>
+    scope.cpuMillicores === 1000 && scope.action !== "stop" ? 0 : ms;
   const request = page.waitForRequest((req) =>
     req.url().includes("project.controlService"),
   );
@@ -172,7 +180,7 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   expect(await submit({ ...input, operationId: randomUUID() })).toBe(409);
   expect(await submit({ ...input, volumeId: randomUUID() })).toBe(400);
   expect(await submit({ ...input, projectId: 2 })).toBe(404);
-  expect(await usage()).toBe(before + 500 * elapsed);
+  expect(await usage("frontend")).toBe(500 * elapsed);
   expect(await (await page.request.get(url + "&data")).text()).toBe(marker);
   expect(await (await page.request.get(url)).text()).toBe("Store at aaaaaaaa");
   await button("Close dialog").click();
@@ -184,7 +192,7 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   await expect(status).toHaveText("Service stopped");
   const secondSpan = host.workload.durations.get(resized.executionId)!;
   expect(secondSpan).toBeGreaterThan(0);
-  expect(await usage()).toBe(before + 500 * elapsed + 1000 * secondSpan);
+  expect(await usage("frontend")).toBe(500 * elapsed + 1000 * secondSpan);
 
   // The backend must recover its own disk without waking the frontend.
   await refreshCapacity();
@@ -228,6 +236,7 @@ test("resize preserves the serving image, data and independent sibling sizes", a
   expect(host.workload.vms.size).toBe(1);
 
   const recovered = guest("backend");
+  host.workload.elapsed = (scope, ms) => (scope.action === "stop" ? ms : 0);
   const used = await usage();
   await refreshCapacity();
   await button("Resize").click();

@@ -92,6 +92,7 @@ export async function machine(t: TestContext) {
     const receipt = guest
       ? node.attest(command, {
           state: "running",
+          runningMs: node.runningMs(command),
           stage: "ready",
           image: command.release?.image,
           bootId: guest.bootId,

@@ -176,12 +176,21 @@ func manageWithClock(ctx context.Context, base string, vm sandbox, cmd execution
 	if !sameExecution(original, cmd) {
 		return observation{}, errUnconfirmed
 	}
+	// A stop may carry a renewal committed by management but never delivered.
+	// Preserve the local cutoff in the stop journal, including across retries.
+	// The HTTP handler signs the original command and the measured duration.
+	local := cmd
+	if current.Generation == cmd.Generation && current.deadline() < cmd.deadline() {
+		local.LeaseIssuedAt = current.LeaseIssuedAt
+		local.LeaseExpiresAt = current.LeaseExpiresAt
+		local.TaskGraceUntil = min(local.TaskGraceUntil, local.deadline())
+	}
 	if terminal, err := os.ReadFile(id + ".done"); err == nil {
 		state := string(terminal)
 		if (state != "stopped" && state != "failed") || !vm.absent(ctx, cmd) {
 			return observation{}, errUnconfirmed
 		}
-		result, err := cleanupObservation(cmd, id, state)
+		result, err := cleanupObservation(local, id, state)
 		if err != nil {
 			return observation{}, err
 		}
@@ -200,6 +209,9 @@ func manageWithClock(ctx context.Context, base string, vm sandbox, cmd execution
 		return result, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return observation{}, err
+	}
+	if cmd.Action == "stop" {
+		cmd = local
 	}
 	if cmd.Generation == current.Generation {
 		if !current.accepts(cmd, now) {
@@ -227,10 +239,21 @@ func manageWithClock(ctx context.Context, base string, vm sandbox, cmd execution
 				var current observation
 				current, err = vm.inspect(ctx, cmd)
 				if err == nil && current.State == "running" && current.Publication == nil {
-					if cmd.metered() && !first {
-						if err = recordServiceTime(id+".running", max(clock(), cmd.IssuedAt)); err != nil {
+					if cmd.metered() {
+						// The manager owns the timer. Never sign a duration supplied
+						// by the guest or publication broker.
+						observed := max(clock(), cmd.IssuedAt)
+						if !first {
+							if err = recordServiceTime(id+".running", observed); err != nil {
+								return observation{}, errUnconfirmed
+							}
+						}
+						start, err := serviceTime(id + ".running")
+						if err != nil || start < cmd.IssuedAt || start > observed || observed >= cmd.deadline() {
 							return observation{}, errUnconfirmed
 						}
+						elapsed := observed - start
+						current.RunningMs = &elapsed
 					}
 					return current, nil
 				}

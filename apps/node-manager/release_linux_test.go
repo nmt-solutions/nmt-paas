@@ -40,6 +40,52 @@ func sampleBuild() executionCommand {
 	return cmd
 }
 
+func TestBuildDurationSurvivesFailedPublicationAndLostCleanupReply(t *testing.T) {
+	root := t.TempDir()
+	cmd := sampleBuild()
+	vm := buildVM{disposableVM: disposableVM{active: map[string]string{}}}
+	run := func(elapsed int64) (observation, error) {
+		return manageAt(context.Background(), root, vm, cmd, cmd.IssuedAt+elapsed)
+	}
+	if _, err := run(2000); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Action = "heartbeat"
+	for _, elapsed := range []int64{10001, 30000} {
+		cmd.Sequence++
+		proof, err := run(elapsed)
+		if err != nil || proof.State != "failed" || proof.RunningMs == nil || *proof.RunningMs != 8001 || proof.RetainedVolumeID != "" {
+			t.Fatal("failed build lost its original compute interval", err)
+		}
+	}
+}
+
+func TestLostRenewalCannotExtendBuildCharge(t *testing.T) {
+	root := t.TempDir()
+	cmd := sampleBuild()
+	vm := disposableVM{active: map[string]string{}}
+	run := func(now int64) (observation, error) {
+		return manageAt(context.Background(), root, vm, cmd, now)
+	}
+	if _, err := run(cmd.IssuedAt + 1234); err != nil {
+		t.Fatal(err)
+	}
+	// Management committed a renewal but it never reached the manager.
+	// Its later stop and inspection must both use the local five-minute lease.
+	cmd.Action = "stop"
+	cmd.Sequence += 2
+	cmd.LeaseIssuedAt += 30000
+	cmd.LeaseExpiresAt += 30000
+	for _, action := range []string{"stop", "inspect"} {
+		cmd.Action = action
+		proof, err := run(cmd.IssuedAt + 315000)
+		if err != nil || proof.RunningMs == nil || *proof.RunningMs != 298766 {
+			t.Fatal("billed an undelivered renewal", err)
+		}
+		cmd.Sequence++
+	}
+}
+
 func TestPublishedBuildNeedsFencingAndUnchangedSource(t *testing.T) {
 	root := t.TempDir()
 	cmd := sampleBuild()
@@ -232,10 +278,18 @@ func TestRestartRequiresExactRetainedVolumeAndFreshExecution(t *testing.T) {
 	if _, err := run(cmd); err != nil {
 		t.Fatal(err)
 	}
+	now += 10000
+	cmd.Sequence++
+	cmd.Action = "heartbeat"
+	if report, err := run(cmd); err != nil || report.RunningMs == nil || *report.RunningMs != 10000 {
+		t.Fatal("idle guest did not report cumulative running time", err)
+	}
 	stop := cmd
 	stop.Action = "stop"
 	stop.Sequence++
 	next := cmd
+	next.Action = "start"
+	next.Sequence = 1
 	next.ExecutionID = "c77aec51-b5bb-4189-8efa-65e26f128c41"
 	next.RequestID = "b77aec51-b5bb-4189-8efa-65e26f128c41"
 	next.Generation++
@@ -246,7 +300,7 @@ func TestRestartRequiresExactRetainedVolumeAndFreshExecution(t *testing.T) {
 	if _, err := run(next); err == nil {
 		t.Fatal("accepted second writer")
 	}
-	now += 42000
+	now += 32000
 	for i := 0; i < 2; i++ {
 		proof, err := run(stop)
 		if err != nil || !proof.Cleaned || proof.RetainedVolumeID != cmd.VolumeID {

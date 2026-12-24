@@ -267,6 +267,13 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         outputs.delete(id);
         return node.execute(scope);
       }
+      if (release.image && !images.has(release.image)) return null;
+      if (release.image && scope.action === "start" && this.failServiceStart) {
+        node.failure = "limits";
+      }
+      const reply = node.execute(scope);
+      const guest = node.vms.get(id);
+      if (!guest) return reply;
       if (scope.workload === "build") {
         if (scope.action === "start") {
           const result = await request({
@@ -283,32 +290,34 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
           this.isolated = result.isolated;
           this.removed = result.removed;
           digest = result.digest;
-          if (!result.publication)
-            return node.attest(scope, { state: "failed", cleaned: true });
+          if (!result.publication) {
+            node.execute({ ...scope, action: "stop" });
+            return node.attest(scope, {
+              state: "failed",
+              cleaned: true,
+              runningMs: node.durations.get(id),
+            });
+          }
           completed.set(id, result);
-        } else if (node.vms.has(id) && !this.holdBuild) {
+        } else if (completed.has(id) && !this.holdBuild) {
           const result = completed.get(id)!;
-          node.vms.delete(id);
+          node.execute({ ...scope, action: "stop" });
           this.digest = result.publication!.image;
           images.set(this.digest, Buffer.from(result.content!));
           return node.attest(scope, {
             state: "stopped",
             cleaned: true,
+            runningMs: node.durations.get(id),
             publication: result.publication,
           });
         }
       }
-      if (release.image && !images.has(release.image)) return null;
-      if (release.image && scope.action === "start" && this.failServiceStart) {
-        node.failure = "limits";
-      }
-      const reply = node.execute(scope);
-      const guest = node.vms.get(id);
-      if (!guest) return reply;
+      if (!node.vms.has(id)) return null;
       if (release.image && scope.action === "start")
         await this.beforeReady?.(scope);
       return node.attest(scope, {
         state: "running",
+        runningMs: node.runningMs(scope),
         bootId: guest.bootId,
         credentialId: guest.credentialId,
         stage: release.image

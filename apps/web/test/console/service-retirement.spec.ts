@@ -65,10 +65,13 @@ test("retire one service, recover a lost stop and keep the sibling serving the s
   expect(store.guest.release!.image).toBe(ledger.guest.release!.image);
   const usage = async () => {
     const response = await page.request.get(origin + "/api/trpc/account.plan");
-    const plan = (await response.json()).result.data.json;
-    return Math.round(plan.usedCuHours * 3_600_000_000);
+    const { usage } = (await response.json()).result.data.json;
+    return (
+      usage.projects[0].resources.find(
+        (row: { workload: string }) => row.workload === "frontend",
+      )?.usedMilliCuMs ?? 0
+    );
   };
-  const before = await usage();
   await expect(button("Retire Store")).toBeVisible();
   await button("Retire Store").click();
   await expect(dialog).toContainText("Retire Store?");
@@ -94,6 +97,8 @@ test("retire one service, recover a lost stop and keep the sibling serving the s
 
   await button("Retire Store").click();
   host.tunnel.unreachable.add(store.guest.executionId);
+  // The build can stop and the sibling can renew during recovery.
+  const before = await usage();
   await button("Retire service").click();
   await expect(shop).toContainText("Stop unconfirmed");
   await page.reload();
@@ -154,7 +159,7 @@ test("retire one service, recover a lost stop and keep the sibling serving the s
   expect(await host.releases.retainedData(store.guest)).toBe(store.marker);
   const duration = host.workload.durations.get(store.guest.executionId)!;
   expect(duration).toBeGreaterThan(0);
-  expect(await usage()).toBe(before + duration * 500);
+  expect(await usage()).toBe(duration * 500);
   expect(await (await page.request.get(ledger.url + "&data")).text()).toBe(
     ledger.marker,
   );

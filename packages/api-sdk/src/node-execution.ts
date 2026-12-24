@@ -182,9 +182,13 @@ const Receipt = Schema.Struct({
   report: Schema.String.check(Schema.isMaxLength(4096)),
   signature,
 });
+const runningMs = Schema.optionalKey(
+  Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+);
 const Observation = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("running"),
+    runningMs,
     bootId: uuid,
     credentialId: hex,
     stage: Schema.optionalKey(
@@ -205,9 +209,7 @@ const Observation = Schema.Union([
     state: Schema.Literals(["failed", "stopped"]),
     cleaned: Schema.Literal(true),
     retainedVolumeId: Schema.optionalKey(uuid),
-    runningMs: Schema.optionalKey(
-      Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    ),
+    runningMs,
     publication: Schema.optionalKey(Publication),
   }),
 ]);
@@ -336,22 +338,17 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     if (!report) return null;
     if (!isDeepStrictEqual(report.scope, scope)) return null;
     const result = report.observation;
-    if (result.state !== "running") {
-      if (serviceImage) {
-        const limit =
-          Math.min(scope.expiresAt, scope.leaseExpiresAt) - scope.issuedAt;
-        if (
-          result.retainedVolumeId !== (task ? undefined : scope.volumeId) ||
-          result.runningMs === undefined ||
-          result.runningMs > limit
-        )
-          return null;
-      } else if (
-        result.retainedVolumeId !== undefined ||
-        result.runningMs !== undefined
-      ) {
+    if (scope.postgres || payload) {
+      const limit =
+        Math.min(scope.expiresAt, scope.leaseExpiresAt) - scope.issuedAt;
+      if (result.runningMs === undefined || result.runningMs > limit)
         return null;
-      }
+    } else if (result.runningMs !== undefined) {
+      return null;
+    }
+    if (result.state !== "running") {
+      const retained = serviceImage && !task ? scope.volumeId : undefined;
+      if (result.retainedVolumeId !== retained) return null;
     }
     if (result.state === "running") {
       if (result.image !== serviceImage) return null;

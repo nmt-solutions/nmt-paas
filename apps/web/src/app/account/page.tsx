@@ -1,8 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
+import type { AppRouter } from "@/trpc/routers/_app";
 
 const resetDate = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -14,12 +17,107 @@ const resetDate = new Intl.DateTimeFormat("en-GB", {
 });
 const hours = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 3 });
 const gigabyte = 1_000_000_000;
+const workloadNames = {
+  frontend: "Frontend",
+  backend: "Backend",
+  database: "Database",
+  build: "Build",
+  "task-attempt": "Task",
+  "customer-hook-attempt": "Hook",
+};
+
+function formatHours(value: number) {
+  return value > 0 && value < 0.001 ? "<0.001" : hours.format(value);
+}
+
+type Usage = inferRouterOutputs<AppRouter>["account"]["plan"]["usage"];
+
+function UsageBreakdown({ usage }: { usage: Usage }) {
+  const [exact, setExact] = useState(false);
+  function amount(units: number) {
+    if (exact) return units.toLocaleString("en-GB");
+    return formatHours(units / 3_600_000_000) + " CU-hours";
+  }
+
+  return (
+    <section
+      aria-labelledby="usage"
+      className="mt-6 border-t pt-5 text-sm tabular-nums"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="usage" className="text-lg font-semibold">
+          Usage by project
+        </h3>
+        <label className="flex cursor-pointer items-center gap-2 py-1 text-muted-foreground">
+          <input
+            className="accent-primary"
+            type="checkbox"
+            checked={exact}
+            onChange={(event) => setExact(event.target.checked)}
+          />
+          Exact units
+        </label>
+      </div>
+      <p className="mt-1 text-muted-foreground">
+        {exact
+          ? "All values in milli-CU-milliseconds."
+          : "Includes idle time while resources are running."}
+      </p>
+      <div className="mt-3 divide-y">
+        {usage.projects.map((project) => (
+          <details key={project.id} className="py-3">
+            <summary className="cursor-pointer font-medium marker:text-muted-foreground">
+              <span className="float-right ml-2">
+                {amount(project.usedMilliCuMs)}
+              </span>
+              <span className="wrap-anywhere">
+                {project.name ?? "Former project"}
+              </span>
+            </summary>
+            <dl className="mt-3 space-y-2 pl-4 text-muted-foreground">
+              {project.resources.map((resource) => (
+                <div
+                  key={resource.serviceId + resource.workload}
+                  className="flex flex-wrap justify-between gap-x-2"
+                >
+                  <dt className="wrap-anywhere">
+                    {resource.name ?? "Former service"} ·{" "}
+                    {workloadNames[resource.workload]}
+                  </dt>
+                  <dd className="ml-auto">{amount(resource.usedMilliCuMs)}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        ))}
+        {usage.unattributedMilliCuMs > 0 && (
+          <div className="py-3">
+            <div className="flex flex-wrap justify-between gap-2">
+              <span>Earlier usage</span>
+              <span>{amount(usage.unattributedMilliCuMs)}</span>
+            </div>
+            <p className="mt-1 text-muted-foreground">
+              Project details weren’t recorded.
+            </p>
+          </div>
+        )}
+        {exact && (
+          <div className="flex flex-wrap justify-between gap-2 pt-3 font-semibold">
+            <span>Total</span>
+            <span>{amount(usage.usedMilliCuMs)}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export default function AccountPage() {
   const trpc = useTRPC();
   const { data, isPending, isError, refetch } = useQuery(
     trpc.account.plan.queryOptions(undefined, {
       staleTime: 0,
+      refetchInterval: 15000,
       gcTime: 0,
       retry: false,
     }),
@@ -92,7 +190,7 @@ export default function AccountPage() {
         Shared across all projects
       </p>
       <p className="mt-7 font-brand text-xl font-medium tracking-tight tabular-nums sm:text-2xl">
-        {hours.format(data.usedCuHours)} of {hours.format(data.includedCuHours)}{" "}
+        {formatHours(data.usedCuHours)} of {hours.format(data.includedCuHours)}{" "}
         CU-hours used
       </p>
       <progress
@@ -107,6 +205,7 @@ export default function AccountPage() {
           {resetDate.format(new Date(data.resetsAt))} UTC
         </time>
       </p>
+      {data.usage.usedMilliCuMs > 0 && <UsageBreakdown usage={data.usage} />}
       <h3 className="mt-7 border-t pt-5 text-lg font-semibold">
         Shared limits
       </h3>

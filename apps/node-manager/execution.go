@@ -102,11 +102,11 @@ func (cmd executionCommand) taskWorkload() bool {
 }
 
 func (cmd executionCommand) isService() bool {
-	return cmd.metered() && !cmd.taskWorkload()
+	return cmd.Postgres != nil || (cmd.Release != nil && cmd.Release.Image != "" && !cmd.taskWorkload())
 }
 
 func (cmd executionCommand) metered() bool {
-	return cmd.Postgres != nil || (cmd.Release != nil && cmd.Release.Image != "")
+	return cmd.Postgres != nil || cmd.Release != nil
 }
 
 func (cmd executionCommand) stopGraceAt(now int64) time.Duration {
@@ -127,7 +127,7 @@ func (cmd executionCommand) stopGraceAt(now int64) time.Duration {
 }
 
 func (cmd executionCommand) commandTimeoutAt(now int64) time.Duration {
-	if cmd.Action == "stop" && cmd.metered() {
+	if cmd.Action == "stop" && cmd.metered() && cmd.Workload != "build" {
 		return cmd.stopGraceAt(now) + cleanupTimeout
 	}
 	return cleanupTimeout

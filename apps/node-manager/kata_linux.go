@@ -270,7 +270,7 @@ func stopServiceTask(ctx context.Context, cmd executionCommand) {
 	// The immutable lease can shorten the grace period. Never extend it
 	// to wait for an unresponsive application or an expired guest.
 	remaining := time.Until(time.UnixMilli(cmd.deadline()))
-	if cmd.Action != "stop" || !cmd.metered() || remaining <= 0 {
+	if cmd.Action != "stop" || !cmd.metered() || cmd.Workload == "build" || remaining <= 0 {
 		return
 	}
 	window := min(remaining, cmd.stopGraceAt(time.Now().UnixMilli()))

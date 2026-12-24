@@ -46,7 +46,7 @@ interrupted stop retains its confirmation window. Later requests keep the
 original grace cutoff and target the same guest. The reservation must
 match the issued identity before dispatch and on receipt. Missing release
 data keeps the reservation held until the record is restored. Only a matching
-signed terminal observation can commit the measured CU charge, release
+signed terminal observation can settle the [remaining usage](compute-usage.md), release
 the hold and settle the attempt together. Normal retry, checkpoint,
 deadline and terminal retention rules still apply.
 

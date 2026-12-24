@@ -36,6 +36,18 @@ export function testNode() {
   return {
     vms,
     durations,
+    elapsed(
+      _scope: import("@repo/api-sdk/node-execution").ExecutionCommand,
+      ms: number,
+    ) {
+      return ms;
+    },
+    runningMs(scope: import("@repo/api-sdk/node-execution").ExecutionCommand) {
+      const began = runningSince.get(scope.executionId);
+      if (began === undefined || scope.action === "start") return 0;
+      const end = Math.min(Date.now(), scope.leaseExpiresAt, scope.expiresAt);
+      return this.elapsed(scope, Math.max(0, end - began));
+    },
     failure: null as null | "lost-start" | "lost-stop" | "limits",
     execute(scope: import("@repo/api-sdk/node-execution").ExecutionCommand) {
       const id = scope.executionId;
@@ -55,17 +67,11 @@ export function testNode() {
       if (scope.action === "stop") vms.delete(id);
       if (this.failure === "limits") vms.delete(id);
       const guest = vms.get(id);
-      if (scope.postgres || scope.release?.image) {
+      if (scope.postgres || scope.release) {
         if (guest && !runningSince.has(id)) {
           runningSince.set(id, Date.now());
         } else if (!guest && !durations.has(id)) {
-          const began = runningSince.get(id);
-          const end = Math.min(
-            Date.now(),
-            scope.leaseExpiresAt,
-            scope.expiresAt,
-          );
-          durations.set(id, began ? Math.max(0, end - began) : 0);
+          durations.set(id, this.runningMs(scope));
         }
       }
       const observation = guest
