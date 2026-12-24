@@ -34,6 +34,11 @@ export class AccountUnavailable extends Schema.TaggedError<AccountUnavailable>()
 
 export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
 
+// An immediate Order buys this period only. Readers that do not open a
+// grant must observe the same expiry as admission and the Account view.
+export const effectivePlan = sql<string>`case when ${accounts.planExpiresOn} <= (${utcMonth})::date
+  then 'Free' else ${accounts.plan} end`;
+
 // Sample the same clock as the workers after waiting for the owner lock.
 export async function currentMonth(tx: Transaction, ownerId: string) {
   const [clock] = await tx
@@ -51,14 +56,21 @@ export async function lockAccountPlan(tx: Transaction, ownerId: string) {
     .onConflictDoNothing();
 
   const [account] = await tx
-    .select({ plan: accounts.plan })
+    .select({ plan: accounts.plan, expires: accounts.planExpiresOn })
     .from(accounts)
     .where(eq(accounts.ownerId, ownerId))
     .for("update");
   if (!account) {
     throw new AccountUnavailable();
   }
-  return { plan: account.plan, terms: planTerms(account.plan) };
+  const monthStart = account.expires
+    ? await currentMonth(tx, ownerId)
+    : undefined;
+  const plan =
+    monthStart && account.expires && account.expires <= monthStart
+      ? "Free"
+      : account.plan;
+  return { plan, terms: planTerms(plan), monthStart };
 }
 
 // Keep both sides qualified in single-table Drizzle projections. The month
@@ -83,6 +95,18 @@ export async function lockGrant(
   monthStart: string,
   monthlyCuHours: number,
 ) {
+  // A worker may have sampled a later month after selecting hardware.
+  // Retry admission on current terms instead of opening a paid grant for
+  // a period that the original Order never covered.
+  if (monthlyCuHours > catalog.plans.free.monthlyCuHours) {
+    const [account] = await tx
+      .select({ expires: accounts.planExpiresOn })
+      .from(accounts)
+      .where(eq(accounts.ownerId, ownerId));
+    if (!account || (account.expires && account.expires <= monthStart)) {
+      throw new AccountUnavailable();
+    }
+  }
   await tx
     .insert(grants)
     .values({
@@ -322,7 +346,7 @@ async function monthlyUsage(
 function currentGrant(ownerId: string) {
   return database.transaction(async (tx) => {
     const account = await lockAccountPlan(tx, ownerId);
-    const monthStart = await currentMonth(tx, ownerId);
+    const monthStart = account.monthStart ?? (await currentMonth(tx, ownerId));
     const grant = await lockGrant(
       tx,
       ownerId,

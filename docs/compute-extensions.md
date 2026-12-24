@@ -44,10 +44,10 @@ terms even after reset. A conflicting owner, month or quantity fails. An
 upgrade supplies the new plan and the verified **total** included
 milli-CU-milliseconds for this month. Applying that total twice is safe.
 The adapter updates the existing account plan and grant in one transaction.
-It exposes no customer mutation. Only disposable fixtures supply these
-entitlements today. Quotes, verification of payment capture, renewal and
-future plan changes belong to the billing stories. The stored account plan
-remains authoritative when opening the next month.
+It exposes no direct customer mutation. [Captured Orders](account-payments.md)
+use the same ledger writes inside the payment transaction. Current-period
+plan purchases expire at the next UTC boundary. An Order alone never
+authorizes renewal. The shipped checkout remains closed.
 
 For each positive increase in [signed running time](compute-usage.md),
 spend remaining included compute, then extensions in expiry order.

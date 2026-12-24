@@ -1,4 +1,5 @@
 {
   "merchantApproved": false,
-  "rateCard": null
+  "rateCard": null,
+  "checkout": null
 }

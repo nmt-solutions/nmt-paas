@@ -12,7 +12,7 @@ import {
   UserAccounts,
 } from "@repo/database/schema";
 import reports from "../config/hardware-evidence.json";
-import { lockAccountPlan } from "./account";
+import { effectivePlan, lockAccountPlan } from "./account";
 import { hardwareChoices } from "./hardware-profiles";
 import { planTerms } from "./platform-catalog";
 import {
@@ -233,7 +233,7 @@ export const serviceHardware = Effect.fn("serviceHardware")(function* (
             input,
             Projects.productionEnvironmentId,
           ),
-          plan: UserAccounts.plan,
+          plan: effectivePlan,
         })
         .from(services)
         .innerJoin(Projects, eq(Projects.id, services.projectId))

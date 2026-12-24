@@ -10,6 +10,8 @@ export async function register() {
     const { startCapacityRecovery } =
       await import("./services/capacity-recovery");
     startCapacityRecovery(activation);
+    const { startPaymentRecovery } = await import("./services/payments");
+    await startPaymentRecovery();
     if (activation.publicWorkloads) {
       const { startTaskWorker } = await import("./services/task-dispatch");
       startTaskWorker();

@@ -31,7 +31,7 @@ import {
   requestExecutionProof,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { lockAccountPlan, recordUsage } from "./account";
+import { effectivePlan, lockAccountPlan, recordUsage } from "./account";
 import {
   budget,
   initialWindowMs,
@@ -2681,7 +2681,7 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
       and (${starts.execution}->>'taskGraceUntil' is not null
         or ${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
         or ${heartbeatAge} >= ${renewalMs}::bigint or ${!tasksEnabled}
-        or not exists(select 1 from "UserAccounts" a where a."ownerId"=${starts.ownerId} and a.plan=${starts.plan}))`;
+        or not exists(select 1 from "UserAccounts" where "UserAccounts"."ownerId"=${starts.ownerId} and ${effectivePlan}=${starts.plan}))`;
   const due = yield* Effect.tryPromise({
     try: () =>
       database
