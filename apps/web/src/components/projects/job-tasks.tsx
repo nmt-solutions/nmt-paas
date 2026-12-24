@@ -23,7 +23,7 @@ const runLabels = {
   running: "Running",
   waiting: "Waiting",
   checkpointed: "Checkpoint saved",
-  finishing: "Finishing",
+  finishing: "Cleaning up",
   cancelled: "Cancelled",
   cancelling: "Cancelling",
   succeeded: "Succeeded",
@@ -148,7 +148,8 @@ function AttemptHistory({ run }: { run: RecentRun }) {
               </span>
               {attempt.finishedAt && (
                 <span className="text-muted-foreground">
-                  Stopped <AttemptTime value={attempt.finishedAt} />
+                  Cleanup complete · Hardware released{" "}
+                  <AttemptTime value={attempt.finishedAt} />
                 </span>
               )}
               {attempt.retryAt && (
@@ -452,6 +453,12 @@ export function JobTasks({
                 <span>
                   {run.taskId} · {runLabel(run)} · Version {run.version}
                 </span>
+                {run.accessRevoked && (
+                  <span className="text-muted-foreground">
+                    Task access revoked
+                    {run.retryingCleanup && " · Retrying cleanup"}
+                  </span>
+                )}
                 <code className="break-all">{run.id}</code>
                 {run.canCancel && (
                   <CancelRun

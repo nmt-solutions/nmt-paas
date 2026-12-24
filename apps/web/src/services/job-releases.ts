@@ -78,6 +78,15 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
       deadline: runs.deadline,
       scheduledFor: runs.scheduledFor,
       state: runs.state,
+      // A guest waiting for its first assignment has no verifier either.
+      // Only report revocation once a cleanup decision has committed.
+      accessRevoked: sql<boolean>`${runs.state} = 'running'
+        and ${starts.execution}->>'taskVerifier' is null
+        and (${starts.execution}->>'taskOutcome' is not null
+          or ${starts.execution}->>'taskGraceUntil' is not null)`,
+      retryingCleanup: sql<boolean>`${runs.state} = 'running'
+        and ${starts.execution}->>'taskStopUnconfirmed' is not distinct from 'true'
+        and not (${checkStatus.unavailable})`,
       canCancel: sql<boolean>`${runs.state} <> 'terminal'
         and ${runs.cancelRequestedAt} is null and ${beforeDeadline}
         and ${starts.execution}->>'taskOutcome' is distinct from 'succeeded'`,
@@ -133,9 +142,9 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
           case when ${starts.execution}->>'stopRequested'='true'
             and ${starts.execution}->>'pending'='false' then 'recovery'
           else 'cancelling' end
-        when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'
         when ${starts.execution}->>'state'='unknown' and ${starts.execution}->>'pending'='false' then 'recovery'
         when ${starts.execution}->>'taskOutcome' is not null then 'finishing'
+        when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'
         when ${checkStatus.expiredCheck} then 'recovery'
         else 'running' end`,
       expired: inputExpired,
@@ -175,6 +184,8 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
       and(
         eq(starts.ownerId, runs.ownerId),
         eq(starts.requestId, attempts.requestId),
+        eq(starts.projectId, runs.projectId),
+        eq(starts.environmentId, runs.environmentId),
         eq(starts.serviceId, runs.serviceId),
         eq(starts.workload, "task-attempt"),
       ),

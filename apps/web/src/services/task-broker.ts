@@ -22,6 +22,7 @@ import { ProjectUnavailable } from "./project-definitions";
 import { RuntimeEvidence } from "./service-hardware";
 import {
   activeTaskAttempt,
+  interruptTask,
   taskKey,
   tasksEnabled,
   requirePublishedBuild,
@@ -291,26 +292,5 @@ export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
   });
   // A missing assignment reply can mean the handler already ran. Withdraw
   // this generation and let reconciliation stop it without sending it again.
-  yield* exchange.pipe(
-    Effect.catch(() =>
-      Effect.tryPromise({
-        try: () =>
-          database
-            .update(starts)
-            .set({
-              execution: sql`jsonb_set(${starts.execution} - 'taskVerifier','{state}','"unknown"')`,
-            })
-            .where(
-              and(
-                eq(starts.ownerId, command.ownerId),
-                eq(starts.requestId, command.requestId),
-                eq(starts.state, "recovery"),
-                sql`${starts.execution}->>'taskGrant'=${buildGrant(command)}
-        and ${starts.execution}->>'taskOutcome' is null`,
-              ),
-            ),
-        catch: () => new ProjectUnavailable(),
-      }),
-    ),
-  );
+  yield* exchange.pipe(Effect.catch(() => interruptTask(command)));
 });
