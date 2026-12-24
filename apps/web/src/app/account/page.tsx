@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { sizeLabel } from "@/lib/hardware";
 import { useTRPC } from "@/trpc/client";
 import type { AppRouter } from "@/trpc/routers/_app";
 import { Quotes } from "./quotes";
@@ -313,10 +314,20 @@ export default function AccountPage() {
                 <summary className="cursor-pointer text-primary">
                   {plan.name} profiles
                 </summary>
-                <p>Apps, tasks and hooks · {plan.computeProfiles.join(", ")}</p>
-                <p>PostgreSQL (CU) · {plan.postgresSizes.join(", ")}</p>
-                <p>Builds · {plan.buildProfile}</p>
-                <p>Hardware must also pass runtime checks before use.</p>
+                <p className="mt-2 font-medium text-foreground">
+                  Apps, tasks and hooks
+                </p>
+                <ul
+                  aria-label="Apps, tasks and hooks"
+                  className="mt-1 grid gap-x-3 gap-y-1 tabular-nums sm:grid-cols-2"
+                >
+                  {plan.appSizes.map((size) => (
+                    <li key={size.profileId}>{sizeLabel(size)}</li>
+                  ))}
+                </ul>
+                <p className="mt-2">Builds · {sizeLabel(plan.buildSize)}</p>
+                <p>PostgreSQL · {plan.postgresSizes.join(", ")} CU</p>
+                <p className="mt-2">Available sizes depend on the host.</p>
               </details>
             </li>
           ))}

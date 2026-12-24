@@ -14,6 +14,7 @@ import {
   UserAccounts as accounts,
 } from "@repo/database/schema";
 import { billingPlan, catalog, planNames, planTerms } from "./platform-catalog";
+import { planSizes } from "./hardware-profiles";
 import {
   extensionFunds,
   includedRemaining,
@@ -413,7 +414,10 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     usedCuHours: grant.used / milliCuMsPerCuHour,
     exhausted: grant.exhausted,
     extensions: grant.extensions,
-    billingPlans: planNames.map(billingPlan),
+    billingPlans: planNames.map((name) => ({
+      ...billingPlan(name),
+      ...planSizes(planTerms(name)),
+    })),
     extensionPacks: catalog.providers.billing.extensionPackCuHours,
     usage: grant.usage,
     balance: grant.balance,

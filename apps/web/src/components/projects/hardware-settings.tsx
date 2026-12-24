@@ -6,6 +6,7 @@ import type { AppRouter } from "@/trpc/routers/_app";
 import Link from "next/link";
 import { useState } from "react";
 import type { ProjectServices, ServiceHardware } from "@repo/database/schema";
+import { capacity, sizeLabel } from "@/lib/hardware";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import { PostgresSettings } from "./postgres-settings";
@@ -28,17 +29,7 @@ type HardwareProps = {
 export const selectStyle =
   "h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm";
 
-function capacity(bytes: number) {
-  if (bytes < 1_000_000_000) {
-    return bytes / 1_000_000 + " MB";
-  }
-
-  return bytes / 1_000_000_000 + " GB";
-}
-
-export function sizeLabel(size: ServiceHardware) {
-  return `${size.cpuMillicores / 1000} vCPU · ${capacity(size.memoryBytes)} · ${size.milliCu / 1000} CU`;
-}
+export { sizeLabel };
 
 export function HardwareSettings({ projectId, service }: HardwareProps) {
   const [open, setOpen] = useState(false);

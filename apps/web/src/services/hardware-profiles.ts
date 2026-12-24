@@ -47,6 +47,12 @@ export const decodeEvidence = Schema.decodeUnknownOption(Evidence, {
 type Kind = typeof ProjectServices.$inferSelect.kind;
 type Terms = ReturnType<typeof planTerms>;
 
+function buildProfile(profileId: string) {
+  return Object.entries(catalog.buildProfiles).find(
+    ([id]) => id === profileId,
+  )?.[1];
+}
+
 // These two classes have no customer-selectable CPU or disk input. Builds
 // follow the current tier. Backup maintenance uses its own reviewed envelope.
 export function platformHardware(
@@ -79,9 +85,7 @@ export function platformHardware(
   if (cpuMillicores <= 0 || memoryBytes <= 0 || storageBytes <= 0) return;
   let milliCu = 0;
   if (workload === "build") {
-    const build = Object.entries(catalog.buildProfiles).find(
-      ([id]) => id === profileId,
-    )?.[1];
+    const build = buildProfile(profileId);
     if (
       !build ||
       !report.passed.includes("P05") ||
@@ -123,6 +127,22 @@ function entitledSizes(terms: Terms, kind: Kind) {
       memoryBytes: profile.memoryBytes,
       milliCu: profile.cu * 1000,
     }));
+}
+
+// Billing describes the tier. Only hardwareChoices checks which sizes
+// have been verified for a particular workload on the host.
+export function planSizes(terms: Terms) {
+  const build = buildProfile(terms.buildProfile);
+  if (!build) throw new Error("Unknown build profile");
+
+  return {
+    appSizes: entitledSizes(terms, "backend"),
+    buildSize: {
+      cpuMillicores: build.cpuMillicores,
+      memoryBytes: build.memoryBytes,
+      milliCu: build.cu * 1000,
+    },
+  };
 }
 
 export function hardwareChoices(
