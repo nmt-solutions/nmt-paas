@@ -4,6 +4,7 @@ import { env } from "node:process";
 import { openConsole, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
+import { localJobs } from "./local-jobs";
 
 test.use({
   integrations: "taskSubmission",
@@ -15,6 +16,7 @@ test.setTimeout(180_000);
 
 test("an owner submits a task and can find the queued run after reload", async ({
   page,
+  browser,
   request,
   consoleApp,
 }) => {
@@ -213,6 +215,71 @@ test("an owner submits a task and can find the queued run after reload", async (
       const first = await trigger();
       expect((await trigger()).id).toBe(first.id);
       await expect(runs).toContainText(first.id);
+      await test.step("the two Jobs environments reject each other's active keys", async () => {
+        const cleanup = new AsyncDisposableStack();
+        try {
+          const local = await browser.newPage();
+          cleanup.defer(() => local.close());
+          const { origin: development, authorization } = await localJobs(
+            local,
+            cleanup,
+          );
+          const submit = async (
+            url: string,
+            headers: Record<string, string>,
+            input: object,
+          ) => {
+            const reply = await fetch(url, {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              redirect: "error",
+              body: JSON.stringify(input),
+            });
+            return reply.status;
+          };
+          const input = { taskId: "hello", payload: { name: "Asha" } };
+          expect(
+            await submit(
+              development + "/run",
+              {
+                Origin: development,
+                Authorization: "Bearer " + env.NMT_JOBS_TOKEN,
+              },
+              input,
+            ),
+          ).toBe(401);
+          expect(
+            await submit(
+              origin + "/api/jobs/trigger",
+              { Authorization: authorization },
+              {
+                taskId: "greet",
+                payload: { name: "Asha" },
+                idempotencyKey: "local-denied",
+              },
+            ),
+          ).toBe(401);
+          expect(
+            await submit(
+              development + "/run",
+              {
+                Origin: origin,
+                Authorization: authorization,
+              },
+              input,
+            ),
+          ).toBe(403);
+          await local.reload();
+          await expect(
+            local.getByRole("button", { name: "Run locally" }),
+          ).toBeEnabled();
+          await expect(
+            local.getByRole("region", { name: "Latest local run" }),
+          ).toBeHidden();
+        } finally {
+          await cleanup.disposeAsync();
+        }
+      });
       await expect(
         tasks.trigger("greet", { name: "Asha" }, { idempotencyKey: original }),
       ).rejects.toMatchObject({ status: 409 });

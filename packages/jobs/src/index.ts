@@ -46,7 +46,9 @@ export class TriggerError extends Schema.TaggedError<TriggerError>()(
 // required to import a task definition or discover a module during a build.
 const connection = Schema.Struct({
   NMT_JOBS_URL: Schema.NonEmptyString,
-  NMT_JOBS_TOKEN: Schema.NonEmptyString,
+  NMT_JOBS_TOKEN: Schema.String.check(
+    Schema.isPattern(/^nmt_jobs_[A-Za-z0-9_-]{43}$/),
+  ),
 });
 
 const submit = Effect.fnUntraced(function* (

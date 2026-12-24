@@ -7,6 +7,25 @@ import { env } from "node:process";
 import test from "node:test";
 import * as jobs from "@nmt/jobs";
 
+test("tasks.trigger refuses a development credential before sending anything to a production route", async (t) => {
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests++;
+    response.writeHead(401).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  env.NMT_JOBS_URL = "http://127.0.0.1:" + server.address().port;
+  env.NMT_JOBS_TOKEN = "nmt_local_" + randomBytes(32).toString("hex");
+  t.after(() => {
+    delete env.NMT_JOBS_URL;
+    delete env.NMT_JOBS_TOKEN;
+    server.close();
+  });
+  await assert.rejects(jobs.tasks.trigger("greet", null), jobs.TriggerError);
+  assert.equal(requests, 0);
+});
+
 test("tasks.trigger authenticates outside the payload and preserves a key after an uncertain reply", async (t) => {
   const token = "nmt_jobs_" + randomBytes(32).toString("base64url");
   const accepted = {

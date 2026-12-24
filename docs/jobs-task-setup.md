@@ -44,6 +44,9 @@ Ordinary JavaScript task modules work too. Customer task implementations do not
 require Effect or NMT's internal coding conventions. First-party SDK internals
 still follow the platform's Effect policy.
 
+To try your own module before deployment, [run Jobs locally](jobs-local-development.md).
+The development page uses test data and a separate browser session.
+
 ### Registration in Story 36
 
 Use the service's normal dependencies and lockfile, including `@nmt/jobs`.
