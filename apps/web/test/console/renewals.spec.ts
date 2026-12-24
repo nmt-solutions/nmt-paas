@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 import { openConsole, test } from "./fixture";
 
 test.setTimeout(120_000);
@@ -25,7 +25,42 @@ test.beforeEach(async ({ consoleApp: { db, payments } }) => {
   `);
 });
 
+async function expectRenewalIsPrivate(
+  browser: Browser,
+  origin: string,
+  quoteId: string,
+) {
+  // Billing refreshes in the background. Keep the first owner's cookies
+  // intact so a session-expired redirect cannot interrupt the other login.
+  const other = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+  });
+  try {
+    await openConsole(other, origin);
+    await other.goto(origin + "/account");
+    await other.getByText("Billing", { exact: true }).click();
+    await expect(other.getByText("200 CU-hours available")).toBeVisible();
+    await expect(
+      other.getByRole("region", { name: "Monthly renewal" }),
+    ).toHaveCount(0);
+
+    for (const action of ["beginRenewal", "checkRenewal"]) {
+      const response = await other.request.post(
+        origin + "/api/trpc/account." + action,
+        {
+          headers: { Origin: origin },
+          data: { json: { quoteId } },
+        },
+      );
+      expect(response.status()).toBe(409);
+    }
+  } finally {
+    await other.close();
+  }
+}
+
 test("a Free owner pays only for February and reviews March renewal separately after reload", async ({
+  browser,
   page,
   consoleApp: { host, db, origin, payments },
 }) => {
@@ -138,24 +173,10 @@ test("a Free owner pays only for February and reviews March renewal separately a
   await expect(
     renewal.getByRole("button", { name: "Resume authorization" }),
   ).toHaveCount(0);
-  await page.context().clearCookies();
-  host.identity.id = "user_monthly_other";
-  await openConsole(page, origin);
-  await page.goto(origin + "/account");
-  await billing.click();
-  await expect(page.getByText("200 CU-hours available")).toBeVisible();
-  await expect(renewal).toHaveCount(0);
   const quoteId = payments!.orders.at(-1)!.receipt;
-  for (const action of ["beginRenewal", "checkRenewal"]) {
-    const response = await page.request.post(
-      origin + "/api/trpc/account." + action,
-      {
-        headers: { Origin: origin },
-        data: { json: { quoteId } },
-      },
-    );
-    expect(response.status()).toBe(409);
-  }
+  host.identity.id = "user_monthly_other";
+  await expectRenewalIsPrivate(browser, origin, quoteId);
+  await expect(renewal).toContainText("Renewal authorized");
 });
 
 test("failed renewal setup and a cancelled mandate keep the paid period and usage intact", async ({
@@ -414,6 +435,7 @@ test("the owner explicitly replaces Starter and can recover an interrupted cance
 });
 
 test("a paid upgrade keeps usage and Pro profiles when separate renewal authorization fails", async ({
+  browser,
   page,
   consoleApp: { host, db, origin, payments },
 }) => {
@@ -486,20 +508,8 @@ test("a paid upgrade keeps usage and Pro profiles when separate renewal authoriz
   );
   expect(provider.subscriptions).toHaveLength(before + 1);
   const quoteId = provider.orders.at(-1)!.receipt;
-  await page.context().clearCookies();
   host.identity.id = "user_other_upgrade";
-  await openConsole(page, origin);
-  await page.goto(origin + "/account");
-  await billing.click();
-  await expect(renewal).toHaveCount(0);
-  await expect(page.getByText("200 CU-hours available")).toBeVisible();
-  const forbidden = await page.request.post(
-    origin + "/api/trpc/account.beginRenewal",
-    {
-      headers: { Origin: origin },
-      data: { json: { quoteId } },
-    },
-  );
-  expect(forbidden.status()).toBe(409);
+  await expectRenewalIsPrivate(browser, origin, quoteId);
+  await expect(renewal).toContainText("Authorization incomplete");
   expect(provider.subscriptions).toHaveLength(before + 1);
 });
