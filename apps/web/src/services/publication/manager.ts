@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { taskModule } from "@nmt/jobs/contract";
 import { database } from "@repo/database";
 import type { ServiceSource, Execution } from "@repo/database/schema";
 import {
@@ -20,7 +21,13 @@ import {
 } from "@repo/api-sdk/node-execution";
 import settings from "../../config/releases.json";
 import { buildCanaryName } from "../../utils/secret-consumers";
-import { releasePayload, releasesEnabled } from "../source-releases";
+import {
+  releasePayload,
+  releasesEnabled,
+  runtimeChoice,
+} from "../source-releases";
+import evidence from "../../config/hardware-evidence.json";
+import { registerTasks, TaskProblem, type JobBuild } from "./tasks";
 import { SecretRoot, withBuildInputs } from "../scoped-secrets";
 import { SecretCustody } from "../secret-custody";
 import { currentBuild, type Target, type Provenance } from "./authority";
@@ -84,6 +91,7 @@ async function recipe(
   source: ServiceSource,
   base: string,
   names: string[],
+  job?: JobBuild,
 ) {
   const mounts = names
     .map((name) => "--mount=type=secret,required=true,id=" + name)
@@ -95,10 +103,25 @@ async function recipe(
     "WORKDIR /app",
     "COPY source/ /app/",
     run(source.installCommand || "npm ci --offline"),
-    run(source.buildCommand || "npm run build"),
+    run(
+      source.buildCommand ||
+        (job ? "npm run build --if-present" : "npm run build"),
+    ),
     "COPY --chmod=0555 entry /nmt/entry",
     'ENTRYPOINT ["/nmt/entry"]',
   ];
+  if (job) {
+    await writeFile(
+      join(directory, "modules.json"),
+      JSON.stringify(job.modules),
+      { flag: "wx" },
+    );
+    // The guest sees only original source paths. This step receives no
+    // secret mounts and its last layer is covered by the image digest.
+    lines.push(
+      'RUN --mount=type=bind,source=modules.json,target=/nmt/modules.json ["node","node_modules/@nmt/jobs/dist/discover.js","/nmt/modules.json","/nmt/tasks.json"]',
+    );
+  }
   await writeFile(join(directory, "Dockerfile"), lines.join("\n") + "\n", {
     flag: "wx",
   });
@@ -129,6 +152,7 @@ export function releaseManager(adapters: ManagementAdapters) {
       directory: string;
       source: ServiceSource;
       archive: string;
+      job?: JobBuild;
       timer: NodeJS.Timeout;
     }
   >();
@@ -155,7 +179,7 @@ export function releaseManager(adapters: ManagementAdapters) {
       const archive = sha256(bytes);
       const selected = join(directory, "context", "source");
       outcome = "source";
-      await extractSource(bytes, source.rootDirectory, selected);
+      const files = await extractSource(bytes, source.rootDirectory, selected);
       outcome = "dependencies";
       if (
         !(await scanRelease(
@@ -167,17 +191,25 @@ export function releaseManager(adapters: ManagementAdapters) {
       )
         throw new Error();
       signal.throwIfAborted();
-      await database.transaction(async (tx) => {
+      const job = await database.transaction(async (tx) => {
         const build = await currentBuild(tx, target);
         if (build.proof.archive && build.proof.archive !== archive)
           throw new Error();
         await build.save("staged", { archive });
+        if (build.service.kind !== "job") return;
+        const hardware = runtimeChoice(build.service, build.plan, evidence);
+        if (!hardware) throw new Error();
+        return {
+          hardware,
+          plan: build.plan,
+          modules: files.filter(taskModule),
+        };
       });
       const timer = setTimeout(() => {
         contexts.delete(id);
         void discard(directory).catch(() => undefined);
       }, 60000).unref();
-      contexts.set(id, { directory, source, archive, timer });
+      contexts.set(id, { directory, source, archive, timer, job });
     } catch {
       await discard(directory);
       await database.transaction(async (tx) => {
@@ -272,6 +304,7 @@ export function releaseManager(adapters: ManagementAdapters) {
     }
     let delivered = false;
     let failure: Provenance["outcome"] = "access";
+    let taskProblem: string | undefined;
     const run = withBuildInputs(
       scope,
       async (inputs, signal, verifyCustody) => {
@@ -290,7 +323,13 @@ export function releaseManager(adapters: ManagementAdapters) {
           if (inputs.has(buildCanaryName)) throw new Error();
           const mounts = new Map(inputs);
           mounts.set(buildCanaryName, canary);
-          await recipe(context, source, adapters.baseImage, [...mounts.keys()]);
+          await recipe(
+            context,
+            source,
+            adapters.baseImage,
+            [...mounts.keys()],
+            staged.job,
+          );
           for (const [name, value] of mounts) {
             await writeFile(join(secrets, name), value, {
               mode: 0o400,
@@ -311,12 +350,30 @@ export function releaseManager(adapters: ManagementAdapters) {
           });
           await discard(secrets);
           failure = "invalid";
-          const inspected = await inspectOutput(output, release, markers).catch(
-            (error) => {
-              if (error instanceof SecretDetected) failure = "secret";
+          const inspected = await inspectOutput(
+            output,
+            release,
+            markers,
+            !!staged.job,
+          ).catch((error) => {
+            if (error instanceof SecretDetected) failure = "secret";
+            throw error;
+          });
+          let registration: Provenance["registration"];
+          if (staged.job) {
+            failure = "failed";
+            try {
+              registration = registerTasks(
+                staged.job,
+                inspected.discovery,
+                source.rootDirectory,
+              );
+            } catch (error) {
+              // Never persist module exceptions, build logs or arbitrary guest messages.
+              if (error instanceof TaskProblem) taskProblem = error.message;
               throw error;
-            },
-          );
+            }
+          }
           failure = "image";
           if (
             !(await scanRelease(
@@ -378,7 +435,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             if (current.proof.outcome !== "publishing") throw new Error();
             await current.inputs();
             await verifyCustody();
-            await current.save("published", { receipt });
+            await current.save("published", { receipt, registration });
           });
           return receipt;
         } finally {
@@ -399,7 +456,7 @@ export function releaseManager(adapters: ManagementAdapters) {
               current.proof.outcome === "building" ||
               current.proof.outcome === "publishing"
             )
-              await current.save(failure);
+              await current.save(failure, { taskProblem });
           });
           return null;
         }).pipe(Effect.catch(() => Effect.succeed(null))),

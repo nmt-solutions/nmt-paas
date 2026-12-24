@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
 import { selectStyle, sizeLabel } from "./hardware-settings";
+import { JobTasks } from "./job-tasks";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -387,7 +388,7 @@ export function ReleaseSettings({
               </p>
             )}
             {data.provenance?.problem && (
-              <p className="-mt-2 text-muted-foreground">
+              <p className="-mt-2 text-muted-foreground wrap-anywhere">
                 {data.provenance.message}
               </p>
             )}
@@ -513,6 +514,12 @@ export function ReleaseSettings({
               <p role="alert">
                 Couldn’t confirm the request. Check the current status.
               </p>
+            )}
+            {data.registration && (
+              <JobTasks
+                registration={data.registration}
+                refresh={status.refetch}
+              />
             )}
             {data.pushes.length > 0 && (
               <details className="min-w-0 border-t pt-3">

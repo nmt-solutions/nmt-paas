@@ -28,9 +28,10 @@ from a commit. The selected action submits the release directly.
 - **Build only** keeps the serving version in place. **Build and replace**,
   CLI apply and [automatic releases](automatic-releases.md) use the
   [production replacement](production-replacement.md) checks.
-- **Publish job image** ends at verified publication and build cleanup. It
-  never starts a task, changes the version of an existing run or resumes a
-  held job. Job definitions, scheduling and execution are separate stories.
+- **Publish job image** [discovers task definitions](jobs-task-setup.md) in
+  the isolated build. Review the last successful registration and its settings
+  after verified publication and cleanup. This action never starts a task,
+  changes the version of an existing run or resumes a held job.
 
 The latest request ID and decision appear under **Provenance**. A request can
 wait for capacity, be rejected, fail a source or publication check or require

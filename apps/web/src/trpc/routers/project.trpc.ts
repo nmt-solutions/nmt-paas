@@ -25,6 +25,7 @@ import {
 } from "@/services/service-lifecycle";
 import {
   appStatuses,
+  changeTaskSettings,
   ReleaseTarget,
   releasesEnabled,
   ReleaseRequest,
@@ -32,6 +33,7 @@ import {
   requestRelease,
   releaseStatus,
 } from "@/services/source-releases";
+import { TaskSettingsChange } from "@/services/job-settings";
 import {
   DomainChange,
   DomainService,
@@ -328,6 +330,16 @@ export const projectRouter = createTRPCRouter({
       { signal },
     ),
   ),
+
+  changeTaskSettings: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(TaskSettingsChange, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        changeTaskSettings(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+      ),
+    ),
 
   releaseStatus: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ReleaseTarget, strict))

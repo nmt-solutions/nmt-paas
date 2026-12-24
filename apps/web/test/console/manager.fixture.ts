@@ -1,5 +1,8 @@
 import { createHash, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { existsSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readFile, readdir, writeFile } from "node:fs/promises";
@@ -37,6 +40,7 @@ const routing: typeof import("../../src/services/production") = await import(
   pathToFileURL(resolve("src/services/production.ts")).href
 );
 let failBuild = false;
+let files: Record<string, string> = {};
 let retainInput = false;
 let scanFailure: "dependencies" | "image" | null = null;
 let mounted: string[] = [];
@@ -109,6 +113,15 @@ const manager = implementation.releaseManager({
       { name: "repo/index", content: "Store at " + commit.slice(0, 8) },
       { name: "repo/apps/web/index", content: "Web at " + commit.slice(0, 8) },
       { name: "repo/apps/api/index", content: "API at " + commit.slice(0, 8) },
+      {
+        name: "repo/tasks/invoice.ts",
+        content:
+          'import {task} from "@nmt/jobs"; export const invoice = task({id:"invoice",run(){}})',
+      },
+      ...Object.entries(files).map(([name, content]) => ({
+        name: "repo/" + name,
+        content,
+      })),
     ]);
     return new Response(new Uint8Array(gzipSync(data)));
   },
@@ -129,16 +142,59 @@ const manager = implementation.releaseManager({
       ],
     });
   },
-  async solve({ output, context, secrets }) {
+  async solve({ output, context, secrets, signal }) {
     secretPath = secrets;
     mounted = await readdir(secrets);
-    const input = await readFile(join(secrets, "INSTALL_TOKEN"));
+    const input = mounted.includes("INSTALL_TOKEN")
+      ? await readFile(join(secrets, "INSTALL_TOKEN"))
+      : Buffer.alloc(0);
     digest = createHash("sha256").update(input).digest("hex");
     if (failBuild) throw new Error();
+    let discovery: Buffer | undefined;
+    const inventory = join(context, "modules.json");
+    if (existsSync(inventory)) {
+      // Synthetic sources only. Run the real SDK in a separate process
+      // without the management environment, filesystem or network access.
+      const sdk = fileURLToPath(
+        new URL("../../../../packages/jobs/dist/", import.meta.url),
+      );
+      const sourceRoot = join(context, "source");
+      const report = join(output, "tasks.json");
+      await promisify(execFile)(
+        process.execPath,
+        [
+          "--permission",
+          "--allow-fs-read=" + context,
+          "--allow-fs-read=" + sdk,
+          "--allow-fs-read=" +
+            fileURLToPath(
+              new URL(
+                "../../../../packages/jobs/package.json",
+                import.meta.url,
+              ),
+            ),
+          "--allow-fs-read=" +
+            fileURLToPath(new URL("../../../../node_modules", import.meta.url)),
+          "--allow-fs-write=" + report,
+          join(sdk, "discover.js"),
+          inventory,
+          report,
+        ],
+        {
+          cwd: sourceRoot,
+          env: { NODE_ENV: "test" },
+          signal,
+          timeout: 10000,
+          windowsHide: true,
+        },
+      );
+      discovery = await readFile(report);
+    }
     await exportImage(
       output,
       await readFile(join(context, "source/index"), "utf8"),
       retainInput ? { target: "layer", value: input } : undefined,
+      discovery,
     );
     input.fill(0);
   },
@@ -153,6 +209,7 @@ process.on(
       | "continue"
       | {
           id: string;
+          files?: Record<string, string>;
           context?: Parameters<typeof manager.context>[0];
           route?: Parameters<typeof routing.productionTarget>[0];
           scope: ExecutionCommand;
@@ -177,6 +234,7 @@ process.on(
     }
     scanFailure = message.scanFailure;
     if (context) {
+      files = message.files ?? {};
       process.send!({
         id,
         ...(await Effect.runPromise(manager.context(context))),

@@ -203,4 +203,5 @@ export async function extractSource(
       mode: file.executable ? 0o700 : 0o600,
     });
   }
+  return selected.map(([path]) => path.slice(prefix.length));
 }

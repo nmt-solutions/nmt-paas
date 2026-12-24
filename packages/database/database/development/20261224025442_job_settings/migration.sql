@@ -1,0 +1,2 @@
+ALTER TABLE "ProjectServices" ADD COLUMN "jobSettings" jsonb;--> statement-breakpoint
+ALTER TABLE "ProjectServices" ADD CONSTRAINT "only_jobs_have_task_settings" CHECK ("kind" = 'job' OR "jobSettings" IS NULL);

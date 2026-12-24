@@ -65,6 +65,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     url: "",
     digest: "",
     failBuild: false,
+    files: {} as Record<string, string>,
     failServiceStart: false,
     starting: "",
     beforeReady: undefined as
@@ -120,6 +121,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     async context(input: object) {
       const { signature } = await request({
         context: input,
+        files: this.files,
         scanFailure: this.scanFailure,
       });
       return signature ? { signature } : null;

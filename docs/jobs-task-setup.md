@@ -1,5 +1,19 @@
 # Developer task setup and discovery
 
+## Story 36 acceptance boundaries
+
+- The authenticated console is primary. Apply a Jobs build, inspect discovered
+  definitions, change hardware and consumer access, then reload. A failed build
+  must explain how to fix the source and preserve the last good registration.
+  This journey cannot establish isolation on a real host.
+- The public SDK and guest build command exercise ordinary JS and TS exports,
+  helper imports, path containment, validation and JSON byte limits. A separate
+  disposable process with synthetic inputs cannot prove VM containment.
+- The private build adapter checks sealed output against the selected archive
+  and current catalog. The authenticated project API checks persistent owner,
+  source and consumer scope, including stale changes. These checks cannot
+  establish provider approval or task execution.
+
 Approved: **2026-11-10**. This document records the agreed developer experience
 for implementation. The examples describe the intended public SDK contract.
 
@@ -29,6 +43,70 @@ export const greet = task({
 Ordinary JavaScript task modules work too. Customer task implementations do not
 require Effect or NMT's internal coding conventions. First-party SDK internals
 still follow the platform's Effect policy.
+
+### Registration in Story 36
+
+Use the service's normal dependencies and lockfile, including `@nmt/jobs`.
+In **Projects**, save **Source** on the job service. In **Release**, choose
+**Publish job image**. Saving source alone runs nothing. Discovery happens
+during that isolated build and on verified deployed-branch builds. The build
+uses the selected offline install command and runs the optional build script.
+The Jobs SDK reads Node-compatible JS and erasable TypeScript modules
+(`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`). Use imports that resolve on
+the pinned Node runtime. Keep module initialization free of side effects.
+
+IDs start with a letter or digit and can use ASCII letters, digits, dots,
+underscores and dashes, up to 128 characters. A definition takes `id` and
+`run`. The optional `resources` object accepts `profileId`, `scratchBytes`
+and `timeoutSeconds`. The service's **Task** size supplies defaults. Without a
+saved choice, the verified Free profile is used when eligible. The plan sets
+the maximum attempt duration. The only supported `serialization` is `"json"`.
+The SDK's `serialize(value, maxBytes)` checks a lossless JSON round trip and
+the encoded UTF-8 byte count. Registration validates the declared format and
+records the plan's payload, result and checkpoint limits. Only a later
+execution can validate an actual handler result.
+
+The last successful build shows each task, its module, execution limits and
+available sizes. **Authorized consumers** controls which active backends and
+other job services in this project's production environment may call the job
+service. Access starts empty. No access token is issued here. Changes to a
+task's size or consumer access start no work. A failed build keeps the last
+successful definitions visible with their original source. Only the current
+verified selection can change settings.
+
+The trigger and execution examples below describe later stories. Registration
+does not create a runnable job release, accept runs or activate providers.
+
+### Build and verification
+
+Apply the `20261224025442_job_settings` migration with the matching database
+package. The private source broker enumerates the selected archive before
+install or build commands can add files. Only the guest loads task modules.
+The final discovery step has no secret mounts. The broker checks the report
+in the measured final OCI layer against the original paths, catalog and
+hardware evidence before publication. The build record binds definitions to
+the owner, project, environment, service, installation, commit, source digest,
+archive and image. The console uses the last matching publication and cleanup
+evidence. The service keeps versioned consumer choices and task sizes separately.
+Changing the repository, branch, installation or root does not transfer access.
+
+For disposable verification, use the [console setup](console-status-and-logs.md)
+and run these commands at the repository root.
+
+```sh
+npm test --workspace @nmt/jobs
+npm run build --workspace @repo/api-sdk
+npm run build --workspace @repo/database
+npm run test:image-publication --workspace web
+cd apps/web
+npx playwright test test/console/jobs.spec.ts test/console/apply-releases.spec.ts test/console/automatic-releases.spec.ts --workers=1
+```
+
+The fixture runs synthetic modules in a separate Node process and feeds its
+output through the real broker and disposable database. It cannot establish
+Kata containment, an offline production install, registry access or hosted
+GitHub access. The [private build approvals](image-publication.md) and public
+workload gates remain closed.
 
 ## Connect the Jobs service once
 

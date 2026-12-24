@@ -20,6 +20,51 @@ import { publishManifest } from "../src/services/publication/registry";
 import { fetchCommit } from "../src/services/publication/source";
 import { scanRelease } from "../src/services/publication/scanner";
 
+test("sealed job metadata rejects paths outside tasks, caller grants and escaped private inputs", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nmt-job-output-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const marker = Buffer.from("secretmarker");
+  const task = {
+    id: "send",
+    module: "tasks/send.js",
+    exportName: "send",
+    serialization: "json",
+  };
+  async function inspect(input?: string) {
+    await rm(join(root, "cache"), { recursive: true, force: true });
+    const image = await exportImage(
+      root,
+      "clean",
+      undefined,
+      input ? Buffer.from(input) : undefined,
+    );
+    return inspectOutput(
+      root,
+      { archiveLimit: image.bytes, unpackedLimit: image.unpacked },
+      [marker],
+      true,
+    );
+  }
+  await assert.rejects(inspect());
+  for (const change of [
+    { module: "tasks/../other/send.js" },
+    { module: "tasks/node_modules/pkg/task.js" },
+    { consumerIds: ["unauthorized"] },
+    { resources: { cpuMillicores: 10000 } },
+    { serialization: "binary" },
+  ]) {
+    await assert.rejects(
+      inspect(JSON.stringify({ tasks: [{ ...task, ...change }] })),
+    );
+  }
+  const report = JSON.stringify({ tasks: [task] });
+  await assert.rejects(
+    inspect(report.replace("send", "secret\\u006darker")),
+    /Secret detected/,
+  );
+  assert.deepEqual((await inspect(report)).discovery, { tasks: [task] });
+});
+
 test("source extraction selects one directory and rejects ambiguous or escaping entries before writing", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nmt-source-"));
   t.after(() => rm(root, { recursive: true, force: true }));

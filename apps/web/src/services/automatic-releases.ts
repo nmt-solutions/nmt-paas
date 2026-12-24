@@ -210,8 +210,10 @@ const verifyService = Effect.fn("verifyService")(function* (
   push: Receipt,
 ) {
   const source = snapshot.source;
-  if (!source || !snapshot.hardware || source.repoId !== event.repository.id)
-    return;
+  if (!source || source.repoId !== event.repository.id) return;
+  // Jobs can use the evidence-backed Free default. The same runtimeChoice
+  // check as manual Apply still runs under the owner lock below.
+  if (snapshot.kind !== "job" && !snapshot.hardware) return;
   const { createdBy: ownerId, projectId, id: serviceId } = snapshot;
   const scope = { ownerId, projectId, serviceId, environmentId };
   const verified = yield* Effect.tryPromise({

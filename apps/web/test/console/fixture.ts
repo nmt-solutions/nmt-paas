@@ -88,6 +88,7 @@ type ConsoleWorker = {
     | "recovery"
     | "release"
     | "apply"
+    | "jobs"
     | "push"
     | "replacement"
     | "lifecycle"
@@ -123,6 +124,7 @@ export const test = base.extend<object, ConsoleWorker>({
       const integrations = postgresSuite
         ? "capacity"
         : suite === "apply" ||
+            suite === "jobs" ||
             suite === "push" ||
             suite === "replacement" ||
             suite === "lifecycle" ||
@@ -194,6 +196,14 @@ export const test = base.extend<object, ConsoleWorker>({
           }
           if (integrations === "release") {
             const free = review.profiles[0]!;
+            if (suite === "jobs") {
+              review.profiles.push({
+                ...free,
+                workload: "task-attempt",
+                profileId: "small-512",
+                memoryBytes: 512_000_000,
+              });
+            }
             if (
               suite === "replacement" ||
               suite === "lifecycle" ||

@@ -83,6 +83,12 @@ export const ProjectServices = pgTable(
     lastPushId: uuid(),
     hardware: jsonb().$type<ServiceHardware>(),
     hookHardware: jsonb().$type<ServiceHardware>(),
+    jobSettings: jsonb().$type<{
+      revision: string;
+      scope: string;
+      consumers: string[];
+      overrides: { taskId: string; hardware: ServiceHardware }[];
+    }>(),
     retirement: jsonb().$type<{
       environmentId: string;
       pending: ServiceRetirementTask[];
@@ -91,6 +97,10 @@ export const ProjectServices = pgTable(
     createdBy: text().notNull(),
   },
   (service) => [
+    check(
+      "only_jobs_have_task_settings",
+      sql`${service.kind} = 'job' OR ${service.jobSettings} IS NULL`,
+    ),
     check(
       "project_code_service_source",
       sql`${service.kind} <> 'database' OR ${service.source} IS NULL`,

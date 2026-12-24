@@ -1,0 +1,67 @@
+import * as Schema from "effect/Schema";
+
+export const taskId = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+);
+const positive = Schema.Int.check(Schema.isGreaterThan(0));
+export const resources = Schema.Struct({
+  profileId: Schema.optionalKey(taskId),
+  scratchBytes: Schema.optionalKey(positive),
+  timeoutSeconds: Schema.optionalKey(positive),
+});
+
+const modulePath = Schema.String.check(
+  Schema.isMaxLength(4096),
+  Schema.makeFilter(taskModule),
+);
+
+export const definition = Schema.Struct({
+  module: modulePath,
+  exportName: Schema.String.check(
+    Schema.isPattern(/^[a-zA-Z_$][a-zA-Z0-9_$]{0,127}$/),
+  ),
+  id: taskId,
+  resources: Schema.optionalKey(resources),
+  serialization: Schema.Literal("json"),
+});
+
+export const issue = Schema.Literals([
+  "id",
+  "handler",
+  "resources",
+  "serialization",
+  "options",
+  "import",
+]);
+export const report = Schema.Union([
+  Schema.Struct({ tasks: Schema.Array(definition) }),
+  Schema.Struct({ error: issue, module: modulePath }),
+]);
+
+const excluded = new Set([
+  "node_modules",
+  "vendor",
+  "dist",
+  "build",
+  "out",
+  "coverage",
+  "generated",
+  "__generated__",
+  "target",
+]);
+
+// Use the original service-relative archive names. Install and build scripts
+// cannot add discovery roots by writing generated JS alongside the sources.
+export function taskModule(name: string) {
+  const parts = name.split("/");
+  return (
+    parts[0] === "tasks" &&
+    !parts.some(
+      (part) =>
+        !part || part.startsWith(".") || excluded.has(part.toLowerCase()),
+    ) &&
+    !/[\\:\p{Cc}]/u.test(name) &&
+    !/\.(d|generated|gen|min)\.[cm]?[jt]s$/.test(name) &&
+    /\.[cm]?[jt]s$/.test(name)
+  );
+}
