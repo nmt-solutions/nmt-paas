@@ -15,6 +15,7 @@ import {
 } from "@repo/database/drizzle-orm";
 import {
   GithubAppInstallations as installations,
+  JobReleases,
   ProjectServices as services,
   Projects,
   ResourceStarts as starts,
@@ -27,6 +28,11 @@ import activation from "../config/activation.json";
 import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
+import {
+  currentJobRelease,
+  publishJobRelease,
+  releaseBuild,
+} from "./job-releases";
 import {
   jobRegistration,
   updateTaskSettings,
@@ -498,16 +504,7 @@ async function reviewRelease(
   // A prior publication still requires the existing compatibility review
   // even if its task metadata or independent cleanup evidence is missing.
   const [published] = await tx
-    .select({
-      release: starts.release,
-      confirmed: sql<boolean>`
-        ${starts.execution}->>'state' = 'stopped'
-        and ${starts.execution}->>'cleanupReceipt' is not null
-        and ${starts.release}->>'id' = ${starts.requestId}::text
-        and ${starts.release}->'provenance'->>'outcome' = 'published'
-        and ${starts.release}->'provenance'->'receipt' = ${starts.execution}->'publication'
-      `,
-    })
+    .select({ release: starts.release })
     .from(starts)
     .where(
       and(
@@ -547,8 +544,11 @@ async function reviewRelease(
   }
   const holds = await compatibilityHolds(tx, ownerId, environmentId, service);
   const job = service.kind === "job";
+  const confirmed = job ? await currentJobRelease(tx, scope) : undefined;
   const requiresForce =
-    holds.length > 0 || ((job || service.kind === "backend") && !!previous);
+    holds.length > 0 ||
+    !!confirmed ||
+    ((job || service.kind === "backend") && !!previous);
   if (requiresForce) {
     warnings.push(
       job
@@ -566,6 +566,7 @@ async function reviewRelease(
       inputs,
       installationId,
       previous?.id,
+      ...(job ? [confirmed?.releaseId] : []),
       service.kind,
       service.lastPushId,
       serving?.id,
@@ -578,7 +579,7 @@ async function reviewRelease(
   return {
     inputs,
     installationId,
-    confirmed: published?.confirmed ? previous : null,
+    confirmed,
     target,
     apps,
     lifecycle,
@@ -1003,6 +1004,7 @@ export async function queueImage(
   service: Service,
   image: string,
   evidence: unknown,
+  currentPlan: string,
 ) {
   const release = build.release;
   const hardware = runtimeChoice(service, build.plan, evidence);
@@ -1010,12 +1012,25 @@ export async function queueImage(
     !release ||
     release.supersededBy ||
     (release.push && service.lastPushId !== release.id) ||
-    release.buildOnly ||
     release.provenance?.outcome !== "published" ||
     release.provenance.receipt?.image !== image ||
     release.provenance.port !== selectedAppPort(service) ||
     !hardware ||
-    selection(service) !== release.sourceDigest ||
+    selection(service) !== release.sourceDigest
+  )
+    return;
+  if (service.kind === "job") {
+    const access = await releaseAccess(tx, build);
+    if (
+      currentPlan !== build.plan ||
+      release.installationId !== access.installationId ||
+      !isDeepStrictEqual(release.buildInputs, access.inputs)
+    )
+      return;
+    return publishJobRelease(tx, build, service);
+  }
+  if (
+    release.buildOnly ||
     (service.kind !== "frontend" && service.kind !== "backend")
   )
     return;
@@ -1044,6 +1059,8 @@ export async function queueImage(
     evidence,
   );
 }
+
+const publicationFailures = ["secret", "invalid", "image", "unconfirmed"];
 
 function publicationStatus(build: Start) {
   const source = build.release!;
@@ -1081,12 +1098,7 @@ function publicationStatus(build: Start) {
     outcome === "selected";
   const allowanceDenied =
     build.state === "rejected" && build.reason === "allowance";
-  const publicationFailed = [
-    "secret",
-    "invalid",
-    "image",
-    "unconfirmed",
-  ].includes(outcome);
+  const publicationFailed = publicationFailures.includes(outcome);
   return {
     releaseId: source.id,
     automatic: !!source.push,
@@ -1146,6 +1158,7 @@ async function pushHistory(
   tx: Tx,
   target: ReturnType<typeof and>,
   status: string,
+  job: boolean,
   buildId?: string,
   servingId?: string,
 ) {
@@ -1158,8 +1171,11 @@ async function pushHistory(
       superseded: sql<boolean>`${starts.release}->>'supersededBy' is not null`,
       cancelled: sql<boolean>`${starts.execution} is null or ${starts.execution}->>'stopRequested' = 'true'`,
       published: sql<boolean>`${starts.execution}->'publication'->>'image' is not null`,
+      outcome: sql<string>`${starts.release}->'provenance'->>'outcome'`,
+      version: JobReleases.version,
     })
     .from(starts)
+    .leftJoin(JobReleases, releaseBuild)
     .where(
       and(
         target,
@@ -1179,17 +1195,109 @@ async function pushHistory(
         label = status;
       else if (push.superseded) label = "Superseded";
       else if (push.requestId === servingId) label = "Serving";
-      else if (push.published) label = "Published";
+      else if (push.published)
+        label = job && !push.version ? "Release not applied" : "Published";
       else if (push.state === "reserved") label = "Checking source";
       else if (push.state === "waiting") label = "Waiting for capacity";
       else if (push.state === "expired") label = "Wait expired";
       else if (push.state === "rejected" && push.reason === "allowance")
         label = "Allowance exhausted";
       else if (push.state === "released" && push.cancelled) label = "Cancelled";
+      else if (
+        job &&
+        push.state === "released" &&
+        (push.outcome === "publishing" ||
+          publicationFailures.includes(push.outcome))
+      ) {
+        label = "Publication failed";
+      }
       return { requestId: push.requestId, commit: push.commit, label };
     }),
   };
 }
+
+export const JobHistoryTarget = Schema.Struct({
+  projectId: ProjectId,
+  serviceId: uuid,
+});
+
+function jobOutcome(build: Start, version?: number) {
+  if (version) return "Version " + version;
+  if (build.release?.supersededBy) return "Superseded";
+  if (build.state === "expired") return "Wait expired";
+  if (build.state === "rejected") {
+    return build.reason === "allowance"
+      ? "Allowance exhausted"
+      : "Build rejected";
+  }
+  if (!build.execution || build.execution.stopRequested) return "Cancelled";
+  if (build.execution.publication) return "Release not applied";
+  return publicationStatus(build)?.publicationFailed
+    ? "Publication failed"
+    : "Build failed";
+}
+
+// Load full implementation identities only when the owner opens history.
+export const jobHistory = Effect.fn("jobHistory")(function* (
+  ownerId: string,
+  target: typeof JobHistoryTarget.Type,
+) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const project = await lockProject(tx, ownerId, target.projectId);
+        const [service] = await tx
+          .select({ id: services.id })
+          .from(services)
+          .where(and(owned(ownerId, target), eq(services.kind, "job")));
+        if (!service) throw new ProjectUnavailable();
+        const rows = await tx
+          .select({ build: starts, published: JobReleases })
+          .from(starts)
+          .leftJoin(JobReleases, releaseBuild)
+          .where(
+            and(
+              eq(starts.ownerId, ownerId),
+              eq(starts.projectId, project.id),
+              eq(starts.serviceId, service.id),
+              eq(starts.environmentId, project.environmentId),
+              eq(starts.workload, "build"),
+              sql`${starts.state} in ('released', 'rejected', 'expired')`,
+              sql`${starts.release}->>'id' = ${starts.requestId}::text`,
+            ),
+          )
+          .orderBy(desc(starts.createdAt), desc(starts.requestId))
+          .limit(20);
+        return rows.map(({ build, published }) => {
+          const code = published?.implementation;
+          const provenance = publicationStatus(build);
+          return {
+            releaseId: build.requestId,
+            createdAt: build.createdAt,
+            automatic: !!build.release?.push,
+            label: jobOutcome(build, published?.version),
+            held: !!build.release?.compatibilityHold,
+            repository: code?.repository ?? provenance?.repository,
+            branch: code?.branch ?? provenance?.branch,
+            commit: code?.commit ?? build.release!.commit,
+            sourceDigest: code?.sourceDigest ?? build.release!.sourceDigest,
+            archive: code?.archive ?? provenance?.archive,
+            image: code?.image ?? provenance?.image,
+            root: code?.registration.rootDirectory,
+            tasks: code?.registration.tasks.map(
+              ({ id, module, exportName }) => ({
+                id,
+                module,
+                exportName,
+              }),
+            ),
+          };
+        });
+      }),
+    catch: (cause) =>
+      cause instanceof ProjectUnavailable ? cause : new DefinitionUnavailable(),
+  });
+});
 
 export const changeTaskSettings = Effect.fn("changeTaskSettings")(function* (
   ownerId: string,
@@ -1331,10 +1439,14 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             else status = "Checking readiness";
           } else if (current === build) {
             if (run?.publication) {
-              status =
-                service.kind === "job"
-                  ? "Job image published"
-                  : "Image ready · Service unchanged";
+              if (service.kind === "job") {
+                status =
+                  confirmed?.releaseId === current.item.requestId
+                    ? "Job image published"
+                    : jobOutcome(current.item);
+              } else {
+                status = "Image ready · Service unchanged";
+              }
             } else if (
               run?.stopRequested ||
               (current.item.state === "released" && !run)
@@ -1370,6 +1482,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           tx,
           target,
           status,
+          proposal.job,
           build?.item.requestId,
           serving?.id,
         );

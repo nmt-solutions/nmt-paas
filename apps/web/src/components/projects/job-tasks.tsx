@@ -61,8 +61,8 @@ export function JobTasks({
       className="grid min-w-0 gap-3 border-t pt-3 wrap-anywhere"
     >
       <h3 className="font-medium">
-        {tasks.length} {tasks.length === 1 ? "task" : "tasks"} from the last
-        successful build
+        {tasks.length} {tasks.length === 1 ? "task" : "tasks"} in version{" "}
+        {registration.version}
       </h3>
       {tasks.map((task) => {
         const selected = choices.findIndex(
@@ -117,8 +117,11 @@ export function JobTasks({
           </div>
         );
       })}
-      {target ? (
-        <fieldset disabled={change.isPending} className="grid min-w-0 gap-1">
+      {(target || consumers.length > 0) && (
+        <fieldset
+          disabled={!target || change.isPending}
+          className="grid min-w-0 gap-1"
+        >
           <legend className="mb-1 font-medium">Allow calls from</legend>
           {!consumers.length && (
             <p className="text-muted-foreground">
@@ -137,6 +140,7 @@ export function JobTasks({
                   className="size-4 shrink-0 accent-primary"
                   checked={consumer.enabled}
                   onChange={(event) =>
+                    target &&
                     change.mutate({
                       ...target,
                       consumerId: consumer.id,
@@ -158,7 +162,8 @@ export function JobTasks({
           })}
           {change.isError && <p role="alert">{change.error.message}</p>}
         </fieldset>
-      ) : (
+      )}
+      {!target && (
         <p className="text-muted-foreground">
           Build the current source to edit task settings.
         </p>
@@ -169,8 +174,17 @@ export function JobTasks({
           <p>
             {registration.repository} · {registration.branch} ·{" "}
             {registration.rootDirectory || "/"} ·{" "}
-            <code>{registration.commit.slice(0, 8)}</code>
+            <code>{registration.commit}</code>
           </p>
+          <span>
+            Release ID <code>{registration.releaseId}</code>
+          </span>
+          <span>
+            Source archive <code>{registration.archive}</code>
+          </span>
+          <span>
+            Image <code>{registration.image}</code>
+          </span>
           <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-1">
             {tasks.map((task) => (
               <div key={task.id} className="col-span-2 grid grid-cols-subgrid">

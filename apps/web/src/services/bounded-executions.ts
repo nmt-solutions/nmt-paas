@@ -1945,8 +1945,15 @@ const deliver = Effect.fn("deliverExecution")(function* (
         );
       }
     }
-    if (publication && request.release && releasesEnabled) {
-      await queueImage(tx, request, service, publication.image, evidence);
+    if (publication && released?.release && releasesEnabled) {
+      await queueImage(
+        tx,
+        released,
+        service,
+        publication.image,
+        evidence,
+        account.plan,
+      );
     }
   });
 });

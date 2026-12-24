@@ -12,6 +12,7 @@ import { archive, exportImage } from "../release-archive";
 import { localRegistry } from "../release-registry";
 import { readArchive } from "../../src/services/publication/archive";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
+import type { PinOperation } from "./release-fixture";
 
 // The disposable broker owns its own signing keys. Only public pins enter
 // the temporary console configuration.
@@ -209,6 +210,7 @@ process.on(
       | "continue"
       | {
           id: string;
+          operation?: PinOperation;
           files?: Record<string, string>;
           context?: Parameters<typeof manager.context>[0];
           route?: Parameters<typeof routing.productionTarget>[0];
@@ -225,6 +227,40 @@ process.on(
       return;
     }
     const { id, context, scope } = message;
+    if (message.operation) {
+      const operation = message.operation;
+      const rollback = new Error("Rollback");
+      try {
+        const { database } = await import("@repo/database");
+        const jobs: typeof import("../../src/services/task-release-pins") =
+          await import(
+            pathToFileURL(resolve("src/services/task-release-pins.ts")).href
+          );
+        const pin = await database.transaction(async (tx) => {
+          if (operation.action === "read") {
+            return Effect.runPromise(jobs.readTaskRelease(tx, operation.input));
+          }
+          const result = await Effect.runPromise(
+            jobs.pinTaskRelease(tx, operation.input),
+          );
+          if (operation.action === "rollback") throw rollback;
+          return result;
+        });
+        process.send!({ id, pin });
+      } catch (error) {
+        const failure =
+          error instanceof Error && "reason" in error
+            ? error.reason
+            : error instanceof Error
+              ? error.name
+              : "Unknown";
+        process.send!({
+          id,
+          failure: error === rollback ? "Rollback" : failure,
+        });
+      }
+      return;
+    }
     if (message.route) {
       const target = await Effect.runPromise(
         routing.productionTarget(message.route),
