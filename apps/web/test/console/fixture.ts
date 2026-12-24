@@ -1,5 +1,5 @@
 import { signingKey } from "../../../../tests/node-credentials.mjs";
-import { test as base, chromium, type Page } from "@playwright/test";
+import { test as base, chromium, expect, type Page } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { fork } from "node:child_process";
@@ -569,6 +569,38 @@ export async function openConsole(page: Page, origin: string) {
   await page
     .getByRole("link", { name: "Open console" })
     .click({ timeout: 15_000 });
+}
+
+// Advance only the disposable delivery clock. A fresh notification must
+// be consumed without issuing a guest, even after the server restarts.
+export async function deliverWhileHeld(app: ConsoleFixture, runId: string) {
+  const { tasks, db, host } = app;
+  if (!tasks) throw new Error("Task queue unavailable");
+  const assigned = host.releases.assigned.size;
+  await tasks.drain();
+  await db.query('UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1', [
+    runId,
+  ]);
+  await expect.poll(async () => !!(await tasks.getJob(runId))).toBe(true);
+  await tasks.resume();
+  await expect.poll(async () => !!(await tasks.getJob(runId))).toBe(false);
+  await tasks.pause();
+  expect(host.releases.assigned.size).toBe(assigned);
+  expect(host.workload.vms.size).toBe(0);
+}
+
+// Only the disposable test database models the result of a later review.
+// Keep exercising the original pinned guest after the hold is lifted.
+export async function simulateReview(db: PGlite, runId: string) {
+  await db.query(
+    `UPDATE "ResourceStarts" b SET release=b.release-'compatibilityHold'
+     FROM "TaskReleasePins" p WHERE p."runId"=$1
+       AND b."ownerId"=p."ownerId" AND b."requestId"=p."releaseId"`,
+    [runId],
+  );
+  await db.query('UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1', [
+    runId,
+  ]);
 }
 
 export async function signIn(page: Page, origin: string) {

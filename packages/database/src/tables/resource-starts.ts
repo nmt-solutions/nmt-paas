@@ -211,6 +211,7 @@ export type SourceRelease = {
   compatibilityHold?: {
     id: string;
     dependencies: Record<string, string>;
+    jobRelease?: { releaseId: string; version: number };
   };
   apply?: {
     decision: "apply" | "acknowledge" | "force";
@@ -409,6 +410,31 @@ export const JobReleases = pgTable(
     }).onDelete("cascade"),
     uniqueIndex("job_service_version").on(release.serviceId, release.version),
     check("job_version_positive", sql`${release.version} > 0`),
+  ],
+);
+
+// One email per successful publication, even when many runs share a pin.
+// Resolve the owner's current mailbox at delivery. No task data is needed.
+export const JobReviewEmailOutbox = pgTable(
+  "JobReviewEmailOutbox",
+  {
+    ownerId: text().notNull(),
+    releaseId: uuid().notNull(),
+    heldReleaseIds: uuid().array().notNull(),
+    createdAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (email) => [
+    primaryKey({ columns: [email.ownerId, email.releaseId] }),
+    foreignKey({
+      columns: [email.ownerId, email.releaseId],
+      foreignColumns: [JobReleases.ownerId, JobReleases.releaseId],
+    }).onDelete("cascade"),
+    check(
+      "job_review_older_releases",
+      sql`cardinality(${email.heldReleaseIds}) > 0 and ${email.releaseId} <> all(${email.heldReleaseIds})`,
+    ),
   ],
 );
 

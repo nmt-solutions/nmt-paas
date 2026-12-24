@@ -43,7 +43,7 @@ function runLabel(run: RecentRun) {
   if (run.status === "running" && run.attempts.at(-2)?.decision === "resume")
     return "Resumed";
   if (run.status === "expired") return runLabels.expired;
-  if (run.retryHold) return "Retry paused";
+  if (run.retryHold) return run.attempts.length ? "Retry paused" : "Paused";
   if (run.state === "queued" && run.attempts.length) return "Retry queued";
   return runLabels[run.status];
 }
@@ -93,6 +93,18 @@ function AttemptTime({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
 }
 
+function HoldNotice({ run }: { run: RecentRun }) {
+  const hold = run.retryHold ?? run.hookHold;
+  if (!hold) return null;
+  if (hold === "allowance") return <span>Compute allowance used up</span>;
+  return (
+    <span className="text-muted-foreground">
+      Compatibility review needed
+      {run.heldByVersion && ` · Version ${run.heldByVersion} was published`}
+    </span>
+  );
+}
+
 function AttemptHistory({ run }: { run: RecentRun }) {
   const latest = run.attempts.at(-1);
   if (!latest) return null;
@@ -105,14 +117,11 @@ function AttemptHistory({ run }: { run: RecentRun }) {
     <>
       {run.status === "waiting" && latest.resumeAt && (
         <span>
-          Hardware released · Eligible from{" "}
+          Hardware released ·{" "}
+          {run.retryHold ? "Scheduled for" : "Eligible from"}{" "}
           <AttemptTime value={latest.resumeAt} />
         </span>
       )}
-      {run.retryHold === "compatibility" && (
-        <span>Compatibility review needed</span>
-      )}
-      {run.retryHold === "allowance" && <span>Compute allowance used up</span>}
       {waiting && !run.retryHold && (
         <span>
           Eligible from <AttemptTime value={waiting} />
@@ -142,10 +151,7 @@ function HookHistory({ run }: { run: RecentRun }) {
       <span>
         {title} · {runLabels[run.hookState]}
       </span>
-      {run.hookHold === "compatibility" && (
-        <span>Compatibility review needed</span>
-      )}
-      {run.hookHold === "allowance" && <span>Compute allowance used up</span>}
+      <HoldNotice run={run} />
       {run.hookState === "queued" && !run.hookHold && latest?.retryAt && (
         <span>
           Eligible from <AttemptTime value={latest.retryAt} />
@@ -513,6 +519,7 @@ export function JobTasks({
                 <span>
                   {run.taskId} · {runLabel(run)} · Version {run.version}
                 </span>
+                {run.retryHold && <HoldNotice run={run} />}
                 {run.accessRevoked && (
                   <span className="text-muted-foreground">
                     Task access revoked

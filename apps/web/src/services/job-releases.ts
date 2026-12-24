@@ -1,9 +1,18 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import type { database } from "@repo/database";
-import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  aliasedTable,
+  and,
+  desc,
+  eq,
+  inArray,
+  lt,
+  sql,
+} from "@repo/database/drizzle-orm";
 import {
   JobReleases as releases,
+  JobReviewEmailOutbox,
   TaskRuns as runs,
   TaskSchedules as schedules,
   TaskAttempts as attempts,
@@ -81,17 +90,18 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
     (${starts.execution}->>'taskGraceUntil')::bigint + ${confirmationMs}::bigint
       <= extract(epoch from statement_timestamp()) * 1000
   )`;
-  const hold = sql`case when exists (
-    select 1 from "ResourceStarts" build
-    where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
-      and build.release->'compatibilityHold' is not null
-    ) then 'compatibility'
+  const build = aliasedTable(starts, "pinnedBuild");
+  const review = sql`${build.release}->'compatibilityHold'`;
+  const hold = sql`case when ${review} is not null then 'compatibility'
     when ${computeExhaustedFor(runs.ownerId)} then 'allowance' end`;
   return tx
     .select({
       id: runs.runId,
       taskId: pins.taskId,
       version: releases.version,
+      heldByVersion: sql<
+        number | null
+      >`(${review}->'jobRelease'->>'version')::integer`,
       deadline: runs.deadline,
       scheduledFor: runs.scheduledFor,
       state: runs.state,
@@ -146,7 +156,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         and ${starts.execution}->>'taskOutcome' is distinct from 'succeeded'`,
       retryLimit: runs.retryLimit,
       retryHold: sql<"compatibility" | "allowance" | null>`case
-        when ${runs.state}='queued' and ${beforeDeadline} and ${attempts.decision} in ('retry','resume') then
+        when ${runs.state}='queued' and ${beforeDeadline} then
           ${hold}
         end`,
       // A run can wait 10,000 times. Bound the polling response and load
@@ -209,6 +219,17 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         eq(releases.ownerId, pins.ownerId),
         eq(releases.releaseId, pins.releaseId),
         eq(releases.serviceId, runs.serviceId),
+      ),
+    )
+    .leftJoin(
+      build,
+      and(
+        eq(build.ownerId, runs.ownerId),
+        eq(build.requestId, pins.releaseId),
+        eq(build.serviceId, runs.serviceId),
+        eq(build.projectId, runs.projectId),
+        eq(build.environmentId, runs.environmentId),
+        eq(build.workload, "build"),
       ),
     )
     .leftJoin(
@@ -277,6 +298,69 @@ export async function currentJobRelease(tx: Tx, scope: Scope) {
   return row && { ...row.release, held: row.held };
 }
 
+// Include running guests because their signed stop can still queue a retry,
+// checkpoint resume or hook. Only future assignments consult the hold.
+async function holdOlderRuns(tx: Tx, build: Start, version: number) {
+  const { ownerId, projectId, environmentId, serviceId, requestId } = build;
+  const affected = tx
+    .select({ releaseId: pins.releaseId })
+    .from(runs)
+    .innerJoin(
+      pins,
+      and(eq(pins.ownerId, runs.ownerId), eq(pins.runId, runs.runId)),
+    )
+    .innerJoin(
+      releases,
+      and(
+        eq(releases.ownerId, pins.ownerId),
+        eq(releases.releaseId, pins.releaseId),
+        eq(releases.serviceId, serviceId),
+        lt(releases.version, version),
+      ),
+    )
+    .where(
+      and(
+        eq(runs.ownerId, ownerId),
+        eq(runs.projectId, projectId),
+        eq(runs.environmentId, environmentId),
+        eq(runs.serviceId, serviceId),
+        sql`(${runs.state} <> 'terminal' or ${runs.hookState} in ('queued', 'running'))`,
+        sql`${runs.deadline} > statement_timestamp() and not (${inputExpired})`,
+      ),
+    );
+
+  const heldReleases = await tx
+    .update(starts)
+    .set({
+      release: sql`jsonb_set(${starts.release}, '{compatibilityHold}', jsonb_build_object(
+        'id', gen_random_uuid(),
+        'jobRelease', jsonb_build_object('releaseId', ${requestId}::uuid, 'version', ${version}::integer),
+        'dependencies', coalesce(${starts.release}->'apiDependencies', '{}'::jsonb)
+          || coalesce(${starts.release}->'compatibilityHold'->'dependencies', '{}'::jsonb)
+      ))`,
+    })
+    .where(
+      and(
+        eq(starts.ownerId, ownerId),
+        eq(starts.projectId, projectId),
+        eq(starts.environmentId, environmentId),
+        eq(starts.serviceId, serviceId),
+        eq(starts.workload, "build"),
+        eq(starts.state, "released"),
+        inArray(starts.requestId, affected),
+      ),
+    )
+    .returning({ id: starts.requestId });
+
+  if (heldReleases.length) {
+    await tx.insert(JobReviewEmailOutbox).values({
+      ownerId,
+      releaseId: requestId,
+      heldReleaseIds: heldReleases.map((item) => item.id),
+    });
+  }
+}
+
 // Called under the project, account and service locks. The broker can finish
 // before cleanup or a newer push. Only the signed terminal observation can
 // turn its staged task report into the next immutable service version.
@@ -316,27 +400,33 @@ export async function publishJobRelease(
     .where(and(eq(starts.ownerId, ownerId), eq(starts.requestId, requestId)));
   if (!budget || budget.exhausted) return;
   const previous = await currentJobRelease(tx, build);
-  await tx.insert(releases).values({
-    ownerId,
-    releaseId: requestId,
-    serviceId,
-    version: (previous?.version ?? 0) + 1,
-    implementation: {
-      repoId: release.repoId,
-      installationId: release.installationId,
-      repository: proof.repository,
-      branch: proof.branch,
-      commit: release.commit,
-      sourceDigest: release.sourceDigest,
-      archive: proof.archive,
-      image: execution.publication.image,
-      settingsScope: jobSettingsScope(
-        service,
-        environmentId,
-        release.installationId,
-        source,
-      ),
-      registration: proof.registration,
-    },
-  });
+  const version = (previous?.version ?? 0) + 1;
+  const [published] = await tx
+    .insert(releases)
+    .values({
+      ownerId,
+      releaseId: requestId,
+      serviceId,
+      version,
+      implementation: {
+        repoId: release.repoId,
+        installationId: release.installationId,
+        repository: proof.repository,
+        branch: proof.branch,
+        commit: release.commit,
+        sourceDigest: release.sourceDigest,
+        archive: proof.archive,
+        image: execution.publication.image,
+        settingsScope: jobSettingsScope(
+          service,
+          environmentId,
+          release.installationId,
+          source,
+        ),
+        registration: proof.registration,
+      },
+    })
+    .onConflictDoNothing({ target: [releases.ownerId, releases.releaseId] })
+    .returning({ id: releases.releaseId });
+  if (published && previous) await holdOlderRuns(tx, build, version);
 }

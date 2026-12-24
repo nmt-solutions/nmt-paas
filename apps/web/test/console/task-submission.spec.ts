@@ -125,7 +125,8 @@ test("an owner submits a task and can find the queued run after reload", async (
   await page.reload();
   await button("Release Reports").click();
   await expect(runs).toContainText(runId);
-  await expect(runs).toContainText("greet · Queued · Version 1");
+  await expect(runs).toContainText("greet · Paused · Version 1");
+  await expect(runs).toContainText("Compatibility review needed");
   await test.step("a foreign definition and forged callers cannot submit", async () => {
     const foreign = crypto.randomUUID();
     await db.query(

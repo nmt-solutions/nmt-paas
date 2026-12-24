@@ -2,9 +2,101 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
-import { db, published } from "./task-submission-fixture";
+import { db, published, stageJobRelease } from "./task-submission-fixture";
 
 const { submitTask } = await import("../src/services/task-submission");
+
+test("one job publication commits one review email for the owner and only the affected releases", async () => {
+  const job = await published();
+  const { ownerId, input, target, releaseId } = job;
+  const sibling = await published(ownerId, 256000, target);
+  const other = await published();
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  await Effect.runPromise(
+    submitTask(ownerId, { ...input, idempotencyKey: "second" }),
+  );
+  await Effect.runPromise(
+    submitTask(ownerId, { ...sibling.input, idempotencyKey: "sibling" }),
+  );
+  const otherRun = await Effect.runPromise(
+    submitTask(other.ownerId, other.input),
+  );
+  const { readTaskRelease } = await import("../src/services/task-release-pins");
+  const { database } = await import("@repo/database");
+  const pin = () =>
+    database.transaction((tx) =>
+      Effect.runPromise(
+        readTaskRelease(tx, { ...target, ownerId, runId: run.id }),
+      ),
+    );
+  const original = await pin();
+  assert.equal(original?.held, false);
+  const next = await stageJobRelease(job);
+
+  // A local sink reads only the durable mail requests, never a guest payload.
+  async function mailbox() {
+    const result = await db.query<{
+      ownerId: string;
+      releaseId: string;
+      heldReleaseIds: string[];
+    }>(
+      `SELECT "ownerId","releaseId","heldReleaseIds" FROM "JobReviewEmailOutbox"
+       WHERE "ownerId" IN ($1,$2) ORDER BY "releaseId"`,
+      [ownerId, other.ownerId],
+    );
+    return result.rows;
+  }
+
+  const failed = await stageJobRelease(job);
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution-'publication'
+     WHERE "ownerId"=$1 AND "requestId"=$2`,
+    [ownerId, failed.requestId],
+  );
+  await failed.publish();
+  assert.deepEqual(await pin(), original);
+  assert.deepEqual(await mailbox(), []);
+
+  await assert.rejects(
+    next.publish(() => {
+      throw new Error("Lost before commit");
+    }),
+    /Lost before commit/,
+  );
+  assert.deepEqual(await pin(), original);
+  assert.deepEqual(await mailbox(), []);
+
+  await Promise.all([next.publish(), next.publish()]);
+  assert.deepEqual(await pin(), { ...original, held: true });
+  assert.deepEqual(await mailbox(), [
+    { ownerId, releaseId: next.requestId, heldReleaseIds: [releaseId] },
+  ]);
+  const latest = await Effect.runPromise(
+    submitTask(ownerId, {
+      ...input,
+      idempotencyKey: "third",
+    }),
+  );
+  assert.equal(latest.version, 2);
+  const third = await stageJobRelease(job);
+  await third.publish();
+  await next.publish();
+  const emails = await mailbox();
+  assert.equal(emails.length, 2);
+  const review = emails.find((email) => email.releaseId === third.requestId);
+  assert.equal(review?.ownerId, ownerId);
+  assert.deepEqual(
+    [...review.heldReleaseIds].sort(),
+    [releaseId, next.requestId].sort(),
+  );
+  assert.deepEqual(await Effect.runPromise(submitTask(ownerId, input)), run);
+
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  await Effect.runPromise(cancelTask(other.ownerId, { runId: otherRun.id }));
+  const unrelated = await stageJobRelease(other);
+  await unrelated.publish();
+  assert.deepEqual(await mailbox(), emails);
+});
 
 test("a new pin requires a safe policy within the current plan even after a downgrade", async () => {
   for (const [plan, limit] of [

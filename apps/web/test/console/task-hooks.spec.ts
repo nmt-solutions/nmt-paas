@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openConsole, test } from "./fixture";
+import { deliverWhileHeld, openConsole, simulateReview, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 
@@ -75,27 +75,9 @@ test("the owner sees independent failure and cancellation hooks through holds an
   await expect(latest).toContainText("Cancellation hook · Queued");
   await expect(latest).toContainText("Compute allowance used up");
 
-  // Advance only the disposable transport clock. Observe a delivery
-  // complete under each hold, with no guest or assignment.
-  async function deliverWhileHeld() {
-    await tasks!.drain();
-    await db.query(
-      'UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1',
-      [id],
-    );
-    await expect.poll(async () => !!(await tasks!.getJob(id))).toBe(true);
-    await tasks!.resume();
-    await expect.poll(async () => !!(await tasks!.getJob(id))).toBe(false);
-    await tasks!.pause();
-    expect(host.releases.assigned.size).toBe(2);
-    expect(host.workload.vms.size).toBe(0);
-  }
-  await deliverWhileHeld();
-  await db.exec(`UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb
-    WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1);
-    UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"='user_capacity'`);
-  await expect(latest).toContainText("Compatibility review needed");
-  await deliverWhileHeld();
+  await deliverWhileHeld(consoleApp, id);
+  await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0
+    WHERE "ownerId"='user_capacity'`);
 
   // Version two would succeed. Recovery must still invoke version one.
   await refresh();
@@ -107,6 +89,8 @@ test("the owner sees independent failure and cancellation hooks through holds an
   await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
     timeout: 25000,
   });
+  await expect(latest).toContainText("Compatibility review needed");
+  await deliverWhileHeld(consoleApp, id);
   await page.goto("about:blank");
   const restarted = await consoleApp.restart();
   await page.goto(restarted + "/projects");
@@ -114,8 +98,8 @@ test("the owner sees independent failure and cancellation hooks through holds an
   await expect(latest).toContainText(id);
   await expect(latest).toContainText("Compatibility review needed");
   await refresh();
-  await db.exec(`UPDATE "ResourceStarts" SET release=release-'compatibilityHold'
-    WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1)`);
+  await deliverWhileHeld(consoleApp, id);
+  await simulateReview(db, id);
   await tasks!.resume();
   await expect(latest).toContainText("Cancellation hook · Failed", {
     timeout: 55000,

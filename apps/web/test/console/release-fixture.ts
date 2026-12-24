@@ -146,6 +146,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     productionTarget,
     assigned,
     taskDependencyDown: false,
+    deferTaskResults: false,
     loseTaskReply: false,
     beforeTaskReply: undefined as (() => Promise<void>) | undefined,
     beforeTaskStop: undefined as (() => Promise<void>) | undefined,
@@ -170,7 +171,10 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         guest.generation !== scope.generation
       )
         throw new Error("Stale task");
-      if (!assignment) return outputs.get(guest.executionId);
+      if (!assignment) {
+        if (this.deferTaskResults) return;
+        return outputs.get(guest.executionId);
+      }
       if (assigned.has(guest.executionId))
         throw new Error("Repeated assignment");
       assigned.add(guest.executionId);
