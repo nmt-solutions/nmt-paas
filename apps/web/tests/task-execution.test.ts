@@ -1,20 +1,12 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:http";
 import { test, type TestContext } from "node:test";
-import { json } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
-import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
-import {
-  signingKey,
-  fixtureChallenge,
-} from "../../../tests/node-credentials.mjs";
-import { testNode } from "../../../tests/preflight-fixture";
-import evidence from "../src/config/hardware-evidence.json";
-import { fixtureEvidence } from "../test/hardware-evidence";
+import { signingKey } from "../../../tests/node-credentials.mjs";
+import { machine } from "./task-machine.fixture";
+import type { ReplicaRequest } from "./task-worker.fixture";
 import { taskRedis } from "../test/task-redis";
 import {
   db,
@@ -46,30 +38,151 @@ async function changeCompatibility(
   );
 }
 
+function launchWorker(
+  hostId: string,
+  redis: Awaited<ReturnType<typeof taskRedis>>,
+) {
+  const { host, port, password } = redis.connection;
+  return fork(new URL("./task-worker.fixture.ts", import.meta.url), [hostId], {
+    execArgv: ["--import", "./tests/server-only.mjs", "--import", "tsx"],
+    env: {
+      AUTH_TEST_DATABASE_URL: process.env.AUTH_TEST_DATABASE_URL,
+      REDIS_HOST: host,
+      REDIS_PORT: String(port),
+      REDIS_PASSWORD: password,
+      NODE_SIGNING_KEY: signingKey,
+      API_BASE_URL: process.env.API_BASE_URL,
+      NODE_ENV: "test",
+    },
+  });
+}
+
+async function untilReady(check: () => Promise<boolean>) {
+  for (let i = 0; i < 300; i++) {
+    if (await check()) return;
+    await delay(100);
+  }
+  assert.fail("Worker did not reach the expected state");
+}
+
+async function replica(
+  cleanup: AsyncDisposableStack,
+  hostId: string,
+  redis: Awaited<ReturnType<typeof taskRedis>>,
+) {
+  const worker = launchWorker(hostId, redis);
+  const exited = once(worker, "exit");
+  async function crash() {
+    if (worker.connected) worker.kill("SIGKILL");
+    await exited;
+  }
+  cleanup.defer(crash);
+  async function reply() {
+    const [message] = await once(worker, "message", {
+      signal: AbortSignal.timeout(45000),
+    });
+    return message;
+  }
+  assert.equal(await reply(), "ready");
+  return {
+    crash,
+    async send(request: ReplicaRequest) {
+      const response = reply();
+      worker.send(request);
+      const message = await response;
+      assert.ok(!message.rejected, "Replica rejected the request");
+      return message.result;
+    },
+  };
+}
+
+test("replicas share one run and an assignment replay cannot revoke the winner after restart", async (t) => {
+  await using redis = await taskRedis();
+  await redis.queue.pause();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published();
+  await using cleanup = new AsyncDisposableStack();
+  const launch = () => replica(cleanup, node.hostId, redis);
+  const [first, second] = await Promise.all([launch(), launch()]);
+  const request = { ownerId, submit: input };
+  const [receipt, duplicate] = await Promise.all([
+    first.send(request),
+    second.send(request),
+  ]);
+  assert.equal(receipt.state, "queued");
+  assert.equal(receipt.version, 1);
+  assert.deepEqual(duplicate, receipt);
+  await untilReady(async () => !!(await redis.queue.getJob(receipt.id)));
+  const notification = (await redis.queue.getJob(receipt.id))!.data;
+  await Promise.all([
+    first.send({ notification }),
+    second.send({ notification }),
+  ]);
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 1);
+  const [vm] = node.vms.values();
+  assert.ok(vm);
+  const { bootId, credentialId, ...command } = vm;
+  assert.equal(command.release?.id, releaseId);
+
+  await first.crash();
+  const restarted = await launch();
+  await restarted.send({ notification });
+  await restarted.send({ guest: { command, bootId, credentialId } });
+  assert.deepEqual(await restarted.send(request), {
+    ...receipt,
+    state: "running",
+  });
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const history = () =>
+    database.transaction((tx) => recentTaskRuns(tx, { ownerId, ...input }));
+  const [active] = await history();
+  assert.equal(active?.status, "running");
+  assert.equal(active.accessRevoked, false);
+  node.output = '{"answer":42}';
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb((execution->>'heartbeatAt')::bigint - 10500))
+     WHERE "requestId"=$1`,
+    [receipt.id],
+  );
+  const reconcile = () =>
+    Promise.all([
+      second.send({ reconcile: true }),
+      restarted.send({ reconcile: true }),
+    ]);
+  await reconcile();
+  await reconcile();
+  const { readTaskResult } = await import("../src/services/task-result");
+  assert.equal(
+    await Effect.runPromise(readTaskResult(ownerId, receipt.id)),
+    node.output,
+  );
+  assert.deepEqual(await second.send(request), {
+    ...receipt,
+    state: "terminal",
+  });
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 0);
+  const completed = await history();
+  assert.equal(completed.length, 1);
+  assert.deepEqual(
+    completed[0]!.attempts.map((a) => [a.number, a.outcome]),
+    [[1, "succeeded"]],
+  );
+  const usage = await db.query(
+    'SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  const runningMs = node.durations.get(command.executionId);
+  assert.ok(runningMs);
+  assert.equal(Number(usage.rows[0].usedMilliCuMs), runningMs * 500);
+});
+
 test("PostgreSQL rebuilds a lost intent and replaces a lost BullMQ delivery after restart", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
-  const { host, port, password } = redis.connection;
-  const worker = () =>
-    fork(new URL("./task-worker.fixture.ts", import.meta.url), [node.hostId], {
-      execArgv: ["--import", "./tests/server-only.mjs", "--import", "tsx"],
-      env: {
-        AUTH_TEST_DATABASE_URL: process.env.AUTH_TEST_DATABASE_URL,
-        REDIS_HOST: host,
-        REDIS_PORT: String(port),
-        REDIS_PASSWORD: password,
-        NODE_SIGNING_KEY: signingKey,
-        API_BASE_URL: process.env.API_BASE_URL,
-        NODE_ENV: "test",
-      },
-    });
-  async function untilReady(check: () => Promise<boolean>) {
-    for (let i = 0; i < 300; i++) {
-      if (await check()) return;
-      await delay(100);
-    }
-    assert.fail("Worker did not reach the expected state");
-  }
+  const worker = () => launchWorker(node.hostId, redis);
   await redis.queue.pause();
   const { ownerId, input } = await published();
   const { id } = await Effect.runPromise(submitTask(ownerId, input));
@@ -138,115 +251,6 @@ test("PostgreSQL rebuilds a lost intent and replaces a lost BullMQ delivery afte
   assert.equal(node.tickets.length, 1);
   assert.equal(node.vms.size, 0);
 });
-
-async function machine(t: TestContext) {
-  const node = Object.assign(testNode(), {
-    output: undefined as string | undefined,
-    beforeStartReply: undefined as (() => Promise<void>) | undefined,
-    beforeStopReply: undefined as (() => Promise<void>) | undefined,
-    loseAssignment: false,
-    dropReply: undefined as "start" | "heartbeat" | undefined,
-    loseStop: false,
-    replayStop: false,
-    lastStop: null as ReturnType<ReturnType<typeof testNode>["execute"]>,
-    tickets: [] as {
-      token: string;
-      hook?: string;
-      runId?: string;
-      payload: unknown;
-      checkpoint?: unknown;
-      maxCheckpointBytes: number;
-    }[],
-  });
-  const scope = {
-    nodeId: crypto.randomUUID(),
-    hostId: randomBytes(32).toString("hex"),
-    ownerId: "operator",
-    action: "enroll",
-    challenge: crypto.randomUUID(),
-  };
-  const review = fixtureEvidence();
-  review.profiles.push({
-    ...review.profiles.find((item) => item.workload === "task-attempt")!,
-    workload: "customer-hook-attempt",
-  });
-  for (const profile of review.profiles)
-    profile.measurements.hostId = scope.hostId;
-  Object.assign(evidence, review);
-  await db.query(
-    `INSERT INTO "WorkloadNodes"
-    (id,"hostId","ownerId",name,"publicKey","bundleDigest",revision,action,challenge,"startedAt","finishedAt","enrolledAt",receipt)
-    VALUES ($1,$2,$3,'Private',$4,repeat('3',64),1,'enroll',$5,now(),now(),now(),$6)`,
-    [
-      scope.nodeId,
-      scope.hostId,
-      scope.ownerId,
-      node.publicKey,
-      scope.challenge,
-      node.sign(scope),
-    ],
-  );
-  const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
-    if (req.url?.endsWith("/node/tasks")) {
-      const { assignment } = (await json(req)) as { assignment?: string };
-      if (assignment)
-        node.tickets.push(
-          JSON.parse(Buffer.from(assignment, "base64").toString("utf8")),
-        );
-      if (node.loseAssignment && assignment) return res.destroy();
-      if (node.output !== undefined && !assignment) {
-        res.writeHead(200).end(node.tickets[0]!.token + "\n" + node.output);
-        return;
-      }
-      res.writeHead(204).end();
-      return;
-    }
-    const command = (await json(req)) as ExecutionCommand;
-    if (node.replayStop && command.action === "stop") {
-      res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(JSON.stringify(node.lastStop));
-      return;
-    }
-    const response = node.execute(command);
-    if (node.dropReply === command.action) return res.destroy();
-    if (command.action === "stop") node.lastStop = response;
-    if (node.loseStop && command.action === "stop") return res.destroy();
-    const guest = node.vms.get(command.executionId);
-    const receipt = guest
-      ? node.attest(command, {
-          state: "running",
-          stage: "ready",
-          image: command.release?.image,
-          bootId: guest.bootId,
-          credentialId: guest.credentialId,
-        })
-      : response;
-    if (command.action === "start") await node.beforeStartReply?.();
-    if (command.action === "stop") await node.beforeStopReply?.();
-    res
-      .writeHead(200, { "Content-Type": "application/json" })
-      .end(JSON.stringify(receipt));
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  Object.assign(process.env, {
-    NODE_SIGNING_KEY: signingKey,
-    API_BASE_URL: "http://127.0.0.1:" + address.port + "/api/v1",
-  });
-  t.after(async () => {
-    server.closeAllConnections();
-    server.close();
-    await db.query(
-      'UPDATE "WorkloadNodes" SET "revokedAt"=now() WHERE id=$1 AND "revokedAt" IS NULL',
-      [scope.nodeId],
-    );
-  });
-  return Object.assign(node, { hostId: scope.hostId });
-}
 
 test("delayed notifications cannot claim, concurrent deliveries create one pinned VM", async (t) => {
   await using redis = await taskRedis();
@@ -540,6 +544,69 @@ async function startGuest(
     },
   };
 }
+
+test("a previous replica cannot submit child work for a resumed parent", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const task = await startGuest(node, redis);
+  const { ownerId, target } = task.job;
+  const runId = task.command.requestId;
+  const other = await published(ownerId, 256000, target);
+  await db.query('UPDATE "ProjectServices" SET "jobSettings"=$1 WHERE id=$2', [
+    {
+      scope: other.settingsScope,
+      consumers: [target.serviceId],
+      overrides: [],
+      revision: crypto.randomUUID(),
+    },
+    other.target.serviceId,
+  ]);
+  const { submitChildTask } = await import("../src/services/task-submission");
+  const child = (guest: typeof task.guest, idempotencyKey: string) =>
+    Effect.runPromise(
+      submitChildTask(guest, other.target.serviceId, {
+        taskId: "greet",
+        idempotencyKey,
+        payload: null,
+      }),
+    );
+  const receipt = await child(task.guest, "before");
+  await task.report('wait:1:{"page":2}');
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  await Effect.runPromise(reconcileExecutions());
+  await delay(1050);
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  await Effect.runPromise(
+    dispatchTask((await redis.queue.getJob(runId))!.data),
+  );
+  const [vm] = node.vms.values();
+  assert.ok(vm);
+  const { bootId, credentialId, ...command } = vm;
+  assert.ok(command.generation > task.command.generation);
+  const resumed = { command, bootId, credentialId };
+  await assert.rejects(child(task.guest, "after"), { reason: "scope" });
+  await assert.rejects(child(task.guest, "before"), { reason: "scope" });
+  await assert.rejects(
+    child(
+      {
+        ...resumed,
+        command: { ...command, generation: task.command.generation },
+      },
+      "after",
+    ),
+    { reason: "scope" },
+  );
+  assert.deepEqual(await child(resumed, "before"), receipt);
+  const next = await child(resumed, "after");
+  assert.notEqual(next.id, receipt.id);
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  for (const id of [receipt.id, next.id, runId]) {
+    await Effect.runPromise(cancelTask(ownerId, { runId: id }));
+  }
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+});
 
 test("a guest running alone at publication can save a checkpoint but its resume is held", async (t) => {
   await using redis = await taskRedis();
@@ -1851,11 +1918,18 @@ test("a retryable running task reserves its queue space until its last attempt",
     await import("../src/services/bounded-executions");
   const publish = () =>
     Effect.runPromise(publishTaskNotifications(redis.queue));
+  let previous: string | undefined;
   const deliver = async () => {
-    await publish();
-    const job = await redis.queue.getJob(run.id);
-    assert.ok(job);
-    await Effect.runPromise(dispatchTask(job.data));
+    // Earlier runs and the 99 fillers can occupy the whole first batch.
+    // Exercise the worker's next sweep before delivering a refreshed job.
+    await untilReady(async () => {
+      await publish();
+      const job = await redis.queue.getJob(run.id);
+      if (!job || job.data === previous) return false;
+      previous = job.data;
+      await Effect.runPromise(dispatchTask(job.data));
+      return true;
+    });
   };
   node.loseAssignment = true;
   await deliver();
@@ -1871,7 +1945,6 @@ test("a retryable running task reserves its queue space until its last attempt",
   );
   await assert.rejects(submit(100), { reason: "count" });
   node.loseAssignment = false;
-  await delay(5010);
   await deliver();
   assert.equal(node.tickets.length, 2);
   assert.equal((await submit(100)).state, "queued");

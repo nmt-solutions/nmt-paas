@@ -45,6 +45,7 @@ export function taskKey(ownerId: string, runId: string) {
 // result, ending the attempt or returning its hardware.
 export const interruptTask = Effect.fn("interruptTask")(function* (
   target: ExecutionCommand | "unavailableNodes",
+  scope: "unassigned" | "current" = "current",
 ) {
   const pending = and(
     eq(starts.state, "recovery"),
@@ -67,6 +68,9 @@ export const interruptTask = Effect.fn("interruptTask")(function* (
           eq(starts.ownerId, target.ownerId),
           eq(starts.requestId, target.requestId),
           sql`${starts.execution}->>'taskGrant' = ${buildGrant(target)}`,
+          scope === "unassigned"
+            ? sql`${starts.execution}->>'taskVerifier' is null`
+            : undefined,
         );
   yield* Effect.tryPromise({
     try: () =>

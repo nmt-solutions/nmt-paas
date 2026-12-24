@@ -45,7 +45,11 @@ function verifier(token: string) {
 
 // Only the reviewed private machine broker can supply a signed VM identity.
 // Neither the console nor the submission API accepts a guest credential.
-async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
+export async function authorizeTaskGuest(
+  tx: Tx,
+  guest: TaskGuest,
+  evidence: unknown,
+) {
   const { command, bootId, credentialId } = guest;
   const { ownerId, projectId, environmentId, serviceId, requestId } = command;
   if (!tasksEnabled || !isTaskWorkload(command.workload) || !command.release)
@@ -168,7 +172,7 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
           pin,
           maxResultBytes,
           maxCheckpointBytes,
-        } = await authorize(tx, guest, evidence);
+        } = await authorizeTaskGuest(tx, guest, evidence);
         if (
           guest.command.action !== "start" ||
           execution.taskVerifier ||
@@ -231,7 +235,7 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           maxResultBytes,
           maxCheckpointBytes,
           maxArtifactAndTaskObjectBytes,
-        } = await authorize(tx, guest, evidence);
+        } = await authorizeTaskGuest(tx, guest, evidence);
         const token = output.slice(0, 64);
         if (
           !execution.taskVerifier ||
@@ -303,9 +307,16 @@ export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
   guest: TaskGuest,
 ) {
   const { command } = guest;
+  // Another replica may already have issued the only credential for
+  // this command. Losing that race must not revoke the winner.
+  const assignment =
+    command.action === "start"
+      ? yield* openTaskGuest(guest).pipe(
+          Effect.catch(() => interruptTask(command, "unassigned")),
+        )
+      : undefined;
+  if (command.action === "start" && !assignment) return;
   const exchange = Effect.gen(function* () {
-    const assignment =
-      command.action === "start" ? yield* openTaskGuest(guest) : undefined;
     const output = yield* taskExchange(guest, assignment);
     if (output !== undefined) yield* submitTaskResult(guest, output);
   });

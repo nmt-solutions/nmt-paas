@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import { db, published, stageJobRelease } from "./task-submission-fixture";
+import { machine } from "./task-machine.fixture";
 
 const { submitTask } = await import("../src/services/task-submission");
 
@@ -403,25 +404,58 @@ test("backend credentials bind one current owner, active consumer and job source
   await assert.rejects(trigger(), { _tag: "InvalidTaskKey" });
 });
 
-test("the verified running parent may submit ten children, including a race for its last slot", async () => {
+// Give the parent a real signed claim. Seed only the transport notification
+// here, since other tests in this schema deliberately fill the outbox.
+async function parentsOnNode(t: TestContext) {
+  const node = await machine(t);
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  async function start(runId: string) {
+    const notification = crypto.randomUUID();
+    await db.query(
+      `UPDATE "TaskRunOutbox" SET "notificationId"=$2, "dueAt"=now()+interval '30 seconds'
+       WHERE "runId"=$1`,
+      [runId, notification],
+    );
+    await Effect.runPromise(dispatchTask(notification));
+    const [vm] = node.vms.values();
+    assert.ok(vm);
+    assert.equal(vm.requestId, runId);
+    const { bootId, credentialId, ...command } = vm;
+    const guest = { command, bootId, credentialId };
+    const ticket = node.tickets.at(-1);
+    assert.ok(ticket);
+    return {
+      guest,
+      async finish() {
+        await Effect.runPromise(
+          submitTaskResult(guest, ticket.token + "\nnull"),
+        );
+        await Effect.runPromise(reconcileExecutions());
+        assert.equal(node.vms.size, 0);
+      },
+    };
+  }
+  return start;
+}
+
+test("the verified running parent may submit ten children, including a race for its last slot", async (t) => {
+  const start = await parentsOnNode(t);
   const { submitChildTask } = await import("../src/services/task-submission");
   const parent = await published();
   const { ownerId } = parent;
   const other = await published(ownerId, 256000, parent.target);
   const run = await Effect.runPromise(submitTask(ownerId, parent.input));
-  const caller = { ownerId, ...parent.target, runId: run.id };
+  const caller = await start(run.id);
   const child = (key: string) =>
     Effect.runPromise(
-      submitChildTask(caller, other.target.serviceId, {
+      submitChildTask(caller.guest, other.target.serviceId, {
         taskId: "greet",
         idempotencyKey: key,
         payload: null,
       }),
     );
-  await assert.rejects(child("first"), { reason: "scope" });
-  await db.query(`UPDATE "TaskRuns" SET state='running' WHERE "runId"=$1`, [
-    run.id,
-  ]);
   await assert.rejects(child("first"), { reason: "scope" });
   await db.query(`UPDATE "ProjectServices" SET "jobSettings"=$1 WHERE id=$2`, [
     {
@@ -444,9 +478,12 @@ test("the verified running parent may submit ten children, including a race for 
     "fanout",
   );
   assert.deepEqual(await child("first"), first);
+  await caller.finish();
+  await assert.rejects(child("first"), { reason: "scope" });
 });
 
-async function tree() {
+async function tree(t: TestContext) {
+  const start = await parentsOnNode(t);
   const { submitChildTask } = await import("../src/services/task-submission");
   const root = await published();
   const { ownerId } = root;
@@ -469,40 +506,42 @@ async function tree() {
     );
   }
   const original = await Effect.runPromise(submitTask(ownerId, root.input));
+  let active = await start(original.id);
   async function child(parent: { id: string; serviceId: string }) {
     const serviceId =
       parent.serviceId === root.target.serviceId
         ? peer.target.serviceId
         : root.target.serviceId;
-    await db.query(`UPDATE "TaskRuns" SET state='running' WHERE "runId"=$1`, [
-      parent.id,
-    ]);
+    if (active.guest.command.requestId !== parent.id) {
+      await active.finish();
+      active = await start(parent.id);
+    }
     const saved = await Effect.runPromise(
-      submitChildTask(
-        {
-          ownerId,
-          ...root.target,
-          serviceId: parent.serviceId,
-          runId: parent.id,
-        },
-        serviceId,
-        { taskId: "greet", idempotencyKey: crypto.randomUUID(), payload: null },
-      ),
+      submitChildTask(active.guest, serviceId, {
+        taskId: "greet",
+        idempotencyKey: crypto.randomUUID(),
+        payload: null,
+      }),
     );
     return { id: saved.id, serviceId };
   }
-  return { root: { id: original.id, serviceId: root.target.serviceId }, child };
+  return {
+    root: { id: original.id, serviceId: root.target.serviceId },
+    child,
+    finish: () => active.finish(),
+  };
 }
 
-test("five levels of fanout are allowed across job services", async () => {
-  const { root, child } = await tree();
+test("five levels of fanout are allowed across job services", async (t) => {
+  const { root, child, finish } = await tree(t);
   let leaf = root;
   for (let level = 1; level <= 5; level++) leaf = await child(leaf);
   await assert.rejects(child(leaf), { reason: "fanout" });
+  await finish();
 });
 
-test("the Free root counts 100 descendants even after their payloads leave the queue", async () => {
-  const { root, child } = await tree();
+test("the Free root counts 100 descendants even after their payloads leave the queue", async (t) => {
+  const { root, child, finish } = await tree(t);
   const parents = [];
   for (let index = 0; index < 10; index++) parents.push(await child(root));
   for (const parent of parents) {
@@ -514,7 +553,8 @@ test("the Free root counts 100 descendants even after their payloads leave the q
       );
     }
   }
-  await assert.rejects(child(parents[0]!), { reason: "fanout" });
+  await assert.rejects(child(parents.at(-1)!), { reason: "fanout" });
+  await finish();
 });
 
 test("a key is shared across tasks in one production environment, and reusable in a sibling project", async () => {

@@ -14,6 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { providers } from "./providers";
 import { domainRecords } from "./domain-records";
@@ -57,6 +58,7 @@ interface ConsoleFixture {
   origin: string;
   databaseURL: string;
   tasks?: Awaited<ReturnType<typeof taskRedis>>["queue"];
+  crashTaskReplica: (runId: string) => Promise<void>;
   restart: (options?: { crashWithAdmissionClosed: true }) => Promise<string>;
   activation: { publicWorkloads: boolean };
   db: PGlite;
@@ -520,6 +522,55 @@ export const test = base.extend<object, ConsoleWorker>({
         );
         await use({
           tasks: redis?.queue,
+          async crashTaskReplica(runId) {
+            if (!redis || !(await redis.queue.isPaused()))
+              throw new Error("Expected a paused fixture queue");
+            await expect
+              .poll(async () => !!(await redis.queue.getJob(runId)))
+              .toBe(true);
+            const job = await redis.queue.getJob(runId);
+            // Deliver the same notification to a second process first.
+            // Keep the original in BullMQ for the surviving console worker.
+            const replica = fork(
+              new URL("./task-replica.fixture.ts", import.meta.url),
+              [],
+              {
+                cwd: dir,
+                execArgv: [
+                  "--import",
+                  pathToFileURL(resolve("tests/server-only.mjs")).href,
+                  "--import",
+                  "tsx",
+                ],
+                env: {
+                  NODE_ENV: "test",
+                  TEMP: dir,
+                  HOME: dir,
+                  DEV_DATABASE_URL: databaseURL,
+                  PROD_DATABASE_URL: databaseURL,
+                  BASE_DOMAIN: "example.invalid",
+                  API_BASE_URL: `http://127.0.0.1:${address.port}`,
+                  NODE_SIGNING_KEY: signingKey,
+                },
+              },
+            );
+            const exited = once(replica, "exit");
+            const deadline = setTimeout(() => replica.kill(), 45_000);
+            let crashed = false;
+            host.releases.beforeTaskReply = async () => {
+              crashed = replica.kill("SIGKILL");
+              await exited;
+            };
+            try {
+              replica.send(job!.data);
+              await exited;
+              if (!crashed) throw new Error("Replica exited before assignment");
+            } finally {
+              clearTimeout(deadline);
+              host.releases.beforeTaskReply = undefined;
+              if (replica.connected) replica.kill();
+            }
+          },
           async restart(options) {
             if (options?.crashWithAdmissionClosed) {
               const exited = once(child, "exit");

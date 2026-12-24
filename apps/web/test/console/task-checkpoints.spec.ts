@@ -11,7 +11,7 @@ test.use({
 });
 test.setTimeout(240_000);
 
-test("a released wait costs no runtime CU and the restarted handler receives its checkpoint", async ({
+test("a replica crash preserves one run, its released wait and the checkpoint received on restart", async ({
   page,
   request,
   consoleApp,
@@ -61,13 +61,25 @@ test("a released wait costs no runtime CU and the restarted handler receives its
   await expect(runs).toContainText("sync · Queued · Version 1");
   const id = await runs.locator("code").innerText();
   const deadline = await runs.getByText(/^Deadline/).innerText();
+  host.releases.deferTaskResults = true;
+  await consoleApp.crashTaskReplica(id);
   await tasks!.resume();
+  await expect.poll(async () => !!(await tasks!.getJob(id))).toBe(false);
+  await tasks!.pause();
+  await page.reload();
+  await button("Release Reports").click();
   await expect(runs).toContainText("sync · Running · Version 1", {
     timeout: 20000,
   });
-  await tasks!.pause();
+  await expect(runs.locator(":scope > li")).toHaveCount(1);
+  await expect(runs).toContainText(id);
+  await expect(runs).toContainText(deadline);
+  await runs.getByText("Attempt history").click();
+  await expect(runs).toContainText("Attempt 1 · Running");
+  expect(host.releases.assigned.size).toBe(1);
   expect(host.workload.vms.size).toBe(1);
   const [first] = host.workload.vms.keys();
+  host.releases.deferTaskResults = false;
   await expect(runs).toContainText("sync · Waiting · Version 1", {
     timeout: 25000,
   });
@@ -118,7 +130,16 @@ test("a released wait costs no runtime CU and the restarted handler receives its
   await expect(runs).toContainText("sync · Succeeded · Version 1", {
     timeout: 25000,
   });
+  await page.reload();
+  await button("Release Reports").click();
+  await expect(runs.locator(":scope > li")).toHaveCount(1);
   await expect(runs).toContainText(id);
+  await expect(runs).toContainText("sync · Succeeded · Version 1");
+  await expect(runs).toContainText("Input and result expire");
+  await runs.getByText("Attempt history").click();
+  await expect(runs.locator("details ol > li")).toHaveCount(2);
+  await expect(runs).toContainText("Attempt 1 · Checkpoint saved");
+  await expect(runs).toContainText("Attempt 2 · Succeeded");
   await runs.getByText("Result", { exact: true }).click();
   await expect(runs.getByRole("region", { name: "Task result" })).toContainText(
     '{"name":"Asha","rows":42}',
