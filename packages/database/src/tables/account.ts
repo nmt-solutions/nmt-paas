@@ -11,6 +11,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -82,6 +83,7 @@ export type QuoteTerms = {
         monthlyCuHours: number;
         previousMonthlyPaise: number;
         monthlyPaise: number;
+        renewalCycles?: number;
         consent: "new" | "replacement";
         methods: string[];
       }
@@ -186,6 +188,45 @@ export const PaymentOrders = pgTable(
   ],
 );
 
+// A subscription can collect only from the month after its paid Order.
+// Keep the slot even on timeout. A retry can only recover that intent.
+export const RenewalIntents = pgTable(
+  "RenewalIntents",
+  {
+    quoteId: uuid()
+      .primaryKey()
+      .references(() => PaymentOrders.quoteId),
+    ownerId: text()
+      .notNull()
+      .references(() => UserAccounts.ownerId),
+    startsOn: date().notNull(),
+    subscriptionId: text().unique(),
+    state: text({
+      enum: ["unknown", "pending", "authorized", "cancelled", "review"],
+    }).notNull(),
+    requestedAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    checkAt: timestamp({ withTimezone: true }).default(
+      sql`clock_timestamp() + interval '30 seconds'`,
+    ),
+    revision: integer().notNull().default(0),
+  },
+  (intent) => [
+    unique("one_renewal_per_period").on(intent.ownerId, intent.startsOn),
+    index("renewal_recovery").on(intent.checkAt),
+    check("renewal_boundary", sql`extract(day from ${intent.startsOn}) = 1`),
+    check(
+      "renewal_state",
+      sql`${intent.state} in ('unknown','pending','authorized','cancelled','review')`,
+    ),
+    check(
+      "subscription_binding",
+      sql`${intent.state} in ('unknown','review') or ${intent.subscriptionId} is not null`,
+    ),
+  ],
+);
+
 // Retain only the verified routing fields and digest, never the signed
 // envelope, signature or payment instrument. Delivery may precede binding.
 export const PaymentInbox = pgTable(
@@ -196,9 +237,10 @@ export const PaymentInbox = pgTable(
     eventId: text().notNull(),
     digest: text().notNull(),
     event: text().notNull(),
-    paymentId: text().notNull(),
+    paymentId: text(),
     orderId: text(),
-    amount: bigint({ mode: "number" }).notNull(),
+    amount: bigint({ mode: "number" }),
+    subscriptionId: text(),
     eventTime: timestamp({ withTimezone: true }).notNull(),
     receivedAt: timestamp({ withTimezone: true })
       .notNull()
@@ -209,6 +251,14 @@ export const PaymentInbox = pgTable(
     primaryKey({ columns: [event.merchantId, event.mode, event.eventId] }),
     index("payment_notifications").on(event.paymentId, event.checkedAt),
     index("payment_events").on(event.orderId, event.checkedAt),
+    index("subscription_events").on(event.subscriptionId, event.checkedAt),
+    check(
+      "payment_or_subscription",
+      sql`
+      (${event.subscriptionId} is null and ${event.paymentId} is not null and ${event.amount} is not null)
+      or (${event.subscriptionId} is not null and ${event.paymentId} is null and ${event.amount} is null and ${event.orderId} is null)
+    `,
+    ),
   ],
 );
 

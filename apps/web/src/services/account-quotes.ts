@@ -10,6 +10,7 @@ import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   AccountQuotes as quotes,
   PaymentOrders as orders,
+  RenewalIntents as renewals,
   MonthlyComputeGrants as grants,
   UserAccounts as accounts,
   type QuoteTerms,
@@ -34,6 +35,9 @@ const price = Schema.Struct({
 const rateCard = Schema.Struct({
   currency: Schema.Literal("INR"),
   version: identifier,
+  renewalCycles: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1200 })),
+  ),
   plans: Schema.Struct({ Starter: price, Pro: price }),
   extensionPaise: Schema.Struct({ "100": paise, "500": paise, "2000": paise }),
   methods: Schema.Array(
@@ -135,7 +139,14 @@ export async function readQuoteAccount(tx: Transaction, ownerId: string) {
     account.planExpiresOn && account.planExpiresOn <= monthStart
       ? "Free"
       : account.plan;
-  return { grant, currentPlan, start, end, now };
+  return {
+    grant,
+    currentPlan,
+    planExpiresOn: account.planExpiresOn,
+    start,
+    end,
+    now,
+  };
 }
 
 type Account = Awaited<ReturnType<typeof readQuoteAccount>> & { grant: Grant };
@@ -170,6 +181,7 @@ function planOffers(card: Card, currentPlan: string) {
       buildProfile: target.buildProfile,
       previousMonthlyPaise: previous,
       monthlyPaise,
+      renewalCycles: card.renewalCycles,
       consent: currentPlan === "Free" ? "new" : "replacement",
       methods,
     };
@@ -393,6 +405,87 @@ export const billingPolicy = Effect.fn("billingPolicy")(function* () {
   };
 });
 
+// A newer quote or one-time pack must not hide the paid plan's renewal.
+export async function paidPeriod(
+  tx: Transaction,
+  ownerId: string,
+  account: Awaited<ReturnType<typeof readQuoteAccount>>,
+) {
+  if (
+    !account.grant ||
+    account.currentPlan === "Free" ||
+    account.planExpiresOn !== DateTime.formatIsoDateUtc(account.end)
+  ) {
+    return;
+  }
+  const [receipt] = await tx
+    .select({ quote: quotes, order: orders, renewal: renewals })
+    .from(quotes)
+    .innerJoin(orders, eq(orders.quoteId, quotes.quoteId))
+    .leftJoin(renewals, eq(renewals.quoteId, quotes.quoteId))
+    .where(
+      and(
+        eq(quotes.ownerId, ownerId),
+        eq(quotes.monthStart, account.grant.monthStart),
+        eq(orders.state, "granted"),
+        sql`${quotes.terms}->'purchase'->>'consent' = 'new'`,
+      ),
+    )
+    .limit(1);
+  if (!receipt) return;
+  const { terms } = receipt.quote;
+  const { purchase } = terms;
+  if (
+    purchase.kind !== "plan" ||
+    purchase.plan !== account.currentPlan ||
+    terms.currentPlan !== "Free" ||
+    terms.periodEnd !== DateTime.formatIso(account.end) ||
+    terms.totalIncludedMilliCuMs !== account.grant.includedMilliCuMs
+  ) {
+    return;
+  }
+  return { ...receipt, purchase };
+}
+
+type PaidPeriod = NonNullable<Awaited<ReturnType<typeof paidPeriod>>>;
+
+export function renewalOffer(
+  { quote, order, purchase }: PaidPeriod,
+  card: Card | null | undefined,
+  checkout: CheckoutBinding | null | undefined,
+) {
+  if (
+    !card?.renewalCycles ||
+    !checkout ||
+    checkout.mode !== order.mode ||
+    checkout.merchantId !== order.merchantId ||
+    card.version !== quote.terms.priceVersion ||
+    card.renewalCycles !== purchase.renewalCycles ||
+    !quote.providerPlanId ||
+    !/^plan_[a-zA-Z0-9]{14}$/.test(quote.providerPlanId)
+  ) {
+    return;
+  }
+  const offer = planOffers(card, "Free").find(
+    (item) =>
+      item.providerPlanId === quote.providerPlanId &&
+      item.purchase.plan === purchase.plan &&
+      item.purchase.monthlyPaise === purchase.monthlyPaise &&
+      item.purchase.monthlyCuHours === purchase.monthlyCuHours,
+  );
+  const methods = offer?.purchase.methods
+    .filter((method) => purchase.methods.includes(method))
+    .map((method) => (method === "enabled-cards" ? "card" : "upi"));
+  if (!methods?.length) return;
+  return {
+    planId: quote.providerPlanId,
+    cycles: card.renewalCycles,
+    amount: purchase.monthlyPaise,
+    methods,
+    start: DateTime.toEpochSeconds(DateTime.makeUnsafe(quote.terms.periodEnd)),
+  };
+}
+
 export const accountQuotes = Effect.fn("accountQuotes")(function* (
   ownerId: string,
   selection?: typeof QuoteSelection.Type,
@@ -405,6 +498,7 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
         const account = await readQuoteAccount(tx, ownerId);
         const { grant, now, end } = account;
         const offers = offersFor(account);
+        const paidPlan = await paidPeriod(tx, ownerId, account);
 
         if (selection) {
           const offer = offers.find(
@@ -465,6 +559,17 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
           !offers.some((offer) => offer.offerKey === latest.offerKey);
         return {
           awaitingReset: !grant,
+          renewal: paidPlan
+            ? {
+                quoteId: paidPlan.quote.quoteId,
+                state: paidPlan.renewal?.state ?? ("incomplete" as const),
+                available: !!renewalOffer(paidPlan, card, checkout),
+                cycles: paidPlan.purchase.renewalCycles,
+                startsAt: paidPlan.quote.terms.periodEnd,
+                monthlyPaise: paidPlan.purchase.monthlyPaise,
+                monthlyCuHours: paidPlan.purchase.monthlyCuHours,
+              }
+            : null,
           offers: offers.map(({ label, offerKey }) => ({ label, offerKey })),
           payment: payment ?? null,
           previousPayments,

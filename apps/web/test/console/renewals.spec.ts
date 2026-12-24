@@ -1,0 +1,295 @@
+import { expect } from "@playwright/test";
+import { openConsole, test } from "./fixture";
+
+test.setTimeout(120_000);
+test.use({
+  integrations: "payments",
+  trace: "off",
+  video: "off",
+  screenshot: "off",
+});
+
+test.afterEach(async ({ consoleApp: { db, payments } }) => {
+  payments!.clock.fixed = 0;
+  await db.exec(
+    "RESET search_path; DROP FUNCTION IF EXISTS public.clock_timestamp()",
+  );
+});
+
+test.beforeEach(async ({ consoleApp: { db, payments } }) => {
+  payments!.clock.fixed = Date.parse("2028-02-15T12:00:00Z") / 1000;
+  await db.exec(`
+    CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz
+      LANGUAGE sql VOLATILE AS $$ SELECT '2028-02-15T12:00:00Z'::timestamptz $$;
+    SET search_path = public, pg_catalog;
+  `);
+});
+
+test("a Free owner pays only for February and reviews March renewal separately after reload", async ({
+  page,
+  consoleApp: { host, db, origin, payments },
+}) => {
+  host.identity.id = "user_monthly";
+  const before = payments!.subscriptions.length;
+  await page.setViewportSize({ width: 375, height: 812 });
+  let dismiss = true;
+  let authorize = false;
+  const opened: string[] = [];
+  await page.exposeFunction("renew", (id: string, methods: string[]) => {
+    expect(methods).toEqual(["card"]);
+    opened.push(id);
+    if (!authorize) return null;
+    const subscription = payments!.subscriptions.find(
+      (item) => item.id === id,
+    )!;
+    subscription.status = "authenticated";
+    subscription.payment_method = "card";
+    return payments!.renewalCallback(subscription);
+  });
+  await page.exposeFunction("pay", (id: string) => {
+    if (dismiss) return null;
+    const order = payments!.orders.find((item) => item.id === id)!;
+    return payments!.callback(payments!.capture(order));
+  });
+  await page.route("https://checkout.razorpay.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.Razorpay = class {
+        constructor(options) { this.options = options; }
+        async open() {
+          const { subscription_id,config } = this.options;
+          const reply = subscription_id
+            ? await window.renew(subscription_id,config.display.blocks.renewal.instruments.map(item=>item.method))
+            : await window.pay(this.options.order_id);
+          if (reply) this.options.handler(reply);
+          else this.options.modal.ondismiss();
+        }
+      }`,
+    }),
+  );
+  await openConsole(page, origin);
+  await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=180000000000
+    WHERE "ownerId"='user_monthly'`);
+  await page.goto(origin + "/account");
+  const billing = page.getByText("Billing", { exact: true });
+  await billing.click();
+  await page.getByRole("button", { name: "Review quote" }).click();
+  const quote = page.getByRole("region", { name: "Starter quote" });
+  await expect(quote).toContainText("₹500.01 now");
+  await expect(quote).toContainText(
+    "900 additional CU-hours until 1 March 2028 at 00:00:00 UTC",
+  );
+  await page.getByRole("button", { name: "Checkout" }).click();
+  await expect(page.getByText("Awaiting payment")).toBeVisible();
+  await page.reload();
+  await billing.click();
+  await expect(page.getByText("50 of 200 CU-hours used")).toBeVisible();
+  const renewal = page.getByRole("region", { name: "Monthly renewal" });
+  await expect(renewal).toHaveCount(0);
+  dismiss = false;
+  await page.getByRole("button", { name: "Resume checkout" }).click();
+  await expect(page.getByText("Payment confirmed")).toBeVisible({
+    timeout: 10000,
+  });
+  expect(payments!.orders.at(-1)!.amount).toBe(50001);
+  await page.reload();
+  await billing.click();
+  await expect(page.getByText("50 of 1,100 CU-hours used")).toBeVisible();
+  await expect(renewal).toContainText("Renewal is not set up.");
+  await expect(renewal).toContainText(
+    "₹1,000.01 per month from 1 March 2028 at 00:00:00 UTC",
+  );
+  await expect(renewal).toContainText("2,000 CU-hours");
+  await expect(renewal).toContainText("12 monthly payments");
+  expect(payments!.subscriptions).toHaveLength(before);
+  await page.route(
+    "https://checkout.razorpay.com/**",
+    (route) => route.abort(),
+    { times: 1 },
+  );
+  await page.reload();
+  await billing.click();
+  await expect(renewal.getByRole("alert")).toContainText(
+    "Reload to authorize renewal",
+  );
+  await expect(page.getByText("1,050 CU-hours available")).toBeVisible();
+  await expect(
+    renewal.getByRole("button", { name: "Authorize renewal" }),
+  ).toBeDisabled();
+  await page.reload();
+  await billing.click();
+  await renewal.getByRole("button", { name: "Authorize renewal" }).click();
+  await expect.poll(() => opened.length).toBe(1);
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Authorization incomplete");
+  await expect(page.getByText("1,050 CU-hours available")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  authorize = true;
+  await renewal.getByRole("button", { name: "Resume authorization" }).click();
+  await expect(renewal).toContainText("Renewal authorized");
+  expect(opened).toEqual([opened[0], opened[0]]);
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Renewal authorized");
+  await expect(page.getByText("50 of 1,100 CU-hours used")).toBeVisible();
+  await expect(
+    renewal.getByRole("button", { name: "Resume authorization" }),
+  ).toHaveCount(0);
+  await page.context().clearCookies();
+  host.identity.id = "user_monthly_other";
+  await openConsole(page, origin);
+  await page.goto(origin + "/account");
+  await billing.click();
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  await expect(renewal).toHaveCount(0);
+  const quoteId = payments!.orders.at(-1)!.receipt;
+  for (const action of ["beginRenewal", "checkRenewal"]) {
+    const response = await page.request.post(
+      origin + "/api/trpc/account." + action,
+      {
+        headers: { Origin: origin },
+        data: { json: { quoteId } },
+      },
+    );
+    expect(response.status()).toBe(409);
+  }
+});
+
+test("failed renewal setup and a cancelled mandate keep the paid period and usage intact", async ({
+  page,
+  consoleApp,
+}) => {
+  const { host, origin, db, payments } = consoleApp;
+  host.identity.id = "user_incomplete";
+  const provider = payments!;
+  const before = provider.subscriptions.length;
+  await page.exposeFunction("buy", (orderId: string) => {
+    const order = provider.orders.find((row) => row.id === orderId)!;
+    return provider.callback(provider.capture(order));
+  });
+  await page.context().route("https://checkout.razorpay.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.Razorpay = class {
+      constructor(options){ this.options=options; }
+      async open(){
+        if (this.options.order_id) this.options.handler(await window.buy(this.options.order_id));
+        else this.options.modal.ondismiss();
+      }
+    }`,
+    }),
+  );
+  await openConsole(page, origin);
+  await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"='user_incomplete'`);
+  await page.goto(origin + "/account");
+  const billing = page.getByText("Billing", { exact: true });
+  await billing.click();
+  await page.getByRole("button", { name: "Review quote" }).click();
+  await page.getByRole("button", { name: "Checkout" }).click();
+  await expect(page.getByText("900 CU-hours available")).toBeVisible({
+    timeout: 10000,
+  });
+  const renewal = page.getByRole("region", { name: "Monthly renewal" });
+  const quoteId = provider.orders.at(-1)!.receipt;
+  const endpoint = origin + "/api/trpc/account.beginRenewal";
+  for (const override of [
+    { amount: 1 },
+    { planId: "plan_fake" },
+    { ownerId: "another" },
+    { startsOn: "2099-01-01" },
+  ]) {
+    const response = await page.request.post(endpoint, {
+      headers: { Origin: origin },
+      data: { json: { quoteId, ...override } },
+    });
+    expect(response.status()).toBe(400);
+  }
+  provider.faults.loseCreate = true;
+  await renewal.getByRole("button", { name: "Authorize renewal" }).click();
+  await expect(renewal).toContainText("Checking renewal setup");
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Authorization incomplete");
+  await expect(page.getByText("200 of 1,100 CU-hours used")).toBeVisible();
+  await expect(
+    renewal.getByRole("button", { name: "Authorize renewal" }),
+  ).toHaveCount(0);
+  const otherTab = await page.context().newPage();
+  await otherTab.goto(origin + "/account");
+  await otherTab.getByText("Billing", { exact: true }).click();
+  await expect(otherTab.getByText(/Checking renewal setup/)).toBeVisible();
+  await Promise.all(
+    [page, otherTab].map((tab) =>
+      tab.getByRole("button", { name: "Check renewal" }).click(),
+    ),
+  );
+  await expect(
+    otherTab.getByRole("button", { name: "Resume authorization" }),
+  ).toBeEnabled();
+  await otherTab.close();
+  await expect(
+    renewal.getByRole("button", { name: "Resume authorization" }),
+  ).toBeEnabled();
+
+  const sub = provider.subscriptions.at(-1)!;
+  const callback = { quoteId, ...provider.renewalCallback(sub) };
+  const respond = (data: unknown) =>
+    page.request.post(origin + "/api/payments/checkout", {
+      headers: { Origin: origin },
+      data,
+    });
+  expect(
+    (
+      await respond({ ...callback, razorpay_signature: "0".repeat(64) })
+    ).status(),
+  ).toBe(400);
+  expect(
+    (
+      await respond({ ...callback, razorpay_subscription_id: "sub_other" })
+    ).status(),
+  ).toBe(400);
+  provider.faults.offline = true;
+  try {
+    expect((await respond(callback)).status()).toBe(503);
+  } finally {
+    provider.faults.offline = false;
+  }
+  expect((await respond(callback)).status()).toBe(204);
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Authorization incomplete");
+  sub.status = "cancelled";
+  const event = provider.event(sub, "subscription.cancelled");
+  const post = (body: string) =>
+    fetch(origin + "/api/payments/webhook", {
+      method: "POST",
+      headers: event.headers,
+      body,
+    });
+  expect((await post(event.data + " ")).status).toBe(401);
+  provider.faults.offline = true;
+  try {
+    expect((await post(event.data)).status).toBe(202);
+    expect((await post(event.data)).status).toBe(202);
+    await page.goto("about:blank");
+    consoleApp.origin = await consoleApp.restart();
+  } finally {
+    provider.faults.offline = false;
+  }
+  // Advance beyond an interrupted worker claim with no customer retry.
+  await db.exec(`CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+    LANGUAGE sql VOLATILE AS $$ SELECT '2028-02-15T12:01:00Z'::timestamptz $$;`);
+  await page.goto(consoleApp.origin + "/account");
+  await billing.click();
+  await expect(renewal).toContainText("Renewal cancelled", { timeout: 15000 });
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Renewal cancelled");
+  await expect(page.getByText("900 CU-hours available")).toBeVisible();
+  await expect(page.getByText("Payment confirmed")).toBeVisible();
+  expect(provider.subscriptions).toHaveLength(before + 1);
+});

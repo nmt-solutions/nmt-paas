@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
 import { beginCheckout, checkPayment, Checkout } from "@/services/payments";
+import { beginRenewal, checkRenewal } from "@/services/renewals";
 import { accountQuotes, QuoteSelection } from "@/services/account-quotes";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
 
@@ -29,7 +30,37 @@ function review(
   );
 }
 
+const renewalProcedure = authenticatedProcedure.input(
+  Schema.toStandardSchemaV1(Checkout, {
+    parseOptions: { onExcessProperty: "error" },
+  }),
+);
+
+function renewalResult<A, E>(
+  result: Effect.Effect<A, E>,
+  signal: AbortSignal | undefined,
+) {
+  return Effect.runPromise(
+    result.pipe(
+      Effect.mapError(
+        () =>
+          new TRPCError({
+            code: "CONFLICT",
+            message: "Renewal unavailable. Check your renewal status.",
+          }),
+      ),
+    ),
+    { signal },
+  );
+}
+
 export const accountRouter = createTRPCRouter({
+  beginRenewal: renewalProcedure.mutation(({ ctx, input, signal }) =>
+    renewalResult(beginRenewal(ctx.userInfo.user.id, input.quoteId), signal),
+  ),
+  checkRenewal: renewalProcedure.mutation(({ ctx, input, signal }) =>
+    renewalResult(checkRenewal(ctx.userInfo.user.id, input.quoteId), signal),
+  ),
   checkout: authenticatedProcedure
     .input(
       Schema.toStandardSchemaV1(Checkout, {

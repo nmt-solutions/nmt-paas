@@ -9,9 +9,10 @@ import {
   AccountQuotes as quotes,
   PaymentInbox as inbox,
   PaymentOrders as orders,
+  RenewalIntents as renewals,
 } from "@repo/database/schema";
 import { billingPolicy } from "./account-quotes";
-import { orderId, paymentId, signedBy } from "./razorpay";
+import { orderId, paymentId, signedBy, subscriptionId } from "./razorpay";
 
 class InvalidDelivery extends Schema.TaggedError<InvalidDelivery>()(
   "InvalidPaymentDelivery",
@@ -50,6 +51,58 @@ const delivery = Schema.Struct({
 });
 const eventPattern =
   /^(?:order\.paid|payment\.(?:authorized|captured|failed))$/;
+const subscriptionEvent = Schema.Struct({
+  subscription: Schema.Struct({
+    entity: Schema.Struct({
+      entity: Schema.Literal("subscription"),
+      id: subscriptionId,
+      mode: Schema.optionalKey(Schema.String),
+    }),
+  }),
+});
+
+const routing = Effect.fn("paymentEventRouting")(function* (
+  body: typeof envelope.Type,
+  mode: string,
+) {
+  if (body.event.startsWith("subscription.")) {
+    if (
+      !Schema.is(Schema.Struct({ subscription: Schema.Unknown }))(body.payload)
+    )
+      return;
+    const payload = yield* Schema.decodeUnknownEffect(subscriptionEvent)(
+      body.payload,
+    ).pipe(Effect.mapError(() => new InvalidDelivery({ status: 400 })));
+    const { entity } = payload.subscription;
+    if (entity.mode !== undefined && entity.mode !== mode)
+      return yield* new InvalidDelivery({ status: 400 });
+    return { subscriptionId: entity.id };
+  }
+  const refund = body.event.startsWith("refund.");
+  const dispute = body.event.startsWith("payment.dispute.");
+  if (!eventPattern.test(body.event) && !refund && !dispute) return;
+  const {
+    payment: { entity: payment },
+    refund: refundData,
+    dispute: disputeData,
+  } = yield* Schema.decodeUnknownEffect(delivery)(body.payload).pipe(
+    Effect.mapError(() => new InvalidDelivery({ status: 400 })),
+  );
+  if (
+    (!payment.order_id && !refund && !dispute) ||
+    (refund && refundData?.entity.payment_id !== payment.id) ||
+    (dispute && disputeData?.entity.payment_id !== payment.id) ||
+    (payment.mode !== undefined && payment.mode !== mode) ||
+    ((body.event === "order.paid" || body.event === "payment.captured") &&
+      (!payment.captured || payment.status !== "captured"))
+  )
+    return yield* new InvalidDelivery({ status: 400 });
+  return {
+    orderId: payment.order_id,
+    paymentId: payment.id,
+    amount: payment.amount,
+  };
+});
 
 async function readBytes(request: Request) {
   const reader = request.body?.getReader();
@@ -102,35 +155,17 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
       return 400;
     }
 
-    const refund = body.event.startsWith("refund.");
-    const dispute = body.event.startsWith("payment.dispute.");
-    if (!eventPattern.test(body.event) && !refund && !dispute) return 204;
-    const {
-      payment: { entity: payment },
-      refund: refundData,
-      dispute: disputeData,
-    } = yield* Schema.decodeUnknownEffect(delivery)(body.payload).pipe(
-      Effect.mapError(() => new InvalidDelivery({ status: 400 })),
-    );
-    if (!payment.order_id && !refund && !dispute) return 400;
-    if (refund && refundData?.entity.payment_id !== payment.id) return 400;
-    if (dispute && disputeData?.entity.payment_id !== payment.id) return 400;
-    if (payment.mode !== undefined && payment.mode !== mode) return 400;
-    if (
-      (body.event === "order.paid" || body.event === "payment.captured") &&
-      (!payment.captured || payment.status !== "captured")
-    ) {
-      return 400;
-    }
-
+    const route = yield* routing(body, mode);
+    if (!route) return 204;
     const digest = createHash("sha256").update(bytes).digest("hex");
     return yield* Effect.tryPromise({
       try: () =>
         database.transaction(async (tx) => {
           // Coordinate unbound deliveries with the payment claim as well as
           // the Order row. A dispute can arrive without an order_id.
+          const target = route.subscriptionId ?? route.paymentId;
           await tx.execute(
-            sql`select pg_advisory_xact_lock(9601,hashtext(${payment.id}))`,
+            sql`select pg_advisory_xact_lock(9601,hashtext(${target}))`,
           );
           const [saved] = await tx
             .insert(inbox)
@@ -140,9 +175,7 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
               eventId,
               digest,
               event: body.event,
-              orderId: payment.order_id,
-              paymentId: payment.id,
-              amount: payment.amount,
+              ...route,
               eventTime: DateTime.toDateUtc(
                 DateTime.makeUnsafe(body.created_at * 1000),
               ),
@@ -162,6 +195,39 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
               );
             return prior?.digest === digest ? 202 : 409;
           }
+          if (route.subscriptionId !== undefined) {
+            // Fence every older read. Only a fresh authenticated fetch can
+            // establish consent, even when the delivery says authenticated.
+            const [intent] = await tx
+              .select({ renewal: renewals })
+              .from(renewals)
+              .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
+              .where(
+                and(
+                  eq(renewals.subscriptionId, route.subscriptionId),
+                  eq(orders.mode, mode),
+                  eq(orders.merchantId, merchantId),
+                ),
+              )
+              .for("update", { of: renewals });
+            if (
+              intent &&
+              !["review", "cancelled"].includes(intent.renewal.state)
+            ) {
+              await tx
+                .update(renewals)
+                .set({
+                  checkAt: sql`clock_timestamp()`,
+                  revision: sql`${renewals.revision}+1`,
+                  state:
+                    body.event === "subscription.cancelled"
+                      ? "unknown"
+                      : undefined,
+                })
+                .where(eq(renewals.quoteId, intent.renewal.quoteId));
+            }
+            return 202;
+          }
           const [match] = await tx
             .select({
               terms: quotes.terms,
@@ -172,9 +238,9 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
             .innerJoin(quotes, eq(orders.quoteId, quotes.quoteId))
             .where(
               and(
-                payment.order_id
-                  ? eq(orders.orderId, payment.order_id)
-                  : eq(orders.paymentId, payment.id),
+                route.orderId
+                  ? eq(orders.orderId, route.orderId)
+                  : eq(orders.paymentId, route.paymentId),
                 eq(orders.merchantId, merchantId),
                 eq(orders.mode, mode),
               ),
@@ -184,7 +250,7 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
           // discover its Order and drain these events under the same lock.
           if (match) {
             if (
-              match.terms.immediatePaise !== payment.amount ||
+              match.terms.immediatePaise !== route.amount ||
               body.created_at * 1000 < match.issued.getTime()
             ) {
               throw new InvalidDelivery({ status: 400 });

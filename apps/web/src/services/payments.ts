@@ -19,13 +19,16 @@ import {
 } from "@repo/database/schema";
 import { grantExtension, grantUpgrade } from "./compute-purchases";
 import { billingPolicy, readQuoteAccount } from "./account-quotes";
+import { checkRenewal, recoverRenewals } from "./renewals";
 import {
   type ProviderOrder,
   type ProviderPayment,
   type Intent,
   orderId,
   paymentId,
+  subscriptionId,
   matchesOrder,
+  PaymentRejected,
   PaymentUnavailable,
   razorpay,
 } from "./razorpay";
@@ -34,10 +37,7 @@ export const Checkout = Schema.Struct({
   quoteId: Schema.String.check(Schema.isUUID()),
 });
 
-export class PaymentRejected extends Schema.TaggedError<PaymentRejected>()(
-  "PaymentRejected",
-  {},
-) {}
+export { PaymentRejected };
 
 function store<A>(run: () => Promise<A>) {
   return Effect.tryPromise({
@@ -478,12 +478,15 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
   );
 });
 
-const checkoutReply = Schema.Struct({
+const replyFields = {
   ...Checkout.fields,
-  razorpay_order_id: orderId,
   razorpay_payment_id: paymentId,
   razorpay_signature: Schema.String,
-});
+};
+const checkoutReply = Schema.Union([
+  Schema.Struct({ ...replyFields, razorpay_order_id: orderId }),
+  Schema.Struct({ ...replyFields, razorpay_subscription_id: subscriptionId }),
+]);
 
 export const confirmCheckout = Effect.fn("confirmCheckout")(function* (
   ownerId: string,
@@ -492,6 +495,9 @@ export const confirmCheckout = Effect.fn("confirmCheckout")(function* (
   const reply = yield* Schema.decodeUnknownEffect(checkoutReply)(input, {
     onExcessProperty: "error",
   }).pipe(Effect.mapError(() => new PaymentRejected()));
+  if ("razorpay_subscription_id" in reply) {
+    return yield* checkRenewal(ownerId, reply.quoteId, reply);
+  }
   const { order } = yield* store(() => readIntent(ownerId, reply.quoteId));
   const provider = yield* orderProvider(order);
   // The browser's order ID can only corroborate the server's receipt.
@@ -543,6 +549,7 @@ export const recoverPayments = Effect.fn("recoverPayments")(function* () {
       checkPayment(ownerId, quoteId).pipe(Effect.catch(() => Effect.void)),
     { concurrency: 4, discard: true },
   );
+  yield* recoverRenewals();
 });
 
 const recovery = globalThis as typeof globalThis & {
