@@ -132,13 +132,7 @@ export async function authorizeTaskGuest(
     execution.heartbeatAt +
       catalog.executionDefaults.leaseRenewalSeconds * 1000,
   );
-  const budget = await verifyBudget(
-    tx,
-    request,
-    evidence,
-    request.hardware.milliCu *
-      (end - execution.issuedAt - (execution.runningMs ?? 0)),
-  );
+  const budget = await verifyBudget(tx, request, evidence);
   const guard = and(
     key,
     budget,

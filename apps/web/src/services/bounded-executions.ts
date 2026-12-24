@@ -30,6 +30,12 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { lockAccountPlan, recordUsage } from "./account";
+import {
+  budget,
+  initialWindowMs,
+  issueMonth,
+  leaseMs,
+} from "./compute-reservations";
 import { startDemand } from "./capacity-policy";
 import { admitQueuedPushes } from "./automatic-releases";
 import {
@@ -158,7 +164,6 @@ type Operation = Omit<Input, "action"> & {
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
 const limits = catalog.executionDefaults;
-const leaseMs = limits.executionLeaseSeconds * 1000;
 const heartbeatMs = limits.heartbeatSeconds * 1000;
 // Collect a short task's output before its absolute cutoff. This never
 // extends the heartbeat freshness or the lease renewal window.
@@ -496,13 +501,10 @@ async function authorize(
   return { account, service, key, request };
 }
 
-// Start and renewal both need the exact original capacity and enough
-// remaining allowance for the entire bounded check alongside other holds.
-export async function verifyBudget(
+async function verifiedCapacity(
   tx: Transaction,
   request: Start,
   evidence: unknown,
-  required: number,
   restore?: "target",
 ) {
   const capacity = await assessCapacity(
@@ -514,22 +516,31 @@ export async function verifyBudget(
   );
   if (
     typeof capacity === "string" ||
+    (request.execution &&
+      issueMonth(request.execution.issuedAt) !== capacity.month) ||
     !capacity.storageVerified ||
     capacity.node.id !== request.nodeId ||
     !isDeepStrictEqual(capacity.allocation, request.allocation)
   ) {
     throw new SizeUnavailable();
   }
-  const held = capacity.heldByOwner.reduce(
-    (sum, item) => sum + budget(item),
-    0,
-  );
-  if (held + required > capacity.remaining) throw new SizeUnavailable();
-
-  return and(
+  const guard = and(
     eq(utcMonth, capacity.month),
     sql`exists(select 1 from ${nodes} where ${nodes.id}=${capacity.node.id} and ${fresh})`,
   );
+  return { guard, remaining: capacity.remaining };
+}
+
+export async function verifyBudget(
+  tx: Transaction,
+  request: Start,
+  evidence: unknown,
+  required = budget(request),
+  restore?: "target",
+) {
+  const capacity = await verifiedCapacity(tx, request, evidence, restore);
+  if (required > capacity.remaining) throw new SizeUnavailable();
+  return capacity.guard;
 }
 
 async function reserveResize(
@@ -569,10 +580,7 @@ async function reserveResize(
     )
       throw new SizeUnavailable();
   }
-  const held = capacity.heldByOwner.reduce(
-    (sum, item) => sum + budget(item),
-    budget(request),
-  );
+  const held = budget(request);
   const duration = request.workload === "database" ? leaseMs : overlapMs;
   if (held + hardware.milliCu * duration > capacity.remaining) {
     throw new ResizeUnavailable({ reason: "allowance" });
@@ -735,7 +743,7 @@ async function acceptServiceCommand(
       )
         throw new SizeUnavailable();
     } else {
-      await verifyBudget(tx, request, evidence, budget(request));
+      await verifyBudget(tx, request, evidence);
     }
   }
 
@@ -832,7 +840,7 @@ async function reserveDatabase(
     .returning();
   if (
     !next ||
-    (await reserve(tx, next, evidence, restore)).state !== "reserved"
+    (await reserve(tx, next, evidence, { restore })).state !== "reserved"
   )
     throw new SizeUnavailable();
 }
@@ -1244,26 +1252,7 @@ async function claim(
     if (isTaskWorkload(workload) && request.release) {
       if (!input.task || !tasksEnabled) throw new ProjectUnavailable();
     } else if (request.release) await validateRelease(tx, request, service);
-    // The diagnostic still has a hard two-minute cap. Reserve the whole
-    // build, or a renewable lease of the service's monthly allocation.
-    let duration =
-      Math.min(
-        120,
-        workload === "customer-hook-attempt" ? terms.maxHookSeconds : 120,
-      ) * 1000;
-    if (input.task) {
-      duration = Math.min(input.task.timeoutMs, leaseMs);
-    } else if (request.release && build) {
-      const profile = Object.entries(catalog.buildProfiles).find(
-        ([id]) => id === hardware.profileId,
-      )?.[1];
-      if (!profile) throw new SizeUnavailable();
-      duration = profile.timeoutSeconds * 1000;
-    } else if (postgres) {
-      duration = leaseMs;
-    } else if (request.release) {
-      duration = overlapMs;
-    }
+    const duration = initialWindowMs(request, input.task?.timeoutMs);
     const available = await verifyBudget(
       tx,
       request,
@@ -1546,15 +1535,18 @@ async function claim(
           (request.release && !releasesEnabled)
         )
           throw new SizeUnavailable();
-        guard = await verifyBudget(
-          tx,
-          request,
-          evidence,
-          budget(request, now + leaseMs),
-        );
-        action = "renew";
-        execution.leaseIssuedAt = now;
-        execution.leaseExpiresAt = now + leaseMs;
+        const capacity = await verifiedCapacity(tx, request, evidence);
+        guard = capacity.guard;
+        if (budget(request, now + leaseMs) <= capacity.remaining) {
+          action = "renew";
+          execution.leaseIssuedAt = now;
+          execution.leaseExpiresAt = now + leaseMs;
+        } else {
+          // A competing hold can prevent an extension. Keep observing the
+          // original lease without extending it or losing healthy contact.
+          if (budget(request) > capacity.remaining) throw new SizeUnavailable();
+          if (now < last + interval) return null;
+        }
       }
       guard = and(
         guard,
@@ -1598,24 +1590,6 @@ async function claim(
     publicKey: node.publicKey,
     timeoutMs: confirmationDeadline(execution) - execution.operationAt,
   };
-}
-
-function budget(item: Start, leaseEnd?: number) {
-  const run = item.execution;
-  if (!run) {
-    return item.state === "reserved" && item.release?.resume?.resize
-      ? item.hardware.milliCu * overlapMs
-      : 0;
-  }
-  const end =
-    run.postgres || item.release?.image
-      ? Math.min(run.expiresAt, leaseEnd ?? run.leaseExpiresAt)
-      : run.expiresAt;
-  const successor =
-    (run.resizeHold?.milliCu ?? 0) * (run.postgres ? leaseMs : overlapMs);
-  // Confirmed runtime already reduced the grant, so hold only the balance.
-  const unchargedMs = end - run.issuedAt - (run.runningMs ?? 0);
-  return item.hardware.milliCu * unchargedMs + successor;
 }
 
 function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
@@ -1790,7 +1764,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
             await Effect.runPromise(authorizeRestore(tx, request, run));
             observed.postgresRestored = true;
           }
-          guard = await verifyBudget(tx, request, evidence, budget(request));
+          guard = await verifyBudget(tx, request, evidence);
         } catch (error) {
           if (!(error instanceof SizeUnavailable) && !restoring) throw error;
           await tx
@@ -1809,7 +1783,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
         try {
           if (request.plan !== account.plan) throw new SizeUnavailable();
           await validateRelease(tx, request, service);
-          guard = await verifyBudget(tx, request, evidence, budget(request));
+          guard = await verifyBudget(tx, request, evidence);
         } catch (cause) {
           if (!(cause instanceof SizeUnavailable)) throw cause;
           observed.production = "superseded";
@@ -2456,8 +2430,19 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
   // A withdrawn node can no longer receive a stop or certify cleanup.
   yield* interruptTask("unavailableNodes");
 
-  const expired = sql<boolean>`(least((${starts.execution}->>'expiresAt')::bigint,
-    (${starts.execution}->>'leaseExpiresAt')::bigint) <= ${nowMs}
+  // Shutdown time is part of the funded lease. The confirmation window
+  // grants no compute. A shorter task, hook or build may use its entire
+  // timeout, with cancellation still bounded by that immutable deadline.
+  const hardEnd = sql`(${starts.execution}->>'expiresAt')::bigint`;
+  const leaseEnd = sql`(${starts.execution}->>'leaseExpiresAt')::bigint`;
+  const shutdownMs = sql`case
+    when ${starts.workload}='database' then ${limits.databaseStopGraceSeconds * 1000}::bigint
+    when ${starts.release} is null then 0
+    when ${starts.workload} in ('frontend','backend') then ${limits.serviceStopGraceSeconds * 1000}::bigint
+    when ${hardEnd} <= ${leaseEnd} then 0
+    when ${starts.workload}='build' then ${limits.buildCancellationGraceSeconds * 1000}::bigint
+    else ${taskGraceMs}::bigint end`;
+  const expired = sql<boolean>`(least(${hardEnd}, ${leaseEnd}) - (${shutdownMs}) <= ${nowMs}
     or ${starts.execution}->>'production' in ('retiring','timedOut','superseded','rolledBack','failed')
     or (${starts.execution}->>'production' = 'verifying' and
       (${starts.execution}->>'heartbeatAt')::bigint + ${renewalMs}::bigint <= ${nowMs})

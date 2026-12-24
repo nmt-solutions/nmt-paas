@@ -305,7 +305,7 @@ export async function productionApps(
 }
 
 type Observation = {
-  item: Pick<Start, "state" | "execution">;
+  item: Pick<Start, "state" | "reason" | "execution">;
   expiredCheck: boolean;
   unavailable: boolean;
   pending: boolean;
@@ -386,9 +386,15 @@ function finishedAppState(run: Start["execution"]) {
   return run.state === "stopped" ? "Stopped" : "Start failed";
 }
 
+function waitingStatus(reason: Start["reason"]) {
+  return reason === "allowance"
+    ? "Waiting for compute allowance"
+    : "Waiting for capacity";
+}
+
 function appState(row: Observation) {
   const { state, execution: run } = row.item;
-  if (state === "waiting") return "Waiting for capacity";
+  if (state === "waiting") return waitingStatus(row.item.reason);
   if (state === "reserved") return "Starting";
   if (state === "expired") return "Wait expired";
   if (state === "rejected") return "Start rejected";
@@ -416,7 +422,11 @@ export const appStatuses = Effect.fn("appStatuses")(function* (
       database
         .selectDistinctOn([starts.serviceId], {
           serviceId: starts.serviceId,
-          item: { state: starts.state, execution: starts.execution },
+          item: {
+            state: starts.state,
+            reason: starts.reason,
+            execution: starts.execution,
+          },
           commit: sql<string>`${starts.release}->>'commit'`,
           port: sql<number>`(${starts.release}->>'port')::int`,
           ...checkStatus,
@@ -1210,7 +1220,7 @@ async function pushHistory(
       else if (push.published)
         label = job && !push.version ? "Release not applied" : "Published";
       else if (push.state === "reserved") label = "Checking source";
-      else if (push.state === "waiting") label = "Waiting for capacity";
+      else if (push.state === "waiting") label = waitingStatus(push.reason);
       else if (push.state === "expired") label = "Wait expired";
       else if (push.state === "rejected" && push.reason === "allowance")
         label = "Allowance exhausted";
@@ -1640,7 +1650,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         if (current) {
           if (current.item.state === "queued") status = "Queued";
           else if (current.item.state === "waiting")
-            status = "Waiting for capacity";
+            status = waitingStatus(current.item.reason);
           else if (
             current.item.state === "rejected" &&
             current.item.reason === "allowance"

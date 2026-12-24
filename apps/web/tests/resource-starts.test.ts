@@ -129,6 +129,38 @@ async function fixture() {
   };
 }
 
+test("concurrent projects reserve the last allowance once before either worker issues a start", async () => {
+  const { service, retry, refresh, run } = await fixture();
+  await refresh({ cpuMillicores: 12000 });
+  const owner = randomUUID();
+  const { accountPlan } = await import("../src/services/account");
+  await run(accountPlan(owner));
+  // Enough hardware for both checks, but only 120 seconds at 0.5 CU.
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-60000000
+     WHERE "ownerId"=$1`,
+    [owner],
+  );
+  const apps = [await service(owner), await service(owner)];
+  const results = await Promise.all(apps.map((app) => app.start()));
+  assert.deepEqual(results.map((item) => item.state).sort(), [
+    "reserved",
+    "waiting",
+  ]);
+  const winner = apps[results.findIndex((item) => item.state === "reserved")]!;
+  const waiting = apps.find((app) => app !== winner)!;
+  assert.equal((await waiting.read())?.reason, "allowance");
+  await Promise.all([winner.start(), waiting.start(), retry()]);
+  assert.equal((await waiting.read())?.state, "waiting");
+  await winner.cancel();
+  await Promise.all([retry(), retry()]);
+  assert.equal((await waiting.read())?.state, "reserved");
+  assert.equal(
+    (await run(accountPlan(owner))).usage.usedMilliCuMs,
+    719_940_000_000,
+  );
+});
+
 test("one owner racing tasks in different projects shares one Free slot and a single allowance", async () => {
   const { service, retry } = await fixture();
   const owner = randomUUID();
@@ -554,9 +586,10 @@ test("only one replacement across projects can overlap at the steady CU limit, i
     const image = "sha256:" + "a".repeat(64);
     await db.query(
       `UPDATE "ResourceStarts" SET state='recovery',release=$1,
-      execution='{"production":"serving","state":"running","stage":"ready"}'
+      execution=jsonb_build_object('production','serving','state','running','stage','ready',
+        'issuedAt',$4::bigint,'leaseExpiresAt',$4::bigint+180000,'expiresAt',$4::bigint+3600000)
       WHERE "ownerId"=$2 AND "requestId"=$3`,
-      [{ slot: "a", id: prior, image }, owner, app.input.requestId],
+      [{ slot: "a", id: prior, image }, owner, app.input.requestId, Date.now()],
     );
     await db.query(
       `INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId","serviceId",
@@ -1042,6 +1075,130 @@ async function runningDatabase(t: TestContext) {
   };
 }
 
+test("a database uses its last funded minute for shutdown and retains the hold through a lost stop", async (t) => {
+  const { owner, pg, scope, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  // Model the shortened hard deadline at the end of a UTC grant.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution ||
+       jsonb_build_object('expiresAt',(execution->>'issuedAt')::bigint+59000)
+     WHERE "requestId"=$1`,
+    [scope.requestId],
+  );
+  node.elapsed = () => 14000;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await Promise.all([
+    admitted(reconcileExecutions()),
+    admitted(reconcileExecutions()),
+  ]);
+  assert.equal(node.vms.has(scope.executionId), false);
+  assert.equal((await pg.read())?.state, "recovery");
+  const pending = await admitted(accountPlan(owner));
+  assert.equal(pending.balance.reservedMilliCuMs, 14_750_000);
+  assert.equal(pending.usage.usedMilliCuMs, 0);
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  await admitted(reconcileExecutions());
+  const settled = await admitted(accountPlan(owner));
+  assert.equal(settled.balance.reservedMilliCuMs, 0);
+  assert.equal(settled.usage.usedMilliCuMs, 3_500_000);
+});
+
+test("a racing renewal cannot spend another project's unissued hold or lose the funded heartbeat", async (t) => {
+  const {
+    owner,
+    pg,
+    scope,
+    service,
+    admitted,
+    node,
+    image,
+    transport,
+    checkExecution,
+  } = await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const guest = node.vms.get(scope.executionId)!;
+  // The original five minutes at 0.25 CU and the other project's two
+  // minutes at 0.5 CU fit exactly, including time for a graceful stop.
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-135000000
+     WHERE "ownerId"=$1`,
+    [owner],
+  );
+  const sibling = await service(owner);
+  assert.equal((await sibling.start()).state, "reserved");
+  const balance = async () => (await admitted(accountPlan(owner))).balance;
+  assert.deepEqual(await balance(), {
+    reservedMilliCuMs: 135_000_000,
+    availableMilliCuMs: 0,
+  });
+
+  // Keep the node's lease and issued identity intact. Advance to renewal
+  // with a recent liveness observation from the disposable SQL broker.
+  await delay(30_100);
+  await observeReadyDatabases(scope.requestId);
+  const beat = async () => {
+    await db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb($2::bigint))
+       WHERE "requestId"=$1`,
+      [scope.requestId, Date.now() - 12000],
+    );
+    await Promise.all([
+      admitted(reconcileExecutions()),
+      admitted(reconcileExecutions()),
+    ]);
+  };
+  transport.send = (command) =>
+    node.attest(command, {
+      state: "running",
+      runningMs: 30000,
+      stage: "ready",
+      image,
+      bootId: guest.bootId,
+      credentialId: guest.credentialId,
+      postgresQuota: {
+        projectBytes: 1_001_390_080,
+        volumeBytes: 3_150_004_224,
+      },
+    });
+  await beat();
+  assert.equal(
+    (await pg.read())?.execution?.leaseExpiresAt,
+    guest.leaseExpiresAt,
+  );
+  assert.deepEqual(await balance(), {
+    reservedMilliCuMs: 127_500_000,
+    availableMilliCuMs: 0,
+  });
+  await sibling.cancel();
+  // The renewal commits before a worker loses its reply. Never reuse the
+  // additional time until the exact execution is fenced.
+  transport.send = () => null;
+  await beat();
+  const renewed = (await pg.read())!.execution!;
+  assert.ok(renewed.leaseExpiresAt >= guest.leaseExpiresAt + 30000);
+  assert.equal(renewed.state, "unknown");
+  assert.equal(
+    (await balance()).reservedMilliCuMs,
+    (renewed.leaseExpiresAt - guest.issuedAt - 30000) * 250,
+  );
+  node.elapsed = () => 31000;
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  assert.deepEqual(await balance(), {
+    reservedMilliCuMs: 0,
+    availableMilliCuMs: 127_250_000,
+  });
+});
+
 test("idle database heartbeats, concurrent replay and a recovered stop charge only new running time", async (t) => {
   const { owner, pg, scope, admitted, node, image, transport, checkExecution } =
     await runningDatabase(t);
@@ -1123,6 +1280,10 @@ test("late cleanup stays in the original grant after a UTC reset and loss of pro
   const renewed = await nextMonth();
   assert.notEqual(renewed.monthStart, original.monthStart);
   assert.equal(renewed.usage.usedMilliCuMs, 0);
+  assert.deepEqual(renewed.balance, {
+    availableMilliCuMs: 720_000_000_000,
+    reservedMilliCuMs: 0,
+  });
   transport.send = (command) => node.execute(command);
   await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
   assert.equal((await pg.read())?.state, "released");
@@ -1137,6 +1298,18 @@ test("late cleanup stays in the original grant after a UTC reset and loss of pro
   assert.equal(history.projects[0]?.name, null);
   assert.equal(history.projects[0]?.resources[0]?.name, null);
   assert.deepEqual((await admitted(accountPlan(nextOwner))).usage.projects, []);
+});
+
+test("an incomplete restored lease cannot make unverified allowance available to a sibling", async (t) => {
+  const { owner, scope, service } = await runningDatabase(t);
+  const sibling = await service(owner);
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution-'leaseExpiresAt'
+     WHERE "requestId"=$1`,
+    [scope.requestId],
+  );
+  await assert.rejects(sibling.start(), { _tag: "DefinitionUnavailable" });
+  assert.equal(await sibling.read(), null);
 });
 
 test("a partial restore cannot charge a confirmed interval a second time", async (t) => {

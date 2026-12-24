@@ -10,7 +10,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  ne,
   sql,
   type SQLWrapper,
 } from "@repo/database/drizzle-orm";
@@ -24,6 +23,11 @@ import {
   type ServiceHardware,
 } from "@repo/database/schema";
 import { lockAccountPlan, lockGrant } from "./account";
+import {
+  initialWindowMs,
+  ownerReservations,
+  reservedCompute,
+} from "./compute-reservations";
 import {
   accountFits,
   nodeFits,
@@ -364,16 +368,11 @@ export async function assessCapacity(
   );
   if (workload !== "maintenance" && grant.used >= grant.included)
     return "allowance" as const;
-  const heldByOwner = await tx
-    .select()
-    .from(starts)
-    .where(
-      and(
-        eq(starts.ownerId, request.ownerId),
-        ne(starts.requestId, request.requestId),
-        inArray(starts.state, ["reserved", "recovery"]),
-      ),
-    );
+  const heldByOwner = await ownerReservations(
+    tx,
+    request.ownerId,
+    request.requestId,
+  );
   const largest =
     resize && resize.milliCu > request.hardware.milliCu
       ? { ...request, hardware: resize }
@@ -491,8 +490,12 @@ export async function assessCapacity(
     allocation,
     month: clock.month,
     storageVerified: demand.storageVerified,
-    remaining: grant.included - grant.used,
-    heldByOwner,
+    remaining:
+      workload === "maintenance"
+        ? 0
+        : grant.included -
+          grant.used -
+          reservedCompute(heldByOwner, clock.month),
   };
 }
 
@@ -500,14 +503,14 @@ export async function reserve(
   tx: Transaction,
   request: Start,
   evidence: unknown,
-  restore?: "target",
+  options?: { restore?: "target"; taskTimeoutMs?: number },
 ) {
   const result = await assessCapacity(
     tx,
     request,
     evidence,
     undefined,
-    restore,
+    options?.restore,
   );
   if (typeof result === "string") {
     const state =
@@ -515,6 +518,11 @@ export async function reserve(
     return outcome(tx, request, state, result);
   }
   const { node, allocation } = result;
+  const required =
+    request.hardware.milliCu * initialWindowMs(request, options?.taskTimeoutMs);
+  if (required > result.remaining) {
+    return outcome(tx, request, "waiting", "allowance");
+  }
   if (request.reason !== "host")
     request = await outcome(tx, request, "waiting", "host");
   const [held] = await tx

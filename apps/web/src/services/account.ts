@@ -13,6 +13,11 @@ import {
   UserAccounts as accounts,
 } from "@repo/database/schema";
 import { catalog, planTerms } from "./platform-catalog";
+import {
+  issueMonth,
+  ownerReservations,
+  reservedCompute,
+} from "./compute-reservations";
 
 const milliCuMsPerCuHour = catalog.units.oneCuHourInMilliCuMilliseconds;
 
@@ -84,10 +89,7 @@ export async function recordUsage(
   const { ownerId, projectId, serviceId, workload, hardware, execution } =
     request;
   if (!execution || workload === "maintenance") throw new AccountUnavailable();
-  const issued = DateTime.makeUnsafe(execution.issuedAt);
-  const monthStart = DateTime.formatIsoDateUtc(
-    DateTime.startOf(issued, "month"),
-  );
+  const monthStart = issueMonth(execution.issuedAt);
   const grantKey = and(
     eq(grants.ownerId, ownerId),
     eq(grants.monthStart, monthStart),
@@ -240,7 +242,18 @@ function currentGrant(ownerId: string, monthStart: string) {
       account.terms.monthlyCuHours,
     );
     const breakdown = await monthlyUsage(tx, ownerId, monthStart, grant.used);
-    return { ...account, ...grant, usage: breakdown };
+    const holds = await ownerReservations(tx, ownerId);
+    const reservedMilliCuMs = reservedCompute(holds, monthStart);
+    const availableMilliCuMs = Math.max(
+      0,
+      grant.included - grant.used - reservedMilliCuMs,
+    );
+    return {
+      ...account,
+      ...grant,
+      usage: breakdown,
+      balance: { reservedMilliCuMs, availableMilliCuMs },
+    };
   });
 }
 
@@ -280,6 +293,7 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     includedCuHours: grant.included / milliCuMsPerCuHour,
     usedCuHours: grant.used / milliCuMsPerCuHour,
     usage: grant.usage,
+    balance: grant.balance,
     monthStart,
     resetsAt: DateTime.formatIso(DateTime.add(start, { months: 1 })),
   };
