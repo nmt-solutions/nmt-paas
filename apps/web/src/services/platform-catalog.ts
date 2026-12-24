@@ -20,6 +20,9 @@ const Catalog = Schema.declare<typeof defaults>(
 
 export const loadCatalog = Schema.decodeUnknownSync(Catalog);
 export const catalog = loadCatalog(defaults);
+export const minimumScheduleMinutes = Math.ceil(
+  catalog.executionDefaults.minimumScheduleIntervalSeconds / 60,
+);
 
 const planName = Schema.decodeUnknownSync(
   Schema.Literals(["Free", "Starter", "Pro"]),

@@ -14,6 +14,40 @@ import {
 import { Projects, ProjectServices } from "./project";
 import { ResourceStarts, TaskReleasePins } from "./resource-starts";
 
+export const TaskSchedules = pgTable(
+  "TaskSchedules",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ownerId: text().notNull(),
+    requestId: uuid().notNull(),
+    projectId: integer()
+      .notNull()
+      .references(() => Projects.id),
+    environmentId: uuid().notNull(),
+    serviceId: uuid()
+      .notNull()
+      .references(() => ProjectServices.id),
+    scope: text().notNull(),
+    taskId: text().notNull(),
+    payload: text().notNull(),
+    intervalMinutes: integer().notNull(),
+    createdAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    nextAt: timestamp({ withTimezone: true }).notNull(),
+    lastSkipped: text({
+      enum: ["missed", "allowance", "queue", "held", "task", "plan"],
+    }),
+  },
+  (schedule) => [
+    uniqueIndex("schedule_request").on(schedule.ownerId, schedule.requestId),
+    index("schedule_due").on(schedule.nextAt, schedule.id),
+    index("service_schedules").on(schedule.serviceId),
+    check("schedule_interval", sql`${schedule.intervalMinutes} >= 1`),
+    check("schedule_minute", sql`extract(second from ${schedule.nextAt}) = 0`),
+  ],
+);
+
 // One queued row reserves one slot and exactly the encoded input bytes.
 // Preserve the original JSON text, including escapes unsupported by jsonb.
 export const TaskRuns = pgTable(
@@ -30,6 +64,9 @@ export const TaskRuns = pgTable(
       .references(() => ProjectServices.id),
     keyHash: text().notNull(),
     fingerprint: text().notNull(),
+    // A removed schedule must leave its accepted occurrences intact.
+    scheduleId: uuid(),
+    scheduledFor: timestamp({ withTimezone: true }),
     parentRunId: uuid(),
     rootRunId: uuid().notNull(),
     depth: integer().notNull(),
@@ -56,6 +93,15 @@ export const TaskRuns = pgTable(
       run.projectId,
       run.environmentId,
       run.keyHash,
+    ),
+    uniqueIndex("task_occurrence")
+      .on(run.scheduleId, run.scheduledFor)
+      .where(sql`${run.scheduleId} IS NOT NULL`),
+    check(
+      "task_occurrence_time",
+      sql`
+      (${run.scheduleId} IS NULL) = (${run.scheduledFor} IS NULL)
+      AND extract(second from ${run.scheduledFor}) = 0`,
     ),
     foreignKey({
       columns: [run.ownerId, run.parentRunId],

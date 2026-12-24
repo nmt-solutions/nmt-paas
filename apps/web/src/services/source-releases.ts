@@ -32,6 +32,7 @@ import {
   currentJobRelease,
   publishJobRelease,
   recentTaskRuns,
+  serviceSchedules,
   releaseBuild,
 } from "./job-releases";
 import {
@@ -40,7 +41,7 @@ import {
   type TaskSettingsChange,
 } from "./job-settings";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
-import { catalog, planTerms } from "./platform-catalog";
+import { catalog, minimumScheduleMinutes, planTerms } from "./platform-catalog";
 import { resolveSource, SourceUnavailable } from "./production-source";
 import {
   DefinitionUnavailable,
@@ -1471,6 +1472,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         const source = service.source;
         let hardware = !!service.hardware;
         let choices: ServiceHardware[] = [];
+        let scheduleLimit = 0;
         if (service.kind === "job") {
           const [account] = await tx
             .select({ plan: UserAccounts.plan })
@@ -1478,8 +1480,10 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             .where(eq(UserAccounts.ownerId, ownerId));
           hardware =
             !!account && !!runtimeChoice(service, account.plan, evidence);
-          if (account)
+          if (account) {
+            scheduleLimit = planTerms(account.plan).maxSchedules;
             choices = hardwareChoices(planTerms(account.plan), "job", evidence);
+          }
         }
         const history = await pushHistory(
           tx,
@@ -1517,6 +1521,14 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             build: row.item.workload === "build",
           } as const;
         }
+        const job =
+          confirmed && service.kind === "job"
+            ? {
+                projectId: project.id,
+                environmentId: project.environmentId,
+                serviceId: service.id,
+              }
+            : null;
         return {
           enabled: releasesEnabled,
           lifecycle,
@@ -1530,15 +1542,16 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           commit: source?.commit,
           provenance,
           hardware,
-          recentRuns:
-            confirmed && service.kind === "job"
-              ? await recentTaskRuns(tx, {
-                  ownerId,
-                  projectId: project.id,
-                  environmentId: project.environmentId,
-                  serviceId: service.id,
-                })
-              : [],
+          recentRuns: job ? await recentTaskRuns(tx, { ownerId, ...job }) : [],
+          schedules: job
+            ? {
+                target: job,
+                enabled: releasesEnabled && settings.taskExecution,
+                minimumMinutes: minimumScheduleMinutes,
+                limit: scheduleLimit,
+                items: await serviceSchedules(tx, { ownerId, ...job }),
+              }
+            : null,
           registration: await jobRegistration(
             tx,
             service,

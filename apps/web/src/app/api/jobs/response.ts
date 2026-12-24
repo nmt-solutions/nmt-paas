@@ -3,6 +3,7 @@ import type { InvalidTaskKey } from "@/services/task-credentials";
 import { catalog } from "@/services/platform-catalog";
 import { SubmissionRejected } from "@/services/task-submission";
 import type { PinUnavailable } from "@/services/task-release-pins";
+import type { ScheduleLimit } from "@/services/task-schedules";
 
 const failures = {
   scope: [404, "Task unavailable. Check your access."],
@@ -25,6 +26,14 @@ const failures = {
   invalid: [400, "Check the task, JSON input and idempotency key."],
   session: [401, "Log in again."],
   key: [401, "Check your Jobs credential."],
+  schedules: [
+    429,
+    "Your account has reached its schedule limit. Remove a schedule to add another.",
+  ],
+  scheduleInput: [
+    400,
+    "Check the task, JSON input and interval in whole minutes.",
+  ],
 } as const;
 
 export function failure(reason: keyof typeof failures) {
@@ -74,9 +83,11 @@ export function respond<A>(
     | PinUnavailable
     | InvalidTaskKey
     | SubmissionRejected
+    | ScheduleLimit
     | { _tag: "SchemaError" }
   >,
   status = 202,
+  invalid: "invalid" | "scheduleInput" = "invalid",
 ) {
   return Effect.runPromise(
     program.pipe(
@@ -92,7 +103,7 @@ export function respond<A>(
               ? "key"
               : "reason" in error
                 ? error.reason
-                : "invalid",
+                : invalid,
           ),
       }),
     ),
