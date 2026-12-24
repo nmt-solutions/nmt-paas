@@ -145,6 +145,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     },
     productionTarget,
     assigned,
+    taskDependencyDown: false,
+    loseTaskReply: false,
     async taskChannel({
       scope,
       bootId,
@@ -181,6 +183,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       try {
         await mkdir(join(root, "tasks"), { recursive: true });
         await writeFile(join(root, job.module), source);
+        if (this.taskDependencyDown) await writeFile(join(root, "offline"), "");
         await writeFile(join(root, "input"), input);
         const output = join(root, "output");
         await promisify(execFile)(
@@ -203,6 +206,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
           },
         );
         outputs.set(scope.executionId, await readFile(output));
+        if (this.loseTaskReply) throw new Error("Assignment reply lost");
       } finally {
         await rm(root, { recursive: true, force: true });
       }

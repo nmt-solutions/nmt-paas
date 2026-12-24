@@ -57,6 +57,7 @@ interface ConsoleFixture {
   origin: string;
   databaseURL: string;
   tasks?: Awaited<ReturnType<typeof taskRedis>>["queue"];
+  restart: () => Promise<string>;
   activation: { publicWorkloads: boolean };
   db: PGlite;
   custody?: PGlite;
@@ -94,6 +95,7 @@ type ConsoleWorker = {
     | "jobReleases"
     | "taskSubmission"
     | "taskExecution"
+    | "taskRetries"
     | "push"
     | "replacement"
     | "lifecycle"
@@ -133,6 +135,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
             suite === "taskExecution" ||
+            suite === "taskRetries" ||
             suite === "push" ||
             suite === "replacement" ||
             suite === "lifecycle" ||
@@ -366,7 +369,7 @@ export const test = base.extend<object, ConsoleWorker>({
 
         const encryptionKey = randomBytes(32).toString("hex");
         const redis =
-          suite === "taskExecution"
+          suite === "taskExecution" || suite === "taskRetries"
             ? cleanup.use(await taskRedis())
             : undefined;
         if (redis) {
@@ -413,7 +416,7 @@ export const test = base.extend<object, ConsoleWorker>({
           );
         }
         const webhookSecret = randomBytes(32).toString("hex");
-        const child = fork(new URL("./next-server.mjs", import.meta.url), [], {
+        const serverOptions: import("node:child_process").ForkOptions = {
           cwd: dir,
           execArgv: [],
           // Next development request logs include the OAuth callback query string.
@@ -462,26 +465,43 @@ export const test = base.extend<object, ConsoleWorker>({
             SERVICE_SECRET_KEY: serviceKey,
             SECRET_AUTHORITY_DATABASE_URL: custodyURL,
           },
-        });
-        cleanup.defer(async () => {
+        };
+        const launch = () =>
+          fork(
+            new URL("./next-server.mjs", import.meta.url),
+            [],
+            serverOptions,
+          );
+        let child = launch();
+        const stop = async () => {
           if (!child.connected) return;
           const exited = once(child, "exit");
           const deadline = setTimeout(() => child.kill(), 5000);
           child.disconnect();
           await exited;
           clearTimeout(deadline);
-        });
-        const [origin] = await Promise.race([
-          once(child, "message"),
-          once(child, "exit").then(() => {
-            throw new Error("Console server exited");
-          }),
-        ]);
+        };
+        cleanup.defer(stop);
+        const ready = async (): Promise<string> => {
+          const [url] = await Promise.race([
+            once(child, "message"),
+            once(child, "exit").then(() => {
+              throw new Error("Console server exited");
+            }),
+          ]);
+          return url;
+        };
+        const origin = await ready();
         const activation = JSON.parse(
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
         await use({
           tasks: redis?.queue,
+          async restart() {
+            await stop();
+            child = launch();
+            return ready();
+          },
           webhookSecret,
           async delayCommit(commit) {
             const ready = once(child, "message");

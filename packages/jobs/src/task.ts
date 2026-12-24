@@ -1,9 +1,10 @@
-import type { resources } from "./contract.js";
+import type { resources, retryPolicy } from "./contract.js";
 
 type Task<Input, Output> = {
   id: string;
   run: (payload: Input) => Output | Promise<Output>;
   resources?: typeof resources.Type;
+  retry?: typeof retryPolicy.Type;
   serialization?: "json";
 };
 

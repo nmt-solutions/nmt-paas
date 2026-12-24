@@ -5,12 +5,28 @@ import {
   loadCatalog,
   planTerms,
   postgresIdlePolicy,
+  taskRetryTime,
 } from "../src/services/platform-catalog";
 import {
   hardwareChoices,
   postgresSizes,
 } from "../src/services/hardware-profiles";
 import { fixtureEvidence } from "../test/hardware-evidence";
+
+test("full jitter uses a five-second exponential window capped at fifteen minutes and never reaches the deadline", () => {
+  const stopped = 1_000_000;
+  const deadline = 2_000_000;
+  const earliest = () => 0;
+  const latest = (exclusive: number) => exclusive - 1;
+  assert.equal(taskRetryTime(stopped, 1, deadline, earliest), stopped);
+  assert.equal(taskRetryTime(stopped, 1, deadline, latest), 1_005_000);
+  assert.equal(taskRetryTime(stopped, 2, deadline, latest), 1_010_000);
+  assert.equal(taskRetryTime(stopped, 8, deadline, latest), 1_640_000);
+  assert.equal(taskRetryTime(stopped, 9, deadline, latest), 1_900_000);
+  assert.equal(taskRetryTime(stopped, 10, deadline, latest), 1_900_000);
+  assert.equal(taskRetryTime(stopped, 2, 1_010_000, latest), null);
+  assert.equal(taskRetryTime(stopped, 2, stopped, earliest), null);
+});
 
 test("PostgreSQL offers only measured fixed sizes and uninterrupted autoscaling ranges on this volume", () => {
   const evidence = fixtureEvidence();

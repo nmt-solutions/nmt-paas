@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import * as Schema from "effect/Schema";
 import defaults from "../../../../docs/config/platform-defaults.v1.json";
 
@@ -32,6 +32,24 @@ export function planTerms(name: string) {
     Pro: catalog.plans.pro,
   };
   return plans[planName(name)];
+}
+
+// Attempt one is the initial execution. Full jitter samples every millisecond
+// from zero through the capped exponential delay, inclusive.
+export function taskRetryTime(
+  finishedAt: number,
+  attempt: number,
+  deadline: number,
+  sample: (exclusiveMaximum: number) => number = randomInt,
+) {
+  const { retryBaseDelaySeconds, retryMaximumDelaySeconds } =
+    catalog.executionDefaults;
+  const ceiling = Math.min(
+    retryMaximumDelaySeconds,
+    retryBaseDelaySeconds * 2 ** (attempt - 1),
+  );
+  const due = finishedAt + sample(ceiling * 1000 + 1);
+  return due < deadline ? due : null;
 }
 
 // Reapply current terms on every read. An old paid opt-out cannot override

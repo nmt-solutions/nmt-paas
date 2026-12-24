@@ -1849,7 +1849,14 @@ const deliver = Effect.fn("deliverExecution")(function* (
       result.runningMs !== undefined &&
       (run.postgres || request.release?.image)
     ) {
-      if (run.taskGrant) await finishTask(tx, released);
+      if (run.taskGrant) {
+        await finishTask(
+          tx,
+          released,
+          account.terms.maxAdditionalRetryAttempts,
+          !!service.retirement,
+        );
+      }
       const exhausted = await recordAppUsage(
         tx,
         ownerId,

@@ -93,6 +93,32 @@ test("CommonJS discovers assigned export objects once, without evaluating helper
   );
 });
 
+test("only an explicitly safe task can declare bounded additional attempts", async (t) => {
+  const discoverRetry = (retry) =>
+    discover(t, {
+      "tasks/sync.ts": `import {task} from "@nmt/jobs";
+        export const sync = task({id:"sync",run(){},retry:${JSON.stringify(retry)}});`,
+    });
+  const policy = { safe: true, maxAdditionalAttempts: 2 };
+  const report = await discoverRetry(policy);
+  assert.deepEqual(report.tasks?.[0]?.retry, policy);
+
+  for (const retry of [
+    { maxAdditionalAttempts: 1 },
+    { safe: false, maxAdditionalAttempts: 1 },
+    { safe: true },
+    { ...policy, maxAdditionalAttempts: -1 },
+    { ...policy, maxAdditionalAttempts: 1.5 },
+    { ...policy, maxAdditionalAttempts: 11 },
+    { ...policy, delay: 0 },
+  ]) {
+    assert.deepEqual(await discoverRetry(retry), {
+      error: "retry",
+      module: "tasks/sync.ts",
+    });
+  }
+});
+
 test("invalid export names produce a module-specific registration error", async (t) => {
   const report = await discover(t, {
     "tasks/mailer.mjs": `import {task} from "@nmt/jobs";

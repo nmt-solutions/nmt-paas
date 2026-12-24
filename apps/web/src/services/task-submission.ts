@@ -21,6 +21,7 @@ import {
 } from "./project-definitions";
 import {
   pinTaskRelease,
+  retryLimit,
   PinUnavailable,
   type PinRequest,
   type RunTarget,
@@ -64,6 +65,8 @@ type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 // pinTaskRelease holds the owner's account row across all projects. Read
 // reservations after that lock, then insert this one before releasing it.
+// Keep one slot and the original bytes while a running attempt can requeue.
+// Otherwise another project can fill the queue before signed cleanup.
 async function checkQueue(tx: Tx, ownerId: string, payloadBytes: number) {
   const [usage] = await tx
     .select({
@@ -74,7 +77,16 @@ async function checkQueue(tx: Tx, ownerId: string, payloadBytes: number) {
     .from(accounts)
     .leftJoin(
       runs,
-      and(eq(runs.ownerId, accounts.ownerId), eq(runs.state, "queued")),
+      and(
+        eq(runs.ownerId, accounts.ownerId),
+        sql`(${runs.state} = 'queued' or (
+          ${runs.state} = 'running' and ${runs.retryLimit} > 0 and exists (
+            select 1 from "TaskAttempts" a
+            where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+              and a."finishedAt" is null and a.number <= ${runs.retryLimit}
+          )
+        ))`,
+      ),
     )
     .where(eq(accounts.ownerId, ownerId))
     .groupBy(accounts.plan);
@@ -200,6 +212,7 @@ async function accept(
     depth: caller.kind === "child" ? caller.depth : 0,
     payload,
     payloadBytes,
+    retryLimit: retryLimit(pin.task.retries),
     retentionDays: terms.terminalTaskDataRetentionDays,
     keyHash,
     fingerprint,

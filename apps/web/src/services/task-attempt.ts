@@ -1,15 +1,18 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import type { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
+  TaskAttempts as attempts,
   TaskRuns as runs,
   TaskRunOutbox as outbox,
 } from "@repo/database/schema";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
+import { taskRetryTime } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
 import { reserve } from "./resource-starts";
 import { requireIdle, SizeUnavailable } from "./service-hardware";
@@ -17,6 +20,7 @@ import { releasesEnabled } from "./source-releases";
 import {
   readTaskRelease,
   pinTaskRelease,
+  retryLimit,
   type PinnedTask,
   type RunTarget,
 } from "./task-release-pins";
@@ -115,7 +119,35 @@ export async function prepareTask(
   );
   const [current] = await tx.select().from(outbox).where(intent).for("update");
   if (!current) return;
+  // The signed cleanup and its retry decision must still agree. A lost
+  // or incomplete reservation record cannot authorize another guest.
+  const [previous] = await tx
+    .select({
+      number: attempts.number,
+      ready: sql<boolean>`${attempts.decision} = 'retry' and ${attempts.retryAt} <= clock_timestamp()
+        and ${starts.state} = 'released' and ${starts.workload} = 'task-attempt'
+        and ${starts.serviceId} = ${serviceId} and ${starts.release}->>'id' = ${pin.releaseId}
+        and ${starts.execution}->>'taskOutcome' = ${attempts.outcome}
+        and ${starts.execution}->'cleanupReceipt'->>'signature' is not null
+        and ${starts.execution}->'cleanupReceipt'->>'report' is not null`,
+    })
+    .from(attempts)
+    .innerJoin(
+      starts,
+      and(
+        eq(starts.ownerId, attempts.ownerId),
+        eq(starts.requestId, attempts.requestId),
+      ),
+    )
+    .where(and(eq(attempts.ownerId, ownerId), eq(attempts.runId, runId)))
+    .orderBy(desc(attempts.number))
+    .limit(1)
+    .for("share");
+  const number = (previous?.number ?? 0) + 1;
   if (
+    (previous && !previous.ready) ||
+    run.retryLimit !== retryLimit(pin.task.retries) ||
+    number > 1 + Math.min(run.retryLimit, terms.maxAdditionalRetryAttempts) ||
     pin.held ||
     run.payloadBytes > terms.maxPayloadBytes ||
     pin.task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
@@ -136,6 +168,9 @@ export async function prepareTask(
     pinTaskRelease(tx, { ...target, origin: pin.origin, taskId: pin.task.id }),
   );
   await requireIdle(tx, serviceId, "task-attempt");
+  // Preserve the first request ID for existing runs. Each retry needs
+  // independent command, cleanup, metering and reservation identities.
+  const requestId = previous ? randomUUID() : runId;
   const [request] = await tx
     .insert(starts)
     .values({
@@ -143,7 +178,7 @@ export async function prepareTask(
       projectId,
       environmentId,
       serviceId,
-      requestId: runId,
+      requestId,
       plan,
       workload: "task-attempt",
       hardware: pin.task.hardware,
@@ -168,7 +203,7 @@ export async function prepareTask(
   return {
     ownerId,
     operation: {
-      requestId: runId,
+      requestId,
       projectId,
       serviceId,
       releaseId: pin.releaseId,
@@ -193,8 +228,29 @@ export async function prepareTask(
         )
         .returning({ id: runs.runId });
       if (!saved) throw new ProjectUnavailable();
+      await tx.insert(attempts).values({ ownerId, runId, requestId, number });
     },
   };
+}
+
+// The node only knows a reservation. Resolve its live run on the server,
+// so a previous generation cannot exchange credentials for a new attempt.
+export async function activeTaskAttempt(
+  tx: Tx,
+  ownerId: string,
+  requestId: string,
+) {
+  const [attempt] = await tx
+    .select({ runId: attempts.runId, number: attempts.number })
+    .from(attempts)
+    .where(
+      and(
+        eq(attempts.ownerId, ownerId),
+        eq(attempts.requestId, requestId),
+        isNull(attempts.finishedAt),
+      ),
+    );
+  return attempt;
 }
 
 // Revalidate the original caller before heartbeat or renewal. If the
@@ -209,14 +265,16 @@ export async function canContinueTask(
     request.execution.taskOutcome
   )
     return false;
-  const {
+  const { ownerId, projectId, environmentId, serviceId, requestId } = request;
+  const attempt = await activeTaskAttempt(tx, ownerId, requestId);
+  if (!attempt) return false;
+  const target = {
     ownerId,
     projectId,
     environmentId,
     serviceId,
-    requestId: runId,
-  } = request;
-  const target = { ownerId, projectId, environmentId, serviceId, runId };
+    runId: attempt.runId,
+  };
   const pin = await Effect.runPromise(
     readTaskRelease(tx, target).pipe(Effect.orElseSucceed(() => null)),
   );
@@ -234,21 +292,88 @@ export async function canContinueTask(
   return Effect.runPromise(Effect.isSuccess(current));
 }
 
-// Called only after the signed cleanup has released this exact execution.
-// A missing result is ambiguous. Preserve the run for review, never replay.
-export async function finishTask(tx: Tx, request: typeof starts.$inferSelect) {
+type Attempt = typeof attempts.$inferSelect;
+
+function decideRetry(
+  run: Pick<typeof runs.$inferSelect, "deadline" | "retryLimit">,
+  number: number,
+  outcome: NonNullable<Attempt["outcome"]>,
+  finishedAt: number,
+  planLimit: number,
+  retiring: boolean,
+): Pick<Attempt, "decision" | "retryAt"> {
+  if (outcome === "succeeded") return { decision: "succeeded", retryAt: null };
+  if (retiring) return { decision: "retired", retryAt: null };
+  if (!run.retryLimit) return { decision: "off", retryAt: null };
+  if (number > Math.min(run.retryLimit, planLimit))
+    return { decision: "exhausted", retryAt: null };
+
+  // Sample once per committed failure. Redis delay and redelivery never
+  // move this instant, even after the original intent has been lost.
+  const due = taskRetryTime(finishedAt, number, run.deadline.getTime());
+  if (due === null) return { decision: "deadline", retryAt: null };
+  return { decision: "retry", retryAt: new Date(due) };
+}
+
+// The execution lock and signed stop are still held. Commit the decision
+// with usage and cleanup, without depending on access to a retiring service.
+export async function finishTask(
+  tx: Tx,
+  request: typeof starts.$inferSelect,
+  planLimit: number,
+  retiring: boolean,
+) {
+  const { ownerId, requestId, execution } = request;
+  const attempt = await activeTaskAttempt(tx, ownerId, requestId);
+  if (
+    !attempt ||
+    !execution?.cleanupReceipt ||
+    !execution.confirmedAt ||
+    !execution.taskOutcome
+  )
+    throw new ProjectUnavailable();
+  const { runId, number } = attempt;
+  const key = and(
+    taskKey(ownerId, runId),
+    eq(runs.state, "running"),
+    eq(runs.projectId, request.projectId),
+    eq(runs.environmentId, request.environmentId),
+    eq(runs.serviceId, request.serviceId),
+  );
+  const [run] = await tx
+    .select({ deadline: runs.deadline, retryLimit: runs.retryLimit })
+    .from(runs)
+    .where(key)
+    .for("update");
+  if (!run) throw new ProjectUnavailable();
+  const { taskOutcome: outcome, confirmedAt } = execution;
+  const decision = decideRetry(
+    run,
+    number,
+    outcome,
+    confirmedAt,
+    planLimit,
+    retiring,
+  );
   const [closed] = await tx
-    .update(runs)
-    .set({ state: "terminal", terminalAt: sql`clock_timestamp()` })
+    .update(attempts)
+    .set({ finishedAt: new Date(confirmedAt), outcome, ...decision })
     .where(
       and(
-        taskKey(request.ownerId, request.requestId),
-        eq(runs.state, "running"),
-        eq(runs.projectId, request.projectId),
-        eq(runs.environmentId, request.environmentId),
-        eq(runs.serviceId, request.serviceId),
+        eq(attempts.ownerId, ownerId),
+        eq(attempts.requestId, requestId),
+        isNull(attempts.finishedAt),
       ),
     )
-    .returning({ id: runs.runId });
+    .returning({ id: attempts.requestId });
   if (!closed) throw new ProjectUnavailable();
+  if (decision.retryAt) {
+    await tx.update(runs).set({ state: "queued" }).where(key);
+    await tx.insert(outbox).values({ ownerId, runId, dueAt: decision.retryAt });
+    return;
+  }
+  await tx
+    .update(runs)
+    .set({ state: "terminal", terminalAt: sql`clock_timestamp()` })
+    .where(key);
 }

@@ -2,7 +2,7 @@ import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { taskId } from "@nmt/jobs/contract";
+import { retryPolicy, taskId } from "@nmt/jobs/contract";
 import type { database } from "@repo/database";
 import { and, eq, isNull } from "@repo/database/drizzle-orm";
 import {
@@ -15,6 +15,7 @@ import { lockAccountPlan, lockGrant } from "./account";
 import { hardwareChoices } from "./hardware-profiles";
 import { currentJobRelease, held, releaseBuild } from "./job-releases";
 import { jobRegistration } from "./job-settings";
+import { catalog } from "./platform-catalog";
 import {
   lockProject,
   ProjectId,
@@ -133,6 +134,16 @@ async function lookup(tx: Tx, scope: RunTarget) {
 }
 export type PinnedTask = NonNullable<Awaited<ReturnType<typeof lookup>>>;
 
+// The original registration format stored a literal zero. Never interpret
+// a numeric count, on its own, as permission to repeat a side effect.
+export function retryLimit(policy: PinnedTask["task"]["retries"]) {
+  if (policy === 0)
+    return catalog.executionDefaults.defaultAdditionalRetryAttempts;
+  if (!Schema.is(retryPolicy)(policy))
+    throw new PinUnavailable({ reason: "size" });
+  return policy.maxAdditionalAttempts;
+}
+
 // Owner-scoped inspection only. A pin survives a settings change, a hold or
 // an exhausted grant. It can never authorize an attempt on its own.
 export const readTaskRelease = Effect.fn("readTaskRelease")(function* (
@@ -210,6 +221,7 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
       if (
         !choices.some((item) => isDeepStrictEqual(item, task.hardware)) ||
         task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
+        retryLimit(task.retries) > terms.maxAdditionalRetryAttempts ||
         registration.tasks.length > terms.maxTaskDefinitionsPerJobService ||
         registration.maxPayloadBytes > terms.maxPayloadBytes ||
         registration.maxResultBytes > terms.maxResultBytes ||
