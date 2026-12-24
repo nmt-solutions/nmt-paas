@@ -99,6 +99,7 @@ export function HoldNotice({ run }: { run: RecentRun }) {
   const hold = run.retryHold ?? run.hookHold;
   if (!hold) return null;
   if (hold === "allowance") return <span>Compute allowance used up</span>;
+  if (hold === "dependency") return <span>Waiting for a dependency</span>;
   return (
     <span className="text-muted-foreground">
       Compatibility review needed
@@ -170,7 +171,9 @@ export function HookHistory({
       <span>
         {title} · {runLabels[run.hookState]}
       </span>
-      {(!inspect || run.hookHold === "allowance") && <HoldNotice run={run} />}
+      {(!inspect || run.hookHold !== "compatibility") && (
+        <HoldNotice run={run} />
+      )}
       {latest?.decision === "off" && <span>Hook retries off</span>}
       {latest?.decision === "exhausted" && <span>Hook retries exhausted</span>}
       {run.hookState === "queued" && !run.hookHold && latest?.retryAt && (

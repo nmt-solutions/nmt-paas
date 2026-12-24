@@ -26,10 +26,12 @@ version, capacity, backup IDs and archive bytes.
 
 The existing execution coordinator checks the owner's shared grant. On
 exhaustion it requests a signed stop even for a busy database. Use **View
-allowance** to check the reset date. After a reset or extension, use
-**Request start** and **Start database**. A connection can only wake an
-[idle suspension](postgresql-idle.md). Restoring compute allowance does
-not cancel a manual stop or authorize a new writer.
+allowance** to check the reset date. After a reset or extension,
+[automatic recovery](compute-recovery.md) checks eligibility before
+reopening the same disk. Choose **Keep database stopped** to prevent
+automatic recovery. Use **Request start** and **Start database** when
+you want it running again. A connection can only wake an
+[idle suspension](postgresql-idle.md).
 
 If confirmation is lost, use **Inspect**. The hardware stays reserved
 until signed termination establishes the exact disk and running time.

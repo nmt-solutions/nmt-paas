@@ -86,7 +86,42 @@ test("quota suspension fences a busy database and retains its committed data", a
   });
   expect(objects.every((key) => sql.bucket!.objects.has(key))).toBe(true);
 
-  host.loseReply.add(writers[0]!.executionId);
+  // This time leave the desired state alone. The coordinator must reopen
+  // the retained disk, and a lost start reply must not grant a second writer.
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"='user_capacity'`);
+  await expect(dialog.getByRole("status")).toContainText(
+    "Compute allowance exhausted",
+    { timeout: 15_000 },
+  );
+  await refresh();
+  sql.loseNextStart();
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+3600000000
+    WHERE "ownerId"='user_capacity'`);
+  await expect(dialog.getByRole("status")).toContainText("Recovery required", {
+    timeout: 25_000,
+  });
+  expect(await sql.denied("private", password)).toBe(true);
+  await page.reload();
+  await hardware.click();
+  await click("Inspect");
+  await expect(dialog.getByText("PostgreSQL 18.6 running")).toBeVisible();
+  const reopened = await sql.client("private", password);
+  expect((await reopened.query("SELECT id FROM records")).rows).toEqual([
+    { id: 1 },
+  ]);
+  await reopened.end();
+  const restored = [...host.workload.vms.values()].filter((vm) => vm.postgres);
+  expect(restored).toHaveLength(1);
+  expect(restored[0]).toMatchObject({
+    volumeId: guest.volumeId,
+    generation: writers[0]!.generation + 1,
+    postgres: { initialize: false },
+  });
+
+  host.loseReply.add(restored[0]!.executionId);
   await click("Stop database");
   await expect(dialog.getByRole("status")).toContainText("Recovery required");
   await page.reload();

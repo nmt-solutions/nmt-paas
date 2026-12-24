@@ -22,7 +22,7 @@ import { type planTerms, taskRetryTime } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
 import { checkStatus, reserve } from "./resource-starts";
 import { requireIdle, SizeUnavailable } from "./service-hardware";
-import { releasesEnabled } from "./source-releases";
+import { readyDependencies, releasesEnabled } from "./source-releases";
 import { latestCheckpoint } from "./task-checkpoints";
 import {
   readTaskRelease,
@@ -109,9 +109,12 @@ export async function requirePublishedBuild(
     .for("share");
   const release = build?.release;
   const receipt = release?.provenance?.receipt;
+  const dependencies = await readyDependencies(tx, target);
   if (
     !release?.buildOnly ||
     release.compatibilityHold ||
+    !dependencies ||
+    !isDeepStrictEqual(release.apiDependencies ?? {}, dependencies) ||
     release.id !== pin.releaseId ||
     release.repoId !== pin.repoId ||
     release.installationId !== pin.installationId ||

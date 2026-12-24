@@ -19,7 +19,8 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
     INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
     VALUES ('user_capacity','user_capacity',456,'completed');
     INSERT INTO "ProjectServices" ("projectId",name,kind,"createdBy")
-    VALUES (502,'Ledger','backend','user_capacity')`);
+    VALUES (502,'Ledger','backend','user_capacity'),
+           (502,'Records','database','user_capacity')`);
   await openConsole(page, origin);
   await page.goto(origin + "/projects");
   const dialog = page.getByRole("dialog");
@@ -48,6 +49,7 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
     "frontend",
   ]);
   const frontend = guests.find((vm) => vm.workload === "frontend")!;
+  const backend = guests.find((vm) => vm.workload === "backend")!;
   const endpoint = host.releases.url + "?service=" + frontend.serviceId;
   expect((await page.request.get(endpoint)).status()).toBe(200);
   host.loseReply.add(frontend.executionId);
@@ -79,10 +81,77 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
     ).toHaveAttribute("href", "/account");
     await button("Close dialog").click();
   }
+  // Restore the verified grant while the owner is away. No start request
+  // should be necessary, and the interrupted build must not be replayed.
+  await button("Connections for Ledger").click();
+  await button("Allow Records").click();
+  await expect(status).toHaveText("Saved · Not verified");
+  await button("Close dialog").click();
+  await refresh();
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+3600000000
+    WHERE "ownerId"='user_capacity'`);
+  const api = host.releases.url + "?service=" + backend.serviceId;
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Waiting for a dependency");
+  expect((await page.request.get(api)).status()).toBe(503);
+  await button("Close dialog").click();
+  await button("Connections for Ledger").click();
+  await button("Revoke Records").click();
+  await expect(status).toHaveText("Revoked");
+  await button("Close dialog").click();
+  await expect
+    .poll(async () => (await page.request.get(api)).status(), {
+      timeout: 15000,
+    })
+    .toBe(200);
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Running");
+  await button("Close dialog").click();
+  await button("Release Store").click();
+  await expect(status).toHaveText("Service stopped");
+  await button("Close dialog").click();
+  expect((await page.request.get(endpoint)).status()).toBe(503);
+  const [successor] = host.workload.vms.values();
+  expect(successor!.volumeId).toBe(backend.volumeId);
+  expect(successor!.release).toEqual(backend.release);
+  expect(successor!.generation).toBe(backend.generation + 1);
+
+  expect([...host.workload.vms.keys()]).toEqual([successor!.executionId]);
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"='user_capacity'`);
+  await expect.poll(() => host.workload.vms.size, { timeout: 15000 }).toBe(0);
   await button("Manage Shop").click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await button("Delete project").click();
   await expect(button("Release Store")).toHaveCount(0);
   await expect(button("Release Ledger")).toBeVisible();
   expect(host.workload.vms.size).toBe(0);
+
+  // Advance only this fixture's single PostgreSQL session into the next
+  // UTC grant. The coordinator must recover without an Account page visit.
+  await refresh();
+  await db.exec(`
+    CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz
+      LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.clock_timestamp() + interval '1 month' $$;
+    SET search_path = public, pg_catalog;
+    UPDATE "WorkloadNodes" SET "startedAt"=clock_timestamp(),"finishedAt"=clock_timestamp()`);
+  await expect
+    .poll(async () => (await page.request.get(api)).status(), {
+      timeout: 15000,
+    })
+    .toBe(200);
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Running");
+  expect([...host.workload.vms.values()]).toMatchObject([
+    {
+      volumeId: backend.volumeId,
+      generation: backend.generation + 2,
+      release: backend.release,
+    },
+  ]);
 });

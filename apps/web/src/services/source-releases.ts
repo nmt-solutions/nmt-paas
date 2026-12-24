@@ -19,6 +19,7 @@ import {
   ProjectServices as services,
   Projects,
   ResourceStarts as starts,
+  ServiceBindings as bindings,
   UserAccounts,
   ServiceOperations as operations,
   type ServiceHardware,
@@ -52,6 +53,8 @@ import {
 } from "./project-definitions";
 import { checkStatus, computeExhaustedFor, reserve } from "./resource-starts";
 import { buildSecretsChanged, serviceState } from "./service-lifecycle";
+import { PostgresAdmission } from "./postgres-admission";
+import { SecretError } from "./secret-custody";
 import { buildInputs } from "./scoped-secrets";
 import {
   requireIdle,
@@ -330,6 +333,88 @@ function isServing(row: Observation) {
 
 export function servingApp(apps: Awaited<ReturnType<typeof productionApps>>) {
   return apps.find(isServing);
+}
+
+// A saved private connection identifies a particular service, not whichever
+// service later takes its slot. The project lock serializes binding changes,
+// retirement and the first ready observation with this admission decision.
+export async function readyDependencies(
+  tx: Tx,
+  scope: Pick<Start, "ownerId" | "projectId" | "environmentId" | "serviceId">,
+  approval = Effect.runSync(PostgresAdmission),
+) {
+  const { ownerId, projectId, environmentId, serviceId } = scope;
+  const rows = await tx
+    .select({
+      api: services.jobApi,
+      id: bindings.targetId,
+      port: bindings.port,
+    })
+    .from(services)
+    .leftJoin(
+      bindings,
+      and(
+        eq(bindings.ownerId, ownerId),
+        eq(bindings.projectId, projectId),
+        eq(bindings.environmentId, environmentId),
+        eq(bindings.sourceId, services.id),
+        eq(bindings.enabled, true),
+      ),
+    )
+    .where(owned(ownerId, { projectId, serviceId }));
+  if (!rows.length) return null;
+  const targets = new Map<string, number>();
+  for (const row of rows) {
+    if (row.id && row.port) targets.set(row.id, row.port);
+  }
+
+  // Private access and compatibility are independent. A job can rely on
+  // the production API without having a private network grant for it.
+  const versions: Record<string, string> = {};
+  const api = rows[0]?.api;
+  if (api?.linked) {
+    if (api.environmentId !== environmentId) return null;
+    targets.set(api.backendId, 8080);
+  }
+  for (const [id, port] of targets) {
+    if (port === 5432) {
+      if (!approval) return null;
+      // Inspect the gateway's current readiness without waking an idle disk.
+      const { writer } = await import("./postgres");
+      try {
+        const current = await writer(
+          tx,
+          { ownerId, projectId, environmentId, serviceId: id },
+          approval,
+          undefined,
+          true,
+        );
+        if (current.sleeping || !current.canConnect) return null;
+      } catch (error) {
+        if (error instanceof SecretError) return null;
+        throw error;
+      }
+    } else {
+      const [backend] = await tx
+        .select()
+        .from(services)
+        .where(
+          and(
+            owned(ownerId, { projectId, serviceId: id }),
+            eq(services.kind, "backend"),
+          ),
+        );
+      if (!backend || !releasesEnabled) return null;
+      const current = servingApp(
+        await productionApps(tx, backend, environmentId),
+      );
+      if (!current?.item.release?.image || !current.item.release.port)
+        return null;
+      if (api?.linked && id === api.backendId)
+        versions[id] = current.item.release.id;
+    }
+  }
+  return versions;
 }
 
 export function rollbackStandby(
@@ -1595,6 +1680,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
   input: Target,
 ) {
   const evidence = yield* RuntimeEvidence;
+  const approval = yield* PostgresAdmission;
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
@@ -1710,9 +1796,12 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           status = "Resize failed";
         }
         if (run?.quotaStop && current?.item.state === "released") {
-          status = exhausted
-            ? "Compute allowance exhausted"
-            : "Stopped after compute ran out";
+          if (exhausted) status = "Compute allowance exhausted";
+          else if (lifecycle?.desired === "stopped") status = "Service stopped";
+          else if (current === app && lifecycle?.canStart) {
+            const ready = await readyDependencies(tx, current.item, approval);
+            status = ready ? "Waiting to restart" : "Waiting for a dependency";
+          } else status = "Stopped after compute ran out";
         }
         const source = service.source;
         let hardware = !!service.hardware;

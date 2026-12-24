@@ -13,6 +13,8 @@ import {
   sql,
 } from "@repo/database/drizzle-orm";
 import {
+  MonthlyComputeGrants as grants,
+  Projects,
   ProjectServices,
   ResourceStarts as starts,
   ServiceOperations as operations,
@@ -109,6 +111,7 @@ import {
   tasksEnabled,
 } from "./task-attempt";
 import {
+  readyDependencies,
   queueImage,
   productionApps,
   releaseAccess,
@@ -365,34 +368,23 @@ export function confirmedPostgresDetach(
   node: typeof nodes.$inferSelect,
 ) {
   const run = row.execution;
-  if (
-    !run?.postgres ||
-    !run.postgresGrant ||
-    !run.cleanupReceipt ||
-    run.pending ||
-    run.resizeHold ||
-    !run.confirmedAt ||
-    run.runningMs === undefined ||
-    run.issuedIdentity !== executionIdentity(row, run) ||
-    row.state !== "released" ||
-    row.nodeId !== node.id ||
-    !node.enrolledAt ||
-    node.revokedAt
-  )
-    return false;
-  const report = authenticatedExecutionReport(
-    run.cleanupReceipt,
-    node.publicKey,
-  );
-  if (!report) return false;
-  const { scope, observation } = report;
   return (
-    observation.state !== "running" &&
-    observation.state === run.state &&
-    observation.retainedVolumeId === run.volumeId &&
-    run.retainedVolumeId === run.volumeId &&
-    observation.runningMs === run.runningMs &&
-    isDeepStrictEqual(scope, executionCommand(row, run, node, scope.action))
+    !!run?.postgres &&
+    !!run.postgresGrant &&
+    !run.resizeHold &&
+    confirmedDetach(row, node)
+  );
+}
+
+function confirmedDetach(row: Start, node: typeof nodes.$inferSelect) {
+  return (
+    row.state === "released" &&
+    row.nodeId === node.id &&
+    !!node.enrolledAt &&
+    !node.revokedAt &&
+    !!row.execution?.volumeId &&
+    row.execution.retainedVolumeId === row.execution.volumeId &&
+    confirmedExecutionStop(row, node)
   );
 }
 
@@ -621,7 +613,7 @@ async function resumeService(
     )
   )
     throw new SizeUnavailable();
-  await reserveRelease(
+  return reserveRelease(
     tx,
     request,
     workload,
@@ -717,12 +709,13 @@ async function acceptServiceCommand(
   )
     throw new ReviewChanged();
   let resizeHardware;
+  let start;
   if (action !== "stop") {
     await requireIdle(tx, service.id, "build");
     if (!(await verifiedAppImage(tx, request))) throw new ReviewChanged();
     if (command.action === "start") {
       if (command.startSize) resizeHardware = current.hardware;
-      await resumeService(
+      start = await resumeService(
         tx,
         request,
         service,
@@ -785,7 +778,7 @@ async function acceptServiceCommand(
     return null;
   }
 
-  return action === "start" ? null : { resizeHardware };
+  return { start, resizeHardware };
 }
 
 // A connection never queues a future start. Admission, the successor claim
@@ -1052,15 +1045,13 @@ async function claim(
   ) {
     // Cancel automatic recovery without superseding the signed stop.
     // Keep resizeHold until the original writer has provably detached.
+    if (request.state === "released")
+      await requireIdle(tx, service.id, "database");
     const [latest] = await tx
       .select({ id: starts.requestId })
       .from(starts)
-      .where(
-        and(eq(starts.serviceId, service.id), eq(starts.workload, "database")),
-      )
-      .orderBy(desc(starts.createdAt))
-      .limit(1);
-    if (latest?.id !== request.requestId) throw new ProjectUnavailable();
+      .where(and(key, latestWriter));
+    if (!latest) throw new ProjectUnavailable();
     await tx
       .update(starts)
       .set({
@@ -1081,7 +1072,7 @@ async function claim(
       scope,
       evidence,
     );
-    if (!needsStop) return null;
+    if (!needsStop || needsStop.start) return null;
     if (needsStop.resizeHardware) {
       resize = await reserveResize(
         tx,
@@ -2059,8 +2050,8 @@ const deliver = Effect.fn("deliverExecution")(function* (
 });
 
 // A successor must still have evidence for the exact guest whose cleanup
-// committed the retry or wait. Do not rely on a populated receipt alone.
-function confirmedTaskStop(row: Start, node: typeof nodes.$inferSelect) {
+// released capacity. Do not rely on a populated receipt alone.
+function confirmedExecutionStop(row: Start, node: typeof nodes.$inferSelect) {
   const run = row.execution;
   if (
     !run?.cleanupReceipt ||
@@ -2079,6 +2070,7 @@ function confirmedTaskStop(row: Start, node: typeof nodes.$inferSelect) {
   return (
     observation.state !== "running" &&
     observation.state === run.state &&
+    observation.retainedVolumeId === run.retainedVolumeId &&
     observation.runningMs === run.runningMs &&
     isDeepStrictEqual(scope, executionCommand(row, run, node, scope.action))
   );
@@ -2098,7 +2090,7 @@ export const dispatchTask = Effect.fn("dispatchTask")(function* (
       tx,
       notification,
       evidence,
-      confirmedTaskStop,
+      confirmedExecutionStop,
     );
     if (!prepared) return;
     const { ownerId, operation } = prepared;
@@ -2310,6 +2302,199 @@ export const controlService = Effect.fn("controlService")(function* (
     false,
   );
   return { operationId: input.operationId };
+});
+
+// The original UTC grant must still exist. A missing current grant is
+// normal at rollover. Admission opens it under the account lock.
+const allowanceReturned = sql`exists (
+  select 1 from ${grants} g
+  where g."ownerId"=${starts.ownerId}
+    and g."monthStart"=date_trunc('month',
+      to_timestamp((${starts.execution}->>'issuedAt')::double precision/1000)
+      at time zone 'UTC')::date
+    and (g."monthStart" < (${utcMonth})::date or
+      (g."monthStart" = (${utcMonth})::date and
+        g."restoredAt" >= to_timestamp((${starts.execution}->>'issuedAt')::double precision/1000)))
+) and not ${computeExhausted}`;
+
+// An unsuccessful or cancelled reservation never became a writer. A
+// newer issued generation, even an uncertain one, fences its predecessor.
+const latestWriter = sql`not exists (
+  select 1 from ${starts} newer
+  where newer."serviceId"=${starts.serviceId} and newer.workload='database'
+    and (newer.execution->>'generation')::bigint > (${starts.execution}->>'generation')::bigint
+)`;
+
+async function reserveRestoredApp(
+  tx: Transaction,
+  scope: Awaited<ReturnType<typeof authorize>>,
+  evidence: unknown,
+  approval: PostgresReview | null,
+) {
+  const { request } = scope;
+  const { ownerId, projectId, serviceId, requestId, execution, release } =
+    request;
+  if (execution?.production !== "serving" || !release) return;
+
+  const [latest] = await tx
+    .select({ version: operations.version, generation: operations.generation })
+    .from(operations)
+    .where(
+      and(eq(operations.ownerId, ownerId), eq(operations.serviceId, serviceId)),
+    )
+    .orderBy(desc(operations.version))
+    .limit(1);
+  // A later operation already consumed this stop, even if its new guest
+  // failed readiness or the owner cancelled it before it started.
+  if (latest && latest.generation >= execution.generation) return;
+  if (!(await readyDependencies(tx, request, approval))) return;
+
+  const accepted = await acceptServiceCommand(
+    tx,
+    {
+      projectId,
+      serviceId,
+      requestId,
+      action: "start",
+      releaseId: release.id,
+      generation: execution.generation,
+      operationId: randomUUID(),
+      version: latest?.version ?? 0,
+    },
+    scope,
+    evidence,
+  );
+  if (accepted?.start?.state !== "reserved") throw new SizeUnavailable();
+  return accepted.start.requestId;
+}
+
+type QuotaStop = Pick<
+  Start,
+  "ownerId" | "projectId" | "serviceId" | "requestId"
+> & {
+  executionId: string;
+  releaseId: string | null;
+};
+
+// Reconstruct the command under the same locks as a manual start. Its
+// reservation and first claim commit together so two passes cannot issue
+// different generations, or leave a delayed start behind a manual stop.
+const restoreService = Effect.fn("restoreService")(function* (item: QuotaStop) {
+  const evidence = yield* RuntimeEvidence;
+  const approval = yield* PostgresAdmission;
+  const { ownerId, projectId, serviceId, requestId } = item;
+  const input: Operation = {
+    action: "start",
+    projectId,
+    serviceId,
+    requestId,
+    releaseId: item.releaseId ?? undefined,
+  };
+  const delivery = yield* transaction(async (tx) => {
+    const scope = await authorize(tx, ownerId, input, false);
+    const { key, request } = scope;
+    const run = request.execution;
+    if (
+      request.state !== "released" ||
+      !run?.quotaStop ||
+      !run.stopRequested ||
+      run.state !== "stopped" ||
+      run.recoveryOperator ||
+      run.executionId !== item.executionId
+    )
+      return;
+    const [signer] = await tx
+      .select({ node: nodes })
+      .from(starts)
+      .innerJoin(nodes, eq(nodes.id, starts.nodeId))
+      .where(
+        and(
+          key,
+          allowanceReturned,
+          isNull(nodes.revokedAt),
+          request.workload === "database" ? latestWriter : undefined,
+        ),
+      );
+    if (!signer || !confirmedDetach(request, signer.node)) return;
+    let nextId;
+    if (request.workload === "database") {
+      if (
+        !approval ||
+        run.postgresStopReason !== "quota" ||
+        !run.postgresReady ||
+        !run.postgresQuota ||
+        run.stage !== "ready" ||
+        run.postgresStorage?.pressure !== "normal" ||
+        !isDeepStrictEqual(scope.service.hardware, request.hardware)
+      )
+        return;
+      await requireIdle(tx, serviceId, "database");
+      nextId = randomUUID();
+      await reserveDatabase(
+        tx,
+        request,
+        nextId,
+        request.hardware,
+        scope.account.plan,
+        evidence,
+      );
+    } else {
+      nextId = await reserveRestoredApp(tx, scope, evidence, approval);
+      if (!nextId) return;
+    }
+
+    const next = { ...input, requestId: nextId };
+    const claimed = await claim(tx, ownerId, next, false, evidence, approval);
+    if (!claimed) throw new SizeUnavailable();
+    return { next, claimed };
+  });
+  if (delivery) yield* deliver(delivery.next, delivery.claimed);
+});
+
+export const restoreQuotaStops = Effect.fn("restoreQuotaStops")(function* () {
+  const approval = yield* PostgresAdmission;
+  if (!releasesEnabled && !approval) return;
+  const stopped = yield* transaction((tx) =>
+    tx
+      .select({
+        ownerId: starts.ownerId,
+        projectId: starts.projectId,
+        serviceId: starts.serviceId,
+        requestId: starts.requestId,
+        releaseId: sql<string | null>`${starts.release}->>'id'`,
+        executionId: sql<string>`${starts.execution}->>'executionId'`,
+      })
+      .from(starts)
+      .innerJoin(Projects, eq(Projects.id, starts.projectId))
+      .innerJoin(ProjectServices, eq(ProjectServices.id, starts.serviceId))
+      .where(
+        and(
+          eq(Projects.resourceStatus, "active"),
+          eq(Projects.userId, starts.ownerId),
+          eq(Projects.productionEnvironmentId, starts.environmentId),
+          eq(ProjectServices.projectId, starts.projectId),
+          eq(ProjectServices.createdBy, starts.ownerId),
+          isNull(ProjectServices.retirement),
+          eq(starts.state, "released"),
+          sql`${starts.execution}->>'quotaStop'='true'`,
+          allowanceReturned,
+          sql`((${!!approval} and ${starts.workload}='database'
+        and ${starts.execution}->>'postgresStopReason'='quota' and ${latestWriter})
+        or (${releasesEnabled} and ${starts.workload} in ('frontend','backend')
+        and ${starts.execution}->>'production'='serving'
+        and not exists (select 1 from ${operations} op
+          where op."serviceId"=${starts.serviceId} and op."targetRequestId"=${starts.requestId})))`,
+        ),
+      ),
+  );
+  yield* Effect.forEach(
+    stopped,
+    (item) => restoreService(item).pipe(Effect.ignore),
+    {
+      concurrency: 4,
+      discard: true,
+    },
+  );
 });
 
 // An operator chooses a specific incident. Only the server resolves the

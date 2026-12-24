@@ -104,7 +104,9 @@ function RunDetails({ run }: { run: TaskInspection }) {
             Task access revoked{run.retryingCleanup && " · Retrying cleanup"}
           </p>
         )}
-        {run.retryHold === "allowance" && <HoldNotice run={run} />}
+        {run.retryHold && run.retryHold !== "compatibility" && (
+          <HoldNotice run={run} />
+        )}
       </div>
       {review && <Review key={run.compatibility.target.review} run={run} />}
       <div className="grid min-w-0 gap-3 border-t pt-4">
