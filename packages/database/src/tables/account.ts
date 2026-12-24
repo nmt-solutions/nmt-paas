@@ -19,6 +19,9 @@ export const UserAccounts = pgTable(
   {
     ownerId: text().primaryKey(),
     plan: text().notNull(),
+    // Only a current-period Order sets this bound. Other plans keep their
+    // existing lifetime until a separate renewal decision replaces it.
+    planExpiresOn: date(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (account) => [
@@ -125,6 +128,87 @@ export const AccountQuotes = pgTable(
         (${quote.monthStart} + interval '1 month') at time zone 'UTC'
       )`,
     ),
+  ],
+);
+
+// The quote is also the immutable receipt. Commit the intent before making
+// the one external create request, even if the response is subsequently lost.
+export const PaymentOrders = pgTable(
+  "PaymentOrders",
+  {
+    quoteId: uuid()
+      .primaryKey()
+      .references(() => AccountQuotes.quoteId),
+    merchantId: text().notNull(),
+    mode: text({ enum: ["test", "live"] }).notNull(),
+    orderId: text().unique(),
+    state: text({
+      enum: [
+        "unknown",
+        "pending",
+        "failed",
+        "authorized",
+        "expired",
+        "review",
+        "granted",
+        "refunded",
+        "disputed",
+      ],
+    }).notNull(),
+    paymentId: text().unique(),
+    checkAt: timestamp({ withTimezone: true }).default(
+      sql`clock_timestamp() + interval '30 seconds'`,
+    ),
+    grantedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (order) => [
+    index("payment_recovery").on(order.checkAt),
+    check("order_mode", sql`${order.mode} in ('test','live')`),
+    check(
+      "order_state",
+      sql`${order.state} in ('unknown','pending','failed','authorized','expired','review','granted','refunded','disputed')`,
+    ),
+    check(
+      "order_binding",
+      sql`${order.state} in ('unknown','review') or ${order.orderId} is not null`,
+    ),
+    check(
+      "granted_payment",
+      sql`${order.state} <> 'granted' or ${order.grantedAt} is not null`,
+    ),
+    check(
+      "confirmed_grant",
+      sql`${order.grantedAt} is null or (${order.orderId} is not null and ${order.paymentId} is not null)`,
+    ),
+  ],
+);
+
+// Retain only the verified routing fields and digest, never the signed
+// envelope, signature or payment instrument. Delivery may precede binding.
+export const PaymentInbox = pgTable(
+  "PaymentInbox",
+  {
+    merchantId: text().notNull(),
+    mode: text({ enum: ["test", "live"] }).notNull(),
+    eventId: text().notNull(),
+    digest: text().notNull(),
+    event: text().notNull(),
+    paymentId: text().notNull(),
+    orderId: text(),
+    amount: bigint({ mode: "number" }).notNull(),
+    eventTime: timestamp({ withTimezone: true }).notNull(),
+    receivedAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    checkedAt: timestamp({ withTimezone: true }),
+  },
+  (event) => [
+    primaryKey({ columns: [event.merchantId, event.mode, event.eventId] }),
+    index("payment_notifications").on(event.paymentId, event.checkedAt),
+    index("payment_events").on(event.orderId, event.checkedAt),
   ],
 );
 

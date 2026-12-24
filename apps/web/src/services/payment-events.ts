@@ -1,0 +1,206 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { database } from "@repo/database";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  AccountQuotes as quotes,
+  PaymentInbox as inbox,
+  PaymentOrders as orders,
+} from "@repo/database/schema";
+import { billingPolicy } from "./account-quotes";
+import { orderId, paymentId, signedBy } from "./razorpay";
+
+class InvalidDelivery extends Schema.TaggedError<InvalidDelivery>()(
+  "InvalidPaymentDelivery",
+  { status: Schema.Int },
+) {}
+
+const envelope = Schema.Struct({
+  entity: Schema.Literal("event"),
+  account_id: Schema.String,
+  event: Schema.String,
+  created_at: Schema.Int.check(
+    Schema.isGreaterThan(0),
+    Schema.isLessThan(253402300800),
+  ),
+  mode: Schema.optionalKey(Schema.String),
+  payload: Schema.Unknown,
+});
+const linkedPayment = Schema.Struct({
+  entity: Schema.Struct({ payment_id: paymentId }),
+});
+const delivery = Schema.Struct({
+  refund: Schema.optionalKey(linkedPayment),
+  dispute: Schema.optionalKey(linkedPayment),
+  payment: Schema.Struct({
+    entity: Schema.Struct({
+      entity: Schema.Literal("payment"),
+      id: paymentId,
+      order_id: Schema.NullOr(orderId),
+      currency: Schema.Literal("INR"),
+      amount: Schema.Int.check(Schema.isGreaterThan(0)),
+      status: Schema.String,
+      captured: Schema.Boolean,
+      mode: Schema.optionalKey(Schema.String),
+    }),
+  }),
+});
+const eventPattern =
+  /^(?:order\.paid|payment\.(?:authorized|captured|failed))$/;
+
+async function readBytes(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new InvalidDelivery({ status: 400 });
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 256 * 1024) throw new InvalidDelivery({ status: 413 });
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    await reader.cancel();
+  }
+}
+
+export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
+  function* (request: Request) {
+    const { checkout } = yield* billingPolicy();
+    if (!checkout) return 503;
+    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    if (!secret) return 503;
+    const bytes = yield* Effect.tryPromise({
+      try: () => readBytes(request),
+      catch: (cause) =>
+        cause instanceof InvalidDelivery
+          ? cause
+          : new InvalidDelivery({ status: 400 }),
+    });
+    if (!signedBy(bytes, request.headers.get("x-razorpay-signature"), secret)) {
+      return 401;
+    }
+
+    const eventId = request.headers.get("x-razorpay-event-id");
+    if (!eventId || !/^[A-Za-z0-9_-]{1,128}$/.test(eventId)) return 400;
+    const body = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(envelope),
+    )(bytes.toString("utf8")).pipe(
+      Effect.mapError(() => new InvalidDelivery({ status: 400 })),
+    );
+    const { mode, merchantId } = checkout;
+    if (
+      body.account_id !== merchantId ||
+      (body.mode !== undefined && body.mode !== mode)
+    ) {
+      return 400;
+    }
+
+    const refund = body.event.startsWith("refund.");
+    const dispute = body.event.startsWith("payment.dispute.");
+    if (!eventPattern.test(body.event) && !refund && !dispute) return 204;
+    const {
+      payment: { entity: payment },
+      refund: refundData,
+      dispute: disputeData,
+    } = yield* Schema.decodeUnknownEffect(delivery)(body.payload).pipe(
+      Effect.mapError(() => new InvalidDelivery({ status: 400 })),
+    );
+    if (!payment.order_id && !refund && !dispute) return 400;
+    if (refund && refundData?.entity.payment_id !== payment.id) return 400;
+    if (dispute && disputeData?.entity.payment_id !== payment.id) return 400;
+    if (payment.mode !== undefined && payment.mode !== mode) return 400;
+    if (
+      (body.event === "order.paid" || body.event === "payment.captured") &&
+      (!payment.captured || payment.status !== "captured")
+    ) {
+      return 400;
+    }
+
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    return yield* Effect.tryPromise({
+      try: () =>
+        database.transaction(async (tx) => {
+          // Coordinate unbound deliveries with the payment claim as well as
+          // the Order row. A dispute can arrive without an order_id.
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(9601,hashtext(${payment.id}))`,
+          );
+          const [saved] = await tx
+            .insert(inbox)
+            .values({
+              mode,
+              merchantId,
+              eventId,
+              digest,
+              event: body.event,
+              orderId: payment.order_id,
+              paymentId: payment.id,
+              amount: payment.amount,
+              eventTime: DateTime.toDateUtc(
+                DateTime.makeUnsafe(body.created_at * 1000),
+              ),
+            })
+            .onConflictDoNothing()
+            .returning({ id: inbox.eventId });
+          if (!saved) {
+            const [prior] = await tx
+              .select({ digest: inbox.digest })
+              .from(inbox)
+              .where(
+                and(
+                  eq(inbox.mode, mode),
+                  eq(inbox.merchantId, merchantId),
+                  eq(inbox.eventId, eventId),
+                ),
+              );
+            return prior?.digest === digest ? 202 : 409;
+          }
+          const [match] = await tx
+            .select({
+              terms: quotes.terms,
+              issued: quotes.issuedAt,
+              quoteId: quotes.quoteId,
+            })
+            .from(orders)
+            .innerJoin(quotes, eq(orders.quoteId, quotes.quoteId))
+            .where(
+              and(
+                payment.order_id
+                  ? eq(orders.orderId, payment.order_id)
+                  : eq(orders.paymentId, payment.id),
+                eq(orders.merchantId, merchantId),
+                eq(orders.mode, mode),
+              ),
+            )
+            .for("update", { of: orders });
+          // A webhook can beat the create response. Receipt recovery will
+          // discover its Order and drain these events under the same lock.
+          if (match) {
+            if (
+              match.terms.immediatePaise !== payment.amount ||
+              body.created_at * 1000 < match.issued.getTime()
+            ) {
+              throw new InvalidDelivery({ status: 400 });
+            }
+            await tx
+              .update(orders)
+              .set({ checkAt: sql`clock_timestamp()` })
+              .where(eq(orders.quoteId, match.quoteId));
+          }
+          return 202;
+        }),
+      catch: (cause) =>
+        cause instanceof InvalidDelivery
+          ? cause
+          : new InvalidDelivery({ status: 503 }),
+    });
+  },
+  Effect.catch((error) => Effect.succeed(error.status)),
+);

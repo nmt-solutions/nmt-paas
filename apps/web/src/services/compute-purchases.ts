@@ -48,112 +48,107 @@ const upgrade = Schema.Struct({
 export const applyVerifiedComputeUpgrade = Effect.fn(
   "applyVerifiedComputeUpgrade",
 )(function* (input: typeof upgrade.Type) {
-  const { ownerId, monthStart, plan, includedMilliCuMs } =
-    yield* Schema.decodeUnknownEffect(upgrade)(input, {
-      onExcessProperty: "error",
-    });
   yield* Effect.tryPromise({
-    try: () =>
-      database.transaction(async (tx) => {
-        const account = await lockAccountPlan(tx, ownerId);
-        if ((await currentMonth(tx, ownerId)) !== monthStart)
-          throw new AccountUnavailable();
-        const grant = await lockGrant(
-          tx,
-          ownerId,
-          monthStart,
-          account.terms.monthlyCuHours,
-        );
-        if (account.plan === plan && grant.included === includedMilliCuMs)
-          return;
-        const target = planTerms(plan).monthlyCuHours;
-        if (
-          target <= account.terms.monthlyCuHours ||
-          includedMilliCuMs < grant.included ||
-          includedMilliCuMs >
-            target * catalog.units.oneCuHourInMilliCuMilliseconds
-        )
-          throw new AccountUnavailable();
-        await tx
-          .update(accounts)
-          .set({ plan })
-          .where(eq(accounts.ownerId, ownerId));
-        await tx
-          .update(grants)
-          .set({ includedMilliCuMs })
-          .where(
-            and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)),
-          );
-      }),
+    try: () => database.transaction((tx) => grantUpgrade(tx, input, null)),
     catch: () => new AccountUnavailable(),
   });
 });
+
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+export async function grantUpgrade(
+  tx: Transaction,
+  input: typeof upgrade.Type,
+  planExpiresOn: string | null,
+) {
+  const { ownerId, monthStart, plan, includedMilliCuMs } =
+    Schema.decodeUnknownSync(upgrade)(input, { onExcessProperty: "error" });
+  const account = await lockAccountPlan(tx, ownerId);
+  if ((await currentMonth(tx, ownerId)) !== monthStart)
+    throw new AccountUnavailable();
+  const grant = await lockGrant(
+    tx,
+    ownerId,
+    monthStart,
+    account.terms.monthlyCuHours,
+  );
+  if (account.plan === plan && grant.included === includedMilliCuMs) return;
+  const target = planTerms(plan).monthlyCuHours;
+  if (
+    target <= account.terms.monthlyCuHours ||
+    includedMilliCuMs < grant.included ||
+    includedMilliCuMs > target * catalog.units.oneCuHourInMilliCuMilliseconds
+  )
+    throw new AccountUnavailable();
+  await tx
+    .update(accounts)
+    .set({ plan, planExpiresOn })
+    .where(eq(accounts.ownerId, ownerId));
+  await tx
+    .update(grants)
+    .set({ includedMilliCuMs })
+    .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)));
+}
+
+export async function grantExtension(
+  tx: Transaction,
+  input: typeof purchase.Type,
+  policy: number,
+) {
+  const { ownerId, purchaseId, monthStart, cuHours } = Schema.decodeUnknownSync(
+    purchase,
+  )(input, { onExcessProperty: "error" });
+  const grantedMilliCuMs =
+    cuHours * catalog.units.oneCuHourInMilliCuMilliseconds;
+  const { terms } = await lockAccountPlan(tx, ownerId);
+  const [saved] = await tx
+    .select()
+    .from(extensions)
+    .where(eq(extensions.purchaseId, purchaseId));
+  if (saved) {
+    if (
+      saved.ownerId !== ownerId ||
+      saved.monthStart !== monthStart ||
+      saved.grantedMilliCuMs !== grantedMilliCuMs
+    )
+      throw new AccountUnavailable();
+    return;
+  }
+  if ((await currentMonth(tx, ownerId)) !== monthStart)
+    throw new AccountUnavailable();
+  const grant = await lockGrant(tx, ownerId, monthStart, terms.monthlyCuHours);
+  const carryForwardMonths = Schema.decodeUnknownSync(ExtensionMonths)(policy);
+  const end = DateTime.add(DateTime.makeUnsafe(monthStart), {
+    months: 1 + carryForwardMonths,
+  });
+  await tx.insert(extensions).values({
+    ownerId,
+    purchaseId,
+    monthStart,
+    grantedMilliCuMs,
+    carryForwardMonths,
+    expiresOn: DateTime.formatIsoDateUtc(end),
+    catalogVersion: catalog.catalogVersion,
+  });
+  // Only the first return to positive compute skips the missed minute.
+  if (grant.remaining === 0) {
+    await tx
+      .update(grants)
+      .set({ restoredAt: sql`"scheduleTime"()` })
+      .where(
+        and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)),
+      );
+  }
+}
 
 // Only the server's verified entitlement source may call this adapter.
 // No console, callback or checkout input authorizes a purchase.
 export const applyVerifiedComputePurchase = Effect.fn(
   "applyVerifiedComputePurchase",
 )(function* (input: typeof purchase.Type) {
-  const { ownerId, purchaseId, monthStart, cuHours } =
-    yield* Schema.decodeUnknownEffect(purchase)(input, {
-      onExcessProperty: "error",
-    });
-  const grantedMilliCuMs =
-    cuHours * catalog.units.oneCuHourInMilliCuMilliseconds;
   const policy = yield* CarryForwardMonths;
-
   yield* Effect.tryPromise({
-    try: () =>
-      database.transaction(async (tx) => {
-        const { terms } = await lockAccountPlan(tx, ownerId);
-        const [saved] = await tx
-          .select()
-          .from(extensions)
-          .where(eq(extensions.purchaseId, purchaseId));
-        if (saved) {
-          if (
-            saved.ownerId !== ownerId ||
-            saved.monthStart !== monthStart ||
-            saved.grantedMilliCuMs !== grantedMilliCuMs
-          )
-            throw new AccountUnavailable();
-          return;
-        }
-        if ((await currentMonth(tx, ownerId)) !== monthStart)
-          throw new AccountUnavailable();
-        const grant = await lockGrant(
-          tx,
-          ownerId,
-          monthStart,
-          terms.monthlyCuHours,
-        );
-        const carryForwardMonths =
-          Schema.decodeUnknownSync(ExtensionMonths)(policy);
-        const end = DateTime.add(DateTime.makeUnsafe(monthStart), {
-          months: 1 + carryForwardMonths,
-        });
-        await tx.insert(extensions).values({
-          ownerId,
-          purchaseId,
-          monthStart,
-          grantedMilliCuMs,
-          carryForwardMonths,
-          expiresOn: DateTime.formatIsoDateUtc(end),
-          catalogVersion: catalog.catalogVersion,
-        });
-        // Only the first return to positive compute skips the missed minute.
-        if (grant.remaining === 0) {
-          await tx
-            .update(grants)
-            .set({ restoredAt: sql`"scheduleTime"()` })
-            .where(
-              and(
-                eq(grants.ownerId, ownerId),
-                eq(grants.monthStart, monthStart),
-              ),
-            );
-        }
-      }),
+    try: () => database.transaction((tx) => grantExtension(tx, input, policy)),
     catch: () => new AccountUnavailable(),
   });
 });

@@ -14,6 +14,7 @@ import {
   type TaskSchedules,
   UserAccounts as accounts,
 } from "@repo/database/schema";
+import { effectivePlan } from "./account";
 import { catalog, planTerms } from "./platform-catalog";
 import { inputExpired } from "./job-releases";
 import {
@@ -85,7 +86,7 @@ export async function checkQueue(
 ) {
   const [usage] = await tx
     .select({
-      plan: accounts.plan,
+      plan: effectivePlan,
       count: sql<number>`count(${runs.runId})::int`,
       bytes: sql<number>`coalesce(sum(${runs.payloadBytes}),0)`.mapWith(Number),
     })
@@ -114,7 +115,7 @@ export async function checkQueue(
       ),
     )
     .where(eq(accounts.ownerId, ownerId))
-    .groupBy(accounts.plan);
+    .groupBy(accounts.plan, accounts.planExpiresOn);
   if (!usage) throw new ProjectUnavailable();
   const terms = planTerms(usage.plan);
   if (usage.count >= terms.maxQueuedRuns)

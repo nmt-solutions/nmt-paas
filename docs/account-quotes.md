@@ -26,7 +26,9 @@ integer paise prices for the three packs, monthly prices and distinct
 provider plan IDs for both paid tiers, and a list of enabled methods
 with their limits. A malformed card supplies no offers. A plan needs at
 least one method that covers the full monthly amount, subject to the
-catalog ceiling of ₹14,999. Credentials cannot enable checkout.
+catalog ceiling of ₹14,999. [Payment collection](account-payments.md)
+also requires a verified merchant and mode binding in application settings.
+Credentials cannot enable checkout.
 
 **Review quote** saves the cost and terms without recording consent,
 placing an order, changing the plan or granting compute. An immediate

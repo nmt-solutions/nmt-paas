@@ -20,6 +20,7 @@ import { providers } from "./providers";
 import { domainRecords } from "./domain-records";
 import { ConsoleDatabase } from "./console-database";
 import { taskRedis } from "../task-redis";
+import { paymentSettings, razorpayFixture } from "./razorpay";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -50,6 +51,7 @@ async function seed(db: PGlite) {
 }
 
 interface ConsoleFixture {
+  payments?: Awaited<ReturnType<typeof razorpayFixture>>;
   webhookSecret: string;
   setBranchHead: (commit: string) => Promise<void>;
   delayCommit: (
@@ -87,6 +89,7 @@ type ConsoleWorker = {
     | "pending"
     | "identity"
     | "quotes"
+    | "payments"
     | "import"
     | "hardware"
     | "secrets"
@@ -189,11 +192,14 @@ export const test = base.extend<object, ConsoleWorker>({
           await cp(file, join(dir, file), { recursive: true });
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
-        if (suite === "quotes") {
+        const payments =
+          suite === "payments" ? await razorpayFixture() : undefined;
+        if (payments) cleanup.defer(payments.close);
+        if (suite === "quotes" || payments) {
           const { quotePrices } = await import("./quote-prices");
           await writeFile(
             join(dir, "src/config/billing.json"),
-            JSON.stringify(quotePrices),
+            JSON.stringify(payments ? paymentSettings : quotePrices),
           );
         }
         if (integrations !== "pending") {
@@ -473,6 +479,7 @@ export const test = base.extend<object, ConsoleWorker>({
           stdio: ["ignore", "ignore", "inherit", "ipc"],
           env: {
             NODE_ENV: "development",
+            ...payments?.env,
             ...(redis && {
               REDIS_HOST: redis.connection.host,
               REDIS_PORT: String(redis.connection.port),
@@ -638,6 +645,7 @@ export const test = base.extend<object, ConsoleWorker>({
           },
           origin,
           db,
+          payments,
           host,
           custody,
           databaseURL,

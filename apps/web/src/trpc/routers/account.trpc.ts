@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
+import { beginCheckout, checkPayment, Checkout } from "@/services/payments";
 import { accountQuotes, QuoteSelection } from "@/services/account-quotes";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
 
@@ -29,6 +30,47 @@ function review(
 }
 
 export const accountRouter = createTRPCRouter({
+  checkout: authenticatedProcedure
+    .input(
+      Schema.toStandardSchemaV1(Checkout, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        beginCheckout(ctx.userInfo.user.id, input.quoteId).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "Checkout unavailable. Check payment status before trying again.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
+  checkPayment: authenticatedProcedure
+    .input(
+      Schema.toStandardSchemaV1(Checkout, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        checkPayment(ctx.userInfo.user.id, input.quoteId).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "CONFLICT",
+                message: "Payment check unavailable. Try again shortly.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
   billing: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(Schema.Undefined))
     .query(({ ctx, signal }) => review(ctx.userInfo.user.id, signal)),

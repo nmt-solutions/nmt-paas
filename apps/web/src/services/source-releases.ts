@@ -28,7 +28,7 @@ import {
 import activation from "../config/activation.json";
 import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
-import { lockAccountPlan } from "./account";
+import { effectivePlan, lockAccountPlan } from "./account";
 import { bindJobApi, jobApi } from "./job-api";
 import {
   currentJobRelease,
@@ -1809,7 +1809,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         let scheduleLimit = 0;
         if (service.kind === "job") {
           const [account] = await tx
-            .select({ plan: UserAccounts.plan })
+            .select({ plan: effectivePlan })
             .from(UserAccounts)
             .where(eq(UserAccounts.ownerId, ownerId));
           hardware =

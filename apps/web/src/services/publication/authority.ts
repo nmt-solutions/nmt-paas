@@ -14,6 +14,7 @@ import {
   WorkloadNodes,
   type SourceRelease,
 } from "@repo/database/schema";
+import { effectivePlan } from "../account";
 import { lockProject } from "../project-definitions";
 import { releasePayload, validateRelease } from "../source-releases";
 import { buildInputs } from "../scoped-secrets";
@@ -126,7 +127,7 @@ export async function currentBuild(
       // limits. Recheck that plan at handoff, publication and receipt.
       if (service.kind === "job") {
         const [account] = await tx
-          .select({ plan: UserAccounts.plan })
+          .select({ plan: effectivePlan })
           .from(UserAccounts)
           .where(eq(UserAccounts.ownerId, target.ownerId))
           .for("share");

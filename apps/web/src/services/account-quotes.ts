@@ -9,6 +9,7 @@ import { database } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   AccountQuotes as quotes,
+  PaymentOrders as orders,
   MonthlyComputeGrants as grants,
   UserAccounts as accounts,
   type QuoteTerms,
@@ -54,6 +55,17 @@ const rateCard = Schema.Struct({
 const decodeSettings = Schema.decodeUnknownOption(
   Schema.Struct({
     merchantApproved: Schema.Boolean,
+    checkout: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          verified: Schema.Literal(true),
+          merchantId: Schema.String.check(
+            Schema.isPattern(/^acc_[a-zA-Z0-9]+$/),
+          ),
+          mode: Schema.Literals(["test", "live"]),
+        }),
+      ),
+    ),
     rateCard: Schema.NullOr(rateCard),
   }),
   { onExcessProperty: "error" },
@@ -84,7 +96,7 @@ type Grant = typeof grants.$inferSelect;
 type Card = typeof rateCard.Type;
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
-async function readAccount(tx: Transaction, ownerId: string) {
+export async function readQuoteAccount(tx: Transaction, ownerId: string) {
   const [account] = await tx
     .select()
     .from(accounts)
@@ -115,10 +127,14 @@ async function readAccount(tx: Transaction, ownerId: string) {
     .select()
     .from(grants)
     .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)));
-  return { grant, currentPlan: account.plan, start, end, now };
+  const currentPlan =
+    account.planExpiresOn && account.planExpiresOn <= monthStart
+      ? "Free"
+      : account.plan;
+  return { grant, currentPlan, start, end, now };
 }
 
-type Account = Awaited<ReturnType<typeof readAccount>> & { grant: Grant };
+type Account = Awaited<ReturnType<typeof readQuoteAccount>> & { grant: Grant };
 
 function planOffers(card: Card, currentPlan: string) {
   const current = planTerms(currentPlan);
@@ -180,10 +196,11 @@ type Purchase =
   | ReturnType<typeof extensionOffers>[number]["purchase"];
 
 function availableOffers(
-  account: Awaited<ReturnType<typeof readAccount>>,
+  account: Awaited<ReturnType<typeof readQuoteAccount>>,
   card: Card | null | undefined,
   merchantApproved: boolean,
   months: number,
+  checkout?: { merchantId: string; mode: string } | null,
 ) {
   const { grant, currentPlan } = account;
   if (!grant || !card) {
@@ -205,6 +222,7 @@ function availableOffers(
     catalogVersion: catalog.catalogVersion,
     merchantApproved,
     card,
+    ...(checkout && { merchantId: checkout.merchantId, mode: checkout.mode }),
   };
   return offers.map((offer) => {
     const key = createHash("sha256")
@@ -351,20 +369,38 @@ function checkoutReason(approved: boolean, priced: boolean) {
   return "Checkout is unavailable pending payment verification.";
 }
 
-export const accountQuotes = Effect.fn("accountQuotes")(function* (
-  ownerId: string,
-  selection?: typeof QuoteSelection.Type,
-) {
+export const billingPolicy = Effect.fn("billingPolicy")(function* () {
   const config = Option.getOrUndefined(decodeSettings(yield* BillingSettings));
   const card = config?.rateCard;
   const merchantApproved = config?.merchantApproved === true;
   const months = yield* CarryForwardMonths;
+  return {
+    card,
+    merchantApproved,
+    checkout: merchantApproved && card ? config?.checkout : null,
+    offersFor: (account: Awaited<ReturnType<typeof readQuoteAccount>>) =>
+      availableOffers(
+        account,
+        card,
+        merchantApproved,
+        months,
+        config?.checkout,
+      ),
+  };
+});
+
+export const accountQuotes = Effect.fn("accountQuotes")(function* (
+  ownerId: string,
+  selection?: typeof QuoteSelection.Type,
+) {
+  const { card, merchantApproved, checkout, offersFor } =
+    yield* billingPolicy();
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const account = await readAccount(tx, ownerId);
+        const account = await readQuoteAccount(tx, ownerId);
         const { grant, now, end } = account;
-        const offers = availableOffers(account, card, merchantApproved, months);
+        const offers = offersFor(account);
 
         if (selection) {
           const offer = offers.find(
@@ -399,22 +435,42 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
           .where(eq(quotes.ownerId, ownerId))
           .orderBy(desc(quotes.sequence))
           .limit(1);
+        const [payment, ...previousPayments] = await tx
+          .select({
+            quoteId: orders.quoteId,
+            state: orders.state,
+            terms: quotes.terms,
+            issuedAt: quotes.issuedAt,
+            grantedAt: orders.grantedAt,
+          })
+          .from(orders)
+          .innerJoin(quotes, eq(quotes.quoteId, orders.quoteId))
+          .where(eq(quotes.ownerId, ownerId))
+          .orderBy(desc(quotes.sequence))
+          .limit(10);
         const validForMs = latest
           ? latest.expiresAt.getTime() - DateTime.toEpochMillis(now)
           : 0;
-        const expired = !!latest && validForMs <= 0;
+        const paid =
+          payment?.quoteId === latest?.quoteId && !!payment?.grantedAt;
+        const expired = !!latest && !paid && validForMs <= 0;
         const stale =
           !!latest &&
           !expired &&
+          !paid &&
           !offers.some((offer) => offer.offerKey === latest.offerKey);
         return {
           awaitingReset: !grant,
           offers: offers.map(({ label, offerKey }) => ({ label, offerKey })),
-          checkoutReason: checkoutReason(merchantApproved, !!card),
+          payment: payment ?? null,
+          previousPayments,
+          checkoutReason: checkout
+            ? ""
+            : checkoutReason(merchantApproved, !!card),
           expired,
           stale,
           quote:
-            latest && !expired && !stale
+            latest && !paid && !expired && !stale
               ? {
                   offerKey: latest.offerKey,
                   validForMs,

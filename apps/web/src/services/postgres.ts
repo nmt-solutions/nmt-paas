@@ -28,7 +28,7 @@ import {
   UpgradePair,
   type PostgresReview,
 } from "./postgres-admission";
-import { lockAccountPlan } from "./account";
+import { effectivePlan, lockAccountPlan } from "./account";
 import {
   backupView,
   checkTime,
@@ -98,7 +98,7 @@ export async function writer(
   // Read current terms without taking the account lock on every connected
   // client's heartbeat. The stop and start claims lock and recheck the plan.
   const [service] = await tx
-    .select({ plan: UserAccounts.plan })
+    .select({ plan: effectivePlan })
     .from(ProjectServices)
     .innerJoin(
       UserAccounts,
