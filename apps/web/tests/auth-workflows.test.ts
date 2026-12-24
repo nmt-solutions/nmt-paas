@@ -1397,6 +1397,7 @@ test("hardware access requires current ownership, an active project and a verifi
   };
   assert.deepEqual(await current.project.hardware(target), {
     selection: null,
+    pausedOn: null,
     choices: [],
   });
   await assert.rejects(current.project.saveHardware(input), {
