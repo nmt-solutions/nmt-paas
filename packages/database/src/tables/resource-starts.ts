@@ -31,7 +31,31 @@ export type PhysicalReservation = {
 
 export type PostgresRange = { min: number; max: number };
 
+export type PostgresRestore = {
+  submissionId: string;
+  backupId: string;
+  instant?: number;
+  createdAt: number;
+  digest: string;
+  systemId?: string;
+  state: "checking" | "unavailable" | "capacity" | "key" | "fencing";
+};
+
+export type PostgresOrigin = {
+  sourceRequestId: string;
+  sourceExecutionId: string;
+  sourceVolumeId: string;
+  selection: PostgresRestore;
+  systemId: string;
+};
+
 export type Execution = {
+  postgresRestore?: PostgresRestore;
+  postgresOrigin?: PostgresOrigin;
+  postgresStaged?: string;
+  postgresRestored?: boolean;
+  // Bind subsequent starts to the same independently revocable credentials.
+  postgresCredentialVolume?: string;
   postgres?: {
     version: "18.6";
     image: string;
@@ -42,6 +66,7 @@ export type Execution = {
   postgresReady?: boolean;
   postgresStopReason?:
     | "resize"
+    | "restore"
     | "idle"
     | "manual"
     | "administrative"

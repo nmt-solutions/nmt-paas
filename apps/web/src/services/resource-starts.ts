@@ -83,6 +83,24 @@ export const checkStatus = {
   )`,
 };
 
+function restoreStatus(
+  run: NonNullable<Start["execution"]>,
+  released: boolean,
+) {
+  const selection = run.postgresRestore ?? run.postgresOrigin?.selection;
+  if (!selection) return;
+
+  const { instant, createdAt } = selection;
+  if (!run.postgresRestore && run.postgresRestored)
+    return { state: "restored" as const, instant, createdAt };
+  if (released) return { state: "interrupted" as const, instant, createdAt };
+  return {
+    state: run.postgresRestore?.state ?? ("starting" as const),
+    instant,
+    createdAt,
+  };
+}
+
 function status(
   {
     requestId,
@@ -115,6 +133,7 @@ function status(
     replacing: !!execution.postgresReplacing,
     pending: execution.pending,
     postgresStopReason: execution.postgresStopReason,
+    restore: restoreStatus(execution, state === "released"),
     state: checkState?.unavailable
       ? ("unavailable" as const)
       : checkState?.expiredCheck && execution.state === "running"
@@ -220,6 +239,7 @@ export async function assessCapacity(
   request: Start,
   evidence: unknown,
   resize?: ServiceHardware,
+  restore?: "fence" | "target",
 ) {
   const { workload } = request;
   const demand = startDemand(
@@ -234,6 +254,14 @@ export async function assessCapacity(
     resize && request.allocation
       ? resizeAllocation(request.allocation, demand.allocation)
       : demand.allocation;
+
+  if (restore === "fence" && request.allocation) {
+    // Compute never overlaps. Both complete disks must fit until the old
+    // attachment is fenced, including each disk's protected reserve.
+    allocation.dataBytes += request.allocation.dataBytes;
+    allocation.filesystemBytes += request.allocation.filesystemBytes;
+    allocation.protectedBytes += request.allocation.protectedBytes;
+  }
 
   const [node] = await tx
     .select()
@@ -286,7 +314,8 @@ export async function assessCapacity(
   if (!accountFits(heldByOwner, largest)) return "account" as const;
   if (
     ["frontend", "backend", "database"].includes(request.workload) &&
-    (await persistentBytes(tx, request.ownerId)) >
+    (await persistentBytes(tx, request.ownerId)) +
+      BigInt(restore ? request.hardware.storageBytes : 0) >
       BigInt(terms.maxPersistentDataBytes)
   ) {
     return "account" as const;
@@ -325,9 +354,17 @@ export async function assessCapacity(
   // Retirement can leave retained disks from either replacement slot.
   // Keep each disk and its filesystem overhead once, including after retry.
   const volumeId = sql<string>`${starts.execution}->>'retainedVolumeId'`;
+  // A reservation without an issued execution will reopen only its latest
+  // verified disk. All other volumes on this service remain occupied.
+  const currentDisk = sql`(select prior.execution->>'volumeId' from "ResourceStarts" prior
+    where prior."serviceId"=${starts.serviceId} and prior.workload='database'
+      and prior.execution is not null
+      and (prior.execution->'postgresOrigin' is null or prior.execution->>'postgresRestored'='true')
+    order by (prior.execution->>'generation')::bigint desc limit 1)`;
   const retained = await tx
     .selectDistinctOn([volumeId], {
       id: volumeId,
+      current: sql<boolean>`${volumeId}=${currentDisk}`,
       serviceId: starts.serviceId,
       allocation: starts.allocation,
       plan: starts.plan,
@@ -347,7 +384,9 @@ export async function assessCapacity(
         sql`not exists (select 1 from "ResourceStarts" active
       where active."nodeId"=${node.id} and active.state in ('reserved','recovery')
         and (active.release->'resume'->>'volumeId'=${volumeId}
-          or (active.workload='database' and active."serviceId"=${starts.serviceId})))`,
+          or (active.workload='database' and active."serviceId"=${starts.serviceId}
+            and coalesce(active.execution->>'volumeId',${currentDisk})=${volumeId}
+            and (active."requestId"<>${request.requestId}::uuid or active."ownerId"<>${request.ownerId}))))`,
       ),
     );
   for (const volume of retained) {
@@ -355,7 +394,11 @@ export async function assessCapacity(
     if (
       request.workload === "database" &&
       volume.workload === "database" &&
-      volume.serviceId === request.serviceId
+      volume.serviceId === request.serviceId &&
+      restore !== "target" &&
+      (request.execution
+        ? request.execution.volumeId === volume.id
+        : volume.current)
     )
       continue;
     if (!volume.allocation) return "host" as const;
@@ -389,8 +432,15 @@ export async function reserve(
   tx: Transaction,
   request: Start,
   evidence: unknown,
+  restore?: "target",
 ) {
-  const result = await assessCapacity(tx, request, evidence);
+  const result = await assessCapacity(
+    tx,
+    request,
+    evidence,
+    undefined,
+    restore,
+  );
   if (typeof result === "string") {
     const state =
       result === "account" || result === "host" ? "waiting" : "rejected";

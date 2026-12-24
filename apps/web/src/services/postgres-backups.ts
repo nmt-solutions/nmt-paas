@@ -180,6 +180,24 @@ export function offered(view: Inventory, history: History) {
     return range;
 }
 
+export function recoveryChain(
+  view: Inventory,
+  config: History,
+  instant: number,
+) {
+  const range = offered(view, config);
+  if (!range || instant < range.from || instant > range.through) return;
+  const base = config.bases.find((item) => item.id === range.baseId);
+  if (!base) return;
+  const required = new Set(range.walIds);
+  const rows: Wal[] = [];
+  for (const row of config.verified) {
+    if (!required.has(row.id)) continue;
+    rows.push(row);
+    if (row.batch.through >= instant) return { base, rows };
+  }
+}
+
 export async function checkTime(
   tx: Tx,
   source: Source,

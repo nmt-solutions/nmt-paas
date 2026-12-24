@@ -18,6 +18,7 @@ import {
   ServiceOperations as operations,
   WorkloadNodes as nodes,
   type Execution,
+  type PostgresOrigin,
   type RetirementTarget,
   type ServiceHardware,
 } from "@repo/database/schema";
@@ -34,6 +35,13 @@ import {
   platformHardware,
   postgresSizes,
 } from "./hardware-profiles";
+import { SecretError } from "./secret-custody";
+import {
+  authorizeRestore,
+  detachedSource,
+  selectedBackup,
+  restoreSource,
+} from "./postgres-restore";
 import { fresh } from "./node-enrollment";
 import { confirmedIdleStop, PostgresAdmission } from "./postgres-admission";
 import {
@@ -103,10 +111,19 @@ type Operation = Omit<Input, "action"> & {
   retirement?: boolean;
   postgresResize?: ResizeSelection;
   replacing?: string;
+  restore?: {
+    grant: string;
+    submissionId: string;
+    systemId: string;
+  };
+  origin?: PostgresOrigin;
   wake?: {
     requestId: string;
     executionId: string;
-    authorize: (tx: Transaction, successor: ExecutionCommand) => Promise<void>;
+    authorize: (
+      tx: Transaction,
+      successor: ExecutionCommand & { postgresCredentialVolume?: string },
+    ) => Promise<void>;
   };
   idle?: {
     grant: string;
@@ -244,6 +261,24 @@ function executionIdentity(request: Start, run: Execution) {
     const { version, image, initialize, protectedBytes } = run.postgres;
     scope.push(version, image, String(initialize), protectedBytes);
   }
+  if (run.postgresCredentialVolume) scope.push(run.postgresCredentialVolume);
+  if (run.postgresOrigin) {
+    const {
+      sourceRequestId,
+      sourceExecutionId,
+      sourceVolumeId,
+      selection,
+      systemId,
+    } = run.postgresOrigin;
+    scope.push(
+      sourceRequestId,
+      sourceExecutionId,
+      sourceVolumeId,
+      selection.submissionId,
+      selection.digest,
+      systemId,
+    );
+  }
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
@@ -340,8 +375,15 @@ async function verifyBudget(
   request: Start,
   evidence: unknown,
   required: number,
+  restore?: "target",
 ) {
-  const capacity = await assessCapacity(tx, request, evidence);
+  const capacity = await assessCapacity(
+    tx,
+    request,
+    evidence,
+    undefined,
+    restore,
+  );
   if (
     typeof capacity === "string" ||
     !capacity.storageVerified ||
@@ -367,8 +409,15 @@ async function reserveResize(
   request: Start,
   hardware: ServiceHardware,
   evidence: unknown,
+  restore?: "fence",
 ) {
-  const capacity = await assessCapacity(tx, request, evidence, hardware);
+  const capacity = await assessCapacity(
+    tx,
+    request,
+    evidence,
+    hardware,
+    restore,
+  );
   if (capacity === "size") throw new SizeUnavailable();
   if (typeof capacity === "string")
     throw new ResizeUnavailable({ reason: capacity });
@@ -635,6 +684,7 @@ async function reserveDatabase(
   hardware: ServiceHardware,
   plan: string,
   evidence: unknown,
+  restore?: "target",
 ) {
   const [next] = await tx
     .insert(starts)
@@ -652,7 +702,10 @@ async function reserveDatabase(
       deadline: sql`clock_timestamp() + ${limits.pendingCapacityDeadlineSeconds} * interval '1 second'`,
     })
     .returning();
-  if (!next || (await reserve(tx, next, evidence)).state !== "reserved")
+  if (
+    !next ||
+    (await reserve(tx, next, evidence, restore)).state !== "reserved"
+  )
     throw new SizeUnavailable();
 }
 
@@ -662,7 +715,8 @@ async function preparePostgresResize(
   selection: ResizeSelection,
   now: number,
   evidence: unknown,
-  approval: { image: string } | null,
+  approval: { image: string; backups?: boolean } | null,
+  restore?: Operation["restore"],
 ) {
   const { request, account, key, service } = scope;
   const { hardware, execution: run } = request;
@@ -691,6 +745,27 @@ async function preparePostgresResize(
   )
     throw new ProjectUnavailable();
 
+  if (restore) {
+    const selected = run.postgresRestore;
+    if (
+      !approval.backups ||
+      !selected ||
+      selected.state !== "checking" ||
+      selected.submissionId !== restore.submissionId ||
+      run.postgresGrant !== restore.grant
+    )
+      throw new ProjectUnavailable();
+    await selectedBackup(
+      tx,
+      { ...request, executionId: run.executionId, volumeId: run.volumeId },
+      account.plan,
+      selected,
+    );
+    await Effect.runPromise(authorizeRestore(tx, request, run));
+  } else if (run.postgresRestore?.state === "checking") {
+    throw new ProjectUnavailable();
+  }
+
   const decision = resolvePostgresSize(
     run,
     hardware,
@@ -708,6 +783,7 @@ async function preparePostgresResize(
       request,
       candidate.hardware,
       evidence,
+      restore ? "fence" : undefined,
     );
     if (candidate.hardware === target) reservation = check;
   }
@@ -719,7 +795,7 @@ async function preparePostgresResize(
     storage.observedAt + 5000,
   );
   const guard = and(reservation.guard, sql`${nowMs} < ${deadline}::bigint`);
-  if (target.milliCu === hardware.milliCu) {
+  if (!restore && target.milliCu === hardware.milliCu) {
     const [saved] = await tx
       .update(starts)
       .set({
@@ -750,7 +826,7 @@ async function claim(
   input: Operation,
   build: boolean,
   evidence: unknown,
-  approval: { image: string } | null,
+  approval: { image: string; backups?: boolean } | null,
 ) {
   if (input.wake) await reserveWake(tx, ownerId, input, input.wake, evidence);
   const scope = await authorize(tx, ownerId, input, build);
@@ -770,7 +846,10 @@ async function claim(
     input.expectedSequence === undefined &&
     ((request.execution?.postgresStopReason === "idle" &&
       (request.state === "released" || request.execution.pending)) ||
-      (request.execution?.postgresStopReason === "resize" &&
+      (["resize", "restore"].includes(
+        request.execution?.postgresStopReason ?? "",
+      ) &&
+        request.execution &&
         request.execution.pending))
   ) {
     // Withdraw wake or replacement without superseding the signed stop.
@@ -849,6 +928,7 @@ async function claim(
     let postgresRange: Execution["postgresRange"];
     let postgresIdleElapsed: number | undefined;
     let retained: string | undefined;
+    let postgresCredentialVolume: string | undefined;
     if (workload === "database") {
       if (!approval) throw new SizeUnavailable();
       // A failed attempt may already have created durable data. Only a
@@ -888,7 +968,45 @@ async function claim(
           run.issuedIdentity !== executionIdentity(previous, run)
         )
           throw new SizeUnavailable();
-        retained = run.volumeId;
+        if (
+          input.origin &&
+          (!approval.backups ||
+            input.origin.sourceExecutionId !== run.executionId ||
+            run.postgresStopReason !== "restore" ||
+            !run.stopRequested ||
+            run.state !== "stopped")
+        )
+          throw new SizeUnavailable();
+        if (run.postgresOrigin && !run.postgresRestored) {
+          // Only a signed detach of the failed target AND the source permits
+          // a fresh start on the source. Keep the incomplete copy quarantined.
+          const { row, prior } = await detachedSource(
+            tx,
+            {
+              ...previous,
+              executionId: run.executionId,
+              volumeId: run.volumeId,
+            },
+            run.postgresOrigin,
+          );
+          if (
+            input.origin ||
+            input.wake ||
+            input.replacing ||
+            row.nodeId !== nodeId ||
+            prior.postgres?.image !== approval.image ||
+            row.hardware.storageBytes !== hardware.storageBytes ||
+            prior.issuedIdentity !== executionIdentity(row, prior)
+          )
+            throw new SizeUnavailable();
+          retained = prior.volumeId;
+          postgresCredentialVolume = prior.postgresCredentialVolume;
+        } else {
+          retained = input.origin ? randomUUID() : run.volumeId;
+          postgresCredentialVolume =
+            run.postgresCredentialVolume ??
+            (input.origin ? run.volumeId : undefined);
+        }
         if (input.replacing) {
           postgresRange = run.postgresResize?.range;
           if (run.postgresLoad === "down")
@@ -901,6 +1019,7 @@ async function claim(
           eligibleRange(sizes, postgresRange);
         }
       }
+      if (input.origin && !previous) throw new SizeUnavailable();
       const savedIdle = previous?.execution?.postgresIdle;
       const preferredSeconds = savedIdle?.alwaysOn
         ? savedIdle.preferredSeconds
@@ -942,6 +1061,7 @@ async function claim(
       request,
       evidence,
       hardware.milliCu * duration,
+      input.origin ? "target" : undefined,
     );
 
     // The service row serializes generations, even across coordinator restarts.
@@ -982,6 +1102,8 @@ async function claim(
         postgresIdle,
         postgresRange,
         postgresIdleElapsed,
+        postgresCredentialVolume,
+        postgresOrigin: input.origin,
       }),
       ...(input.replacing && { postgresReplacing: true }),
       ...(input.wake && { postgresWakeFrom: input.wake.executionId }),
@@ -993,6 +1115,18 @@ async function claim(
           : clock.now + duration,
       state: "unknown",
     };
+    if (input.origin) {
+      await restoreSource(
+        tx,
+        {
+          ...request,
+          executionId: execution.executionId,
+          volumeId: execution.volumeId,
+        },
+        input.origin,
+        account.plan,
+      );
+    }
     guard = and(
       available,
       request.release ? sql`${starts.deadline} > clock_timestamp()` : undefined,
@@ -1056,12 +1190,22 @@ async function claim(
             now,
             evidence,
             approval,
+            input.restore,
           );
           if (!reservation) return null;
           guard = reservation.guard;
           execution.resizeHold = reservation.hold;
-          execution.postgresResize = reservation.change;
-          execution.postgresStopReason = "resize";
+          if (input.restore && previous.postgresRestore) {
+            execution.postgresRestore = {
+              ...previous.postgresRestore,
+              state: "fencing",
+              systemId: input.restore.systemId,
+            };
+            execution.postgresStopReason = "restore";
+          } else {
+            execution.postgresResize = reservation.change;
+            execution.postgresStopReason = "resize";
+          }
         } else if (input.idle) {
           const idle = postgresIdlePolicy(
             account.plan,
@@ -1070,6 +1214,7 @@ async function claim(
           );
           const storage = previous.postgresStorage;
           if (
+            previous.postgresRestore?.state === "checking" ||
             !idle.seconds ||
             (previous.postgresIdle?.version ?? 0) !== input.idle.version ||
             previous.postgresGrant !== input.idle.grant ||
@@ -1096,7 +1241,8 @@ async function claim(
         } else if (
           previous.postgresStopReason &&
           previous.postgresStopReason !== "idle" &&
-          previous.postgresStopReason !== "resize"
+          previous.postgresStopReason !== "resize" &&
+          previous.postgresStopReason !== "restore"
         ) {
           execution.postgresStopReason = previous.postgresStopReason;
         } else if (input.expectedSequence !== undefined) {
@@ -1226,7 +1372,11 @@ async function claim(
     .where(and(key, guard))
     .returning();
   if (!claimed) throw new SizeUnavailable();
-  if (input.wake) await input.wake.authorize(tx, command);
+  if (input.wake)
+    await input.wake.authorize(tx, {
+      ...command,
+      postgresCredentialVolume: execution.postgresCredentialVolume,
+    });
   return { command, publicKey: node.publicKey };
 }
 
@@ -1375,7 +1525,8 @@ const deliver = Effect.fn("deliverExecution")(function* (
         heartbeatAt: now,
       };
       let guard;
-      if (run.postgresReplacing) {
+      const restoring = run.postgresOrigin && !run.postgresRestored;
+      if (run.postgresReplacing || restoring) {
         // A recovered start may belong to an older review. Keep the
         // writer quarantined until the entire policy is admissible again.
         try {
@@ -1387,9 +1538,25 @@ const deliver = Effect.fn("deliverExecution")(function* (
           )
             throw new SizeUnavailable();
           if (run.postgresRange) eligibleRange(sizes, run.postgresRange);
+          if (restoring && run.postgresOrigin) {
+            if (
+              !approval?.backups ||
+              run.postgresStaged !== run.postgresOrigin.selection.digest ||
+              run.issuedIdentity !== executionIdentity(request, run) ||
+              !isDeepStrictEqual(request.hardware, service.hardware) ||
+              run.postgresStorage?.pressure !== "normal" ||
+              now - run.postgresStorage.observedAt >= 5000
+            )
+              throw new SizeUnavailable();
+            await restoreSource(tx, command, run.postgresOrigin, account.plan);
+            // A lost reply can outlive either credential. Require both current
+            // envelopes again before accepting the recovered writer.
+            await Effect.runPromise(authorizeRestore(tx, request, run));
+            observed.postgresRestored = true;
+          }
           guard = await verifyBudget(tx, request, evidence, budget(request));
         } catch (error) {
-          if (!(error instanceof SizeUnavailable)) throw error;
+          if (!(error instanceof SizeUnavailable) && !restoring) throw error;
           await tx
             .update(starts)
             .set({ execution: { ...run, pending: false, state: "unknown" } })
@@ -1490,7 +1657,8 @@ const deliver = Effect.fn("deliverExecution")(function* (
       if (
         exhausted &&
         (released.execution?.postgresStopReason === "idle" ||
-          released.execution?.postgresStopReason === "resize")
+          released.execution?.postgresStopReason === "resize" ||
+          released.execution?.postgresStopReason === "restore")
       ) {
         await tx
           .update(starts)
@@ -1517,10 +1685,28 @@ const deliver = Effect.fn("deliverExecution")(function* (
     }
     // A later inspection or operator stop can supply the missing evidence
     // after a lost reply. Commit the successor only with that exact proof.
+    const selection = run.postgresRestore;
+    const origin: PostgresOrigin | undefined =
+      run.postgresStopReason === "restore" &&
+      selection?.state === "fencing" &&
+      selection.systemId &&
+      approval?.backups
+        ? {
+            sourceExecutionId: run.executionId,
+            sourceVolumeId: run.volumeId,
+            sourceRequestId: request.requestId,
+            selection,
+            systemId: selection.systemId,
+          }
+        : undefined;
+    const replacement = origin
+      ? request.hardware
+      : run.postgresStopReason === "resize"
+        ? run.postgresResize?.hardware
+        : undefined;
     if (
       released &&
-      run.postgresStopReason === "resize" &&
-      run.postgresResize &&
+      replacement &&
       run.stopRequested &&
       result.state === "stopped" &&
       !run.recoveryOperator &&
@@ -1529,12 +1715,13 @@ const deliver = Effect.fn("deliverExecution")(function* (
       approval?.image === run.postgres?.image &&
       run.issuedIdentity === executionIdentity(request, run)
     ) {
-      const hardware = run.postgresResize.hardware;
+      const hardware = replacement;
       const next: Operation = {
         projectId: request.projectId,
         serviceId: request.serviceId,
         requestId: randomUUID(),
-        replacing: run.executionId,
+        replacing: origin ? undefined : run.executionId,
+        origin,
         action: "start",
       };
       // Keep the detach and settlement even if capacity or eligibility
@@ -1548,6 +1735,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
             hardware,
             account.plan,
             evidence,
+            origin ? "target" : undefined,
           );
           const successor = await claim(
             handoff,
@@ -1564,7 +1752,8 @@ const deliver = Effect.fn("deliverExecution")(function* (
         if (
           !(
             error instanceof SizeUnavailable ||
-            error instanceof ProjectUnavailable
+            error instanceof ProjectUnavailable ||
+            (origin && error instanceof SecretError)
           )
         )
           throw error;
@@ -1617,6 +1806,40 @@ const deliver = Effect.fn("deliverExecution")(function* (
 
 export function checkExecution(ownerId: string, input: Input) {
   return execute(ownerId, input, false);
+}
+
+export function restorePostgres(
+  target: {
+    ownerId: string;
+    projectId: number;
+    serviceId: string;
+    requestId: string;
+    executionId: string;
+    environmentId: string;
+  },
+  run: Execution,
+  milliCu: number,
+  restore: NonNullable<Operation["restore"]>,
+) {
+  return execute(
+    target.ownerId,
+    {
+      projectId: target.projectId,
+      serviceId: target.serviceId,
+      requestId: target.requestId,
+      action: "stop",
+      postgresResize: {
+        environmentId: target.environmentId,
+        executionId: target.executionId,
+        version: run.postgresSizeVersion ?? 0,
+        choice: run.postgresRange
+          ? { range: run.postgresRange }
+          : { cu: milliCu / 1000 },
+      },
+      restore,
+    },
+    false,
+  );
 }
 
 export function resizePostgres(

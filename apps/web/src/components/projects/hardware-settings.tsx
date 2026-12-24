@@ -304,6 +304,17 @@ function HardwareForm({
   );
 }
 
+const restoreMessages = {
+  checking: "Checking restore point…",
+  fencing: "Waiting for the previous writer to stop…",
+  starting: "Verifying restored database…",
+  capacity:
+    "Restore paused. Check storage, hardware and compute allowance before retrying.",
+  key: "Restore failed. Recovery key unavailable.",
+  unavailable: "Restore failed. Check backup access and try again.",
+  interrupted: "Restore interrupted. The original data is retained.",
+};
+
 function StartControls({
   database,
   allowCheck,
@@ -332,6 +343,7 @@ function StartControls({
   const busy = request.isPending || cancel.isPending || check.isPending;
   const error = request.error ?? cancel.error ?? check.error;
   const execution = start?.execution;
+  const restore = execution?.restore;
   const held = start?.state === "recovery";
   const sleeping =
     execution?.postgresStopReason === "idle" && execution.state === "stopped";
@@ -505,6 +517,16 @@ function StartControls({
           </>
         )}
       </div>
+      {restore && (
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {restore.state === "restored"
+            ? restore.instant
+              ? "Restored to "
+              : "Snapshot restored · "
+            : restoreMessages[restore.state] + " · "}
+          {new Date(restore.instant ?? restore.createdAt).toISOString()}
+        </p>
+      )}
       {allowCheck && start?.state === "reserved" && (
         <p className="text-xs text-muted-foreground">
           Checks isolation for up to two minutes. Your code and data stay

@@ -1,0 +1,204 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import type { database } from "@repo/database";
+import { and, eq } from "@repo/database/drizzle-orm";
+import {
+  ResourceStarts as starts,
+  type Execution,
+  type PostgresRestore,
+  type PostgresOrigin,
+} from "@repo/database/schema";
+import {
+  historyInventory,
+  inventory,
+  recoveryChain,
+  type Source,
+} from "./postgres-backups";
+import { postgresPassword, SecretRoot } from "./scoped-secrets";
+import { SecretCustody, SecretError } from "./secret-custody";
+
+type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+type CredentialScope = Pick<
+  Source,
+  "ownerId" | "projectId" | "serviceId" | "environmentId"
+>;
+
+export async function requireCredentials(
+  tx: Tx,
+  source: CredentialScope,
+  run: Execution,
+  root: SecretRoot["Service"],
+  custody: SecretCustody["Service"],
+) {
+  for (const role of ["admin", "consumer"] as const) {
+    const value = await postgresPassword(
+      tx,
+      source,
+      run.postgresCredentialVolume ?? run.volumeId,
+      role,
+      root,
+      custody,
+    );
+    Redacted.value(value).fill(0);
+    Redacted.wipeUnsafe(value);
+  }
+}
+
+// Close independent custody before dispatch. The target must establish
+// its own session under its new grant, including after a lost stop reply.
+export const authorizeRestore = Effect.fn("authorizePostgresRestore")(
+  function* (tx: Tx, source: CredentialScope, run: Execution) {
+    const root = yield* SecretRoot;
+    const custody = yield* SecretCustody;
+    yield* Effect.tryPromise(() =>
+      requireCredentials(tx, source, run, root, custody),
+    );
+  },
+  Effect.provide(SecretRoot.layer),
+  Effect.provide(SecretCustody.layer),
+  Effect.scoped,
+);
+
+export async function selectedBackup(
+  tx: Tx,
+  source: Source,
+  plan: string,
+  selection: { backupId?: string; instant?: number; digest?: string },
+) {
+  const view = await inventory(tx, source, plan);
+  const { instant } = selection;
+  const chain =
+    instant === undefined
+      ? undefined
+      : recoveryChain(view, await historyInventory(tx, source, view), instant);
+  if (instant !== undefined && !chain) throw new SecretError({ status: 409 });
+  const id = chain?.base.id ?? selection.backupId;
+  const point = view.items.find((item) => item.id === id);
+  if (!point) throw new SecretError({ status: 404 });
+  if (point.state !== "verified" || !point.manifest || !point.verifiedAt)
+    throw new SecretError({ status: 409 });
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        point.id,
+        point.requestId,
+        point.executionId,
+        point.createdAt,
+        point.manifest,
+        instant,
+        chain?.base,
+        chain?.rows.map((row) => [
+          row.id,
+          row.requestId,
+          row.executionId,
+          row.batch,
+          row.manifest,
+        ]),
+      ]),
+    )
+    .digest("hex");
+  if (selection.digest && digest !== selection.digest)
+    throw new SecretError({ status: 409 });
+  return { point, manifest: point.manifest, digest, chain };
+}
+
+export async function requestRestore(
+  tx: Tx,
+  source: Source,
+  plan: string,
+  run: Execution,
+  input: { submissionId: string; backupId?: string; instant?: number },
+) {
+  const prior = run.postgresRestore;
+  if (prior?.submissionId === input.submissionId) {
+    if (
+      prior.instant !== input.instant ||
+      (input.backupId && prior.backupId !== input.backupId)
+    )
+      throw new SecretError({ status: 409 });
+    return { accepted: true };
+  }
+  if (prior?.state === "checking" || run.pending || run.stopRequested)
+    throw new SecretError({ status: 409 });
+  const { point, digest } = await selectedBackup(tx, source, plan, input);
+  const restore: PostgresRestore = {
+    submissionId: input.submissionId,
+    backupId: point.id,
+    instant: input.instant,
+    createdAt: point.createdAt,
+    digest,
+    state: "checking",
+  };
+  await tx
+    .update(starts)
+    .set({ execution: { ...run, postgresRestore: restore } })
+    .where(
+      and(
+        eq(starts.ownerId, source.ownerId),
+        eq(starts.requestId, source.requestId),
+      ),
+    );
+  return { accepted: true };
+}
+
+// Resolve the original disk through the exact detached request. No owner
+// input can choose a different service, attachment, or destination path.
+export async function detachedSource(
+  tx: Tx,
+  target: Source,
+  origin: PostgresOrigin,
+) {
+  const [row] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, target.ownerId),
+        eq(starts.projectId, target.projectId),
+        eq(starts.environmentId, target.environmentId),
+        eq(starts.serviceId, target.serviceId),
+        eq(starts.requestId, origin.sourceRequestId),
+        eq(starts.workload, "database"),
+        eq(starts.state, "released"),
+      ),
+    );
+  const prior = row?.execution;
+  if (
+    !prior?.cleanupReceipt ||
+    prior.state !== "stopped" ||
+    prior.postgresStopReason !== "restore" ||
+    prior.executionId !== origin.sourceExecutionId ||
+    prior.volumeId !== origin.sourceVolumeId ||
+    prior.retainedVolumeId !== prior.volumeId ||
+    prior.volumeId === target.volumeId ||
+    prior.postgresRestore?.submissionId !== origin.selection.submissionId ||
+    prior.postgresRestore.digest !== origin.selection.digest ||
+    !row
+  )
+    throw new SecretError({ status: 409 });
+  return { row, prior };
+}
+
+export async function restoreSource(
+  tx: Tx,
+  target: Source,
+  origin: PostgresOrigin,
+  plan: string,
+) {
+  const { row } = await detachedSource(tx, target, origin);
+  if (row.plan !== plan) throw new SecretError({ status: 409 });
+  return selectedBackup(
+    tx,
+    {
+      ...target,
+      requestId: origin.sourceRequestId,
+      executionId: origin.sourceExecutionId,
+      volumeId: origin.sourceVolumeId,
+    },
+    plan,
+    origin.selection,
+  );
+}

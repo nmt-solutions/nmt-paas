@@ -9,11 +9,13 @@ import { database } from "@repo/database";
 import { and, eq } from "@repo/database/drizzle-orm";
 import {
   PostgresBackups as backups,
+  type Execution,
   type PostgresArchive,
   type WalAnchor,
 } from "@repo/database/schema";
 import settings from "../config/postgres-backups.json";
 import { postgresBackupsEnabled } from "./postgres-admission";
+import { processRestore } from "./postgres-restore-broker";
 import { writer } from "./postgres";
 import { baseAnchor } from "./postgres-wal";
 import { archiveCycle } from "./postgres-history-broker";
@@ -105,11 +107,16 @@ export async function storeFor(signal: AbortSignal) {
 // and the commit against the exact signed writer, including after resize.
 export function locked<T>(
   attachment: Attachment,
-  operation: (tx: Tx, view: Inventory) => Promise<T>,
+  operation: (
+    tx: Tx,
+    view: Inventory,
+    run: Execution,
+    milliCu: number,
+  ) => Promise<T>,
 ) {
   const { source, image, grant } = attachment;
   return database.transaction(async (tx) => {
-    const { run, plan, usage } = await writer(
+    const { run, plan, usage, hardware } = await writer(
       tx,
       source,
       image,
@@ -124,7 +131,12 @@ export function locked<T>(
       usage?.pressure !== "normal"
     )
       throw new Error("Backup authority expired");
-    return operation(tx, await inventory(tx, source, plan));
+    return operation(
+      tx,
+      await inventory(tx, source, plan),
+      run,
+      hardware.milliCu,
+    );
   });
 }
 
@@ -137,7 +149,8 @@ function match(point: Backup) {
 }
 
 function claim(attachment: Attachment) {
-  return locked(attachment, async (tx, { items, policy, usage }) => {
+  return locked(attachment, async (tx, { items, policy, usage }, run) => {
+    if (run.postgresRestore?.state === "checking") return;
     const source = attachment.source;
     for (const item of items) {
       if (item.state !== "queued" && item.state !== "writing") continue;
@@ -221,7 +234,7 @@ function reserve(
   });
 }
 
-async function systemIdentifier(attachment: Attachment) {
+export async function systemIdentifier(attachment: Attachment) {
   const result = await attachment.monitor.query<{ id: string }>(
     "SELECT system_identifier::text AS id FROM pg_catalog.pg_control_system(), nmt_control.identity WHERE volume=$1",
     [attachment.source.volumeId],
@@ -302,7 +315,7 @@ const backupCredential = Effect.fn("postgresBackupCredential")(
     const custody = yield* SecretCustody;
     const { source } = attachment;
     return yield* Effect.tryPromise(() =>
-      locked(attachment, async (tx, { items }) => {
+      locked(attachment, async (tx, { items }, run) => {
         if (
           !items.some((row) => row.id === point.id && row.state === "writing")
         )
@@ -310,7 +323,7 @@ const backupCredential = Effect.fn("postgresBackupCredential")(
         return postgresPassword(
           tx,
           source,
-          source.volumeId,
+          run.postgresCredentialVolume ?? source.volumeId,
           "admin",
           root,
           custody,
@@ -381,7 +394,7 @@ async function publish(
   point: Backup,
   anchor?: WalAnchor,
 ) {
-  return locked(attachment, async (tx, { items, policy, usage }) => {
+  return locked(attachment, async (tx, { items, policy, usage }, run) => {
     const current = items.find((item) => item.id === point.id);
     if (!current?.manifest || current.state !== point.state)
       throw new Error("Stale publication");
@@ -399,6 +412,11 @@ async function publish(
     // Withdraw only older, unpinned points after the replacement commits.
     const expired: Backup[] = [];
     for (const item of items) {
+      if (
+        run.postgresRestore?.state === "checking" &&
+        item.id === run.postgresRestore.backupId
+      )
+        continue;
       if (item.state === "removing" && item.createdAt < point.createdAt) {
         expired.push(item);
         continue;
@@ -509,6 +527,10 @@ export const monitorBackups = Effect.fn("monitorPostgresBackups")(function* (
   yield* Effect.forever(
     Effect.gen(function* () {
       yield* Effect.sleep("2 seconds");
+      const restoring = yield* processRestore(attachment).pipe(
+        Effect.catch(() => Effect.succeed(true)),
+      );
+      if (restoring) return;
       yield* cycle(attachment).pipe(Effect.ignore);
       yield* archiveCycle(attachment).pipe(Effect.ignore);
     }),

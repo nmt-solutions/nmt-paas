@@ -1,4 +1,4 @@
-import { execFileSync, fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -78,7 +78,9 @@ export async function postgresFixture(
       }),
     );
   }
-  const recoveryKeys = JSON.stringify({ v1: randomBytes(32).toString("hex") });
+  const recoveryKeys: Record<string, string> = {
+    v1: randomBytes(32).toString("hex"),
+  };
   const startManager = () =>
     fork(new URL("./postgres-manager.fixture.ts", import.meta.url), [], {
       cwd: dir,
@@ -98,7 +100,7 @@ export async function postgresFixture(
           POSTGRES_BACKUP_ENDPOINT: bucket.settings.endpoint,
           POSTGRES_BACKUP_ACCESS_KEY: bucket.settings.accessKeyId,
           POSTGRES_BACKUP_SECRET: bucket.settings.secretAccessKey,
-          POSTGRES_RECOVERY_KEYS: recoveryKeys,
+          POSTGRES_RECOVERY_KEYS: JSON.stringify(recoveryKeys),
         }),
       },
     });
@@ -136,11 +138,14 @@ export async function postgresFixture(
   const sourceId = randomUUID();
   const ports = { private: 0, external: 0, service: 0, unrelated: 0 };
   let cluster: string | undefined;
+  const attached = new Set<string>();
   let writer: string | undefined;
   let serviceId: string | undefined;
   let loseStart = false;
-  const command = (binary: string, args: string[]) =>
-    execFileSync(binary, args, {
+  // The local identity service runs on this same event loop. Keep answering
+  // session checks while pg_ctl waits for replay and promotion.
+  const command = async (binary: string, args: string[]) => {
+    const child = spawn(binary, args, {
       stdio: "ignore",
       windowsHide: true,
       timeout: 20_000,
@@ -152,9 +157,13 @@ export async function postgresFixture(
         USERPROFILE: dir,
       },
     });
-  const stop = () => {
+    const [code] = await once(child, "exit");
+    if (code !== 0) throw new Error(`Fixture ${binary} failed`);
+  };
+
+  const stop = async () => {
     if (cluster && writer) {
-      command("pg_ctl", ["-D", cluster, "-m", "fast", "-w", "stop"]);
+      await command("pg_ctl", ["-D", cluster, "-m", "fast", "-w", "stop"]);
       writer = undefined;
     }
   };
@@ -179,6 +188,23 @@ export async function postgresFixture(
       loseStart = true;
     },
     privatePort: () => ports.private,
+    async rotateRecoveryKey(scope: ExecutionCommand) {
+      if (!bucket || writer)
+        throw new Error("Expected a stopped backup fixture");
+      // Keep v1 in independent custody for the original archive. The new
+      // broker will write subsequent archives under v2 on the new volume.
+      recoveryKeys.v2 = randomBytes(32).toString("hex");
+      await writeFile(
+        join(dir, "src/config/postgres-backups.json"),
+        JSON.stringify({
+          enabled: true,
+          archiveIntervalSeconds,
+          keyVersion: "v2",
+          bucket: bucket.settings.bucket,
+        }),
+      );
+      await this.restartGateway(scope);
+    },
     async restartGateway({
       ownerId,
       projectId,
@@ -236,7 +262,7 @@ export async function postgresFixture(
         manager.disconnect();
         await exited;
       }
-      stop();
+      await stop();
     },
     async execute(scope: ExecutionCommand) {
       if (!scope.postgres || scope.postgres.image !== image) return null;
@@ -245,13 +271,24 @@ export async function postgresFixture(
         const volume = join(dir, "volumes", scope.volumeId);
         const data = join(volume, "data");
         const bootstrap = randomBytes(30).toString("hex");
+        const restoring =
+          !scope.postgres.initialize && !attached.has(data) && backups;
+        if (restoring) {
+          await mkdir(volume);
+          const id = randomUUID();
+          const response = replyFor(id);
+          manager.send({ id, scope, data, action: "stage-restore" });
+          if (!(await response).ready) return null;
+          await writeFile(join(data, "postgresql.conf"), "", { flag: "wx" });
+          await writeFile(join(data, "pg_ident.conf"), "", { flag: "wx" });
+        }
         if (scope.postgres.initialize) {
           await mkdir(join(dir, "volumes"), { recursive: true });
           await mkdir(volume);
           const password = join(volume, "bootstrap");
           await writeFile(password, bootstrap + "\n", { mode: 0o600 });
           try {
-            command("initdb", [
+            await command("initdb", [
               "-D",
               data,
               "-U",
@@ -266,6 +303,8 @@ export async function postgresFixture(
           } finally {
             await rm(password);
           }
+        }
+        if (scope.postgres.initialize || restoring) {
           const { cert, key } = domainTLS(
             [
               `${scope.serviceId}.postgres.internal`,
@@ -287,12 +326,12 @@ export async function postgresFixture(
             );
           }
         } else if (
-          data !== cluster ||
+          !attached.has(data) ||
           !(await readFile(join(data, "PG_VERSION"), "utf8")).startsWith("18")
         )
           return null;
         cluster = data;
-        command("pg_ctl", [
+        await command("pg_ctl", [
           "-D",
           data,
           "-l",
@@ -323,9 +362,10 @@ export async function postgresFixture(
         });
         const reply = await response;
         if (!reply.ready) return null;
+        attached.add(data);
         Object.assign(ports, reply.ports);
       }
-      if (scope.action === "stop" && writer === scope.executionId) stop();
+      if (scope.action === "stop" && writer === scope.executionId) await stop();
       const receipt = node.execute(scope);
       if (scope.action === "start" && loseStart) {
         loseStart = false;
