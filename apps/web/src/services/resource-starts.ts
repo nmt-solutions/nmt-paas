@@ -295,9 +295,11 @@ async function outcome(
 export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
 
 export function computeExhaustedFor(ownerId: SQLWrapper) {
+  // Keep the comparison nested. Drizzle strips column qualifiers from
+  // single-table projections, which would bind both owner IDs to the grant.
   return sql<boolean>`exists (
   select 1 from ${grants}
-  where ${grants.ownerId}=${ownerId}
+  where ${eq(grants.ownerId, ownerId)}
     and ${grants.monthStart}=(${utcMonth})::date
     and ${grants.usedMilliCuMs} >= ${grants.includedMilliCuMs}
 )`;

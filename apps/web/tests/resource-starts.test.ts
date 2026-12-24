@@ -1199,6 +1199,70 @@ test("a racing renewal cannot spend another project's unissued hold or lose the 
   });
 });
 
+test("an owner can keep a quota-stopped database off without starting another writer", async (t) => {
+  const { owner, pg, scope, admitted, node, checkExecution } =
+    await runningDatabase(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+     WHERE "ownerId"=$1`,
+    [owner],
+  );
+  await admitted(reconcileExecutions("cleanupOnly"));
+  const stopped = (await pg.read())?.execution;
+  assert.equal(stopped?.postgresStopReason, "quota");
+  assert.equal(node.vms.has(scope.executionId), false);
+  const remaining = [...node.vms.keys()];
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  const manual = (await pg.read())?.execution;
+  assert.equal(manual?.postgresStopReason, "manual");
+  assert.equal(manual.volumeId, stopped.volumeId);
+  assert.deepEqual([...node.vms.keys()], remaining);
+});
+
+test("another owner's exhausted grant cannot stop an idle database or suppress its heartbeat", async (t) => {
+  const { owner, pg, scope, admitted, node, image, transport } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const stranger = randomUUID();
+  await admitted(accountPlan(stranger));
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1`,
+    [stranger],
+  );
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb($2::bigint))
+     WHERE "requestId"=$1`,
+    [scope.requestId, Date.now() - 12000],
+  );
+  const guest = node.vms.get(scope.executionId)!;
+  transport.send = (command) => {
+    if (command.action === "stop") return node.execute(command);
+    return node.attest(command, {
+      state: "running",
+      runningMs: 12000,
+      stage: "ready",
+      image,
+      bootId: guest.bootId,
+      credentialId: guest.credentialId,
+      postgresQuota: {
+        projectBytes: 1_001_390_080,
+        volumeBytes: 3_150_004_224,
+      },
+    });
+  };
+  await admitted(reconcileExecutions());
+  assert.ok(node.vms.has(scope.executionId));
+  assert.equal((await pg.read())?.execution?.state, "running");
+  assert.equal(
+    (await admitted(accountPlan(owner))).usage.usedMilliCuMs,
+    3_000_000,
+  );
+});
+
 test("idle database heartbeats, concurrent replay and a recovered stop charge only new running time", async (t) => {
   const { owner, pg, scope, admitted, node, image, transport, checkExecution } =
     await runningDatabase(t);

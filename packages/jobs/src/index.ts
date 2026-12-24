@@ -1,7 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
-import { receipt, trigger } from "./contract.js";
+import {
+  allowanceMessage,
+  allowanceReset,
+  receipt,
+  trigger,
+} from "./contract.js";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export { task, type TaskContext } from "./task.js";
@@ -39,6 +45,8 @@ export class TriggerError extends Schema.TaggedError<TriggerError>()(
     message: Schema.String,
     idempotencyKey: Schema.String,
     status: Schema.optionalKey(Schema.Int),
+    resetsAt: Schema.optionalKey(allowanceReset.fields.resetsAt),
+    account: Schema.optionalKey(allowanceReset.fields.account),
   },
 ) {}
 
@@ -109,6 +117,22 @@ const submit = Effect.fnUntraced(function* (
       }),
     catch: () => uncertain,
   });
+  if (response.status === 429) {
+    // Queue and storage limits also return 429. Only a verified reset
+    // should change the error or expose an account link to callers.
+    const reset = yield* Effect.tryPromise(() => response.json()).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(allowanceReset)),
+      Effect.option,
+    );
+    if (Option.isSome(reset)) {
+      return yield* new TriggerError({
+        ...reset.value,
+        message: allowanceMessage(reset.value.resetsAt),
+        idempotencyKey,
+        status: response.status,
+      });
+    }
+  }
   if (response.status !== 202) {
     return yield* new TriggerError({
       message:

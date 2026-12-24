@@ -24,9 +24,8 @@ export const minimumScheduleMinutes = Math.ceil(
   catalog.executionDefaults.minimumScheduleIntervalSeconds / 60,
 );
 
-const planName = Schema.decodeUnknownSync(
-  Schema.Literals(["Free", "Starter", "Pro"]),
-);
+export const planNames = ["Free", "Starter", "Pro"] as const;
+const planName = Schema.decodeUnknownSync(Schema.Literals(planNames));
 
 export function planTerms(name: string) {
   const plans = {

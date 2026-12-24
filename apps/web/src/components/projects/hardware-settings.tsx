@@ -527,6 +527,18 @@ function StartControls({
                 ? "Data retained"
                 : "Not running"}
             </p>
+            {start?.state === "released" &&
+              execution?.postgresStopReason === "quota" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => act("stop")}
+                >
+                  Keep database stopped
+                </Button>
+              )}
             {canRequest && !start?.exhausted && (
               <Button
                 type="button"

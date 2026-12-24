@@ -155,6 +155,7 @@ export type Execution = {
   pending: boolean;
   stopRequested?: boolean;
   automaticStopAt?: number;
+  quotaStop?: boolean;
   recoveryOperator?: string;
   confirmedAt?: number;
   runningMs?: number;

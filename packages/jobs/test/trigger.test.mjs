@@ -7,6 +7,40 @@ import { env } from "node:process";
 import test from "node:test";
 import * as jobs from "@nmt/jobs";
 
+test("tasks.trigger exposes the monthly reset only for an allowance rejection", async (t) => {
+  const resetsAt = "2027-01-01T00:00:00.000Z";
+  const refusal = { resetsAt, account: "/account" };
+  let response = refusal;
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(429, { "content-type": "application/json" });
+    res.end(JSON.stringify(response));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  env.NMT_JOBS_URL = "http://127.0.0.1:" + server.address().port;
+  env.NMT_JOBS_TOKEN = "nmt_jobs_" + randomBytes(32).toString("base64url");
+  t.after(() => {
+    delete env.NMT_JOBS_URL;
+    delete env.NMT_JOBS_TOKEN;
+    server.close();
+  });
+  const idempotencyKey = "retry-after-reset";
+  const submit = () => jobs.tasks.trigger("greet", null, { idempotencyKey });
+  await assert.rejects(submit(), {
+    status: 429,
+    idempotencyKey,
+    message: /Usage quota exhausted.*2027-01-01.*upgrade/i,
+    ...refusal,
+  });
+  response = { message: "Queue full" };
+  await assert.rejects(submit(), {
+    status: 429,
+    idempotencyKey,
+    message: "Task submission rejected.",
+  });
+});
+
 test("tasks.trigger refuses a development credential before sending anything to a production route", async (t) => {
   let requests = 0;
   const server = createServer((request, response) => {

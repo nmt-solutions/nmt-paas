@@ -54,7 +54,10 @@ Use 1–128 printable ASCII characters without spaces. On a transport failure,
 `TriggerError.idempotencyKey` carries the original key. Pass it back with
 the same request. An HTTP response also supplies the status on the error.
 A conflict returns 409. Oversized input returns 413. A full queue or
-exhausted allowance returns 429 without acceptance. Changing the caller,
+exhausted allowance returns 429 without acceptance. For compute exhaustion,
+`TriggerError.resetsAt` gives the UTC reset time and `TriggerError.account`
+points to `/account`. The same key can be used after the reset.
+Changing the caller,
 service, task, parent or JSON value with an accepted key conflicts. Object
 member order does not matter. Array order does. Keys are shared across
 services in one project and environment.
