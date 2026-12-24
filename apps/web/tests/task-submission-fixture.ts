@@ -26,6 +26,7 @@ Object.assign(process.env, {
 activation.publicWorkloads = true;
 Object.assign(releases, {
   enabled: true,
+  taskExecution: true,
   sourcePublicKey: "a".repeat(64),
   publisherPublicKey: "b".repeat(64),
   passed: ["P02", "P03", "P04", "P05", "P06", "P07", "P13", "P14", "P15"],
@@ -39,6 +40,7 @@ export async function published(
   ownerId: string = randomUUID(),
   maxPayloadBytes = 256000,
   sibling?: { projectId: number; environmentId: string },
+  timeoutSeconds = 900,
 ) {
   const environmentId = sibling?.environmentId ?? randomUUID();
   const serviceId = randomUUID();
@@ -101,10 +103,39 @@ export async function published(
     storageBytes: 256000000,
     milliCu: 500,
   };
+  const receipt = {
+    image: "sha256:" + "b".repeat(64),
+    bytes: 256,
+    unpacked: 512,
+    signature: "fixture",
+  };
+  const release = {
+    id: releaseId,
+    buildOnly: true,
+    repoId: source.repoId,
+    commit: source.commit,
+    installationId: 456,
+    sourceDigest,
+    provenance: { outcome: "published", archive: "c".repeat(64), receipt },
+  };
+  const execution = {
+    state: "stopped",
+    cleanupReceipt: "fixture",
+    publication: receipt,
+  };
   await db.query(
-    `INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan)
-     VALUES ($1,$2,$3,$4,$5,'build',$6,'released',now(),'Free')`,
-    [ownerId, releaseId, projectId, environmentId, serviceId, hardware],
+    `INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan,release,execution)
+     VALUES ($1,$2,$3,$4,$5,'build',$6,'released',now(),'Free',$7,$8)`,
+    [
+      ownerId,
+      releaseId,
+      projectId,
+      environmentId,
+      serviceId,
+      hardware,
+      release,
+      execution,
+    ],
   );
   await db.query(
     `INSERT INTO "JobReleases" ("ownerId","releaseId","serviceId",version,implementation)
@@ -116,6 +147,13 @@ export async function published(
       {
         settingsScope,
         sourceDigest,
+        repoId: source.repoId,
+        commit: source.commit,
+        installationId: 456,
+        image: "sha256:" + "b".repeat(64),
+        archive: "c".repeat(64),
+        repository: source.repository,
+        branch: source.resolvedBranch,
         registration: {
           maxPayloadBytes,
           maxResultBytes: 1000000,
@@ -127,7 +165,7 @@ export async function published(
               exportName: "greet",
               hardware,
               serialization: "json",
-              timeoutSeconds: 900,
+              timeoutSeconds,
               retries: 0,
             },
           ],

@@ -85,8 +85,9 @@ Active payloads and keys have no expiry. Terminal input expires after the
 plan's 7, 14 or 30 days, independent of physical collection. The database
 protects accepted metadata through at least 30 days after both acceptance
 and terminal state. Expired input still resolves to the original receipt.
-This change leaves collection, outbox delivery, execution and scheduling
-to later workflows. It grants no execution authority or public activation.
+[Queued task execution](task-execution.md) handles delivery, isolated
+attempts and data collection. Submission grants no execution authority
+or public activation.
 
 ## Disposable verification
 

@@ -1,0 +1,254 @@
+import "server-only";
+import { isDeepStrictEqual } from "node:util";
+import * as Effect from "effect/Effect";
+import type { database } from "@repo/database";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  ResourceStarts as starts,
+  TaskRuns as runs,
+  TaskRunOutbox as outbox,
+} from "@repo/database/schema";
+import settings from "../config/releases.json";
+import { lockAccountPlan } from "./account";
+import { ProjectUnavailable } from "./project-definitions";
+import { reserve } from "./resource-starts";
+import { requireIdle, SizeUnavailable } from "./service-hardware";
+import { releasesEnabled } from "./source-releases";
+import {
+  readTaskRelease,
+  pinTaskRelease,
+  type PinnedTask,
+  type RunTarget,
+} from "./task-release-pins";
+
+type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+export const tasksEnabled = releasesEnabled && settings.taskExecution;
+
+export function taskKey(ownerId: string, runId: string) {
+  return and(eq(runs.ownerId, ownerId), eq(runs.runId, runId));
+}
+
+// Recheck the pinned build, including the publisher and cleanup receipts.
+// The service's latest release can change while this run is waiting.
+export async function requirePublishedBuild(
+  tx: Tx,
+  target: RunTarget,
+  pin: PinnedTask,
+) {
+  const [build] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.ownerId, target.ownerId),
+        eq(starts.requestId, pin.releaseId),
+        eq(starts.projectId, target.projectId),
+        eq(starts.environmentId, target.environmentId),
+        eq(starts.serviceId, target.serviceId),
+        eq(starts.workload, "build"),
+        eq(starts.state, "released"),
+      ),
+    )
+    .for("share");
+  const release = build?.release;
+  const receipt = release?.provenance?.receipt;
+  if (
+    !release?.buildOnly ||
+    release.compatibilityHold ||
+    release.id !== pin.releaseId ||
+    release.repoId !== pin.repoId ||
+    release.installationId !== pin.installationId ||
+    release.commit !== pin.commit ||
+    release.sourceDigest !== pin.sourceDigest ||
+    release.provenance?.outcome !== "published" ||
+    release.provenance.archive !== pin.archive ||
+    !receipt ||
+    receipt.image !== pin.image ||
+    !build?.execution?.cleanupReceipt ||
+    build.execution.state !== "stopped" ||
+    !isDeepStrictEqual(build.execution.publication, receipt)
+  ) {
+    throw new SizeUnavailable();
+  }
+  return receipt;
+}
+
+// The notification is a short-lived lookup key. Read the target before
+// locking so submission, retirement and dispatch take locks in the same order.
+export async function prepareTask(
+  tx: Tx,
+  notificationId: string,
+  evidence: unknown,
+) {
+  await tx.execute(sql`set local lock_timeout='5s'`);
+  const [target] = await tx
+    .select({
+      ownerId: runs.ownerId,
+      runId: runs.runId,
+      projectId: runs.projectId,
+      environmentId: runs.environmentId,
+      serviceId: runs.serviceId,
+    })
+    .from(outbox)
+    .innerJoin(
+      runs,
+      and(eq(runs.ownerId, outbox.ownerId), eq(runs.runId, outbox.runId)),
+    )
+    .where(eq(outbox.notificationId, notificationId));
+  if (!target) return;
+  const { ownerId, runId, projectId, environmentId, serviceId } = target;
+  const pin = await Effect.runPromise(readTaskRelease(tx, target));
+  if (!pin) throw new ProjectUnavailable();
+  const { plan, terms } = await lockAccountPlan(tx, ownerId);
+  const [run] = await tx
+    .select()
+    .from(runs)
+    .where(and(taskKey(ownerId, runId), eq(runs.state, "queued")))
+    .for("update");
+  if (!run) return;
+  const intent = and(
+    eq(outbox.ownerId, ownerId),
+    eq(outbox.runId, runId),
+    eq(outbox.notificationId, notificationId),
+    sql`${outbox.dueAt} > clock_timestamp()`,
+  );
+  const [current] = await tx.select().from(outbox).where(intent).for("update");
+  if (!current) return;
+  if (
+    pin.held ||
+    run.payloadBytes > terms.maxPayloadBytes ||
+    pin.task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
+    pin.maxResultBytes > terms.maxResultBytes
+  )
+    throw new SizeUnavailable();
+
+  const receipt = await requirePublishedBuild(tx, target, pin);
+  if (
+    receipt.bytes > terms.maxOciArchiveBytes ||
+    receipt.unpacked > terms.maxUnpackedImageBytes
+  ) {
+    throw new SizeUnavailable();
+  }
+  // A consumer can lose access while queued. Revalidate the original
+  // caller against current bindings without changing its saved release.
+  await Effect.runPromise(
+    pinTaskRelease(tx, { ...target, origin: pin.origin, taskId: pin.task.id }),
+  );
+  await requireIdle(tx, serviceId, "task-attempt");
+  const [request] = await tx
+    .insert(starts)
+    .values({
+      ownerId,
+      projectId,
+      environmentId,
+      serviceId,
+      requestId: runId,
+      plan,
+      workload: "task-attempt",
+      hardware: pin.task.hardware,
+      state: "waiting",
+      reason: "host",
+      deadline: run.deadline,
+      release: {
+        id: pin.releaseId,
+        buildOnly: true,
+        repoId: pin.repoId,
+        commit: pin.commit,
+        installationId: pin.installationId,
+        sourceDigest: pin.sourceDigest,
+        image: pin.image,
+        archiveLimit: terms.maxOciArchiveBytes,
+        unpackedLimit: terms.maxUnpackedImageBytes,
+      },
+    })
+    .returning();
+  if (!request || (await reserve(tx, request, evidence)).state !== "reserved")
+    throw new SizeUnavailable();
+  return {
+    ownerId,
+    operation: {
+      requestId: runId,
+      projectId,
+      serviceId,
+      releaseId: pin.releaseId,
+      action: "start" as const,
+      task: {
+        timeoutMs: pin.task.timeoutSeconds * 1000,
+        deadline: run.deadline.getTime(),
+      },
+    },
+    async commit() {
+      const [consumed] = await tx.delete(outbox).where(intent).returning();
+      if (!consumed) throw new ProjectUnavailable();
+      const [saved] = await tx
+        .update(runs)
+        .set({ state: "running" })
+        .where(
+          and(
+            taskKey(ownerId, runId),
+            eq(runs.state, "queued"),
+            sql`${runs.deadline} > clock_timestamp()`,
+          ),
+        )
+        .returning({ id: runs.runId });
+      if (!saved) throw new ProjectUnavailable();
+    },
+  };
+}
+
+// Revalidate the original caller before heartbeat or renewal. If the
+// coordinator crashed before issuing a credential there is nothing to resume.
+export async function canContinueTask(
+  tx: Tx,
+  request: typeof starts.$inferSelect,
+) {
+  if (
+    !tasksEnabled ||
+    !request.execution?.taskVerifier ||
+    request.execution.taskOutcome
+  )
+    return false;
+  const {
+    ownerId,
+    projectId,
+    environmentId,
+    serviceId,
+    requestId: runId,
+  } = request;
+  const target = { ownerId, projectId, environmentId, serviceId, runId };
+  const pin = await Effect.runPromise(
+    readTaskRelease(tx, target).pipe(Effect.orElseSucceed(() => null)),
+  );
+  if (
+    !pin ||
+    pin.releaseId !== request.release?.id ||
+    pin.image !== request.release.image
+  )
+    return false;
+  const current = pinTaskRelease(tx, {
+    ...target,
+    taskId: pin.task.id,
+    origin: pin.origin,
+  });
+  return Effect.runPromise(Effect.isSuccess(current));
+}
+
+// Called only after the signed cleanup has released this exact execution.
+// A missing result is ambiguous. Preserve the run for review, never replay.
+export async function finishTask(tx: Tx, request: typeof starts.$inferSelect) {
+  const [closed] = await tx
+    .update(runs)
+    .set({ state: "terminal", terminalAt: sql`clock_timestamp()` })
+    .where(
+      and(
+        taskKey(request.ownerId, request.requestId),
+        eq(runs.state, "running"),
+        eq(runs.projectId, request.projectId),
+        eq(runs.environmentId, request.environmentId),
+        eq(runs.serviceId, request.serviceId),
+      ),
+    )
+    .returning({ id: runs.runId });
+  if (!closed) throw new ProjectUnavailable();
+}

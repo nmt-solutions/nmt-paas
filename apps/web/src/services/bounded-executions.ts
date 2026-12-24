@@ -95,6 +95,12 @@ import {
 } from "./service-lifecycle";
 import settings from "../config/releases.json";
 import {
+  canContinueTask,
+  finishTask,
+  prepareTask,
+  tasksEnabled,
+} from "./task-attempt";
+import {
   queueImage,
   productionApps,
   releaseAccess,
@@ -115,6 +121,7 @@ export const ExecutionRequest = Schema.Struct({
 });
 type Input = typeof ExecutionRequest.Type;
 type Operation = Omit<Input, "action"> & {
+  task?: { timeoutMs: number; deadline: number };
   action: ExecutionCommand["action"];
   intent?: ReturnType<typeof releaseAction>;
   expectedSequence?: number;
@@ -151,6 +158,9 @@ type Start = typeof starts.$inferSelect;
 const limits = catalog.executionDefaults;
 const leaseMs = limits.executionLeaseSeconds * 1000;
 const heartbeatMs = limits.heartbeatSeconds * 1000;
+// Collect a short task's output before its absolute cutoff. This never
+// extends the heartbeat freshness or the lease renewal window.
+const finalTaskPollMs = 2000;
 const renewalMs = limits.leaseRenewalSeconds * 1000;
 const confirmationMs = limits.hardKillConfirmationTimeoutSeconds * 1000;
 const databaseGraceMs = limits.databaseStopGraceSeconds * 1000;
@@ -408,6 +418,15 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
+  if (
+    request.workload === "task-attempt" &&
+    request.release &&
+    !input.task &&
+    !input.recovery &&
+    !input.retirement &&
+    input.expectedSequence === undefined
+  )
+    throw new ProjectUnavailable();
   const retirement = service.retirement;
   if (retirement) {
     // Preserve an already claimed stop, including a resize or restart.
@@ -463,7 +482,7 @@ async function authorize(
 
 // Start and renewal both need the exact original capacity and enough
 // remaining allowance for the entire bounded check alongside other holds.
-async function verifyBudget(
+export async function verifyBudget(
   tx: Transaction,
   request: Start,
   evidence: unknown,
@@ -1045,9 +1064,10 @@ async function claim(
       account.plan !== request.plan
     )
       throw new SizeUnavailable();
-    const saved = input.replacing
-      ? hardware
-      : selectedHardware(service, request, input.hook);
+    const saved =
+      input.replacing || input.task
+        ? hardware
+        : selectedHardware(service, request, input.hook);
     const eligible = build
       ? platformHardware(terms, service.kind, "build", evidence)
       : hardwareChoices(terms, service.kind, evidence, input.hook).find(
@@ -1195,7 +1215,9 @@ async function claim(
       };
     }
 
-    if (request.release) await validateRelease(tx, request, service);
+    if (workload === "task-attempt" && request.release) {
+      if (!input.task || !tasksEnabled) throw new ProjectUnavailable();
+    } else if (request.release) await validateRelease(tx, request, service);
     // The diagnostic still has a hard two-minute cap. Reserve the whole
     // build, or a renewable lease of the service's monthly allocation.
     let duration =
@@ -1203,7 +1225,9 @@ async function claim(
         120,
         workload === "customer-hook-attempt" ? terms.maxHookSeconds : 120,
       ) * 1000;
-    if (request.release && build) {
+    if (input.task) {
+      duration = Math.min(input.task.timeoutMs, leaseMs);
+    } else if (request.release && build) {
       const profile = Object.entries(catalog.buildProfiles).find(
         ([id]) => id === hardware.profileId,
       )?.[1];
@@ -1268,8 +1292,9 @@ async function claim(
       ...(input.wake && { postgresWakeFrom: input.wake.executionId }),
       volumeId: retained ?? request.release?.resume?.volumeId ?? randomUUID(),
       issuedAt: clock.now,
-      expiresAt:
-        postgres || request.release?.image
+      expiresAt: input.task
+        ? Math.min(clock.now + input.task.timeoutMs, input.task.deadline)
+        : postgres || request.release?.image
           ? clock.periodEnd
           : clock.now + duration,
       state: "unknown",
@@ -1340,6 +1365,15 @@ async function claim(
         !incidentReason(previous, now))
     )
       throw new ProjectUnavailable();
+    if (
+      action === "heartbeat" &&
+      previous.taskGrant &&
+      (clock.exhausted ||
+        account.plan !== request.plan ||
+        !(await canContinueTask(tx, request)))
+    ) {
+      action = "stop";
+    }
     execution = {
       ...previous,
       ...(resize && { resizeHold: resize.hold }),
@@ -1352,6 +1386,10 @@ async function claim(
       state: "unknown",
     };
     if (action === "stop") {
+      if (previous.taskGrant) {
+        execution.taskVerifier = undefined;
+        execution.taskOutcome ??= "interrupted";
+      }
       if (previous.postgres) {
         if (input.postgresResize) {
           const reservation = await preparePostgresResize(
@@ -1453,13 +1491,18 @@ async function claim(
               row.item.state === "recovery",
           ));
       const renew = canExtend && now >= previous.leaseIssuedAt + renewalMs;
+      const interval =
+        previous.taskGrant &&
+        previous.expiresAt <= now + heartbeatMs + finalTaskPollMs
+          ? finalTaskPollMs
+          : heartbeatMs;
       if (
         !last ||
         previous.pending ||
         previous.state !== "running" ||
         previous.stopRequested ||
         now < last ||
-        (!renew && now < last + heartbeatMs) ||
+        (!renew && now < last + interval) ||
         now >= last + renewalMs ||
         now >= deadline
       )
@@ -1497,6 +1540,8 @@ async function claim(
   if (input.recovery && node.ownerId !== input.recovery.operatorId)
     throw new ProjectUnavailable();
   const command = executionCommand(request, execution, node, action);
+  if (input.task || execution.taskGrant)
+    execution.taskGrant = buildGrant(command);
   if (action === "start") {
     execution.issuedIdentity = executionIdentity(request, execution);
     if (execution.postgres) execution.postgresGrant = buildGrant(command);
@@ -1594,7 +1639,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
     }),
   );
   const result = proof?.observation;
-  return yield* transaction(async (tx) => {
+  const followup = yield* transaction(async (tx) => {
     const { request, key, service, account } = await authorize(
       tx,
       ownerId,
@@ -1758,6 +1803,14 @@ const deliver = Effect.fn("deliverExecution")(function* (
         )
         .returning({ id: starts.requestId });
       if (!saved) throw new SizeUnavailable();
+      if (run.taskGrant)
+        return {
+          guest: {
+            command,
+            bootId: result.bootId,
+            credentialId: result.credentialId,
+          },
+        };
       return;
     }
     const provenance = request.release?.provenance;
@@ -1776,6 +1829,10 @@ const deliver = Effect.fn("deliverExecution")(function* (
         execution: {
           ...run,
           publication,
+          ...(run.taskGrant && {
+            taskVerifier: undefined,
+            taskOutcome: run.taskOutcome ?? "interrupted",
+          }),
           resizeHold: undefined,
           pending: false,
           state: result.state,
@@ -1792,6 +1849,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
       result.runningMs !== undefined &&
       (run.postgres || request.release?.image)
     ) {
+      if (run.taskGrant) await finishTask(tx, released);
       const exhausted = await recordAppUsage(
         tx,
         ownerId,
@@ -1956,6 +2014,40 @@ const deliver = Effect.fn("deliverExecution")(function* (
       );
     }
   });
+  if (followup && "guest" in followup) {
+    const { exchangeGuest } = yield* Effect.promise(
+      () => import("./task-broker"),
+    );
+    yield* exchangeGuest(followup.guest);
+    return;
+  }
+  return followup;
+});
+
+export const dispatchTask = Effect.fn("dispatchTask")(function* (
+  notification: unknown,
+) {
+  if (
+    !tasksEnabled ||
+    !Schema.is(Schema.String.check(Schema.isUUID()))(notification)
+  )
+    return;
+  const evidence = yield* RuntimeEvidence;
+  const delivery = yield* transaction(async (tx) => {
+    const prepared = await prepareTask(tx, notification, evidence);
+    if (!prepared) return;
+    const { ownerId, operation } = prepared;
+    const claimed = await claim(tx, ownerId, operation, false, evidence, null);
+    if (!claimed) throw new ProjectUnavailable();
+    await prepared.commit();
+    return { operation, claimed };
+  }).pipe(
+    Effect.catchTag(
+      ["SizeUnavailable", "StartInProgress", "ProjectUnavailable"],
+      () => Effect.succeed(undefined),
+    ),
+  );
+  if (delivery) yield* deliver(delivery.operation, delivery.claimed);
 });
 
 export function checkExecution(ownerId: string, input: Input) {
@@ -2241,7 +2333,13 @@ export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
       database
         .select()
         .from(starts)
-        .where(and(eq(starts.state, "reserved"), isNotNull(starts.release))),
+        .where(
+          and(
+            eq(starts.state, "reserved"),
+            isNotNull(starts.release),
+            sql`${starts.workload} <> 'task-attempt'`,
+          ),
+        ),
     catch: () => new DefinitionUnavailable(),
   });
   yield* Effect.forEach(
@@ -2296,13 +2394,25 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
       least((${starts.execution}->>'readyBy')::bigint,(${starts.execution}->>'issuedAt')::bigint + ${readinessMs}::bigint) <= ${nowMs}))`;
     const heartbeatAge = sql`${nowMs} - (${starts.execution}->>'heartbeatAt')::bigint`;
     const leaseAge = sql`${nowMs} - (${starts.execution}->>'leaseIssuedAt')::bigint`;
+    const finalTaskPoll = sql`${starts.execution}->>'taskGrant' is not null
+      and (${starts.execution}->>'expiresAt')::bigint <= ${nowMs} + ${heartbeatMs + finalTaskPollMs}::bigint
+      and ${heartbeatAge} >= ${finalTaskPollMs}::bigint`;
     const quotaStop = sql<boolean>`${starts.workload}='database'
       and ${starts.execution}->>'stopRequested' is distinct from 'true'
       and ${computeExhausted}`;
+    // A task with a committed result, a lost start/heartbeat, or withdrawn
+    // authority needs a fenced stop. Never retry the guest entry point.
+    const taskStop = sql<boolean>`${starts.execution}->>'taskGrant' is not null
+      and (${starts.execution}->>'pending'='false' or
+        (${starts.execution}->>'operationAt')::bigint + case when ${starts.execution}->>'stopRequested'='true'
+          then ${confirmationMs + serviceGraceMs}::bigint else ${confirmationMs}::bigint end <= ${nowMs})
+      and (${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
+        or ${heartbeatAge} >= ${renewalMs}::bigint or ${computeExhausted} or ${!tasksEnabled}
+        or not exists(select 1 from "UserAccounts" a where a."ownerId"=${starts.ownerId} and a.plan=${starts.plan}))`;
     const due = yield* Effect.tryPromise({
       try: () =>
         database
-          .select({ start: starts, expired, quotaStop })
+          .select({ start: starts, expired, quotaStop, taskStop })
           .from(starts)
           .innerJoin(nodes, eq(nodes.id, starts.nodeId))
           .where(
@@ -2310,24 +2420,24 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
               eq(starts.state, "recovery"),
               isNull(nodes.revokedAt),
               sql`${starts.execution}->>'generation' is not null
-              and ${starts.execution}->>'automaticStopAt' is null
+              and ((${taskStop}) or (${starts.execution}->>'automaticStopAt' is null
               and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'
                 and ${starts.execution}->>'pending'='false'
                 and ${heartbeatAge} between 0 and ${renewalMs - 1}::bigint
-                and (${heartbeatAge} >= ${heartbeatMs}::bigint or ${leaseAge} >= ${renewalMs}::bigint)
-              ))`,
+                and (${heartbeatAge} >= ${heartbeatMs}::bigint or ${leaseAge} >= ${renewalMs}::bigint or (${finalTaskPoll}))
+              ))))`,
             ),
           ),
       catch: () => new DefinitionUnavailable(),
     });
     yield* Effect.forEach(
       due,
-      ({ start: item, expired, quotaStop }) =>
+      ({ start: item, expired, quotaStop, taskStop }) =>
         execute(
           item.ownerId,
           {
-            action: expired || quotaStop ? "stop" : "heartbeat",
+            action: expired || quotaStop || taskStop ? "stop" : "heartbeat",
             quotaStop,
             expectedSequence: item.execution!.sequence,
             requestId: item.requestId,

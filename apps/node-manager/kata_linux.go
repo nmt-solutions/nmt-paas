@@ -270,7 +270,7 @@ func stopServiceTask(ctx context.Context, cmd executionCommand) {
 	// The immutable lease can shorten the grace period. Never extend it
 	// to wait for an unresponsive application or an expired guest.
 	remaining := time.Until(time.UnixMilli(cmd.deadline()))
-	if cmd.Action != "stop" || !cmd.isService() || remaining <= 0 {
+	if cmd.Action != "stop" || !cmd.metered() || remaining <= 0 {
 		return
 	}
 	grace, cancel := context.WithTimeout(ctx, min(remaining, cmd.stopGrace()))
@@ -306,7 +306,7 @@ func (k kataAdapter) stop(ctx context.Context, cmd executionCommand) error {
 	}
 	// Disk detach and any later recovery can outlive the guest. Keep that
 	// time out of compute usage without authorizing a new attachment yet.
-	if cmd.isService() {
+	if cmd.metered() {
 		if err := recordServiceTime(dir+".ended", max(time.Now().UnixMilli(), cmd.IssuedAt)); err != nil {
 			return errUnconfirmed
 		}

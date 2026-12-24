@@ -79,7 +79,7 @@ func serviceTime(path string) (int64, error) {
 // have been checked, including when repeating an earlier receipt.
 func cleanupObservation(cmd executionCommand, id, state string) (observation, error) {
 	result := observation{State: state, Cleaned: true}
-	if cmd.isService() {
+	if cmd.metered() {
 		end, err := serviceTime(id + ".ended")
 		if err != nil {
 			return observation{}, errUnconfirmed
@@ -96,7 +96,9 @@ func cleanupObservation(cmd executionCommand, id, state string) (observation, er
 		}
 		// A stop that won the race with start has no running interval.
 		result.RunningMs = &elapsed
-		result.RetainedVolumeID = cmd.VolumeID
+		if cmd.isService() {
+			result.RetainedVolumeID = cmd.VolumeID
+		}
 	}
 	return result, nil
 }
@@ -217,7 +219,7 @@ func manageWithClock(ctx context.Context, base string, vm sandbox, cmd execution
 		if cmd.Action != "stop" && now < cmd.deadline() {
 			if first {
 				err = vm.start(ctx, cmd)
-				if err == nil && cmd.isService() {
+				if err == nil && cmd.metered() {
 					err = recordServiceTime(id+".running", max(clock(), cmd.IssuedAt))
 				}
 			}
@@ -225,7 +227,7 @@ func manageWithClock(ctx context.Context, base string, vm sandbox, cmd execution
 				var current observation
 				current, err = vm.inspect(ctx, cmd)
 				if err == nil && current.State == "running" && current.Publication == nil {
-					if cmd.isService() && !first {
+					if cmd.metered() && !first {
 						if err = recordServiceTime(id+".running", max(clock(), cmd.IssuedAt)); err != nil {
 							return observation{}, errUnconfirmed
 						}
@@ -258,7 +260,7 @@ func manageWithClock(ctx context.Context, base string, vm sandbox, cmd execution
 			return observation{}, errUnconfirmed
 		}
 	}
-	if cmd.isService() {
+	if cmd.metered() {
 		if err = recordServiceTime(id+".ended", max(clock(), cmd.IssuedAt)); err != nil {
 			return observation{}, errUnconfirmed
 		}

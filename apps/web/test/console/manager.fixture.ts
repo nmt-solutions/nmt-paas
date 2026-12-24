@@ -26,6 +26,9 @@ await writeFile(
   "src/config/releases.json",
   JSON.stringify({
     enabled: true,
+    taskExecution: JSON.parse(
+      await readFile("src/config/releases.json", "utf8"),
+    ).taskExecution,
     sourcePublicKey: pin(source.publicKey),
     publisherPublicKey: pin(publisher.publicKey),
     passed: ["P02", "P03", "P04", "P05", "P06", "P07", "P13", "P14", "P15"],

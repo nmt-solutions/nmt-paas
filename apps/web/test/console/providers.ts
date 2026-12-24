@@ -65,6 +65,19 @@ export async function providers() {
     },
   );
   node.use(
+    "/node/tasks",
+    nodeAuth(verificationKey),
+    async (req: express.Request, res: express.Response) => {
+      try {
+        const data = await releases.taskChannel(req.body);
+        if (data) res.status(200).send(data);
+        else res.status(204).end();
+      } catch {
+        res.status(403).end();
+      }
+    },
+  );
+  node.use(
     "/node/executions",
     nodeAuth(verificationKey),
     async (req: express.Request, res: express.Response) => {

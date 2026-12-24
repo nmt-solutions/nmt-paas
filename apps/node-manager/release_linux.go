@@ -130,6 +130,9 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 	if cmd.isService() && reply.VolumeID != cmd.VolumeID {
 		return empty, errUnconfirmed
 	}
+	if cmd.Workload == "task-attempt" && (reply.Retained || reply.VolumeID != "") {
+		return empty, errUnconfirmed
+	}
 	if action == "absent" || action == "detach" {
 		// Absence refers to this guest's attachment. The service volume
 		// must still exist independently of the per-execution scratch disk.
@@ -160,6 +163,10 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		if reply.Network != "offline" || !reply.Rootless || !reply.ProcessSandbox || reply.BuildKit != "0.34.2" || reply.Image != "" {
 			return empty, errUnconfirmed
 		}
+	} else if cmd.Workload == "task-attempt" {
+		if reply.Image != image || reply.Network != "offline" {
+			return empty, errUnconfirmed
+		}
 	} else if reply.Image != image || reply.Network != "private" {
 		return empty, errUnconfirmed
 	}
@@ -181,7 +188,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		if result.Stage != "solving" && result.Stage != "exporting" && result.Stage != "publishing" {
 			return empty, errUnconfirmed
 		}
-	} else if result.Stage != "starting" && result.Stage != "ready" {
+	} else if result.Stage != "ready" && (cmd.Workload == "task-attempt" || result.Stage != "starting") {
 		return empty, errUnconfirmed
 	}
 	return reply, nil
@@ -209,7 +216,19 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 	volume := mounts[len(mounts)-1]
 	volume["destination"] = "/data"
 	process["args"] = []string{"/nmt/entry"}
-	if cmd.Workload == "build" {
+	if cmd.Workload == "task-attempt" {
+		// The private broker supplies one assignment after a signed running
+		// observation. Only scratch is writable. No app port or service data.
+		if err := os.Mkdir(fs+"/task", 0755); err != nil {
+			return err
+		}
+		process["cwd"] = "/app"
+		process["args"] = []string{"/usr/local/bin/node", "/app/node_modules/@nmt/jobs/dist/execute.js"}
+		process["env"] = []string{}
+		volume["destination"] = "/scratch"
+		spec["mounts"] = append(mounts, obj{"destination": "/run/nmt-task", "type": "bind", "source": fs + "/task",
+			"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+	} else if cmd.Workload == "build" {
 		volume["destination"] = "/scratch"
 		volume["options"] = []string{"bind", "rw", "nodev", "nosuid"}
 		process["args"] = []string{"/nmt/build", decimal(cmd.ExpiresAt), decimal(cmd.Release.ArchiveLimit)}

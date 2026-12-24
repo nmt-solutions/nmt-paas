@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -16,9 +16,43 @@ type Consumer = Registration["consumers"][number];
 
 const runLabels = {
   queued: "Queued",
+  starting: "Starting",
   running: "Running",
-  terminal: "Finished",
+  finishing: "Finishing",
+  succeeded: "Succeeded",
+  failed: "Failed",
+  interrupted: "Interrupted · Review before running again",
+  expired: "Deadline passed",
+  recovery: "Checking stop · Hardware held",
 };
+
+function TaskResult({ id }: { id: string }) {
+  const trpc = useTRPC();
+  const [open, setOpen] = useState(false);
+  const result = useQuery(
+    trpc.project.taskResult.queryOptions(id, {
+      enabled: open,
+      gcTime: 0,
+      retry: false,
+    }),
+  );
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">Result</summary>
+      {open && (
+        <pre
+          role="region"
+          aria-label="Task result"
+          className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono"
+        >
+          {result.isPending
+            ? "Loading…"
+            : (result.data ?? "Result unavailable")}
+        </pre>
+      )}
+    </details>
+  );
+}
 
 function BackendKey({
   target,
@@ -230,20 +264,34 @@ export function JobTasks({
           <h4 className="font-medium">Recent runs</h4>
           <ol aria-label="Recent runs" className="grid min-w-0 gap-2 text-xs">
             {recentRuns.map((run) => (
-              <li key={run.id} className="grid gap-1">
+              <li key={run.id} className="grid min-w-0 gap-1 break-words">
                 <span>
-                  {run.taskId} · {runLabels[run.state]} · Version {run.version}
+                  {run.taskId} · {runLabels[run.status]} · Version {run.version}
                 </span>
-                <code>{run.id}</code>
+                <code className="break-all">{run.id}</code>
+                {run.status === "succeeded" && !run.expired && (
+                  <TaskResult id={run.id} />
+                )}
                 {run.state !== "terminal" && (
                   <span className="text-muted-foreground">
                     Deadline {run.deadline.toLocaleString()}
                   </span>
                 )}
                 {run.expired ? (
-                  <span>Input expired</span>
+                  <span>
+                    {run.status === "succeeded"
+                      ? "Input and result expired"
+                      : "Input expired"}
+                  </span>
                 ) : (
-                  run.expiresAt && <span>Input expires {run.expiresAt}</span>
+                  run.expiresAt && (
+                    <span>
+                      {run.status === "succeeded"
+                        ? "Input and result expire"
+                        : "Input expires"}{" "}
+                      {run.expiresAt}
+                    </span>
+                  )
                 )}
               </li>
             ))}

@@ -56,8 +56,13 @@ func requireAPIAuth(encoded string) gin.HandlerFunc {
 		if match == nil || len(r.Header.Values("Authorization")) != 1 || r.URL.RawQuery != "" || r.URL.ForceQuery {
 			return false
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 102401))
-		if err != nil || len(body) > 102400 {
+		limit := int64(102400)
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/node/tasks" {
+			// Base64 covers the largest 4 MB input plus bounded metadata.
+			limit = 5500000
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+		if err != nil || int64(len(body)) > limit {
 			return false
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
