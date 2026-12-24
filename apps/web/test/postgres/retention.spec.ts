@@ -57,6 +57,11 @@ test("quota suspension fences a busy database and retains its committed data", a
   await expect(
     dialog.getByRole("link", { name: "View allowance" }),
   ).toBeVisible();
+  await click("Keep database stopped");
+  await expect(dialog.getByRole("status")).toContainText(
+    "Database stopped manually",
+  );
+  expect(await sql.denied("private", password)).toBe(true);
 
   await db.exec(`
     UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="includedMilliCuMs"+3600000000

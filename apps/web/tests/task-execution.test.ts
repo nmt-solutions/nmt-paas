@@ -528,8 +528,9 @@ async function startGuest(
   node: Awaited<ReturnType<typeof machine>>,
   redis: Awaited<ReturnType<typeof taskRedis>>,
   hooks?: { onCancel: object },
+  retry?: { safe: true; maxAdditionalAttempts: number },
 ) {
-  const job = await published(undefined, 256000, undefined, 900, 0, hooks);
+  const job = await published(undefined, 256000, undefined, 900, retry, hooks);
   const { ownerId, input } = job;
   const { database } = await import("@repo/database");
   const { recentTaskRuns } = await import("../src/services/job-releases");
@@ -565,6 +566,48 @@ async function startGuest(
     },
   };
 }
+
+test("exhaustion fences active tasks and holds only declared safe retries after cleanup", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const cleanup = () => Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  for (const safe of [false, true]) {
+    const retry = safe
+      ? { safe: true as const, maxAdditionalAttempts: 1 }
+      : undefined;
+    const task = await startGuest(node, redis, undefined, retry);
+    const { ownerId, input } = task.job;
+    const { rows } = await db.query(
+      `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+       WHERE "ownerId"=$1 RETURNING clock_timestamp() AS exhausted`,
+      [ownerId],
+    );
+    node.loseStop = true;
+    await cleanup();
+    const held = await task.status();
+    assert.equal(held.accessRevoked, true);
+    assert.equal(held.attempts[0]?.finishedAt, null);
+    await assert.rejects(task.report("42"));
+    const first = JSON.parse(node.lastStop!.report).scope;
+    const after = await db.query("SELECT clock_timestamp() AS observed");
+    assert.ok(first.taskGraceUntil >= rows[0].exhausted.getTime() + 30_000);
+    assert.ok(
+      first.taskGraceUntil <= after.rows[0].observed.getTime() + 30_000,
+    );
+    node.loseStop = false;
+    await Promise.all([cleanup(), cleanup()]);
+    const settled = await task.status();
+    assert.equal(settled.attempts.length, 1);
+    assert.equal(settled.attempts[0]?.outcome, "interrupted");
+    assert.equal(settled.attempts[0]?.decision, safe ? "retry" : "off");
+    assert.equal(settled.retryHold, safe ? "allowance" : null);
+    const replay = await Effect.runPromise(submitTask(ownerId, input));
+    assert.equal(replay.state, safe ? "queued" : "terminal");
+    assert.equal(node.vms.size, 0);
+  }
+});
 
 test("a previous replica cannot submit child work for a resumed parent", async (t) => {
   await using redis = await taskRedis();
@@ -727,7 +770,7 @@ test("a revoked node loses task access but cannot certify its own cleanup", asyn
     }),
   );
   await Effect.runPromise(reconcileExecutions());
-  await Effect.runPromise(reconcileExecutions("taskCleanup"));
+  await Effect.runPromise(reconcileExecutions("cleanupOnly"));
   await assert.rejects(task.report("42"));
   const held = await task.status();
   assert.equal(held.status, "recovery");
@@ -1384,6 +1427,37 @@ test("a safe Starter cancellation hook retries only after cleanup, for three att
   }
   await publish();
   assert.equal(await redis.queue.getJob(runId), undefined);
+  assert.equal(node.vms.size, 0);
+});
+
+test("exhaustion interrupts a running hook without repeating the cancelled task", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const task = await startGuest(node, redis, { onCancel: {} });
+  const { ownerId, requestId: runId } = task.command;
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const cleanup = () => Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  await Effect.runPromise(cancelTask(ownerId, { runId }));
+  await cleanup();
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const notification = (await redis.queue.getJob(runId))!.data;
+  await Effect.runPromise(dispatchTask(notification));
+  assert.equal([...node.vms.values()][0]?.workload, "customer-hook-attempt");
+
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+     WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await Promise.all([cleanup(), cleanup()]);
+  await Effect.runPromise(dispatchTask(notification));
+  const current = await task.status();
+  assert.equal(current.status, "cancelled");
+  assert.equal(current.hookState, "interrupted");
+  assert.equal(current.hookAttempts[0]?.decision, "off");
+  assert.equal(node.tickets.length, 2);
   assert.equal(node.vms.size, 0);
 });
 

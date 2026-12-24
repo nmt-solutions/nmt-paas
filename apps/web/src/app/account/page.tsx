@@ -199,6 +199,12 @@ export default function AccountPage() {
       <p className="mt-1 text-sm text-muted-foreground">
         Shared across all projects
       </p>
+      {data.exhausted && (
+        <p role="status" className="mt-4 text-sm font-medium">
+          Usage quota exhausted. Compute is paused across all projects. Your
+          data and queued work are saved.
+        </p>
+      )}
       <p className="mt-7 font-brand text-xl font-medium tracking-tight tabular-nums sm:text-2xl">
         {formatHours(data.usedCuHours)} of {hours.format(data.includedCuHours)}{" "}
         CU-hours used
@@ -226,6 +232,20 @@ export default function AccountPage() {
           {resetDate.format(new Date(data.resetsAt))} UTC
         </time>
       </p>
+      <details className="mt-3 text-sm">
+        <summary className="cursor-pointer font-medium text-primary">
+          Billing
+        </summary>
+        <ul className="mt-2 space-y-1">
+          {data.billingPlans.map(({ name, monthlyCuHours }) => (
+            <li key={name}>
+              {name} · {hours.format(monthlyCuHours)} CU-hours per month
+              {name === data.plan && " · Current plan"}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-muted-foreground">Upgrades are unavailable.</p>
+      </details>
       {(data.usage.usedMilliCuMs > 0 || data.balance.reservedMilliCuMs > 0) && (
         <UsageBreakdown usage={data.usage} balance={data.balance} />
       )}

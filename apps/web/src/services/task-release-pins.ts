@@ -1,5 +1,6 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { hook, retryPolicy, taskId } from "@nmt/jobs/contract";
@@ -64,6 +65,7 @@ export class PinUnavailable extends Schema.TaggedError<PinUnavailable>()(
       "allowance",
       "storage",
     ]),
+    resetsAt: Schema.optionalKey(Schema.String),
   },
 ) {}
 
@@ -234,6 +236,26 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
           throw new PinUnavailable({ reason: "conflict" });
         return existing;
       }
+      // Read the period only after serializing on the owner. An exhausted
+      // grant rejects new work but cannot invalidate an existing receipt.
+      const [clock] = await tx
+        .select({ month: utcMonth })
+        .from(services)
+        .where(eq(services.id, service.id));
+      if (!clock) throw new ProjectUnavailable();
+      const grant = await lockGrant(
+        tx,
+        ownerId,
+        clock.month,
+        terms.monthlyCuHours,
+      );
+      if (grant.used >= grant.included) {
+        const start = DateTime.makeUnsafe(clock.month);
+        throw new PinUnavailable({
+          reason: "allowance",
+          resetsAt: DateTime.formatIso(DateTime.add(start, { months: 1 })),
+        });
+      }
       if (release.held) throw new PinUnavailable({ reason: "held" });
       // Select the service version first. A removed task must never fall
       // back to an older implementation with the same name.
@@ -267,19 +289,6 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
         registration.maxCheckpointBytes > terms.maxCheckpointBytes
       )
         throw new PinUnavailable({ reason: "size" });
-      const [clock] = await tx
-        .select({ month: utcMonth })
-        .from(services)
-        .where(eq(services.id, service.id));
-      if (!clock) throw new ProjectUnavailable();
-      const grant = await lockGrant(
-        tx,
-        ownerId,
-        clock.month,
-        terms.monthlyCuHours,
-      );
-      if (grant.used >= grant.included)
-        throw new PinUnavailable({ reason: "allowance" });
       const api = await jobApi(tx, service, scope.environmentId);
       const [saved] = await tx
         .insert(pins)

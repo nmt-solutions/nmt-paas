@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
@@ -202,7 +203,7 @@ export function ReleaseSettings({
   );
   const settled = data?.lifecycle?.desired === data?.lifecycle?.observed;
   const runningTarget =
-    data?.lifecycle?.canRestart && data.enabled && !data.busy
+    data?.lifecycle?.canRestart && data.enabled && !data.busy && !data.exhausted
       ? data.lifecycle.target
       : null;
   const showSizes = runningTarget && resizing === runningTarget.requestId;
@@ -272,6 +273,14 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.exhausted && (
+              <p className="text-muted-foreground">
+                Compute is paused until your allowance resets.{" "}
+                <Link className="text-primary hover:underline" href="/account">
+                  View allowance
+                </Link>
+              </p>
+            )}
             {data.registration && (
               <p className="-mt-2 text-muted-foreground">
                 Current version {data.registration.version} ·{" "}
@@ -294,6 +303,7 @@ export function ReleaseSettings({
                 )}
                 {data.lifecycle.resizeFailed &&
                   data.lifecycle.canStart &&
+                  !data.exhausted &&
                   data.enabled &&
                   !data.busy && (
                     <p>
@@ -304,14 +314,17 @@ export function ReleaseSettings({
                     </p>
                   )}
                 <div className="flex flex-wrap gap-2">
-                  {data.lifecycle.canStart && data.enabled && !data.busy && (
-                    <Button
-                      disabled={lifecycle.isPending}
-                      onClick={() => changeService("start")}
-                    >
-                      Start service
-                    </Button>
-                  )}
+                  {data.lifecycle.canStart &&
+                    !data.exhausted &&
+                    data.enabled &&
+                    !data.busy && (
+                      <Button
+                        disabled={lifecycle.isPending}
+                        onClick={() => changeService("start")}
+                      >
+                        Start service
+                      </Button>
+                    )}
                   {data.lifecycle.canStop && (
                     <Button
                       variant="outline"
@@ -456,6 +469,7 @@ export function ReleaseSettings({
             ) : !data.hardware ? (
               <p>Save a size in Hardware first.</p>
             ) : (
+              !data.exhausted &&
               !data.busy &&
               data.commit && (
                 <>

@@ -87,6 +87,7 @@ test("two projects race for shared allowance and recover a lost start and stop",
     timeout: 30000,
   });
   await balance("0", "596,400,000", "719,403,600,000");
+  await expect(account.getByText(/Usage quota exhausted/)).toHaveCount(0);
   await refresh();
   host.releases.beforeReady = async () => {
     host.workload.failure = "lost-start";
@@ -112,4 +113,30 @@ test("two projects race for shared allowance and recover a lost start and stop",
   await release.click();
   await expect(state).toContainText("Reservation released");
   await balance("585,600,000", "0", "719,414,400,000");
+});
+
+test("an exhausted owner can sign back in and review usage, billing and the next reset", async ({
+  page,
+  consoleApp: { db, host, origin },
+}) => {
+  test.setTimeout(120_000);
+  host.identity.id = "user_suspended";
+  await openConsole(page, origin);
+  await db.exec(`
+    UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"='user_suspended'`);
+  await page.context().clearCookies();
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "Account", exact: true }).click();
+  await expect(page.getByText("200 of 200 CU-hours used")).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.reload();
+  await expect(page.getByText(/Usage quota exhausted/)).toBeVisible();
+  await expect(page.locator("time")).toContainText("00:00 UTC");
+  await page.getByText("Billing", { exact: true }).click();
+  await expect(page.getByText(/Starter.*2,000 CU-hours/)).toBeVisible();
+  await expect(page.getByText(/Upgrades are unavailable/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
 });

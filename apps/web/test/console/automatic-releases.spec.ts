@@ -384,7 +384,10 @@ test("an automatic job release cannot spend an exhausted allowance or acknowledg
     "Compute allowance exhausted",
   );
   await expect(dialog).toContainText("1 job release on hold");
-  await expect(button("Publish job image")).toBeDisabled();
+  await expect(button("Publish job image")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("link", { name: "View allowance" }),
+  ).toBeVisible();
   await dialog.getByText("Provenance").click();
   await expect(dialog).toContainText("Automatic release");
   await expect(dialog).not.toContainText("Force applied");

@@ -63,9 +63,9 @@ export function startCapacityRecovery({
     void scale();
   }
 
-  // Closing admission must not strand previously issued task attempts.
-  // The cleanup pass needs neither a queue worker nor a new admission.
-  const scope = publicWorkloads ? "all" : "taskCleanup";
+  // Quota stops and task cleanup remain available with admission closed.
+  // This pass never issues a start or renewal.
+  const scope = publicWorkloads ? "all" : "cleanupOnly";
 
   async function reconcile() {
     try {

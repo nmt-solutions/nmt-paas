@@ -108,6 +108,7 @@ type ConsoleWorker = {
     | "taskHooks"
     | "usage"
     | "reservations"
+    | "suspension"
     | "taskSchedules"
     | "push"
     | "replacement"
@@ -158,6 +159,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskHooks" ||
             suite === "usage" ||
             suite === "reservations" ||
+            suite === "suspension" ||
             suite === "taskSchedules" ||
             suite === "push" ||
             suite === "replacement" ||
@@ -240,6 +242,7 @@ export const test = base.extend<object, ConsoleWorker>({
             }
             if (
               suite === "replacement" ||
+              suite === "suspension" ||
               suite === "linkedApi" ||
               suite === "lifecycle" ||
               suite === "retirement"

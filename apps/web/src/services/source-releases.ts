@@ -50,7 +50,7 @@ import {
   ProjectId,
   ProjectUnavailable,
 } from "./project-definitions";
-import { checkStatus, reserve } from "./resource-starts";
+import { checkStatus, computeExhaustedFor, reserve } from "./resource-starts";
 import { buildSecretsChanged, serviceState } from "./service-lifecycle";
 import { buildInputs } from "./scoped-secrets";
 import {
@@ -1599,11 +1599,15 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
     try: () =>
       database.transaction(async (tx) => {
         const project = await lockProject(tx, ownerId, input.projectId);
-        const [service] = await tx
-          .select()
+        const [row] = await tx
+          .select({
+            service: services,
+            exhausted: computeExhaustedFor(services.createdBy),
+          })
           .from(services)
           .where(owned(ownerId, input));
-        if (!service) throw new ProjectUnavailable();
+        if (!row) throw new ProjectUnavailable();
+        const { service, exhausted } = row;
         const {
           proposal,
           apps,
@@ -1705,6 +1709,11 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         if (lifecycle?.resizeFailed && !active(build)) {
           status = "Resize failed";
         }
+        if (run?.quotaStop && current?.item.state === "released") {
+          status = exhausted
+            ? "Compute allowance exhausted"
+            : "Stopped after compute ran out";
+        }
         const source = service.source;
         let hardware = !!service.hardware;
         let choices: ServiceHardware[] = [];
@@ -1767,6 +1776,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             : null;
         return {
           enabled: releasesEnabled,
+          exhausted,
           api,
           lifecycle,
           ...history,

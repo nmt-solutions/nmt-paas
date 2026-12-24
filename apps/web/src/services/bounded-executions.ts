@@ -133,6 +133,7 @@ type Operation = Omit<Input, "action"> & {
   action: ExecutionCommand["action"];
   intent?: ReturnType<typeof releaseAction>;
   expectedSequence?: number;
+  expectedExecutionId?: string;
   quotaStop?: boolean;
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
@@ -684,6 +685,14 @@ async function acceptServiceCommand(
       throw new ProjectUnavailable();
     return null;
   }
+  if (action !== "stop") {
+    const [balance] = await tx
+      .select({ exhausted: computeExhausted })
+      .from(starts)
+      .where(and(eq(starts.ownerId, ownerId), eq(starts.requestId, requestId)));
+    if (balance?.exhausted)
+      throw new ResizeUnavailable({ reason: "allowance" });
+  }
   if (
     action !== "stop" &&
     (!releasesEnabled || account.plan !== request.plan)
@@ -761,6 +770,10 @@ async function acceptServiceCommand(
   // Withdraw only the successor. Leave the exact pending stop and its
   // reservation untouched so the original proof can still settle it.
   if (action === "stop" && current.cancelResize) return null;
+
+  // The quota stop already detached this volume. Record the owner's
+  // decision without sending another command to the former guest.
+  if (action === "stop" && request.state === "released") return null;
 
   // Before dispatch there is no guest to stop. A concurrent dispatch will
   // have assigned a new generation, invalidating this exact cancellation.
@@ -1022,6 +1035,9 @@ async function claim(
     (workload !== "database" || !request.execution?.postgres)
   )
     throw new ProjectUnavailable();
+  const stoppedFor = request.execution?.postgresStopReason;
+  const suspended = stoppedFor === "idle" || stoppedFor === "quota";
+  const replacing = stoppedFor === "resize" || stoppedFor === "restore";
   if (
     input.action === "stop" &&
     !input.postgresResize &&
@@ -1029,15 +1045,12 @@ async function claim(
     !input.retirement &&
     !input.recovery &&
     input.expectedSequence === undefined &&
-    ((request.execution?.postgresStopReason === "idle" &&
+    request.execution &&
+    ((suspended &&
       (request.state === "released" || request.execution.pending)) ||
-      (["resize", "restore"].includes(
-        request.execution?.postgresStopReason ?? "",
-      ) &&
-        request.execution &&
-        request.execution.pending))
+      (replacing && request.execution.pending))
   ) {
-    // Withdraw wake or replacement without superseding the signed stop.
+    // Cancel automatic recovery without superseding the signed stop.
     // Keep resizeHold until the original writer has provably detached.
     const [latest] = await tx
       .select({ id: starts.requestId })
@@ -1340,11 +1353,12 @@ async function claim(
       !previous ||
       !previous.generation ||
       (input.expectedSequence !== undefined &&
-        previous.sequence !== input.expectedSequence)
+        (previous.sequence !== input.expectedSequence ||
+          previous.executionId !== input.expectedExecutionId))
     )
       throw new ProjectUnavailable();
     const [clock] = await tx
-      .select({ now: nowMs, exhausted: computeExhausted })
+      .select({ now: nowMs, month: utcMonth, exhausted: computeExhausted })
       .from(starts)
       .where(key);
     if (!clock) throw new DefinitionUnavailable();
@@ -1352,7 +1366,9 @@ async function claim(
     // the owner lock before issuing a stop for this exact sequence.
     if (
       input.quotaStop &&
-      (!previous.postgres || !clock.exhausted || previous.stopRequested)
+      (!clock.exhausted ||
+        clock.month !== issueMonth(previous.issuedAt) ||
+        previous.stopRequested)
     )
       throw new ProjectUnavailable();
     const now = clock.now;
@@ -1380,17 +1396,25 @@ async function claim(
         !incidentReason(previous, now))
     )
       throw new ProjectUnavailable();
-    if (
+    const quotaStop =
+      input.quotaStop ||
+      (action === "heartbeat" &&
+        (request.release || previous.postgres) &&
+        clock.exhausted &&
+        clock.month === issueMonth(previous.issuedAt));
+    if (quotaStop) {
+      action = "stop";
+      guard = and(computeExhausted, eq(utcMonth, clock.month));
+    } else if (
       action === "heartbeat" &&
       previous.taskGrant &&
-      (clock.exhausted ||
-        account.plan !== request.plan ||
-        !(await canContinueTask(tx, request)))
+      (account.plan !== request.plan || !(await canContinueTask(tx, request)))
     ) {
       action = "stop";
     }
     execution = {
       ...previous,
+      ...(quotaStop && { quotaStop: true }),
       ...(action === "stop" && revokeTaskAccess(previous)),
       ...(resize && { resizeHold: resize.hold }),
       sequence: previous.sequence + 1,
@@ -1474,7 +1498,7 @@ async function claim(
           previous.postgresStopReason !== "restore"
         ) {
           execution.postgresStopReason = previous.postgresStopReason;
-        } else if (input.quotaStop) {
+        } else if (quotaStop) {
           execution.postgresStopReason = "quota";
         } else if (input.expectedSequence !== undefined) {
           execution.postgresStopReason =
@@ -2425,7 +2449,7 @@ export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
 // Re-read the work list on every pass. Only a matching sequence can claim
 // work, so a delayed sweep cannot supersede a stop or another coordinator.
 export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
-  scope: "all" | "taskCleanup" = "all",
+  scope: "all" | "cleanupOnly" = "all",
 ) {
   // A withdrawn node can no longer receive a stop or certify cleanup.
   yield* interruptTask("unavailableNodes");
@@ -2453,8 +2477,11 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
   const finalTaskPoll = sql`${starts.execution}->>'taskGrant' is not null
       and (${starts.execution}->>'expiresAt')::bigint <= ${nowMs} + ${heartbeatMs + finalTaskPollMs}::bigint
       and ${heartbeatAge} >= ${finalTaskPollMs}::bigint`;
-  const quotaStop = sql<boolean>`${starts.workload}='database'
+  // Diagnostics and platform maintenance do not consume customer compute.
+  const quotaStop = sql<boolean>`(${starts.release} is not null or ${starts.workload}='database')
       and ${starts.execution}->>'stopRequested' is distinct from 'true'
+      and date_trunc('month', to_timestamp((${starts.execution}->>'issuedAt')::double precision/1000)
+        at time zone 'UTC')::date = (${utcMonth})::date
       and ${computeExhausted}`;
   // A task with a committed result, a lost start/heartbeat, or withdrawn
   // authority needs a fenced stop. Never retry the guest entry point.
@@ -2468,7 +2495,7 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
           end) + ${confirmationMs}::bigint <= ${nowMs})
       and (${starts.execution}->>'taskGraceUntil' is not null
         or ${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
-        or ${heartbeatAge} >= ${renewalMs}::bigint or ${computeExhausted} or ${!tasksEnabled}
+        or ${heartbeatAge} >= ${renewalMs}::bigint or ${!tasksEnabled}
         or not exists(select 1 from "UserAccounts" a where a."ownerId"=${starts.ownerId} and a.plan=${starts.plan}))`;
   const due = yield* Effect.tryPromise({
     try: () =>
@@ -2481,11 +2508,8 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
             eq(starts.state, "recovery"),
             isNull(nodes.revokedAt),
             sql`${starts.execution}->>'generation' is not null`,
-            scope === "taskCleanup"
-              ? and(
-                  sql`${starts.workload} in ('task-attempt','customer-hook-attempt')`,
-                  taskStop,
-                )
+            scope === "cleanupOnly"
+              ? sql`((${quotaStop}) or (${taskStop}))`
               : sql`((${taskStop}) or (${starts.execution}->>'automaticStopAt' is null
               and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'
@@ -2504,11 +2528,12 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
         item.ownerId,
         {
           action:
-            scope === "taskCleanup" || expired || quotaStop || taskStop
+            scope === "cleanupOnly" || expired || quotaStop || taskStop
               ? "stop"
               : "heartbeat",
           quotaStop,
           expectedSequence: item.execution!.sequence,
+          expectedExecutionId: item.execution!.executionId,
           requestId: item.requestId,
           projectId: item.projectId,
           serviceId: item.serviceId,

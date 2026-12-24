@@ -108,8 +108,23 @@ test("an owner submits a task and can find the queued run after reload", async (
       `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"='user_capacity'`,
     );
     await key.fill("next-greeting");
+    const refusal = page.waitForResponse("**/api/jobs/runs");
     await submit.click();
+    const response = await refusal;
+    expect(response.status()).toBe(429);
+    const now = new Date();
+    const reset = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+    );
+    expect(await response.json()).toEqual({
+      message: expect.stringMatching(/Usage quota exhausted.*upgrade/i),
+      resetsAt: reset.toISOString(),
+      account: "/account",
+    });
     await expect(dialog).toContainText("Usage quota exhausted");
+    await expect(dialog).toContainText(
+      reset.toISOString().slice(0, 10) + " at 00:00 UTC",
+    );
     await expect(runs.getByRole("listitem")).toHaveCount(1);
     await key.fill(original);
     await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
@@ -215,6 +230,25 @@ test("an owner submits a task and can find the queued run after reload", async (
       const first = await trigger();
       expect((await trigger()).id).toBe(first.id);
       await expect(runs).toContainText(first.id);
+      await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+        WHERE "ownerId"='user_capacity'`);
+      expect((await trigger()).id).toBe(first.id);
+      await expect(
+        tasks.trigger(
+          "greet",
+          { name: "Bella" },
+          { idempotencyKey: "backend-rejected" },
+        ),
+      ).rejects.toMatchObject({
+        status: 429,
+        message: expect.stringMatching(
+          /Usage quota exhausted.*00:00 UTC.*upgrade/i,
+        ),
+        resetsAt: expect.stringMatching(/-01T00:00:00.000Z$/),
+        account: "/account",
+      });
+      await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0
+        WHERE "ownerId"='user_capacity'`);
       await test.step("the two Jobs environments reject each other's active keys", async () => {
         const cleanup = new AsyncDisposableStack();
         try {

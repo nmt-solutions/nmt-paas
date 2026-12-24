@@ -19,6 +19,19 @@ export const receipt = Schema.Struct({
   state: Schema.Literals(["queued", "running", "terminal"]),
   expired: Schema.Boolean,
 });
+
+export const allowanceReset = Schema.Struct({
+  resetsAt: Schema.String.check(
+    Schema.isPattern(/^\d{4}-(0[1-9]|1[0-2])-01T00:00:00\.000Z$/),
+  ),
+  account: Schema.Literal("/account"),
+});
+
+export function allowanceMessage(resetsAt: string) {
+  const date = resetsAt.slice(0, 10);
+  return `Usage quota exhausted. Resets on ${date} at 00:00 UTC. See Account for upgrade options.`;
+}
+
 export const resources = Schema.Struct({
   profileId: Schema.optionalKey(taskId),
   scratchBytes: Schema.optionalKey(positive),

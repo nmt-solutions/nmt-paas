@@ -256,7 +256,10 @@ export async function serviceState(
     confirmedAt: lastStop.confirmedAt,
     resumeIssue: issue,
     canStart: canStart && !!access && !issue,
-    canStop: cancelResize || (single && !observedGuest?.stopRequested),
+    canStop:
+      cancelResize ||
+      (single && !observedGuest?.stopRequested) ||
+      (stopped && !!lastStop.quotaStop && operation?.action !== "stop"),
     canRestart: canRestart && !!access && !issue,
   };
 }

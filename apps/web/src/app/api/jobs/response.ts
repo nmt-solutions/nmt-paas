@@ -1,3 +1,4 @@
+import { allowanceMessage } from "@nmt/jobs/contract";
 import * as Effect from "effect/Effect";
 import type { InvalidTaskKey } from "@/services/task-credentials";
 import { catalog } from "@/services/platform-catalog";
@@ -46,8 +47,18 @@ const failures = {
   ],
 } as const;
 
-export function failure(reason: keyof typeof failures) {
+export function failure(reason: keyof typeof failures, resetsAt?: string) {
   const [status, message] = failures[reason];
+  if (reason === "allowance" && resetsAt) {
+    return Response.json(
+      {
+        message: allowanceMessage(resetsAt),
+        resetsAt,
+        account: "/account",
+      },
+      { status, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   return Response.json({ message }, { status });
 }
 
@@ -114,6 +125,7 @@ export function respond<A>(
               : "reason" in error
                 ? error.reason
                 : invalid,
+            error._tag === "PinUnavailable" ? error.resetsAt : undefined,
           ),
       }),
     ),
