@@ -6,11 +6,21 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+} from "@repo/database/drizzle-orm";
 import {
   AccountQuotes as quotes,
   PaymentOrders as orders,
   RenewalIntents as renewals,
+  RenewalCharges as charges,
   MonthlyComputeGrants as grants,
   UserAccounts as accounts,
   type QuoteTerms,
@@ -428,7 +438,7 @@ export async function paidPeriod(
         eq(quotes.ownerId, ownerId),
         eq(quotes.monthStart, account.grant.monthStart),
         eq(orders.state, "granted"),
-        sql`${quotes.terms}->'purchase'->>'consent' = 'new'`,
+        sql`${quotes.terms}->'purchase'->>'plan' = ${account.currentPlan}`,
       ),
     )
     .limit(1);
@@ -438,19 +448,38 @@ export async function paidPeriod(
   if (
     purchase.kind !== "plan" ||
     purchase.plan !== account.currentPlan ||
-    terms.currentPlan !== "Free" ||
+    (purchase.consent === "new") !== (terms.currentPlan === "Free") ||
     terms.periodEnd !== DateTime.formatIso(account.end) ||
     terms.totalIncludedMilliCuMs !== account.grant.includedMilliCuMs
   ) {
     return;
   }
-  return { ...receipt, purchase };
+  const [previous] =
+    purchase.consent === "replacement"
+      ? await tx
+          .select({ renewal: renewals, quote: quotes, order: orders })
+          .from(renewals)
+          .innerJoin(quotes, eq(quotes.quoteId, renewals.quoteId))
+          .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
+          .where(
+            and(
+              eq(renewals.ownerId, ownerId),
+              eq(renewals.startsOn, account.planExpiresOn),
+              ne(renewals.quoteId, receipt.quote.quoteId),
+              or(
+                isNull(renewals.replacedBy),
+                eq(renewals.replacedBy, receipt.quote.quoteId),
+              ),
+            ),
+          )
+      : [];
+  return { ...receipt, purchase, previous };
 }
 
 type PaidPeriod = NonNullable<Awaited<ReturnType<typeof paidPeriod>>>;
 
 export function renewalOffer(
-  { quote, order, purchase }: PaidPeriod,
+  { quote, order, purchase }: Pick<PaidPeriod, "quote" | "order" | "purchase">,
   card: Card | null | undefined,
   checkout: CheckoutBinding | null | undefined,
 ) {
@@ -466,10 +495,12 @@ export function renewalOffer(
   ) {
     return;
   }
-  const offer = planOffers(card, "Free").find(
+  const offer = planOffers(card, quote.terms.currentPlan).find(
     (item) =>
       item.providerPlanId === quote.providerPlanId &&
       item.purchase.plan === purchase.plan &&
+      item.purchase.consent === purchase.consent &&
+      item.purchase.previousMonthlyPaise === purchase.previousMonthlyPaise &&
       item.purchase.monthlyPaise === purchase.monthlyPaise &&
       item.purchase.monthlyCuHours === purchase.monthlyCuHours,
   );
@@ -499,6 +530,33 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
         const { grant, now, end } = account;
         const offers = offersFor(account);
         const paidPlan = await paidPeriod(tx, ownerId, account);
+        const renewalCharges = await tx
+          .select({
+            state: charges.state,
+            amount: charges.amount,
+            period: charges.period,
+          })
+          .from(charges)
+          .innerJoin(
+            renewals,
+            eq(renewals.subscriptionId, charges.subscriptionId),
+          )
+          .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
+          .where(
+            and(
+              eq(renewals.ownerId, ownerId),
+              eq(orders.mode, charges.mode),
+              eq(orders.merchantId, charges.merchantId),
+              inArray(charges.state, [
+                "refunding",
+                "refunded",
+                "review",
+                "waiting",
+              ]),
+            ),
+          )
+          .orderBy(desc(charges.period), desc(charges.paymentId))
+          .limit(10);
 
         if (selection) {
           const offer = offers.find(
@@ -559,9 +617,14 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
           !offers.some((offer) => offer.offerKey === latest.offerKey);
         return {
           awaitingReset: !grant,
+          renewalCharges,
           renewal: paidPlan
             ? {
                 quoteId: paidPlan.quote.quoteId,
+                replacement: paidPlan.purchase.consent === "replacement",
+                previousState: paidPlan.previous?.renewal.state,
+                previousPlan: paidPlan.quote.terms.currentPlan,
+                plan: paidPlan.purchase.plan,
                 state: paidPlan.renewal?.state ?? ("incomplete" as const),
                 available: !!renewalOffer(paidPlan, card, checkout),
                 cycles: paidPlan.purchase.renewalCycles,

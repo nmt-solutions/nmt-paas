@@ -19,8 +19,7 @@
 Open **Account → Billing**, review the [INR quote](account-quotes.md) and
 select **Checkout**. This pays only the immediate amount. A plan payment
 buys the quoted current UTC period. It does not authorize future collection.
-Free owners can [authorize monthly renewal separately](account-renewal.md)
-after capture.
+After capture owners can [authorize or replace monthly renewal separately](account-renewal.md).
 An extension keeps the expiry and carry-forward policy accepted with its
 Order. Amounts below Razorpay’s ₹1 minimum cannot start checkout.
 
@@ -87,7 +86,9 @@ checkout, renewal mandate, refund or debit was exercised.
   when a successful read was already in flight. Preserve existing grants
   and consumption for financial review. Inspect the receipt, payment IDs,
   event history and grant time before deciding any adjustment. No automatic
-  refund, clawback, new debit or renewal follows a review. A stale success
+  Order refund, clawback, new debit or renewal follows a review. The
+  [duplicate renewal policy](account-renewal.md#duplicate-renewal-charges)
+  applies only to verified subscription charges. A stale success
   cannot clear it. Retain Orders, inbox, quotes and allowance history together.
 
 ## Disposable verification

@@ -4,11 +4,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, eq, ne, sql } from "@repo/database/drizzle-orm";
 import {
   AccountQuotes as quotes,
   PaymentInbox as inbox,
   PaymentOrders as orders,
+  RenewalCharges as charges,
   RenewalIntents as renewals,
 } from "@repo/database/schema";
 import { billingPolicy } from "./account-quotes";
@@ -76,7 +77,30 @@ const routing = Effect.fn("paymentEventRouting")(function* (
     const { entity } = payload.subscription;
     if (entity.mode !== undefined && entity.mode !== mode)
       return yield* new InvalidDelivery({ status: 400 });
-    return { subscriptionId: entity.id };
+    if (body.event !== "subscription.charged") {
+      return { subscriptionId: entity.id };
+    }
+    const {
+      payment: { entity: payment },
+    } = yield* Schema.decodeUnknownEffect(delivery)(body.payload).pipe(
+      Effect.mapError(() => new InvalidDelivery({ status: 400 })),
+    );
+    if (
+      !payment.order_id ||
+      !payment.captured ||
+      payment.status !== "captured" ||
+      (payment.mode !== undefined && payment.mode !== mode)
+    ) {
+      return yield* new InvalidDelivery({ status: 400 });
+    }
+    return {
+      subscriptionId: entity.id,
+      charge: {
+        paymentId: payment.id,
+        orderId: payment.order_id,
+        amount: payment.amount,
+      },
+    };
   }
   const refund = body.event.startsWith("refund.");
   const dispute = body.event.startsWith("payment.dispute.");
@@ -163,7 +187,8 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
         database.transaction(async (tx) => {
           // Coordinate unbound deliveries with the payment claim as well as
           // the Order row. A dispute can arrive without an order_id.
-          const target = route.subscriptionId ?? route.paymentId;
+          const target =
+            route.charge?.paymentId ?? route.subscriptionId ?? route.paymentId;
           await tx.execute(
             sql`select pg_advisory_xact_lock(9601,hashtext(${target}))`,
           );
@@ -175,7 +200,9 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
               eventId,
               digest,
               event: body.event,
-              ...route,
+              ...(route.subscriptionId !== undefined
+                ? { subscriptionId: route.subscriptionId }
+                : route),
               eventTime: DateTime.toDateUtc(
                 DateTime.makeUnsafe(body.created_at * 1000),
               ),
@@ -196,6 +223,39 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
             return prior?.digest === digest ? 202 : 409;
           }
           if (route.subscriptionId !== undefined) {
+            if (route.charge) {
+              const { paymentId, amount, orderId } = route.charge;
+              const [charge] = await tx
+                .insert(charges)
+                .values({
+                  merchantId,
+                  mode,
+                  subscriptionId: route.subscriptionId,
+                  paymentId,
+                  amount,
+                  orderId,
+                  checkAt: sql`clock_timestamp()`,
+                })
+                .onConflictDoNothing()
+                .returning();
+              if (!charge) {
+                const [prior] = await tx
+                  .select()
+                  .from(charges)
+                  .where(eq(charges.paymentId, paymentId));
+                if (
+                  !prior ||
+                  prior.subscriptionId !== route.subscriptionId ||
+                  prior.amount !== amount ||
+                  prior.orderId !== orderId ||
+                  prior.mode !== mode ||
+                  prior.merchantId !== merchantId
+                ) {
+                  throw new InvalidDelivery({ status: 409 });
+                }
+              }
+              return 202;
+            }
             // Fence every older read. Only a fresh authenticated fetch can
             // establish consent, even when the delivery says authenticated.
             const [intent] = await tx
@@ -227,6 +287,26 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
                 .where(eq(renewals.quoteId, intent.renewal.quoteId));
             }
             return 202;
+          }
+          if (
+            body.event.startsWith("refund.") ||
+            body.event.startsWith("payment.dispute.")
+          ) {
+            await tx
+              .update(charges)
+              .set({
+                checkAt: sql`clock_timestamp()`,
+                revision: sql`${charges.revision}+1`,
+              })
+              .where(
+                and(
+                  eq(charges.paymentId, route.paymentId),
+                  eq(charges.mode, mode),
+                  eq(charges.merchantId, merchantId),
+                  ne(charges.state, "refunded"),
+                  ne(charges.state, "review"),
+                ),
+              );
           }
           const [match] = await tx
             .select({

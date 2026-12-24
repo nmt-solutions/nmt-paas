@@ -293,3 +293,213 @@ test("failed renewal setup and a cancelled mandate keep the paid period and usag
   await expect(page.getByText("Payment confirmed")).toBeVisible();
   expect(provider.subscriptions).toHaveLength(before + 1);
 });
+
+test("the owner explicitly replaces Starter and can recover an interrupted cancellation after reload", async ({
+  page,
+  consoleApp: { host, origin, payments, db },
+}) => {
+  host.identity.id = "user_replace";
+  const provider = payments!;
+  const before = provider.subscriptions.length;
+  await page.exposeFunction("complete", (id: string) => {
+    const order = provider.orders.find((item) => item.id === id);
+    if (order) return provider.callback(provider.capture(order));
+    const subscription = provider.subscriptions.find((item) => item.id === id)!;
+    subscription.status = "authenticated";
+    subscription.payment_method = "card";
+    return provider.renewalCallback(subscription);
+  });
+  await page.route("https://checkout.razorpay.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.Razorpay = class {
+        constructor(options) { this.options = options; }
+        async open() {
+          const {order_id, subscription_id, handler} = this.options;
+          handler(await window.complete(order_id || subscription_id));
+        }
+      }`,
+    }),
+  );
+  await openConsole(page, origin);
+  await page.goto(origin + "/account");
+  const billing = page.getByText("Billing", { exact: true });
+  await billing.click();
+  const renewal = page.getByRole("region", { name: "Monthly renewal" });
+  const review = page.getByRole("button", { name: "Review quote" });
+  const checkout = page.getByRole("button", { name: "Checkout" });
+  await review.click();
+  await checkout.click();
+  await renewal.getByRole("button", { name: "Authorize renewal" }).click();
+  await expect(renewal).toContainText("Renewal authorized");
+  const previous = provider.subscriptions.at(-1)!;
+  await page.getByLabel("Quote for").selectOption({ label: "Pro plan" });
+  await review.click();
+  await checkout.click();
+  await expect(renewal).toContainText("Starter may still renew");
+  expect(previous.status).toBe("authenticated");
+  provider.faults.loseCancellation = true;
+  await renewal.getByRole("button", { name: "Replace renewal" }).click();
+  await expect(renewal).toContainText("Checking cancellation");
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Checking cancellation");
+  await expect(page.getByText("4,100 CU-hours available")).toBeVisible();
+  await renewal.getByRole("button", { name: "Check renewal" }).click();
+  await expect(renewal).toContainText("Starter renewal stopped");
+  await renewal.getByRole("button", { name: "Resume authorization" }).click();
+  await expect(renewal).toContainText("Renewal authorized");
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Renewal authorized");
+  await expect(renewal).toContainText("₹4,000.02 per month");
+  expect(
+    provider.subscriptions.slice(before).map((item) => item.status),
+  ).toEqual(["cancelled", "authenticated"]);
+
+  provider.clock.fixed = Date.parse("2028-03-01T00:05:00Z") / 1000;
+  await db.exec(`CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+    LANGUAGE sql VOLATILE AS $$ SELECT '2028-03-01T00:05:00Z'::timestamptz $$;`);
+  async function deliver(event: ReturnType<typeof provider.event>) {
+    const result = await fetch(origin + "/api/payments/webhook", {
+      method: "POST",
+      headers: event.headers,
+      body: event.data,
+    });
+    expect(result.status).toBe(202);
+  }
+  const next = provider.subscriptions.at(-1)!;
+  const duplicate = provider.charge(previous);
+  for (const [subscription, payment] of [
+    [previous, duplicate],
+    [next, provider.charge(next)],
+  ] as const) {
+    const event = provider.event(
+      subscription,
+      "subscription.charged",
+      undefined,
+      undefined,
+      payment,
+    );
+    await deliver(event);
+    await deliver(event);
+  }
+  await expect
+    .poll(
+      () => provider.refunds.some((row) => row.payment_id === duplicate.id),
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  await page.reload();
+  await billing.click();
+  await expect(page.getByText("Refund pending · ₹1,000.01")).toBeVisible();
+  const refund = provider.refunds.find(
+    (row) => row.payment_id === duplicate.id,
+  )!;
+  refund.status = "processed";
+  duplicate.amount_refunded = duplicate.amount;
+  duplicate.refund_status = "full";
+  duplicate.status = "refunded";
+  await deliver(provider.event(duplicate, "refund.processed"));
+  await expect(page.getByText("Renewal refunded · ₹1,000.01")).toBeVisible({
+    timeout: 15000,
+  });
+  await page.reload();
+  await billing.click();
+  await expect(page.getByText("Renewal refunded · ₹1,000.01")).toBeVisible();
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  expect(
+    provider.refundRequests.filter((id) => id === duplicate.id),
+  ).toHaveLength(1);
+});
+
+test("a paid upgrade keeps usage and Pro profiles when separate renewal authorization fails", async ({
+  page,
+  consoleApp: { host, db, origin, payments },
+}) => {
+  host.identity.id = "user_upgrade";
+  const provider = payments!;
+  const before = provider.subscriptions.length;
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.exposeFunction("buy", (id: string) => {
+    const order = provider.orders.find((item) => item.id === id)!;
+    return provider.callback(provider.capture(order));
+  });
+  await page.route("https://checkout.razorpay.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.Razorpay = class {
+        constructor(options) { this.options = options; }
+        async open() {
+          if (this.options.order_id) this.options.handler(await window.buy(this.options.order_id));
+          else this.options.modal.ondismiss();
+        }
+      }`,
+    }),
+  );
+  await openConsole(page, origin);
+  await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=180000000000
+    WHERE "ownerId"='user_upgrade'`);
+  await page.goto(origin + "/account");
+  const billing = page.getByText("Billing", { exact: true });
+  await billing.click();
+  const review = page.getByRole("button", { name: "Review quote" });
+  const checkout = page.getByRole("button", { name: "Checkout" });
+  await review.click();
+  await checkout.click();
+  await expect(page.getByText("1,050 CU-hours available")).toBeVisible();
+  await page.getByLabel("Quote for").selectOption({ label: "Pro plan" });
+  await review.click();
+  const quote = page.getByRole("region", { name: "Pro quote" });
+  await expect(quote).toContainText("₹1,500.01 now");
+  await expect(quote).toContainText("3,000 additional CU-hours");
+  await expect(quote).toContainText("Separate consent for replacement renewal");
+  await checkout.click();
+  await expect(page.getByText("4,050 CU-hours available")).toBeVisible();
+  expect(provider.orders.at(-1)!.amount).toBe(150001);
+  expect(provider.subscriptions).toHaveLength(before);
+  await page.reload();
+  await billing.click();
+  const renewal = page.getByRole("region", { name: "Monthly renewal" });
+  await expect(renewal).toContainText("₹4,000.02 per month from 1 March 2028");
+  provider.faults.loseCreate = true;
+  await renewal.getByRole("button", { name: "Authorize Pro renewal" }).click();
+  await expect(renewal.getByRole("alert")).toContainText(
+    "Your current plan is paid",
+  );
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Authorization incomplete");
+  await renewal.getByRole("button", { name: "Check renewal" }).click();
+  await renewal.getByRole("button", { name: "Resume authorization" }).click();
+  await expect(renewal).toContainText("Authorization incomplete");
+  await expect(page.getByText("50 of 4,100 CU-hours used")).toBeVisible();
+  await expect(page.getByText("4,050 CU-hours available")).toBeVisible();
+  const pro = page.getByRole("listitem").filter({ hasText: "Pro profiles" });
+  await expect(pro).toContainText("Current plan");
+  await pro.getByText("Pro profiles").click();
+  await expect(
+    pro.getByText("4 vCPU · 8 GB · 4 CU", { exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  expect(provider.subscriptions).toHaveLength(before + 1);
+  const quoteId = provider.orders.at(-1)!.receipt;
+  await page.context().clearCookies();
+  host.identity.id = "user_other_upgrade";
+  await openConsole(page, origin);
+  await page.goto(origin + "/account");
+  await billing.click();
+  await expect(renewal).toHaveCount(0);
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  const forbidden = await page.request.post(
+    origin + "/api/trpc/account.beginRenewal",
+    {
+      headers: { Origin: origin },
+      data: { json: { quoteId } },
+    },
+  );
+  expect(forbidden.status()).toBe(409);
+  expect(provider.subscriptions).toHaveLength(before + 1);
+});

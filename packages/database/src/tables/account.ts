@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -201,8 +202,17 @@ export const RenewalIntents = pgTable(
       .references(() => UserAccounts.ownerId),
     startsOn: date().notNull(),
     subscriptionId: text().unique(),
+    replacedBy: uuid().references(() => PaymentOrders.quoteId),
+    cancelRequestedAt: timestamp({ withTimezone: true }),
     state: text({
-      enum: ["unknown", "pending", "authorized", "cancelled", "review"],
+      enum: [
+        "replacing",
+        "unknown",
+        "pending",
+        "authorized",
+        "cancelled",
+        "review",
+      ],
     }).notNull(),
     requestedAt: timestamp({ withTimezone: true })
       .notNull()
@@ -213,16 +223,65 @@ export const RenewalIntents = pgTable(
     revision: integer().notNull().default(0),
   },
   (intent) => [
-    unique("one_renewal_per_period").on(intent.ownerId, intent.startsOn),
+    uniqueIndex("one_intended_renewal")
+      .on(intent.ownerId, intent.startsOn)
+      .where(sql`${intent.replacedBy} is null`),
+    unique("one_replaced_renewal").on(intent.replacedBy),
     index("renewal_recovery").on(intent.checkAt),
     check("renewal_boundary", sql`extract(day from ${intent.startsOn}) = 1`),
     check(
       "renewal_state",
-      sql`${intent.state} in ('unknown','pending','authorized','cancelled','review')`,
+      sql`${intent.state} in ('replacing','unknown','pending','authorized','cancelled','review')`,
     ),
     check(
       "subscription_binding",
-      sql`${intent.state} in ('unknown','review') or ${intent.subscriptionId} is not null`,
+      sql`${intent.state} in ('replacing','unknown','review') or ${intent.subscriptionId} is not null`,
+    ),
+  ],
+);
+
+// A signed charge can precede subscription binding. Keep its payment
+// identity independently of event IDs and the current intended collector.
+export const RenewalCharges = pgTable(
+  "RenewalCharges",
+  {
+    paymentId: text().primaryKey(),
+    subscriptionId: text().notNull(),
+    orderId: text().notNull(),
+    merchantId: text().notNull(),
+    mode: text({ enum: ["test", "live"] }).notNull(),
+    amount: bigint({ mode: "number" }).notNull(),
+    period: date(),
+    state: text({
+      enum: [
+        "checking",
+        "waiting",
+        "captured",
+        "refunding",
+        "refunded",
+        "review",
+      ],
+    })
+      .notNull()
+      .default("checking"),
+    refundKey: uuid().notNull().defaultRandom().unique(),
+    refundId: text().unique(),
+    checkAt: timestamp({ withTimezone: true }).default(sql`clock_timestamp()`),
+    revision: integer().notNull().default(0),
+  },
+  (charge) => [
+    index("renewal_charge_recovery").on(charge.checkAt),
+    index("subscription_charges").on(charge.subscriptionId, charge.period),
+    uniqueIndex("one_subscription_capture")
+      .on(charge.subscriptionId, charge.period)
+      .where(sql`${charge.state} = 'captured'`),
+    check(
+      "renewal_charge_state",
+      sql`${charge.state} in ('checking','waiting','captured','refunding','refunded','review')`,
+    ),
+    check(
+      "renewal_capture_period",
+      sql`${charge.state} in ('checking','review') or ${charge.period} is not null`,
     ),
   ],
 );

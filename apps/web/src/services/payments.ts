@@ -15,11 +15,13 @@ import {
 import {
   AccountQuotes as quotes,
   PaymentInbox as inbox,
+  RenewalCharges as charges,
   PaymentOrders as orders,
 } from "@repo/database/schema";
 import { grantExtension, grantUpgrade } from "./compute-purchases";
 import { billingPolicy, readQuoteAccount } from "./account-quotes";
 import { checkRenewal, recoverRenewals } from "./renewals";
+import { recoverRenewalCharges } from "./renewal-charges";
 import {
   type ProviderOrder,
   type ProviderPayment,
@@ -439,6 +441,10 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
         .select({ quoteId: orders.quoteId })
         .from(orders)
         .where(eq(orders.paymentId, payment.id));
+      const [renewalCharge] = await tx
+        .select({ id: charges.paymentId })
+        .from(charges)
+        .where(eq(charges.paymentId, payment.id));
       const eligible =
         account.grant?.monthStart === quote.monthStart &&
         account.grant.catalogVersion === quote.terms.grantVersion &&
@@ -446,6 +452,7 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
         account.grant.includedMilliCuMs === quote.terms.includedMilliCuMs;
       if (
         prior ||
+        renewalCharge ||
         !eligible ||
         !matchesCapture(intent, evidence, payment, events, now)
       ) {
@@ -456,7 +463,9 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
             checkAt: null,
             orderId,
             paymentId:
-              !prior && payment.order_id === orderId ? payment.id : null,
+              !prior && !renewalCharge && payment.order_id === orderId
+                ? payment.id
+                : null,
           })
           .where(eq(orders.quoteId, quoteId));
         return "review";
@@ -550,6 +559,7 @@ export const recoverPayments = Effect.fn("recoverPayments")(function* () {
     { concurrency: 4, discard: true },
   );
   yield* recoverRenewals();
+  yield* recoverRenewalCharges(checkout);
 });
 
 const recovery = globalThis as typeof globalThis & {
