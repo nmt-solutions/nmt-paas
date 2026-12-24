@@ -7,6 +7,7 @@ import {
   TaskAttempts as attempts,
   ResourceStarts as starts,
   TaskResults as results,
+  TaskCheckpoints as checkpoints,
 } from "@repo/database/schema";
 import { inputExpired } from "./job-releases";
 import { ProjectUnavailable } from "./project-definitions";
@@ -16,14 +17,18 @@ import { lockTaskService } from "./task-release-pins";
 export const readTaskResult = Effect.fn("readTaskResult")(function* (
   ownerId: string,
   runId: string,
+  checkpointNumber?: number,
 ) {
+  const checkpoint = checkpointNumber !== undefined;
+  const source = checkpoint ? checkpoints : results;
+  const outcome = checkpoint ? "checkpointed" : "succeeded";
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
         const key = and(
           eq(runs.ownerId, ownerId),
           eq(runs.runId, runId),
-          eq(runs.state, "terminal"),
+          checkpoint ? undefined : eq(runs.state, "terminal"),
         );
         const [target] = await tx
           .select({
@@ -37,13 +42,16 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
         if (!target) throw new ProjectUnavailable();
         await lockTaskService(tx, target);
         const [saved] = await tx
-          .select({ result: results.result })
+          .select({
+            result: checkpoint ? checkpoints.progress : results.result,
+          })
           .from(runs)
           .innerJoin(
-            results,
+            source,
             and(
-              eq(results.ownerId, runs.ownerId),
-              eq(results.runId, runs.runId),
+              eq(source.ownerId, runs.ownerId),
+              eq(source.runId, runs.runId),
+              checkpoint ? eq(checkpoints.number, checkpointNumber) : undefined,
             ),
           )
           .innerJoin(
@@ -51,7 +59,8 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
             and(
               eq(attempts.ownerId, runs.ownerId),
               eq(attempts.runId, runs.runId),
-              eq(attempts.outcome, "succeeded"),
+              eq(attempts.outcome, outcome),
+              checkpoint ? eq(attempts.number, checkpoints.number) : undefined,
             ),
           )
           .innerJoin(
@@ -64,9 +73,9 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
               eq(starts.environmentId, runs.environmentId),
               eq(starts.workload, "task-attempt"),
               eq(starts.state, "released"),
-              sql`${starts.execution}->>'taskOutcome'='succeeded'
-            and ${starts.execution}->>'executionId'=${results.executionId}::text
-            and (${starts.execution}->>'generation')::int=${results.generation}`,
+              sql`${starts.execution}->>'taskOutcome'=${outcome}
+            and ${starts.execution}->>'executionId'=${source.executionId}::text
+            and (${starts.execution}->>'generation')::int=${source.generation}`,
             ),
           )
           .where(and(key, sql`not (${inputExpired})`));

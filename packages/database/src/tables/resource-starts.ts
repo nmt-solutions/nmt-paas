@@ -135,7 +135,7 @@ export type Execution = {
   buildGrant?: string;
   taskGrant?: string;
   taskVerifier?: string;
-  taskOutcome?: "succeeded" | "failed" | "interrupted";
+  taskOutcome?: "succeeded" | "failed" | "interrupted" | "checkpointed";
   stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";
   publication?: {
     image: string;

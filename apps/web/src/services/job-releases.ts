@@ -39,6 +39,7 @@ type TimelineEntry = Pick<Attempt, "number" | "outcome" | "decision"> & {
   startedAt: string;
   finishedAt: string | null;
   retryAt: string | null;
+  resumeAt: string | null;
 };
 
 export function serviceSchedules(tx: Tx, scope: Scope) {
@@ -73,7 +74,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
       state: runs.state,
       retryLimit: runs.retryLimit,
       retryHold: sql<"compatibility" | "allowance" | null>`case
-        when ${runs.state}='queued' and ${attempts.decision}='retry' then
+        when ${runs.state}='queued' and ${attempts.decision} in ('retry','resume') then
           case when exists (
             select 1 from "ResourceStarts" build
             where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
@@ -81,15 +82,21 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
           ) then 'compatibility'
           when ${computeExhausted} then 'allowance' end
         end`,
+      // A run can wait 10,000 times. Bound the polling response and load
+      // customer progress separately, only when the owner asks for it.
       attempts: sql<TimelineEntry[]>`coalesce((
         select json_agg(json_build_object(
           'number', a.number, 'startedAt', a."startedAt", 'finishedAt', a."finishedAt",
-          'outcome', a.outcome, 'decision', a.decision, 'retryAt', a."retryAt"
+          'outcome', a.outcome, 'decision', a.decision, 'retryAt', a."retryAt",
+          'resumeAt', c."resumeAt"
         ) order by a.number) from "TaskAttempts" a
+        left join "TaskCheckpoints" c using ("ownerId","runId",number)
         where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+          and a.number > ${attempts.number} - 12
       ), '[]'::json)`,
       status: sql<
         | "queued"
+        | "waiting"
         | "starting"
         | "running"
         | "finishing"
@@ -99,8 +106,10 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
         | "failed"
         | "expired"
       >`case
-        when ${runs.state}='terminal' and ${attempts.decision} in ('retry','deadline') then 'expired'
+        when ${runs.state}='terminal' and ${attempts.decision} in ('retry','resume','deadline') then 'expired'
+        when ${runs.state}='terminal' and ${attempts.decision}='retired' then 'interrupted'
         when ${runs.state}='terminal' then coalesce(${attempts.outcome},'expired')
+        when ${runs.state}='queued' and ${attempts.decision}='resume' then 'waiting'
         when ${runs.state}='queued' then 'queued'
         when ${checkStatus.unavailable} then 'recovery'
         when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'

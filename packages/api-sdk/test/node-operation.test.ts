@@ -152,10 +152,8 @@ test("preflight accepts only a fresh receipt signed by the pinned host for that 
   }
 });
 
-test("execution receipts require the right node, scope, independent identities and proof of cleanup", async (t) => {
-  const approved = testNode();
-  const rogue = testNode();
-  const command = {
+function taskCommand() {
+  return {
     action: "start" as const,
     operationId: crypto.randomUUID(),
     nodeId: crypto.randomUUID(),
@@ -187,6 +185,56 @@ test("execution receipts require the right node, scope, independent identities a
     logRate: 100000,
     logBytes: 10000000,
   };
+}
+
+test("the private task channel carries a full Pro input together with a full checkpoint", async (t) => {
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    assert.equal(req.url, "/api/v1/node/tasks");
+    assert.ok(req.headers.authorization?.startsWith("NMT "));
+    const { assignment } = (await json(req)) as { assignment: string };
+    const job = JSON.parse(Buffer.from(assignment, "base64").toString("utf8"));
+    assert.equal(job.payload.length, 3999998);
+    assert.equal(job.checkpoint.length, 999998);
+    res.writeHead(204).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
+  });
+  const { taskExchange } = await import("../src/node-execution");
+  const command = {
+    ...taskCommand(),
+    release: {
+      id: crypto.randomUUID(),
+      repoId: 123,
+      commit: "a".repeat(40),
+      sourceDigest: "4".repeat(64),
+      archiveLimit: 20000000000,
+      unpackedLimit: 40000000000,
+      image: "sha256:" + "5".repeat(64),
+    },
+  };
+  await Effect.runPromise(
+    taskExchange(
+      { command, bootId: crypto.randomUUID(), credentialId: "7".repeat(64) },
+      { payload: "p".repeat(3999998), checkpoint: "c".repeat(999998) },
+    ),
+  );
+});
+
+test("execution receipts require the right node, scope, independent identities and proof of cleanup", async (t) => {
+  const approved = testNode();
+  const rogue = testNode();
+  const command = taskCommand();
   let reply = rogue.execute(command);
   const server = createServer(async (req, res) => {
     if (fixtureChallenge(req, res)) return;

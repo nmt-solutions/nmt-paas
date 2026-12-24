@@ -4,10 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { definition } from "./contract.js";
+import { definition, waitSeconds } from "./contract.js";
 import { serialize } from "./index.js";
 import { loadTaskModule } from "./modules.js";
-import { definitions } from "./task.js";
+import { definitions, TaskWait } from "./task.js";
 
 const assignment = Schema.fromJsonString(
   Schema.Struct({
@@ -16,6 +16,10 @@ const assignment = Schema.fromJsonString(
     exportName: definition.fields.exportName,
     id: definition.fields.id,
     payload: Schema.Json,
+    checkpoint: Schema.optionalKey(Schema.Json),
+    maxCheckpointBytes: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000000 })),
+    ),
     maxResultBytes: Schema.Int.check(
       Schema.isBetween({ minimum: 1, maximum: 16000000 }),
     ),
@@ -39,7 +43,18 @@ const execute = Effect.fnUntraced(function* (input: string, output: string) {
     ) {
       throw new Error("Task unavailable");
     }
-    return serialize(await value.run(job.payload), job.maxResultBytes);
+    const outcome = await value.run(job.payload, {
+      checkpoint: job.checkpoint,
+      waitFor: (seconds: number, progress: unknown) =>
+        new TaskWait(seconds, progress),
+    });
+    if (outcome instanceof TaskWait) {
+      if (!job.maxCheckpointBytes || !Schema.is(waitSeconds)(outcome.seconds))
+        return "";
+      const progress = serialize(outcome.checkpoint, job.maxCheckpointBytes);
+      return `wait:${outcome.seconds}:${progress}`;
+    }
+    return serialize(outcome, job.maxResultBytes);
   }).pipe(Effect.catch(() => Effect.succeed("")));
   yield* Effect.tryPromise(() =>
     writeFile(output, job.token + "\n" + result, { flag: "wx" }),

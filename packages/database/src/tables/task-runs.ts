@@ -86,6 +86,7 @@ export const TaskRuns = pgTable(
     payload: text(),
     payloadBytes: integer().notNull(),
     retryLimit: integer().notNull().default(0),
+    waitLimit: integer().notNull().default(0),
     state: text({ enum: ["queued", "running", "terminal"] })
       .notNull()
       .default("queued"),
@@ -146,6 +147,7 @@ export const TaskRuns = pgTable(
     ),
     check("task_run_deadline", sql`${run.deadline} > ${run.acceptedAt}`),
     check("task_retry_limit", sql`${run.retryLimit} between 0 and 10`),
+    check("task_wait_limit", sql`${run.waitLimit} between 0 and 10000`),
   ],
 );
 
@@ -162,9 +164,19 @@ export const TaskAttempts = pgTable(
       .notNull()
       .default(sql`clock_timestamp()`),
     finishedAt: timestamp({ withTimezone: true }),
-    outcome: text({ enum: ["succeeded", "failed", "interrupted"] }),
+    outcome: text({
+      enum: ["succeeded", "failed", "interrupted", "checkpointed"],
+    }),
     decision: text({
-      enum: ["retry", "succeeded", "off", "exhausted", "deadline", "retired"],
+      enum: [
+        "retry",
+        "resume",
+        "succeeded",
+        "off",
+        "exhausted",
+        "deadline",
+        "retired",
+      ],
     }),
     retryAt: timestamp({ withTimezone: true }),
   },
@@ -182,7 +194,7 @@ export const TaskAttempts = pgTable(
     uniqueIndex("task_one_active_attempt")
       .on(attempt.ownerId, attempt.runId)
       .where(sql`${attempt.finishedAt} is null`),
-    check("task_attempt_number", sql`${attempt.number} between 1 and 11`),
+    check("task_attempt_number", sql`${attempt.number} between 1 and 10011`),
     check(
       "task_attempt_outcome",
       sql`
@@ -191,8 +203,41 @@ export const TaskAttempts = pgTable(
         and (${attempt.decision} = 'retry') = (${attempt.retryAt} is not null)
         and ${attempt.retryAt} >= ${attempt.finishedAt}
         and ((${attempt.outcome} = 'succeeded' and ${attempt.decision} = 'succeeded')
+          or (${attempt.outcome} = 'checkpointed' and ${attempt.decision} in ('resume','deadline','retired'))
           or (${attempt.outcome} in ('failed','interrupted') and ${attempt.decision} in ('retry','off','exhausted','deadline','retired'))))
     `,
+    ),
+  ],
+);
+
+// The originating attempt identifies the wait. Its signed cleanup is
+// independent of the progress, which expires with the task input.
+export const TaskCheckpoints = pgTable(
+  "TaskCheckpoints",
+  {
+    ownerId: text().notNull(),
+    runId: uuid().notNull(),
+    number: integer().notNull(),
+    executionId: uuid().notNull(),
+    generation: integer().notNull(),
+    resumeAt: timestamp({ withTimezone: true }).notNull(),
+    progress: text().notNull(),
+  },
+  (checkpoint) => [
+    primaryKey({
+      columns: [checkpoint.ownerId, checkpoint.runId, checkpoint.number],
+    }),
+    foreignKey({
+      columns: [checkpoint.ownerId, checkpoint.runId, checkpoint.number],
+      foreignColumns: [
+        TaskAttempts.ownerId,
+        TaskAttempts.runId,
+        TaskAttempts.number,
+      ],
+    }).onDelete("cascade"),
+    check(
+      "task_checkpoint_size",
+      sql`octet_length(${checkpoint.progress}) between 1 and 1000000`,
     ),
   ],
 );

@@ -2031,6 +2031,32 @@ const deliver = Effect.fn("deliverExecution")(function* (
   return followup;
 });
 
+// A successor must still have evidence for the exact guest whose cleanup
+// committed the retry or wait. Do not rely on a populated receipt alone.
+function confirmedTaskStop(row: Start, node: typeof nodes.$inferSelect) {
+  const run = row.execution;
+  if (
+    !run?.cleanupReceipt ||
+    !run.confirmedAt ||
+    run.pending ||
+    run.runningMs === undefined ||
+    run.issuedIdentity !== executionIdentity(row, run)
+  )
+    return false;
+  const report = authenticatedExecutionReport(
+    run.cleanupReceipt,
+    node.publicKey,
+  );
+  if (!report) return false;
+  const { scope, observation } = report;
+  return (
+    observation.state !== "running" &&
+    observation.state === run.state &&
+    observation.runningMs === run.runningMs &&
+    isDeepStrictEqual(scope, executionCommand(row, run, node, scope.action))
+  );
+}
+
 export const dispatchTask = Effect.fn("dispatchTask")(function* (
   notification: unknown,
 ) {
@@ -2041,7 +2067,12 @@ export const dispatchTask = Effect.fn("dispatchTask")(function* (
     return;
   const evidence = yield* RuntimeEvidence;
   const delivery = yield* transaction(async (tx) => {
-    const prepared = await prepareTask(tx, notification, evidence);
+    const prepared = await prepareTask(
+      tx,
+      notification,
+      evidence,
+      confirmedTaskStop,
+    );
     if (!prepared) return;
     const { ownerId, operation } = prepared;
     const claimed = await claim(tx, ownerId, operation, false, evidence, null);

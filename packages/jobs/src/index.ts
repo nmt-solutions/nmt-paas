@@ -4,7 +4,7 @@ import { receipt, trigger } from "./contract.js";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export { task } from "./task.js";
+export { task, type TaskContext } from "./task.js";
 
 class SerializationError extends Schema.TaggedError<SerializationError>()(
   "SerializationError",

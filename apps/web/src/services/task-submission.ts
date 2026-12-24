@@ -68,7 +68,12 @@ type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 // reservations after that lock, then insert this one before releasing it.
 // Keep one slot and the original bytes while a running attempt can requeue.
 // Otherwise another project can fill the queue before signed cleanup.
-async function checkQueue(tx: Tx, ownerId: string, payloadBytes: number) {
+export async function checkQueue(
+  tx: Tx,
+  ownerId: string,
+  payloadBytes: number,
+  returningRunId?: string,
+) {
   const [usage] = await tx
     .select({
       plan: accounts.plan,
@@ -80,11 +85,21 @@ async function checkQueue(tx: Tx, ownerId: string, payloadBytes: number) {
       runs,
       and(
         eq(runs.ownerId, accounts.ownerId),
+        // A checkpoint can convert an existing retry reservation into a
+        // wait. Exclude its own slot before charging it once below.
+        returningRunId ? sql`${runs.runId} <> ${returningRunId}` : undefined,
         sql`(${runs.state} = 'queued' or (
-          ${runs.state} = 'running' and ${runs.retryLimit} > 0 and exists (
-            select 1 from "TaskAttempts" a
-            where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
-              and a."finishedAt" is null and a.number <= ${runs.retryLimit}
+          ${runs.state} = 'running' and (
+            ${runs.retryLimit} > (
+              select count(*) from "TaskAttempts" a
+              where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+                and a.decision='retry'
+            ) or exists (
+              select 1 from "TaskAttempts" a
+              join "TaskCheckpoints" c using ("ownerId","runId",number)
+              where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+                and a."finishedAt" is null
+            )
           )
         ))`,
       ),
@@ -223,6 +238,7 @@ async function accept(
     payload,
     payloadBytes,
     retryLimit: retryLimit(pin.task.retries),
+    waitLimit: terms.maxWaitsPerRun,
     retentionDays: terms.terminalTaskDataRetentionDays,
     keyHash,
     fingerprint,

@@ -355,6 +355,25 @@ export const projectRouter = createTRPCRouter({
       ),
     ),
 
+  taskCheckpoint: authenticatedProcedure
+    .input(
+      Schema.toStandardSchemaV1(
+        Schema.Struct({
+          runId: Schema.String.check(Schema.isUUID()),
+          number: Schema.Int.check(Schema.isGreaterThan(0)),
+        }),
+        strict,
+      ),
+    )
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        readTaskResult(ctx.userInfo.user.id, input.runId, input.number).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
   taskResult: authenticatedProcedure
     .input(
       Schema.toStandardSchemaV1(Schema.String.check(Schema.isUUID()), strict),

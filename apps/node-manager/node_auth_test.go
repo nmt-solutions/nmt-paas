@@ -66,3 +66,22 @@ func TestGrantScopeAndRestart(t *testing.T) {
 	host = router()
 	send(path, header, 401)
 }
+
+func TestTaskAssignmentAllowsCheckpointOnlyOnTaskChannel(t *testing.T) {
+	host := gin.New()
+	host.Use(requireAPIAuth(testKey()))
+	host.POST("/api/v1/node/:action", func(c *gin.Context) { c.Status(204) })
+	send := func(path string, size, want int) {
+		req := httptest.NewRequest("POST", path, bytes.NewReader(make([]byte, size)))
+		authorize(host, req)
+		res := httptest.NewRecorder()
+		host.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s with %d bytes got %d, want %d", path, size, res.Code, want)
+		}
+	}
+	// Base64 transport for 4 MB input, 1 MB checkpoint and assignment metadata.
+	send("/api/v1/node/tasks", base64.StdEncoding.EncodedLen(5010000), 204)
+	send("/api/v1/node/tasks", 6900001, 401)
+	send("/api/v1/node/executions", 102401, 401)
+}

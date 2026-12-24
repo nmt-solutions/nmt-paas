@@ -21,6 +21,8 @@ const runLabels = {
   queued: "Queued",
   starting: "Starting",
   running: "Running",
+  waiting: "Waiting",
+  checkpointed: "Checkpoint saved",
   finishing: "Finishing",
   succeeded: "Succeeded",
   failed: "Failed",
@@ -35,6 +37,14 @@ function retryLabel(limit: number) {
 }
 
 function runLabel(run: RecentRun) {
+  if (run.status === "waiting") return runLabels.waiting;
+  if (run.status === "running" && run.attempts.at(-2)?.decision === "resume")
+    return "Resumed";
+  if (
+    run.status === "expired" &&
+    run.attempts.at(-1)?.outcome === "checkpointed"
+  )
+    return runLabels.expired;
   if (run.retryHold) return "Retry paused";
   if (run.state === "queued" && run.attempts.length) return "Retry queued";
   if (run.attempts.at(-1)?.decision === "deadline")
@@ -50,8 +60,18 @@ function AttemptHistory({ run }: { run: RecentRun }) {
   const latest = run.attempts.at(-1);
   if (!latest) return null;
   const waiting = run.state === "queued" && latest.retryAt;
+  const saved = run.attempts
+    .slice()
+    .reverse()
+    .find((attempt) => attempt.outcome === "checkpointed");
   return (
     <>
+      {run.status === "waiting" && latest.resumeAt && (
+        <span>
+          Hardware released · Eligible from{" "}
+          <AttemptTime value={latest.resumeAt} />
+        </span>
+      )}
       {run.retryHold === "compatibility" && (
         <span>Compatibility review needed</span>
       )}
@@ -63,11 +83,16 @@ function AttemptHistory({ run }: { run: RecentRun }) {
       )}
       {latest.decision === "exhausted" && <span>Retries exhausted</span>}
       {latest.decision === "off" && <span>Retries off</span>}
+      {saved && !run.expired && (
+        <TaskData key={saved.number} id={run.id} checkpoint={saved.number} />
+      )}
       <details>
         <summary className="cursor-pointer font-medium">
           <span>Attempt history</span>
           <span className="ml-1 text-muted-foreground">
-            {latest.number} of {run.retryLimit + 1}
+            {latest.number > run.attempts.length
+              ? `Last ${run.attempts.length} of ${latest.number}`
+              : latest.number}
           </span>
         </summary>
         <ol className="mt-2 grid gap-2 border-l pl-3">
@@ -100,28 +125,31 @@ function AttemptHistory({ run }: { run: RecentRun }) {
   );
 }
 
-function TaskResult({ id }: { id: string }) {
+function TaskData({ id, checkpoint }: { id: string; checkpoint?: number }) {
   const trpc = useTRPC();
   const [open, setOpen] = useState(false);
+  const options = { enabled: open, gcTime: 0, retry: false };
+  const label = checkpoint ? "Checkpoint" : "Result";
   const result = useQuery(
-    trpc.project.taskResult.queryOptions(id, {
-      enabled: open,
-      gcTime: 0,
-      retry: false,
-    }),
+    checkpoint
+      ? trpc.project.taskCheckpoint.queryOptions(
+          { runId: id, number: checkpoint },
+          options,
+        )
+      : trpc.project.taskResult.queryOptions(id, options),
   );
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">Result</summary>
+      <summary className="cursor-pointer font-medium">{label}</summary>
       {open && (
         <pre
           role="region"
-          aria-label="Task result"
+          aria-label={checkpoint ? "Task checkpoint" : "Task result"}
           className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono"
         >
           {result.isPending
             ? "Loading…"
-            : (result.data ?? "Result unavailable")}
+            : (result.data ?? `${label} unavailable`)}
         </pre>
       )}
     </details>
@@ -364,7 +392,7 @@ export function JobTasks({
                 )}
                 <AttemptHistory run={run} />
                 {run.status === "succeeded" && !run.expired && (
-                  <TaskResult id={run.id} />
+                  <TaskData id={run.id} />
                 )}
                 {run.state !== "terminal" && (
                   <span className="text-muted-foreground">

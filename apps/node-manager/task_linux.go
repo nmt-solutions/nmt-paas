@@ -88,7 +88,7 @@ func exchangeTask(ctx context.Context, message taskMessage) ([]byte, error) {
 	}
 	if cmd.Action == "start" {
 		raw, err := base64.StdEncoding.Strict().DecodeString(message.Assignment)
-		if err != nil || len(raw) == 0 || len(raw) > 4100000 {
+		if err != nil || len(raw) == 0 || len(raw) > 5100000 {
 			return nil, errUnconfirmed
 		}
 		if err = assignTask(filepath.Join(fs, "task"), raw, cmd); err != nil {

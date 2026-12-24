@@ -9,6 +9,7 @@ import {
   TaskAttempts as attempts,
   TaskRuns as runs,
   TaskRunOutbox as outbox,
+  WorkloadNodes as nodes,
 } from "@repo/database/schema";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
@@ -17,6 +18,7 @@ import { ProjectUnavailable } from "./project-definitions";
 import { reserve } from "./resource-starts";
 import { requireIdle, SizeUnavailable } from "./service-hardware";
 import { releasesEnabled } from "./source-releases";
+import { latestCheckpoint } from "./task-checkpoints";
 import {
   readTaskRelease,
   pinTaskRelease,
@@ -84,6 +86,10 @@ export async function prepareTask(
   tx: Tx,
   notificationId: string,
   evidence: unknown,
+  confirmedStop: (
+    row: typeof starts.$inferSelect,
+    node: typeof nodes.$inferSelect,
+  ) => boolean,
 ) {
   await tx.execute(sql`set local lock_timeout='5s'`);
   const [target] = await tx
@@ -119,17 +125,20 @@ export async function prepareTask(
   );
   const [current] = await tx.select().from(outbox).where(intent).for("update");
   if (!current) return;
-  // The signed cleanup and its retry decision must still agree. A lost
+  // The signed cleanup and its successor decision must still agree. A lost
   // or incomplete reservation record cannot authorize another guest.
   const [previous] = await tx
     .select({
       number: attempts.number,
-      ready: sql<boolean>`${attempts.decision} = 'retry' and ${attempts.retryAt} <= clock_timestamp()
+      decision: attempts.decision,
+      reservation: starts,
+      node: nodes,
+      ready: sql<boolean>`(${attempts.decision} = 'resume' or
+          (${attempts.decision} = 'retry' and ${attempts.retryAt} <= clock_timestamp()))
         and ${starts.state} = 'released' and ${starts.workload} = 'task-attempt'
+        and ${starts.projectId} = ${projectId} and ${starts.environmentId} = ${environmentId}
         and ${starts.serviceId} = ${serviceId} and ${starts.release}->>'id' = ${pin.releaseId}
-        and ${starts.execution}->>'taskOutcome' = ${attempts.outcome}
-        and ${starts.execution}->'cleanupReceipt'->>'signature' is not null
-        and ${starts.execution}->'cleanupReceipt'->>'report' is not null`,
+        and ${starts.execution}->>'taskOutcome' = ${attempts.outcome}`,
     })
     .from(attempts)
     .innerJoin(
@@ -139,15 +148,37 @@ export async function prepareTask(
         eq(starts.requestId, attempts.requestId),
       ),
     )
+    .leftJoin(nodes, eq(nodes.id, starts.nodeId))
     .where(and(eq(attempts.ownerId, ownerId), eq(attempts.runId, runId)))
     .orderBy(desc(attempts.number))
     .limit(1)
-    .for("share");
+    .for("share", { of: starts });
   const number = (previous?.number ?? 0) + 1;
   if (
-    (previous && !previous.ready) ||
+    previous &&
+    (!previous.ready ||
+      !previous.node ||
+      !confirmedStop(previous.reservation, previous.node))
+  )
+    throw new SizeUnavailable();
+  const checkpoint = await latestCheckpoint(tx, run);
+  const waits = checkpoint?.waits ?? 0;
+  if (
+    previous?.decision === "resume" &&
+    (!checkpoint?.due ||
+      checkpoint.number !== previous.number ||
+      checkpoint.executionId !== previous.reservation.execution?.executionId ||
+      checkpoint.generation !== previous.reservation.execution.generation)
+  )
+    throw new SizeUnavailable();
+  if (
+    waits > Math.min(run.waitLimit, terms.maxWaitsPerRun) ||
+    (checkpoint &&
+      checkpoint.bytes >
+        Math.min(pin.maxCheckpointBytes, terms.maxCheckpointBytes)) ||
     run.retryLimit !== retryLimit(pin.task.retries) ||
-    number > 1 + Math.min(run.retryLimit, terms.maxAdditionalRetryAttempts) ||
+    number - waits >
+      1 + Math.min(run.retryLimit, terms.maxAdditionalRetryAttempts) ||
     pin.held ||
     run.payloadBytes > terms.maxPayloadBytes ||
     pin.task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
@@ -294,7 +325,7 @@ export async function canContinueTask(
 
 type Attempt = typeof attempts.$inferSelect;
 
-function decideRetry(
+function decideNextAttempt(
   run: Pick<typeof runs.$inferSelect, "deadline" | "retryLimit">,
   number: number,
   outcome: NonNullable<Attempt["outcome"]>,
@@ -304,6 +335,12 @@ function decideRetry(
 ): Pick<Attempt, "decision" | "retryAt"> {
   if (outcome === "succeeded") return { decision: "succeeded", retryAt: null };
   if (retiring) return { decision: "retired", retryAt: null };
+  if (outcome === "checkpointed") {
+    return {
+      decision: finishedAt >= run.deadline.getTime() ? "deadline" : "resume",
+      retryAt: null,
+    };
+  }
   if (!run.retryLimit) return { decision: "off", retryAt: null };
   if (number > Math.min(run.retryLimit, planLimit))
     return { decision: "exhausted", retryAt: null };
@@ -347,9 +384,19 @@ export async function finishTask(
     .for("update");
   if (!run) throw new ProjectUnavailable();
   const { taskOutcome: outcome, confirmedAt } = execution;
-  const decision = decideRetry(
+  const checkpoint = await latestCheckpoint(tx, { ownerId, runId });
+  if (
+    outcome === "checkpointed" &&
+    (checkpoint?.number !== number ||
+      checkpoint.executionId !== execution.executionId ||
+      checkpoint.generation !== execution.generation)
+  )
+    throw new ProjectUnavailable();
+  // Every restart has a fresh attempt identity, but voluntary waits never
+  // advance the retry count or its exponential delay.
+  const decision = decideNextAttempt(
     run,
-    number,
+    number - (checkpoint?.waits ?? 0),
     outcome,
     confirmedAt,
     planLimit,
@@ -367,9 +414,11 @@ export async function finishTask(
     )
     .returning({ id: attempts.requestId });
   if (!closed) throw new ProjectUnavailable();
-  if (decision.retryAt) {
+  const dueAt =
+    decision.decision === "resume" ? checkpoint?.resumeAt : decision.retryAt;
+  if (dueAt) {
     await tx.update(runs).set({ state: "queued" }).where(key);
-    await tx.insert(outbox).values({ ownerId, runId, dueAt: decision.retryAt });
+    await tx.insert(outbox).values({ ownerId, runId, dueAt });
     return;
   }
   await tx
