@@ -12,8 +12,9 @@ import {
 import { RecoveryKeyUnavailable } from "./backup-objects";
 import { restorePostgres } from "./bounded-executions";
 import { writer } from "./postgres";
-import { PostgresAdmission } from "./postgres-admission";
+import { admittedEngine, PostgresAdmission } from "./postgres-admission";
 import {
+  captureUpgrade,
   inspectPostgresBackup,
   locked,
   storeFor,
@@ -23,10 +24,17 @@ import {
 import { inspectPostgresTime, readBatch } from "./postgres-history-broker";
 import { backupScratch, readPhysicalBackup } from "./postgres-physical";
 import {
+  checkingBackup,
   requireCredentials,
   restoreSource,
   selectedBackup,
 } from "./postgres-restore";
+import {
+  fenceUpgrade,
+  hasUnloggedData,
+  releaseUpgradeFence,
+  verifyUpgradeFence,
+} from "./postgres-upgrade";
 import { mountedPostgresVolume, type PostgresVolume } from "./postgres-storage";
 import { SecretRoot } from "./scoped-secrets";
 import { SecretCustody, SecretError } from "./secret-custody";
@@ -53,7 +61,7 @@ export const processRestore = Effect.fn("processPostgresRestore")(function* (
     locked(attachment, async (_tx, _view, run, milliCu) => ({ run, milliCu })),
   );
   const choice = run.postgresRestore;
-  if (choice?.state !== "checking") return false;
+  if (!choice || !checkingBackup(run)) return false;
   const verify = Effect.tryPromise({
     try: async (signal) => {
       const selected = await locked(attachment, (tx, view) =>
@@ -79,10 +87,10 @@ export const processRestore = Effect.fn("processPostgresRestore")(function* (
         ? ("key" as const)
         : ("unavailable" as const),
   });
-  const handoff = Effect.gen(function* () {
-    const systemId = yield* verify;
-    yield* restorePostgres(source, run, milliCu, {
+  const changeWriter = (systemId: string, capture = false) =>
+    restorePostgres(source, run, milliCu, {
       grant,
+      capture,
       submissionId: choice.submissionId,
       systemId,
     }).pipe(
@@ -95,18 +103,75 @@ export const processRestore = Effect.fn("processPostgresRestore")(function* (
       // handoff and receipt reconciliation independently of that signal.
       Effect.uninterruptible,
     );
+  const handoff = Effect.gen(function* () {
+    // A broker interrupted during capture cannot attest to uninterrupted
+    // exclusion. Reopen the original writer and require fresh confirmation.
+    if (choice.state === "capturing")
+      return yield* Effect.fail("unavailable" as const);
+    if (choice.upgrade) {
+      const unlogged = yield* Effect.tryPromise(() =>
+        hasUnloggedData(attachment.monitor),
+      );
+      if (unlogged) return yield* Effect.fail("unlogged" as const);
+    }
+    const systemId = yield* verify;
+    if (choice.upgrade) {
+      yield* changeWriter(systemId, true);
+      yield* Effect.tryPromise(() =>
+        fenceUpgrade(attachment.monitor, choice.submissionId),
+      );
+      const backupId = yield* captureUpgrade(attachment, choice.submissionId);
+      yield* Effect.tryPromise(async (signal) => {
+        const selected = await locked(attachment, (tx, view) =>
+          selectedBackup(tx, source, view.plan, { backupId }),
+        );
+        await requireKeys(selected, signal);
+        await verifyUpgradeFence(attachment.monitor, choice.submissionId);
+        await locked(attachment, async (tx, _view, current) => {
+          if (
+            current.postgresRestore?.state !== "capturing" ||
+            current.postgresRestore.submissionId !== choice.submissionId
+          )
+            throw new Error("Lost upgrade claim");
+          await tx
+            .update(starts)
+            .set({
+              execution: {
+                ...current,
+                postgresRestore: {
+                  ...current.postgresRestore,
+                  backupId,
+                  digest: selected.digest,
+                  createdAt: selected.point.createdAt,
+                },
+              },
+            })
+            .where(
+              and(
+                eq(starts.ownerId, source.ownerId),
+                eq(starts.requestId, source.requestId),
+              ),
+            );
+        });
+      });
+    }
+    yield* changeWriter(systemId);
   });
   yield* handoff.pipe(
     Effect.catch((error) =>
       Effect.tryPromise(() =>
         locked(attachment, async (tx, _view, current) => {
           if (
-            current.postgresRestore?.state !== "checking" ||
-            current.postgresRestore.submissionId !== choice.submissionId
+            !checkingBackup(current) ||
+            current.postgresRestore?.submissionId !== choice.submissionId
           )
             return;
+          if (current.postgresRestore.state === "capturing")
+            await releaseUpgradeFence(attachment.monitor, choice.submissionId);
           const state =
-            error === "capacity" || error === "key" ? error : "unavailable";
+            error === "capacity" || error === "key" || error === "unlogged"
+              ? error
+              : "unavailable";
           await tx
             .update(starts)
             .set({
@@ -139,7 +204,8 @@ export const stagePostgresRestore = Effect.fn("stagePostgresRestore")(
       !approval?.backups ||
       command.action !== "start" ||
       command.workload !== "database" ||
-      command.postgres?.image !== approval.image ||
+      !command.postgres ||
+      !admittedEngine(approval, command.postgres) ||
       command.postgres.initialize ||
       command.volumeId !== volume.volumeId
     )
@@ -154,7 +220,7 @@ export const stagePostgresRestore = Effect.fn("stagePostgresRestore")(
             const { key, run, plan } = await writer(
               tx,
               command,
-              approval.image,
+              approval,
               grant,
               false,
               true,
@@ -166,7 +232,14 @@ export const stagePostgresRestore = Effect.fn("stagePostgresRestore")(
               run.volumeId !== volume.volumeId
             )
               throw new SecretError({ status: 404 });
-            const source = await restoreSource(tx, command, origin, plan);
+            const source = await restoreSource(
+              tx,
+              command,
+              origin,
+              plan,
+              approval,
+              run.postgres,
+            );
             await requireCredentials(tx, command, run, root, custody);
             if (installed) {
               if (source.digest !== installed)

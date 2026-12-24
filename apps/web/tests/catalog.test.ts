@@ -109,6 +109,49 @@ test("database approval needs the reviewed image, recovery and single-writer evi
   }
 });
 
+test("only a reviewed earlier PostgreSQL minor and its exact image can move to the catalog pin", async () => {
+  const { postgresUpgrade } =
+    await import("../src/services/postgres-admission");
+  const from = { version: "18.4", image: "sha256:" + "a".repeat(64) };
+  const to = { version: "18.6", image: "sha256:" + "b".repeat(64) };
+  const approval = { image: to.image, backups: true, upgrade: { from, to } };
+  assert.deepEqual(postgresUpgrade(approval, from), { from, to });
+  assert.equal(
+    postgresUpgrade({ image: to.image, backups: true }, from),
+    undefined,
+  );
+  assert.equal(
+    postgresUpgrade({ ...approval, backups: false }, from),
+    undefined,
+  );
+  assert.equal(
+    postgresUpgrade({ ...approval, image: from.image }, from),
+    undefined,
+  );
+  assert.equal(
+    postgresUpgrade(approval, { ...from, version: "18.3" }),
+    undefined,
+  );
+  assert.equal(
+    postgresUpgrade(approval, { ...from, image: to.image }),
+    undefined,
+  );
+  for (const version of ["17.6", "18.6", "18.7", "18.04", "18.4.1"]) {
+    const source = { ...from, version };
+    assert.equal(
+      postgresUpgrade({ ...approval, upgrade: { from: source, to } }, source),
+      undefined,
+    );
+  }
+  for (const image of [to.image, "sha256:" + "0".repeat(64), "postgres:18.4"]) {
+    const source = { ...from, image };
+    assert.equal(
+      postgresUpgrade({ ...approval, upgrade: { from: source, to } }, source),
+      undefined,
+    );
+  }
+});
+
 test("hardware requires matching measurements for the runtime, workload, volume and plan", () => {
   const free = planTerms("Free");
   const evidence = fixtureEvidence();

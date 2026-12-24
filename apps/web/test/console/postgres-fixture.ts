@@ -1,9 +1,10 @@
-import { fork, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { execFileSync, fork, spawn } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
-import { resolve, join } from "node:path";
+import { delimiter, isAbsolute, resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
@@ -32,6 +33,40 @@ async function freePort() {
   return address.port;
 }
 
+// Inherit executable lookup only, never a local PG connection or key.
+const system = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) =>
+    ["path", "systemroot"].includes(name.toLowerCase()),
+  ),
+);
+
+// Only the upgrade journey uses a previous deployment. Identify the two
+// actual toolchains independently of PATH order, with no version aliases.
+async function binaries(version: string) {
+  const server = process.platform === "win32" ? "postgres.exe" : "postgres";
+  const lookup = Object.entries(system).find(
+    ([name]) => name.toLowerCase() === "path",
+  )?.[1];
+  for (const directory of lookup?.split(delimiter) ?? []) {
+    if (!isAbsolute(directory)) continue;
+    const path = join(directory, server);
+    if (!existsSync(path)) continue;
+    const output = execFileSync(path, ["--version"], {
+      env: { ...system, NODE_ENV: "test" },
+      windowsHide: true,
+      encoding: "utf8",
+    });
+    if (output.trim() !== "postgres (PostgreSQL) " + version) continue;
+    const image =
+      "sha256:" +
+      createHash("sha256")
+        .update(await readFile(path))
+        .digest("hex");
+    return { directory, engine: { version, image } };
+  }
+  throw new Error("Missing disposable PostgreSQL " + version);
+}
+
 // This fixture needs a local PostgreSQL 18.6 distribution on PATH. It has
 // no connection to a developer's cluster, configuration or credentials.
 export async function postgresFixture(
@@ -40,16 +75,29 @@ export async function postgresFixture(
   env: Record<string, string>,
   backups: boolean,
   archiveIntervalSeconds: number,
+  upgrade: boolean,
 ) {
   const port = await freePort();
-  const { image } = JSON.parse(
+  const settings = JSON.parse(
     await readFile(join(dir, "src/config/postgresql.json"), "utf8"),
   );
+  const source = upgrade ? await binaries("18.4") : undefined;
+  const target = upgrade ? await binaries("18.6") : undefined;
+  const image = target?.engine.image ?? settings.image;
+  if (source && target) {
+    // Simulate a database provisioned by a prior release in this copy only.
+    await writeFile(
+      join(dir, "src/services/postgres-provision.ts"),
+      `export const initialEngine = () => (${JSON.stringify(source.engine)});`,
+    );
+  }
   await writeFile(
     join(dir, "src/config/postgresql.json"),
     JSON.stringify({
       enabled: true,
       image,
+      upgrade:
+        source && target ? { from: source.engine, to: target.engine } : null,
       externalDomain: "sql.example.invalid",
       passed: [
         ...(backups ? ["P10"] : []),
@@ -104,12 +152,6 @@ export async function postgresFixture(
         }),
       },
     });
-  // Inherit executable lookup only, never a local PG connection or key.
-  const system = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) =>
-      ["path", "systemroot"].includes(name.toLowerCase()),
-    ),
-  );
   let manager = startManager();
   // A clock advance can trigger a resize before its own reply arrives.
   // Match the two independent IPC requests even if they complete out of order.
@@ -142,10 +184,11 @@ export async function postgresFixture(
   let writer: string | undefined;
   let serviceId: string | undefined;
   let loseStart = false;
+  let toolDir: string | undefined;
   // The local identity service runs on this same event loop. Keep answering
   // session checks while pg_ctl waits for replay and promotion.
   const command = async (binary: string, args: string[]) => {
-    const child = spawn(binary, args, {
+    const child = spawn(toolDir ? join(toolDir, binary) : binary, args, {
       stdio: "ignore",
       windowsHide: true,
       timeout: 20_000,
@@ -265,9 +308,18 @@ export async function postgresFixture(
       await stop();
     },
     async execute(scope: ExecutionCommand) {
-      if (!scope.postgres || scope.postgres.image !== image) return null;
+      const pin = scope.postgres;
+      if (!pin) return null;
+      const tools =
+        source && source.engine.version === pin.version ? source : target;
+      if (
+        pin.image !== (tools?.engine.image ?? image) ||
+        pin.version !== (tools?.engine.version ?? "18.6")
+      )
+        return null;
       if (scope.action === "start") {
         if (writer) return null;
+        toolDir = tools?.directory;
         const volume = join(dir, "volumes", scope.volumeId);
         const data = join(volume, "data");
         const bootstrap = randomBytes(30).toString("hex");
@@ -282,7 +334,7 @@ export async function postgresFixture(
           await writeFile(join(data, "postgresql.conf"), "", { flag: "wx" });
           await writeFile(join(data, "pg_ident.conf"), "", { flag: "wx" });
         }
-        if (scope.postgres.initialize) {
+        if (pin.initialize) {
           await mkdir(join(dir, "volumes"), { recursive: true });
           await mkdir(volume);
           const password = join(volume, "bootstrap");
@@ -378,7 +430,7 @@ export async function postgresFixture(
         state: "running",
         bootId: guest.bootId,
         credentialId: guest.credentialId,
-        image,
+        image: pin.image,
         stage: "ready",
         // Synthetic node evidence only. SQL here runs on a shared Windows
         // filesystem without an ext4 project quota.

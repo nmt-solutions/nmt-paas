@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import { isIP, SocketAddress } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import review from "../config/postgresql.json";
 import { Client } from "pg";
 import { database } from "@repo/database";
@@ -19,9 +20,13 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import {
+  admittedEngine,
   confirmedIdleStop,
   PostgresAdmission,
   postgresBackupsEnabled,
+  postgresUpgrade,
+  UpgradePair,
+  type PostgresReview,
 } from "./postgres-admission";
 import { lockAccountPlan } from "./account";
 import {
@@ -31,10 +36,11 @@ import {
   requestBackup,
   sourceOf,
 } from "./postgres-backups";
-import { requestRestore } from "./postgres-restore";
+import { checkingBackup, requestRestore } from "./postgres-restore";
 import { monitorBackups } from "./postgres-backup-broker";
 import type { BackupAttachment } from "./postgres-physical";
 import { PostgresActivity } from "./postgres-activity";
+import { releaseUpgradeFence, verifyUpgradeFence } from "./postgres-upgrade";
 import { resizePostgres, suspendIdlePostgres } from "./bounded-executions";
 import { postgresSizes } from "./hardware-profiles";
 import { RuntimeEvidence } from "./service-hardware";
@@ -78,7 +84,7 @@ function denied() {
 export async function writer(
   tx: Tx,
   target: DatabaseScope | DatabaseEndpoint,
-  image: string,
+  approval: PostgresReview | string,
   grant?: string | { watch: string },
   allowIdle = false,
   lockOwner = false,
@@ -140,7 +146,9 @@ export async function writer(
     !row ||
     (exact && row.request !== exact.requestId) ||
     !run?.postgres ||
-    run.postgres.image !== image ||
+    (typeof approval === "string"
+      ? run.postgres.image !== approval
+      : !admittedEngine(approval, run.postgres)) ||
     (exact && run.executionId !== exact.executionId) ||
     row.unavailable
   )
@@ -180,7 +188,8 @@ export async function writer(
       ? sample
       : undefined;
   const canConnect =
-    usage?.pressure === "normal" || usage?.pressure === "warning";
+    run.postgresRestore?.state !== "capturing" &&
+    (usage?.pressure === "normal" || usage?.pressure === "warning");
   return {
     key: and(key, eq(starts.requestId, row.request)),
     requestId: row.request,
@@ -219,7 +228,7 @@ const password = Effect.fnUntraced(function* (
           const { scope, run } = await writer(
             tx,
             target,
-            approval.image,
+            approval,
             grant,
             !grant,
           );
@@ -269,6 +278,13 @@ export function addressKey(value: string) {
 
 const version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PostgresCommand = Schema.Union([
+  Schema.Struct({
+    ...PostgresTarget.fields,
+    action: Schema.Literal("upgrade"),
+    submissionId: uuid,
+    backupId: uuid,
+    upgrade: UpgradePair,
+  }),
   Schema.Struct({
     ...PostgresTarget.fields,
     action: Schema.Literal("restore-time"),
@@ -380,10 +396,11 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
           await writer(
             tx,
             target,
-            approval.image,
+            approval,
             undefined,
             input.action === "read" || input.action === "disable",
-            input.action === "restore-time" ||
+            input.action === "upgrade" ||
+              input.action === "restore-time" ||
               input.action === "restore" ||
               input.action === "snapshot" ||
               input.action === "verify" ||
@@ -392,13 +409,23 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
           );
         const ready = !sleeping && usage?.pressure === "normal";
         const source = sourceOf(target, run.volumeId);
-        if (input.action === "restore" || input.action === "restore-time") {
+        const upgrade = postgresUpgrade(approval, run.postgres!);
+        if (
+          input.action === "upgrade" ||
+          input.action === "restore" ||
+          input.action === "restore-time"
+        ) {
           if (!approval.backups || !ready) throw denied();
+          if (
+            input.action === "upgrade" &&
+            !isDeepStrictEqual(upgrade, input.upgrade)
+          )
+            throw denied();
           await currentPostgresAccess(tx, scope, run, custody);
           return requestRestore(tx, source, plan, run, input);
         }
         if (
-          run.postgresRestore?.state === "checking" &&
+          checkingBackup(run) &&
           ["check-time", "history", "verify", "snapshot"].includes(input.action)
         )
           throw new SecretError({ status: 409 });
@@ -449,13 +476,9 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
         }
         return {
           sleeping,
+          upgrade: ready && !checkingBackup(run) ? upgrade : undefined,
           backups: approval.backups
-            ? await backupView(
-                tx,
-                source,
-                plan,
-                ready && run.postgresRestore?.state !== "checking",
-              )
+            ? await backupView(tx, source, plan, ready && !checkingBackup(run))
             : undefined,
           idle,
           compute: {
@@ -604,9 +627,10 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
       !command.postgres ||
       command.action !== "start" ||
       command.workload !== "database" ||
-      command.postgres.image !== approval.image
+      !admittedEngine(approval, command.postgres)
     )
       return yield* denied();
+    const engine = command.postgres;
     const grant = yield* Effect.try({
       try: () => buildGrant(command),
       catch: denied,
@@ -614,7 +638,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
     const origin = yield* Effect.tryPromise({
       try: () =>
         database.transaction(async (tx) => {
-          const { run } = await writer(tx, command, approval.image, grant);
+          const { run } = await writer(tx, command, approval, grant);
           if (
             run.volumeId !== volume.volumeId ||
             run.volumeId !== command.volumeId ||
@@ -642,7 +666,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
         const tuning = catalog.postgresMinimumTuningCandidate;
         const { rows } = await client.query(
           `SELECT current_user='postgres' AND current_database()='postgres'
-        AND current_setting('server_version_num')='180006' AND NOT pg_is_in_recovery()
+        AND current_setting('server_version_num')::int=$15 AND NOT pg_is_in_recovery()
         AND (SELECT oid=5 AND dattablespace=1663 FROM pg_database WHERE datname=current_database())
         AND NOT EXISTS (SELECT FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global'))
         AND current_setting('block_size')='8192'
@@ -680,11 +704,15 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
             tuning.maintenanceWorkMemBytes,
             tuning.autovacuumWorkMemBytes,
             tuning.autovacuumMaxWorkers,
+            180000 + Number(engine.version.slice(3)),
           ],
         );
         if (!rows[0]?.verified) throw denied();
         const address = await verifyAttachments(client);
         if (origin) {
+          if (origin.selection.upgrade) {
+            await verifyUpgradeFence(client, origin.selection.submissionId);
+          }
           await verifyStorageGuard(client, {
             ...command,
             volumeId: origin.sourceVolumeId,
@@ -747,6 +775,9 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
     const initial = yield* Effect.tryPromise({
       try: async () => {
         await verifyStorageGuard(monitor, command);
+        if (!engine.initialize) {
+          await releaseUpgradeFence(monitor);
+        }
         return measureStorage(monitor, command, volume);
       },
       catch: failure,
@@ -771,7 +802,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
         );
         if (result.rowCount !== 1) throw denied();
         return database.transaction(async (tx) => {
-          const { key, run } = await writer(tx, command, approval.image, grant);
+          const { key, run } = await writer(tx, command, approval, grant);
           await tx
             .update(starts)
             .set({
@@ -790,7 +821,7 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
     // WAL reads and segment switches must never queue ahead of storage
     // pressure checks. Both sessions end with this writer attachment.
     const archive = postgresBackupsEnabled ? yield* management : undefined;
-    return { monitor, archive, grant, image: approval.image, priorSeconds };
+    return { monitor, archive, grant, image: engine.image, priorSeconds };
   },
   Effect.scoped,
   Effect.provide(SecretRoot.layer),

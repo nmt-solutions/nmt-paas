@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { database } from "@repo/database";
@@ -8,6 +9,7 @@ import {
   ResourceStarts as starts,
   type Execution,
   type PostgresRestore,
+  type PostgresUpgrade,
   type PostgresOrigin,
 } from "@repo/database/schema";
 import {
@@ -20,8 +22,16 @@ import {
 } from "./postgres-backups";
 import { postgresPassword, SecretRoot } from "./scoped-secrets";
 import { SecretCustody, SecretError } from "./secret-custody";
+import { postgresUpgrade, type PostgresReview } from "./postgres-admission";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+export function checkingBackup(run: Execution) {
+  return (
+    run.postgresRestore?.state === "checking" ||
+    run.postgresRestore?.state === "capturing"
+  );
+}
 
 type CredentialScope = Pick<
   Source,
@@ -113,7 +123,8 @@ export async function selectedBackup(
     .digest("hex");
   if (selection.digest && digest !== selection.digest)
     throw new SecretError({ status: 409 });
-  return { point, manifest: point.manifest, digest, chain };
+  const canCapture = view.usage.bytes < view.policy.limit;
+  return { point, manifest: point.manifest, digest, chain, canCapture };
 }
 
 export async function requestRestore(
@@ -121,21 +132,36 @@ export async function requestRestore(
   source: Source,
   plan: string,
   run: Execution,
-  input: { submissionId: string; backupId?: string; instant?: number },
+  input: {
+    submissionId: string;
+    backupId?: string;
+    instant?: number;
+    upgrade?: PostgresUpgrade;
+  },
 ) {
   const prior = run.postgresRestore;
   if (prior?.submissionId === input.submissionId) {
     if (
+      !isDeepStrictEqual(prior.upgrade, input.upgrade) ||
       prior.instant !== input.instant ||
-      (input.backupId && prior.backupId !== input.backupId)
+      (input.backupId &&
+        (prior.reviewedBackupId ?? prior.backupId) !== input.backupId)
     )
       throw new SecretError({ status: 409 });
     return { accepted: true };
   }
-  if (prior?.state === "checking" || run.pending || run.stopRequested)
+  if (checkingBackup(run) || run.pending || run.stopRequested)
     throw new SecretError({ status: 409 });
-  const { point, digest } = await selectedBackup(tx, source, plan, input);
+  const { point, digest, canCapture } = await selectedBackup(
+    tx,
+    source,
+    plan,
+    input,
+  );
+  if (input.upgrade && !canCapture) throw new SecretError({ status: 409 });
   const restore: PostgresRestore = {
+    upgrade: input.upgrade,
+    reviewedBackupId: input.upgrade ? point.id : undefined,
     submissionId: input.submissionId,
     backupId: point.id,
     instant: input.instant,
@@ -185,8 +211,8 @@ export async function detachedSource(
     prior.volumeId !== origin.sourceVolumeId ||
     prior.retainedVolumeId !== prior.volumeId ||
     prior.volumeId === target.volumeId ||
-    prior.postgresRestore?.submissionId !== origin.selection.submissionId ||
-    prior.postgresRestore.digest !== origin.selection.digest ||
+    !isDeepStrictEqual(prior.postgresRestore, origin.selection) ||
+    prior.postgresRestore?.systemId !== origin.systemId ||
     !row
   )
     throw new SecretError({ status: 409 });
@@ -198,9 +224,24 @@ export async function restoreSource(
   target: Source,
   origin: PostgresOrigin,
   plan: string,
+  approval: PostgresReview | null,
+  engine: Execution["postgres"],
 ) {
-  const { row } = await detachedSource(tx, target, origin);
+  const { row, prior } = await detachedSource(tx, target, origin);
   if (row.plan !== plan) throw new SecretError({ status: 409 });
+  const upgrade = origin.selection.upgrade;
+  const source = prior.postgres;
+  const expected = upgrade?.to ?? source;
+  if (
+    !approval?.backups ||
+    !engine ||
+    !source ||
+    !expected ||
+    engine.image !== expected.image ||
+    engine.version !== expected.version ||
+    (upgrade && !isDeepStrictEqual(upgrade, postgresUpgrade(approval, source)))
+  )
+    throw new SecretError({ status: 409 });
   return selectedBackup(
     tx,
     {

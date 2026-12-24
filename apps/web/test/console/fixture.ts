@@ -74,6 +74,8 @@ type ConsoleWorker = {
     | "postgresRestore"
     | "postgresRestoreFailure"
     | "postgresRestoreTime"
+    | "postgresUpgrade"
+    | "postgresUpgradeRecovery"
     | "pending"
     | "identity"
     | "import"
@@ -101,6 +103,8 @@ export const test = base.extend<object, ConsoleWorker>({
   consoleApp: [
     async ({ integrations: suite }, use) => {
       // Apply tests have their own owner, registry and node clock.
+      const upgrade =
+        suite === "postgresUpgrade" || suite === "postgresUpgradeRecovery";
       const postgresSuite =
         suite === "postgres" ||
         suite === "postgresStorage" ||
@@ -110,7 +114,8 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "postgresHistory" ||
         suite === "postgresRestore" ||
         suite === "postgresRestoreFailure" ||
-        suite === "postgresRestoreTime";
+        suite === "postgresRestoreTime" ||
+        upgrade;
       const integrations = postgresSuite
         ? "capacity"
         : suite === "apply" ||
@@ -349,10 +354,12 @@ export const test = base.extend<object, ConsoleWorker>({
                     suite === "postgresHistory" ||
                     suite === "postgresRestore" ||
                     suite === "postgresRestoreFailure" ||
-                    suite === "postgresRestoreTime",
+                    suite === "postgresRestoreTime" ||
+                    upgrade,
                   suite === "postgresHistory" || suite === "postgresRestoreTime"
                     ? 5
                     : 600,
+                  upgrade,
                 )
             : host.releases.connect.bind(host.releases);
           cleanup.defer(

@@ -156,3 +156,37 @@ func TestExecutionGrant(t *testing.T) {
 		t.Fatal("wrong scope")
 	}
 }
+
+func TestRetainedPostgresEngineNeedsIndependentSourceReview(t *testing.T) {
+	cmd := sampleCheck()
+	cmd.Workload = "database"
+	cmd.Postgres = &postgresScope{Version: "18.4", Image: "sha256:" + strings.Repeat("a", 64), Protected: 2 << 30}
+	review := executionApproval{
+		Bundle:        cmd.BundleDigest,
+		Broker:        strings.Repeat("b", 64),
+		PostgresImage: "sha256:" + strings.Repeat("c", 64),
+		Passed:        []string{"P02", "P03", "P04", "P07", "P08", "P09", "P10", "P11", "P12", "P13", "P15"},
+		Profiles:      []executionLimits{cmd.executionLimits},
+	}
+	if review.permits(cmd) {
+		t.Fatal("unreviewed engine allowed")
+	}
+	review.PostgresSource = &postgresEngine{Version: "18.4", Image: cmd.Postgres.Image}
+	if !cmd.validPayload() || !review.permits(cmd) {
+		t.Fatal("reviewed retained source denied")
+	}
+	cmd.Postgres.Initialize = true
+	if cmd.validPayload() && review.permits(cmd) {
+		t.Fatal("legacy engine allowed for provisioning")
+	}
+	cmd.Postgres.Initialize = false
+	cmd.Postgres.Version = "18.3"
+	if review.permits(cmd) {
+		t.Fatal("different source version approved")
+	}
+	cmd.Postgres.Version = "18.4"
+	cmd.Postgres.Image = review.PostgresImage
+	if review.permits(cmd) {
+		t.Fatal("target image treated as source")
+	}
+}

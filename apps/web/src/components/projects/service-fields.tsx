@@ -136,7 +136,8 @@ function DatabaseStatus({
     ),
   );
   if (data?.state === "recovery") {
-    if (data.execution?.state === "running") return "PostgreSQL 18.6 running";
+    if (data.execution?.state === "running")
+      return `PostgreSQL ${data.execution.postgres} running`;
     if (data.execution?.confirming) return "Waiting for the database…";
     return "Recovery required";
   }

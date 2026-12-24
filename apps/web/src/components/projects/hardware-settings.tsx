@@ -305,14 +305,29 @@ function HardwareForm({
 }
 
 const restoreMessages = {
+  capturing: "Backing up committed data…",
   checking: "Checking restore point…",
   fencing: "Waiting for the database to stop…",
   starting: "Verifying restored database…",
   capacity:
     "Restore paused. Check available storage and compute, then try again.",
   key: "Restore failed. Recovery key unavailable.",
+  unlogged: "Restore failed. Check unlogged data.",
   unavailable: "Restore failed. Check backup access and try again.",
   interrupted: "Restore interrupted. The original data is retained.",
+};
+
+const upgradeMessages = {
+  checking: "Checking the upgrade and recovery copy…",
+  capturing: "Connections paused. Backing up committed data…",
+  fencing: "Waiting for the previous engine to stop…",
+  starting: "Verifying the new engine…",
+  capacity: "Upgrade paused. Check storage and compute, then try again.",
+  key: "Upgrade failed. Recovery key unavailable.",
+  unlogged:
+    "Upgrade failed. Convert unlogged tables and sequences to logged storage.",
+  unavailable: "Upgrade failed. Check backup access and compatibility.",
+  interrupted: "Upgrade interrupted. Start the original database to reconnect.",
 };
 
 function StartControls({
@@ -364,7 +379,7 @@ function StartControls({
                 ? `Changing to ${execution.resizing / 1000} CU…`
                 : execution.state === "running"
                   ? database
-                    ? "PostgreSQL 18.6 running"
+                    ? `PostgreSQL ${execution.postgres} running`
                     : "VM running · Check only"
                   : database && execution.confirming
                     ? "Waiting for the database…"
@@ -520,15 +535,28 @@ function StartControls({
           </>
         )}
       </div>
-      {restore && (
+      {execution?.upgradeRecovered && (
+        <p className="text-xs text-muted-foreground">
+          Upgrade interrupted. Original database recovered.
+        </p>
+      )}
+      {restore?.upgrade ? (
         <p className="text-xs text-muted-foreground" aria-live="polite">
           {restore.state === "restored"
-            ? restore.instant
-              ? "Restored to "
-              : "Snapshot restored · "
-            : restoreMessages[restore.state] + " · "}
-          {new Date(restore.instant ?? restore.createdAt).toISOString()}
+            ? `Upgraded from ${restore.upgrade.from} to ${restore.upgrade.to}. Reconnect to continue.`
+            : upgradeMessages[restore.state]}
         </p>
+      ) : (
+        restore && (
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {restore.state === "restored"
+              ? restore.instant
+                ? "Restored to "
+                : "Snapshot restored · "
+              : restoreMessages[restore.state] + " · "}
+            {new Date(restore.instant ?? restore.createdAt).toISOString()}
+          </p>
+        )
       )}
       {allowCheck && start?.state === "reserved" && (
         <p className="text-xs text-muted-foreground">
