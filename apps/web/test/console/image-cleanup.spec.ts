@@ -63,7 +63,14 @@ test("the operator removes only a build-only image and reconciles a lost reply a
   const unused = host.releases.digest;
   expect(unused).not.toBe(running);
   expect(await registry!.status(unused)).toBe(200);
-  await page.close();
+  await page.goto("about:blank");
+  const checkOwnerStatus = async (url: string, message: string) => {
+    await page.goto(url + "/projects");
+    await button("Release Store").click();
+    await expect(dialog.getByRole("status")).toHaveText(message);
+    await page.goto("about:blank");
+  };
+
   host.identity.id = "user_operator";
   host.permissions.add("admin");
   const operator = await browser.newPage({
@@ -95,6 +102,7 @@ test("the operator removes only a build-only image and reconciles a lost reply a
     expect(await (await operator.request.get(host.releases.url)).text()).toBe(
       "Store at aaaaaaaa",
     );
+    await checkOwnerStatus(origin, "Image unavailable · Service unchanged");
     await operator.goto("about:blank");
     const newOrigin = await restart();
     await operator.goto(newOrigin + "/admin");
@@ -114,6 +122,7 @@ test("the operator removes only a build-only image and reconciles a lost reply a
     await expect(entry(unused)).toContainText("Removed");
     await expect(entry(unused).getByRole("button")).toHaveCount(0);
     expect(await registry!.status(running)).toBe(200);
+    await checkOwnerStatus(newOrigin, "Image removed · Service unchanged");
     await expect
       .poll(() => operator.evaluate(() => document.documentElement.scrollWidth))
       .toBe(375);

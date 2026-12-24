@@ -1789,10 +1789,14 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
                     ? "Job image published"
                     : jobOutcome(current.item);
               } else {
-                status =
-                  current.item.release?.imageCleanup?.state === "removed"
-                    ? "Image removed · Service unchanged"
-                    : "Image ready · Service unchanged";
+                const cleanup = current.item.release?.imageCleanup;
+                if (cleanup?.state === "removed") {
+                  status = "Image removed · Service unchanged";
+                } else if (cleanup) {
+                  status = "Image unavailable · Service unchanged";
+                } else {
+                  status = "Image ready · Service unchanged";
+                }
               }
             } else if (
               run?.stopRequested ||
