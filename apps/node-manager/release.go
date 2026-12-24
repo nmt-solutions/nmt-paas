@@ -26,6 +26,7 @@ type publication struct {
 }
 
 var imagePattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
+var earlierPostgres = regexp.MustCompile(`^18\.[0-5]$`)
 var commitPattern = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func (output publication) valid(cmd executionCommand) bool {
@@ -44,7 +45,13 @@ func (cmd executionCommand) validPayload() bool {
 		pg := cmd.Postgres
 		start := time.UnixMilli(cmd.IssuedAt).UTC()
 		end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-		return release == nil && cmd.Workload == "database" && pg != nil && pg.Version == "18.6" &&
+		if pg == nil {
+			return false
+		}
+		// Control messages retain the original initialization bit, even
+		// when the writer was provisioned before this catalog revision.
+		retained := earlierPostgres.MatchString(pg.Version) && (cmd.Action != "start" || !pg.Initialize)
+		return release == nil && cmd.Workload == "database" && (pg.Version == "18.6" || retained) &&
 			imagePattern.MatchString(pg.Image) && pg.Image != "sha256:"+strings.Repeat("0", 64) &&
 			pg.Protected >= 2<<30 && cmd.ExpiresAt < end
 	}

@@ -108,10 +108,16 @@ function restoreStatus(
   if (!selection) return;
 
   const { instant, createdAt } = selection;
+  const upgrade = selection.upgrade && {
+    from: selection.upgrade.from.version,
+    to: selection.upgrade.to.version,
+  };
   if (!run.postgresRestore && run.postgresRestored)
-    return { state: "restored" as const, instant, createdAt };
-  if (released) return { state: "interrupted" as const, instant, createdAt };
+    return { state: "restored" as const, instant, createdAt, upgrade };
+  if (released)
+    return { state: "interrupted" as const, instant, createdAt, upgrade };
   return {
+    upgrade,
     state: run.postgresRestore?.state ?? ("starting" as const),
     instant,
     createdAt,
@@ -156,6 +162,12 @@ function status(
       checkState.observedAt < confirmationDeadline(execution),
     postgresStopReason: execution.postgresStopReason,
     restore: restoreStatus(execution, state === "released"),
+    upgradeRecovered:
+      !!execution.postgresRecoveryOf &&
+      !execution.postgresRestore &&
+      execution.state === "running" &&
+      !checkState?.expiredCheck &&
+      !checkState?.unavailable,
     state: checkState?.unavailable
       ? ("unavailable" as const)
       : checkState?.expiredCheck && execution.state === "running"

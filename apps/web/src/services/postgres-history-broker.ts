@@ -1,4 +1,5 @@
 import "server-only";
+import { checkingBackup } from "./postgres-restore";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -308,7 +309,7 @@ async function reconcile(attachment: Attachment, signal: AbortSignal) {
   }
   const removing = await locked(attachment, async (tx, view, run) => {
     // A restore can have been queued while a replacement was read back.
-    if (run.postgresRestore?.state === "checking") return [];
+    if (checkingBackup(run)) return [];
     const config = await historyInventory(tx, source, view);
     const current = expiration(view, config);
     const retry = config.rows.filter((row) => row.state === "removing");
@@ -354,7 +355,7 @@ async function reconcile(attachment: Attachment, signal: AbortSignal) {
 function claimHistory(attachment: Attachment) {
   const { source } = attachment;
   return locked(attachment, async (tx, view, run) => {
-    if (run.postgresRestore?.state === "checking") return;
+    if (checkingBackup(run)) return;
     const { row } = await historySettings(tx, source, view.plan);
     const last =
       row?.lastArchive ??

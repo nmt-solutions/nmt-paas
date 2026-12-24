@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { backupView } from "@/services/postgres-backups";
+import type { PostgresUpgrade } from "@repo/database/schema";
 
 type Target = {
   projectId: number;
@@ -15,6 +16,7 @@ type Target = {
 };
 
 type Policy = {
+  upgrade?: PostgresUpgrade;
   backups?: Awaited<ReturnType<typeof backupView>>;
   sleeping: boolean;
   compute: {
@@ -747,6 +749,99 @@ function Backups({
   );
 }
 
+function EngineUpgrade({
+  target,
+  upgrade,
+  backupId,
+  refresh,
+}: DatabaseProps & { upgrade: PostgresUpgrade; backupId: string }) {
+  const [submissionId, setSubmissionId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (submissionId) confirmation.current?.focus();
+  }, [submissionId]);
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      await request(target, {
+        action: "upgrade",
+        submissionId,
+        backupId,
+        upgrade,
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      setSubmissionId(undefined);
+      await refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="grid gap-2 border-t pt-2">
+      {submissionId ? (
+        <>
+          <p className="text-xs" tabIndex={-1} ref={confirmation}>
+            Upgrade PostgreSQL {upgrade.from.version} to {upgrade.to.version}?
+            Connections will close and unfinished transactions will roll back.
+            We’ll back up committed data and turn off external access. Both
+            disks count toward storage.
+          </p>
+          <details className="min-w-0 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Engine images</summary>
+            <dl className="mt-2 grid gap-1">
+              {[upgrade.from, upgrade.to].map((engine) => (
+                <div key={engine.version}>
+                  <dt>PostgreSQL {engine.version}</dt>
+                  <dd className="break-all font-mono">{engine.image}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => void confirm()}
+            >
+              Confirm upgrade
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => setSubmissionId(undefined)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setFailed(false);
+            setSubmissionId(crypto.randomUUID());
+          }}
+        >
+          Upgrade to {upgrade.to.version}
+        </Button>
+      )}
+      {failed && (
+        <p role="alert">Check the latest database status before retrying.</p>
+      )}
+    </div>
+  );
+}
+
 function DatabaseStatus({ target, refresh }: DatabaseProps) {
   const { data, refetch, isError } = useQuery<Policy>({
     queryKey: ["postgresAccess", target],
@@ -762,6 +857,12 @@ function DatabaseStatus({ target, refresh }: DatabaseProps) {
     return <p role="alert">Storage and access status unavailable.</p>;
   if (!data) return <p>Checking storage and access…</p>;
   const policy = data;
+  const point =
+    policy.backups?.canCheck &&
+    policy.backups.bytes < policy.backups.limit &&
+    !policy.backups.history.pending
+      ? policy.backups.points.find((item) => item.state === "verified")
+      : undefined;
   const enabled = policy.addresses.length > 0;
   async function change(enable: boolean) {
     const addresses = (draft?.addresses ?? policy.addresses.join(", "))
@@ -797,6 +898,18 @@ function DatabaseStatus({ target, refresh }: DatabaseProps) {
     <>
       {!policy.sleeping && (
         <>
+          {policy.upgrade && point && (
+            <EngineUpgrade
+              key={JSON.stringify([policy.upgrade, point.id])}
+              target={target}
+              upgrade={policy.upgrade}
+              backupId={point.id}
+              refresh={async () => {
+                await refresh();
+                await refetch();
+              }}
+            />
+          )}
           <Storage {...policy.storage} />
           <ComputeSettings
             key={`size-${policy.compute.version}`}

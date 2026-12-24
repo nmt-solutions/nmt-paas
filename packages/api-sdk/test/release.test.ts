@@ -190,6 +190,30 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   };
   reply = node.attest(postgres, database);
   assert.deepEqual((await readDatabase())?.observation, database);
+  // A retained source can have a different engine. Its signed evidence
+  // must never be accepted for the catalog successor, even on replay.
+  const source = {
+    ...postgres,
+    postgres: {
+      ...postgres.postgres,
+      version: "18.4",
+      image: "sha256:" + "9".repeat(64),
+      initialize: false,
+    },
+  };
+  const sourceReady = { ...database, image: source.postgres.image };
+  reply = node.attest(source, sourceReady);
+  const readSource = () =>
+    Effect.runPromise(requestExecutionProof(source, node.publicKey));
+  assert.deepEqual((await readSource())?.observation, sourceReady);
+  assert.equal(await readDatabase(), null);
+  reply = node.attest(
+    { ...source, postgres: { ...source.postgres, version: "18.6" } },
+    sourceReady,
+  );
+  assert.equal(await readSource(), null);
+  reply = node.attest(source, database);
+  assert.equal(await readSource(), null);
   for (const postgresQuota of [
     { projectBytes: 999_972_864, volumeBytes: 3_150_004_224 },
     { projectBytes: 1_001_390_080, volumeBytes: 3_147_483_648 },

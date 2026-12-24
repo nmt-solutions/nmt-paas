@@ -8,6 +8,7 @@ export async function provision(
   db: ConsoleApp[0],
   host: ConsoleApp[1],
   origin: string,
+  version = "18.6",
 ) {
   page.setDefaultTimeout(15_000);
   const refresh = await seed(db, host, 8000);
@@ -31,7 +32,7 @@ export async function provision(
   await hardware.click();
   await click("Request start");
   await click("Provision PostgreSQL");
-  await expect(dialog.getByText("PostgreSQL 18.6 running")).toBeVisible({
+  await expect(dialog.getByText(`PostgreSQL ${version} running`)).toBeVisible({
     timeout: 30000,
   });
   await click("Show password");

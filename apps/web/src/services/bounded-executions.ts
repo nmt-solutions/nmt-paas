@@ -38,12 +38,20 @@ import {
 import { SecretError } from "./secret-custody";
 import {
   authorizeRestore,
+  checkingBackup,
   detachedSource,
   selectedBackup,
   restoreSource,
 } from "./postgres-restore";
 import { fresh } from "./node-enrollment";
-import { confirmedIdleStop, PostgresAdmission } from "./postgres-admission";
+import {
+  admittedEngine,
+  confirmedIdleStop,
+  PostgresAdmission,
+  postgresUpgrade,
+  type PostgresReview,
+} from "./postgres-admission";
+import { initialEngine } from "./postgres-provision";
 import {
   eligibleRange,
   resolvePostgresSize,
@@ -113,6 +121,7 @@ type Operation = Omit<Input, "action"> & {
   postgresResize?: ResizeSelection;
   replacing?: string;
   restore?: {
+    capture?: boolean;
     grant: string;
     submissionId: string;
     systemId: string;
@@ -271,6 +280,10 @@ function executionIdentity(request: Start, run: Execution) {
       selection.digest,
       systemId,
     );
+    if (selection.upgrade) {
+      const { from, to } = selection.upgrade;
+      scope.push(from.version, from.image, to.version, to.image);
+    }
   }
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
@@ -708,7 +721,7 @@ async function preparePostgresResize(
   selection: ResizeSelection,
   now: number,
   evidence: unknown,
-  approval: { image: string; backups?: boolean } | null,
+  approval: PostgresReview | null,
   restore?: Operation["restore"],
 ) {
   const { request, account, key, service } = scope;
@@ -720,7 +733,7 @@ async function preparePostgresResize(
     run.executionId !== selection.executionId ||
     request.environmentId !== selection.environmentId ||
     request.plan !== account.plan ||
-    run.postgres.image !== approval.image ||
+    !admittedEngine(approval, run.postgres) ||
     run.pending ||
     run.stopRequested ||
     run.postgresStopReason ||
@@ -743,19 +756,35 @@ async function preparePostgresResize(
     if (
       !approval.backups ||
       !selected ||
-      selected.state !== "checking" ||
+      selected.state !==
+        (selected.upgrade && !restore.capture ? "capturing" : "checking") ||
+      (restore.capture && !selected.upgrade) ||
+      (selected.upgrade &&
+        !isDeepStrictEqual(
+          selected.upgrade,
+          postgresUpgrade(approval, run.postgres),
+        )) ||
       selected.submissionId !== restore.submissionId ||
       run.postgresGrant !== restore.grant
     )
       throw new ProjectUnavailable();
-    await selectedBackup(
+    const backup = await selectedBackup(
       tx,
       { ...request, executionId: run.executionId, volumeId: run.volumeId },
       account.plan,
       selected,
     );
+    if (restore.capture && !backup.canCapture) throw new SizeUnavailable();
+    if (
+      selected.upgrade &&
+      !restore.capture &&
+      (backup.point.submissionId !== selected.submissionId ||
+        backup.point.executionId !== run.executionId ||
+        backup.point.requestId !== request.requestId)
+    )
+      throw new ProjectUnavailable();
     await Effect.runPromise(authorizeRestore(tx, request, run));
-  } else if (run.postgresRestore?.state === "checking") {
+  } else if (checkingBackup(run)) {
     throw new ProjectUnavailable();
   }
 
@@ -788,6 +817,22 @@ async function preparePostgresResize(
     storage.observedAt + 5000,
   );
   const guard = and(reservation.guard, sql`${nowMs} < ${deadline}::bigint`);
+  if (restore?.capture && run.postgresRestore) {
+    // Check capacity before interrupting connections. Check again and hold
+    // it for the successor only after the new physical copy is verified.
+    const [saved] = await tx
+      .update(starts)
+      .set({
+        execution: {
+          ...run,
+          postgresRestore: { ...run.postgresRestore, state: "capturing" },
+        },
+      })
+      .where(and(key, guard))
+      .returning({ id: starts.requestId });
+    if (!saved) throw new SizeUnavailable();
+    return null;
+  }
   if (!restore && target.milliCu === hardware.milliCu) {
     const [saved] = await tx
       .update(starts)
@@ -819,7 +864,7 @@ async function claim(
   input: Operation,
   build: boolean,
   evidence: unknown,
-  approval: { image: string; backups?: boolean } | null,
+  approval: PostgresReview | null,
 ) {
   if (input.wake) await reserveWake(tx, ownerId, input, input.wake, evidence);
   const scope = await authorize(tx, ownerId, input, build);
@@ -922,8 +967,10 @@ async function claim(
     let postgresIdleElapsed: number | undefined;
     let retained: string | undefined;
     let postgresCredentialVolume: string | undefined;
+    let postgresRecoveryOf: string | undefined;
     if (workload === "database") {
       if (!approval) throw new SizeUnavailable();
+      let engine = initialEngine(approval);
       // A failed attempt may already have created durable data. Only a
       // signed detach for this exact writer can authorize another mount.
       const [previous] = await tx
@@ -956,7 +1003,7 @@ async function claim(
           previous.environmentId !== request.environmentId ||
           previous.nodeId !== nodeId ||
           previous.hardware.storageBytes !== hardware.storageBytes ||
-          run.postgres.image !== approval.image ||
+          !admittedEngine(approval, run.postgres) ||
           run.retainedVolumeId !== run.volumeId ||
           run.issuedIdentity !== executionIdentity(previous, run)
         )
@@ -987,14 +1034,32 @@ async function claim(
             input.wake ||
             input.replacing ||
             row.nodeId !== nodeId ||
-            prior.postgres?.image !== approval.image ||
+            !prior.postgres ||
+            !admittedEngine(approval, prior.postgres) ||
             row.hardware.storageBytes !== hardware.storageBytes ||
             prior.issuedIdentity !== executionIdentity(row, prior)
           )
             throw new SizeUnavailable();
           retained = prior.volumeId;
+          engine = prior.postgres;
+          if (run.postgresOrigin.selection.upgrade)
+            postgresRecoveryOf = run.postgresOrigin.selection.submissionId;
           postgresCredentialVolume = prior.postgresCredentialVolume;
         } else {
+          const upgrade = input.origin?.selection.upgrade;
+          if (
+            upgrade &&
+            !isDeepStrictEqual(upgrade, postgresUpgrade(approval, run.postgres))
+          )
+            throw new SizeUnavailable();
+          engine = upgrade?.to ?? run.postgres;
+          if (
+            !input.origin &&
+            run.postgresRestore?.upgrade &&
+            (run.postgresRestore.state === "fencing" ||
+              run.postgresRestore.state === "capturing")
+          )
+            postgresRecoveryOf = run.postgresRestore.submissionId;
           retained = input.origin ? randomUUID() : run.volumeId;
           postgresCredentialVolume =
             run.postgresCredentialVolume ??
@@ -1023,8 +1088,8 @@ async function claim(
         ...postgresIdlePolicy(account.plan, hardware.milliCu, preferredSeconds),
       };
       postgres = {
-        version: "18.6",
-        image: approval.image,
+        version: engine.version,
+        image: engine.image,
         initialize: !retained,
         protectedBytes: allocation.protectedBytes,
       };
@@ -1096,6 +1161,7 @@ async function claim(
         postgresRange,
         postgresIdleElapsed,
         postgresCredentialVolume,
+        postgresRecoveryOf,
         postgresOrigin: input.origin,
       }),
       ...(input.replacing && { postgresReplacing: true }),
@@ -1118,6 +1184,8 @@ async function claim(
         },
         input.origin,
         account.plan,
+        approval,
+        execution.postgres,
       );
     }
     guard = and(
@@ -1207,11 +1275,11 @@ async function claim(
           );
           const storage = previous.postgresStorage;
           if (
-            previous.postgresRestore?.state === "checking" ||
+            checkingBackup(previous) ||
             !idle.seconds ||
             (previous.postgresIdle?.version ?? 0) !== input.idle.version ||
             previous.postgresGrant !== input.idle.grant ||
-            previous.postgres.image !== approval?.image ||
+            !admittedEngine(approval, previous.postgres) ||
             previous.pending ||
             previous.stopRequested ||
             previous.state !== "running" ||
@@ -1288,7 +1356,7 @@ async function claim(
       if (renew) {
         if (
           account.plan !== request.plan ||
-          (previous.postgres && approval?.image !== previous.postgres.image) ||
+          (previous.postgres && !admittedEngine(approval, previous.postgres)) ||
           (request.release && !releasesEnabled)
         )
           throw new SizeUnavailable();
@@ -1526,7 +1594,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
           const sizes = postgresSizes(account.plan, request.hardware, evidence);
           if (
             account.plan !== request.plan ||
-            approval?.image !== run.postgres?.image ||
+            !admittedEngine(approval, run.postgres) ||
             !sizes.length
           )
             throw new SizeUnavailable();
@@ -1541,7 +1609,14 @@ const deliver = Effect.fn("deliverExecution")(function* (
               now - run.postgresStorage.observedAt >= 5000
             )
               throw new SizeUnavailable();
-            await restoreSource(tx, command, run.postgresOrigin, account.plan);
+            await restoreSource(
+              tx,
+              command,
+              run.postgresOrigin,
+              account.plan,
+              approval,
+              run.postgres,
+            );
             // A lost reply can outlive either credential. Require both current
             // envelopes again before accepting the recovered writer.
             await Effect.runPromise(authorizeRestore(tx, request, run));
@@ -1705,7 +1780,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
       !run.recoveryOperator &&
       !run.automaticStopAt &&
       request.plan === account.plan &&
-      approval?.image === run.postgres?.image &&
+      admittedEngine(approval, run.postgres) &&
       run.issuedIdentity === executionIdentity(request, run)
     ) {
       const hardware = replacement;

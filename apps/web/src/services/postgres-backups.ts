@@ -358,6 +358,7 @@ export async function requestBackup(
     );
   if (prior) {
     if (
+      prior.kind !== "manual" ||
       prior.serviceId !== source.serviceId ||
       prior.volumeId !== source.volumeId ||
       prior.projectId !== source.projectId ||

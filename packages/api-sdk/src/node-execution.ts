@@ -73,7 +73,9 @@ const Command = Schema.Struct({
   release: Schema.optionalKey(Release),
   postgres: Schema.optionalKey(
     Schema.Struct({
-      version: Schema.Literal("18.6"),
+      // The wire format also covers earlier retained writers. Admission
+      // independently checks the exact reviewed version and image pair.
+      version: Schema.String.check(Schema.isPattern(/^18\.[0-6]$/)),
       image: digest,
       initialize: Schema.Boolean,
       protectedBytes: Schema.Int.check(

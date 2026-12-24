@@ -1,5 +1,6 @@
 import "server-only";
 import * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
 import type { Execution } from "@repo/database/schema";
 import activation from "../config/activation.json";
 import review from "../config/postgresql.json";
@@ -61,12 +62,61 @@ export function confirmedIdleStop(run: Execution) {
   );
 }
 
-export const PostgresAdmission = Context.Reference<{
+const imageDigest = Schema.String.check(
+  Schema.isPattern(/^sha256:(?!0{64})[a-f0-9]{64}$/),
+);
+const Engine = Schema.Struct({
+  version: Schema.String.check(Schema.isPattern(/^18\.(0|[1-9]\d?)$/)),
+  image: imageDigest,
+});
+export const UpgradePair = Schema.Struct({ from: Engine, to: Engine });
+export type PostgresReview = {
   image: string;
   backups?: boolean;
-} | null>("web/services/PostgresAdmission", {
-  defaultValue: () =>
-    postgresEnabled
-      ? { image: review.image, backups: postgresBackupsEnabled }
-      : null,
-});
+  upgrade?: typeof UpgradePair.Type | null;
+};
+
+export function postgresUpgrade(
+  approval: PostgresReview,
+  source: typeof Engine.Type,
+) {
+  const pair = approval.upgrade;
+  if (!approval.backups || !Schema.is(UpgradePair)(pair)) return;
+  const { from, to } = pair;
+  if (
+    from.version !== source.version ||
+    from.image !== source.image ||
+    to.version !== catalog.runtime.postgresql ||
+    to.image !== approval.image ||
+    from.image === to.image ||
+    Number(from.version.slice(3)) >= Number(to.version.slice(3))
+  )
+    return;
+  return pair;
+}
+
+export function admittedEngine(
+  approval: PostgresReview | null,
+  engine: Execution["postgres"],
+) {
+  if (!approval || !engine) return false;
+  return (
+    (engine.version === catalog.runtime.postgresql &&
+      engine.image === approval.image) ||
+    !!postgresUpgrade(approval, engine)
+  );
+}
+
+export const PostgresAdmission = Context.Reference<PostgresReview | null>(
+  "web/services/PostgresAdmission",
+  {
+    defaultValue: () =>
+      postgresEnabled
+        ? {
+            image: review.image,
+            backups: postgresBackupsEnabled,
+            upgrade: review.upgrade,
+          }
+        : null,
+  },
+);

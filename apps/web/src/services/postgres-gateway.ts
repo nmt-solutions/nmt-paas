@@ -149,7 +149,7 @@ const check = Effect.fnUntraced(
           const { run, canConnect, sleeping, scope, requestId } = await writer(
             tx,
             target,
-            approval.image,
+            approval,
             undefined,
             version === undefined,
           );

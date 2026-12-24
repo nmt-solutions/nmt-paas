@@ -16,6 +16,7 @@ import {
 import settings from "../config/postgres-backups.json";
 import { postgresBackupsEnabled } from "./postgres-admission";
 import { processRestore } from "./postgres-restore-broker";
+import { checkingBackup } from "./postgres-restore";
 import { writer } from "./postgres";
 import { baseAnchor } from "./postgres-wal";
 import { archiveCycle } from "./postgres-history-broker";
@@ -150,7 +151,7 @@ function match(point: Backup) {
 
 function claim(attachment: Attachment) {
   return locked(attachment, async (tx, { items, policy, usage }, run) => {
-    if (run.postgresRestore?.state === "checking") return;
+    if (checkingBackup(run)) return;
     const source = attachment.source;
     for (const item of items) {
       if (item.state !== "queued" && item.state !== "writing") continue;
@@ -412,10 +413,7 @@ async function publish(
     // Withdraw only older, unpinned points after the replacement commits.
     const expired: Backup[] = [];
     for (const item of items) {
-      if (
-        run.postgresRestore?.state === "checking" &&
-        item.id === run.postgresRestore.backupId
-      )
+      if (checkingBackup(run) && item.id === run.postgresRestore?.backupId)
         continue;
       if (item.state === "removing" && item.createdAt < point.createdAt) {
         expired.push(item);
@@ -468,11 +466,10 @@ async function cleanup(
   });
 }
 
-const cycle = Effect.fn("postgresBackupCycle")(function* (
+const transfer = Effect.fn("transferPostgresBackup")(function* (
   attachment: Attachment,
+  point: Backup,
 ) {
-  const point = yield* Effect.tryPromise(() => claim(attachment));
-  if (!point) return;
   const work =
     point.state === "checking"
       ? Effect.tryPromise((signal) =>
@@ -517,6 +514,48 @@ const cycle = Effect.fn("postgresBackupCycle")(function* (
       cleanup(attachment, item, signal),
     ).pipe(Effect.ignore);
   }
+});
+
+// An upgrade copy is a policy-retained automatic base. Use the ordinary
+// encrypted transfer, shared byte reservation and uncertain upload handling.
+export const captureUpgrade = Effect.fn("capturePostgresUpgrade")(function* (
+  attachment: Attachment,
+  submissionId: string,
+) {
+  const point = yield* Effect.tryPromise(() =>
+    locked(attachment, async (tx, view, run) => {
+      const choice = run.postgresRestore;
+      if (
+        choice?.state !== "capturing" ||
+        !choice.upgrade ||
+        choice.submissionId !== submissionId ||
+        view.usage.bytes >= view.policy.limit
+      )
+        throw new Error("Upgrade capture unavailable");
+      const [created] = await tx
+        .insert(backups)
+        .values({
+          ...attachment.source,
+          submissionId,
+          kind: "scheduled",
+          state: "writing",
+          createdAt: view.usage.now,
+          expiresAt: view.policy.expiresAt,
+        })
+        .returning();
+      if (!created) throw new Error("Missing backup reservation");
+      return created;
+    }),
+  );
+  yield* transfer(attachment, point);
+  return point.id;
+});
+
+const cycle = Effect.fn("postgresBackupCycle")(function* (
+  attachment: Attachment,
+) {
+  const point = yield* Effect.tryPromise(() => claim(attachment));
+  if (point) yield* transfer(attachment, point);
 });
 
 // One serialized loop in the private writer lifetime. Object transfer must
