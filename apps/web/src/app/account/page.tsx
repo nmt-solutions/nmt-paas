@@ -30,9 +30,9 @@ function formatHours(value: number) {
   return value > 0 && value < 0.001 ? "<0.001" : hours.format(value);
 }
 
-type Usage = inferRouterOutputs<AppRouter>["account"]["plan"]["usage"];
+type Plan = inferRouterOutputs<AppRouter>["account"]["plan"];
 
-function UsageBreakdown({ usage }: { usage: Usage }) {
+function UsageBreakdown({ usage, balance }: Pick<Plan, "usage" | "balance">) {
   const [exact, setExact] = useState(false);
   function amount(units: number) {
     if (exact) return units.toLocaleString("en-GB");
@@ -102,10 +102,20 @@ function UsageBreakdown({ usage }: { usage: Usage }) {
           </div>
         )}
         {exact && (
-          <div className="flex flex-wrap justify-between gap-2 pt-3 font-semibold">
-            <span>Total</span>
-            <span>{amount(usage.usedMilliCuMs)}</span>
-          </div>
+          <dl className="space-y-2 pt-3">
+            <div className="flex flex-wrap justify-between gap-2 font-semibold">
+              <dt>Total used</dt>
+              <dd>{amount(usage.usedMilliCuMs)}</dd>
+            </div>
+            <div className="flex flex-wrap justify-between gap-2">
+              <dt>Reserved</dt>
+              <dd>{amount(balance.reservedMilliCuMs)}</dd>
+            </div>
+            <div className="flex flex-wrap justify-between gap-2">
+              <dt>Available</dt>
+              <dd>{amount(balance.availableMilliCuMs)}</dd>
+            </div>
+          </dl>
         )}
       </div>
     </section>
@@ -199,13 +209,26 @@ export default function AccountPage() {
         value={data.usedCuHours}
         max={data.includedCuHours}
       />
-      <p className="mt-5 text-sm text-muted-foreground">
+      <p className="mt-3 text-sm tabular-nums">
+        {formatHours(data.balance.availableMilliCuMs / 3_600_000_000)} CU-hours
+        available
+        {data.balance.reservedMilliCuMs > 0 && (
+          <span className="text-muted-foreground">
+            {" · "}
+            {formatHours(data.balance.reservedMilliCuMs / 3_600_000_000)}{" "}
+            reserved
+          </span>
+        )}
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
         Resets{" "}
         <time dateTime={data.resetsAt}>
           {resetDate.format(new Date(data.resetsAt))} UTC
         </time>
       </p>
-      {data.usage.usedMilliCuMs > 0 && <UsageBreakdown usage={data.usage} />}
+      {(data.usage.usedMilliCuMs > 0 || data.balance.reservedMilliCuMs > 0) && (
+        <UsageBreakdown usage={data.usage} balance={data.balance} />
+      )}
       <h3 className="mt-7 border-t pt-5 text-lg font-semibold">
         Shared limits
       </h3>

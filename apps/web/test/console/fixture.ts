@@ -107,6 +107,7 @@ type ConsoleWorker = {
     | "taskCleanup"
     | "taskHooks"
     | "usage"
+    | "reservations"
     | "taskSchedules"
     | "push"
     | "replacement"
@@ -156,6 +157,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskCleanup" ||
             suite === "taskHooks" ||
             suite === "usage" ||
+            suite === "reservations" ||
             suite === "taskSchedules" ||
             suite === "push" ||
             suite === "replacement" ||

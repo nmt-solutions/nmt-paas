@@ -126,6 +126,13 @@ test("replicas share one run and an assignment replay cannot revoke the winner a
   assert.equal(command.release?.id, releaseId);
 
   await first.crash();
+  const { accountPlan } = await import("../src/services/account");
+  const balance = async () =>
+    (await Effect.runPromise(accountPlan(ownerId))).balance;
+  assert.deepEqual(await balance(), {
+    reservedMilliCuMs: 150_000_000,
+    availableMilliCuMs: 719_850_000_000,
+  });
   const restarted = await launch();
   await restarted.send({ notification });
   await restarted.send({ guest: { command, bootId, credentialId } });
@@ -140,6 +147,8 @@ test("replicas share one run and an assignment replay cannot revoke the winner a
   const [active] = await history();
   assert.equal(active?.status, "running");
   assert.equal(active.accessRevoked, false);
+  node.elapsed = (scope) => (scope.action === "stop" ? 14401 : 7200);
+  node.loseStop = true;
   node.output = '{"answer":42}';
   await db.query(
     `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb((execution->>'heartbeatAt')::bigint - 10500))
@@ -153,6 +162,18 @@ test("replicas share one run and an assignment replay cannot revoke the winner a
     ]);
   await reconcile();
   await reconcile();
+  assert.equal(node.vms.size, 0);
+  assert.deepEqual(await balance(), {
+    reservedMilliCuMs: 146_400_000,
+    availableMilliCuMs: 719_850_000_000,
+  });
+  node.loseStop = false;
+  await reconcile();
+  await reconcile();
+  assert.deepEqual(await balance(), {
+    reservedMilliCuMs: 0,
+    availableMilliCuMs: 719_992_799_500,
+  });
   const { readTaskResult } = await import("../src/services/task-result");
   assert.equal(
     await Effect.runPromise(readTaskResult(ownerId, receipt.id)),

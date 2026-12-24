@@ -59,8 +59,8 @@ Admission already bounds each execution to one UTC month. A delayed final
 reply settles against the month of issue even after a reset. A restart,
 resize, retry, checkpoint resume or replacement has a fresh identity and its
 own rate. Both guests consume compute during an overlap. Only a signed
-terminal receipt releases the reservation. Broader suspension and admission
-rules remain separate.
+terminal receipt releases the reservation. See [Shared compute reservations](compute-reservations.md)
+for the available balance and shutdown timing.
 
 ## Disposable verification
 

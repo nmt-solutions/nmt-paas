@@ -323,7 +323,12 @@ export async function prepareTask(
       },
     })
     .returning();
-  if (!request || (await reserve(tx, request, evidence)).state !== "reserved")
+  const taskTimeoutMs = timeoutSeconds * 1000;
+  if (
+    !request ||
+    (await reserve(tx, request, evidence, { taskTimeoutMs })).state !==
+      "reserved"
+  )
     throw new SizeUnavailable();
   return {
     ownerId,
@@ -335,7 +340,7 @@ export async function prepareTask(
       action: "start" as const,
       hook,
       task: {
-        timeoutMs: timeoutSeconds * 1000,
+        timeoutMs: taskTimeoutMs,
         deadline,
       },
     },
