@@ -4,6 +4,7 @@ import { database } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ApiReviewEmailOutbox,
+  OwnerNotices,
   ProjectServices,
   Projects,
   ResourceStarts as starts,
@@ -156,6 +157,21 @@ async function holdDependents(
   }
 }
 
+export async function recordProductionNotice(
+  tx: Tx,
+  item: Start,
+  event: "cutover" | "rollback" | "timedOut" | "failed",
+) {
+  await tx
+    .insert(OwnerNotices)
+    .values({
+      ownerId: item.ownerId,
+      requestId: item.requestId,
+      event,
+    })
+    .onConflictDoNothing();
+}
+
 export async function rollback(
   tx: Tx,
   item: Start,
@@ -172,10 +188,12 @@ export async function rollback(
     await setProduction(tx, item, run.production);
     await setProduction(tx, standby.item, "serving");
     await holdDependents(tx, standby.item, service, item.requestId);
+    await recordProductionNotice(tx, item, "rollback");
   } else {
     // The owner asked to restore a version, not to stop the only healthy guest.
     if (reason === "owner") throw new ReviewChanged();
     run.production = "failed";
+    await recordProductionNotice(tx, item, "failed");
     if (standby) await setProduction(tx, standby.item, "retiring");
   }
 }
@@ -203,6 +221,7 @@ export async function observeProduction(
   }
   if (now >= Math.min(run.readyBy!, run.issuedAt + readinessMs)) {
     run.production = "timedOut";
+    await recordProductionNotice(tx, item, "timedOut");
     return;
   }
   if (run.stage !== "ready") return;
@@ -215,6 +234,9 @@ export async function observeProduction(
     return;
   }
   if (previous) await setProduction(tx, previous.item, "standby");
-  if (!item.release?.resume) await holdDependents(tx, item, service);
+  if (!item.release?.resume) {
+    await holdDependents(tx, item, service);
+    await recordProductionNotice(tx, item, "cutover");
+  }
   run.production = previous ? "verifying" : "serving";
 }

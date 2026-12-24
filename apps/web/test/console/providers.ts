@@ -301,6 +301,18 @@ export async function providers() {
       }
     }
 
+    if (
+      url.pathname === "/user_management/users/user_capacity" &&
+      request.headers.authorization === "Bearer sk_fixture"
+    ) {
+      json({
+        object: "user",
+        id: "user_capacity",
+        email: "verified@example.invalid",
+        email_verified: true,
+      });
+      return;
+    }
     const userSessions = /^\/user_management\/users\/([^/]+)\/sessions$/.exec(
       url.pathname,
     );

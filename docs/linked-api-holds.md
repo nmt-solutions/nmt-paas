@@ -55,8 +55,8 @@ Each transition affecting jobs also commits one owner review request in
 distinguish a cutover from its rollback. The foreign key identifies the
 owner and exact production operation. The request lists the selected API
 release and affected job releases. No payload, result, secret or email
-address is copied. A delivery worker must recheck ownership and resolve
-the current mailbox. This workflow sends no mail.
+address is copied. The [notification worker](owner-notifications.md)
+checks ownership and resolves the verified mailbox separately from routing.
 
 ## Disposable verification
 

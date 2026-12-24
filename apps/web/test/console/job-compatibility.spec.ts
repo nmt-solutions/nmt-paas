@@ -18,9 +18,11 @@ test.use({
 test("external changes require fresh review after force apply, email and allowance recovery", async ({
   page,
   consoleApp,
+  browser,
 }) => {
   test.setTimeout(240000);
-  const { db, host, origin, tasks } = consoleApp;
+  const { db, host, tasks } = consoleApp;
+  let { origin } = consoleApp;
   const refresh = await seed(db, host, 8000);
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
     VALUES ('user_capacity','user_capacity',456,'completed');
@@ -71,6 +73,67 @@ test("external changes require fresh review after force apply, email and allowan
   });
   await expect(runs).toContainText("Version 2 was published");
   await expect(runs).toContainText("External API changed");
+  await page.goto(origin + "/account");
+  const notices = page.getByRole("list", { name: "Notifications" });
+  const review = notices.getByRole("listitem").filter({
+    hasText: "Reports published version 2",
+  });
+  await expect(review).toHaveCount(1);
+  await expect(review).toContainText("Email pending");
+  await expect(review).toContainText("Version 1");
+  const mail = consoleApp.mail!;
+  await expect.poll(() => mail.messages.length, { timeout: 15000 }).toBe(2);
+  const index = mail.messages.findIndex(
+    (item) => item.subject === "Review job compatibility",
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  const post = (event: ReturnType<typeof mail.event>) =>
+    fetch(origin + "/api/email/webhook", event).then(
+      (response) => response.status,
+    );
+  expect(await post(mail.event(index, "bounced", { altered: true }))).toBe(401);
+  expect(await post(mail.event(1 - index, "delivered"))).toBe(200);
+  const bounce = mail.event(index, "bounced");
+  expect(await post(bounce)).toBe(200);
+  await page.goto("about:blank");
+  origin = await consoleApp.restart();
+  expect(await post(bounce)).toBe(200);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(origin + "/account");
+  await expect(review).toContainText("Email bounced");
+  await page.reload();
+  await expect(review).toHaveCount(1);
+  await expect(review).toContainText("Email bounced");
+  await expect(notices).toContainText("Email delivered");
+  expect(mail.messages.length).toBe(2);
+  expect(
+    await notices.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  const other = await browser.newPage();
+  host.identity.id = "user_other_notifications";
+  try {
+    await openConsole(other, origin);
+    await other.goto(origin + "/account");
+    await expect(
+      other.getByRole("heading", { name: "Free plan" }),
+    ).toBeVisible();
+    await expect(other.getByText("Reports published version 2")).toHaveCount(0);
+    const attempt = await other.request.get(
+      origin + "/api/trpc/account.notices",
+      {
+        params: {
+          input: JSON.stringify({ json: { ownerId: "user_capacity" } }),
+        },
+      },
+    );
+    expect(attempt.status()).toBe(400);
+  } finally {
+    host.identity.id = "user_capacity";
+    await other.close();
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await review.getByRole("link", { name: "Review Reports" }).click();
+  await expect(runs).toContainText(deadline);
   await toggle.click();
   await first.click();
   await expect(history).toContainText("Version 2 was published", {
@@ -79,13 +142,16 @@ test("external changes require fresh review after force apply, email and allowan
 
   // The disposable mailbox can identify the release. Even an owner who
   // opened its review then must review a later external change again.
-  const mail = await db.query<{ heldReleaseIds: string[]; serviceId: string }>(
+  const outbox = await db.query<{
+    heldReleaseIds: string[];
+    serviceId: string;
+  }>(
     `SELECT "heldReleaseIds", "serviceId" FROM "JobReviewEmailOutbox"
        JOIN "JobReleases" USING ("ownerId","releaseId") WHERE "ownerId"='user_capacity'`,
   );
-  const [releaseId] = mail.rows[0]!.heldReleaseIds;
+  const [releaseId] = outbox.rows[0]!.heldReleaseIds;
   await expect(history).toContainText("Release ID " + releaseId);
-  const scope = { projectId: 501, serviceId: mail.rows[0]!.serviceId };
+  const scope = { projectId: 501, serviceId: outbox.rows[0]!.serviceId };
   const previous = await page.request.get(
     origin + "/api/trpc/project.jobHistory",
     {
@@ -122,6 +188,8 @@ test("external changes require fresh review after force apply, email and allowan
     data: decision,
   });
   expect(replay.status()).toBe(409);
+  await button("Close dialog").click();
+  await expect(page).toHaveURL(origin + "/projects");
   await page.reload();
   await button("Release Reports").click();
   await expect(runs).toContainText("sync · Paused · Version 1");

@@ -176,6 +176,18 @@ test("an API replacement must become ready before production or compatibility ch
   expect([...host.workload.vms.keys()]).toEqual([original!.executionId]);
   expect(await review()).toBe(before);
   expect(await mailbox()).toEqual([]);
+  await page.goto(origin + "/account");
+  const notices = page.getByRole("list", { name: "Notifications" });
+  await expect(notices).toContainText("Ledger entered production");
+  const timeout = notices
+    .getByRole("listitem")
+    .filter({ hasText: "Ledger readiness timed out" });
+  await expect(timeout).toHaveCount(1);
+  await timeout.getByRole("link", { name: "Check service" }).click();
+  await expect(status).toHaveText("Readiness timed out");
+  await button("Close dialog").click();
+  await expect(page).toHaveURL(origin + "/projects");
+  await button("Release Ledger").click();
 
   // Lose readiness only after the replacement actually receives traffic.
   host.releases.starting = "";

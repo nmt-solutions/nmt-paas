@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
@@ -93,8 +94,12 @@ export function ReleaseSettings({
   projectId: number;
   service: { id: string; name: string };
 }) {
-  const [open, setOpen] = useState(false);
-  const [requestId, setRequestId] = useState("");
+  const router = useRouter();
+  const fromNotice = useSearchParams().get("release") === service.id;
+  const [open, setOpen] = useState(fromNotice);
+  const [requestId, setRequestId] = useState(() =>
+    fromNotice ? crypto.randomUUID() : "",
+  );
   const [reviewed, setReviewed] = useState("");
   const [resizing, setResizing] = useState("");
   const cache = useQueryClient();
@@ -242,6 +247,8 @@ export function ReleaseSettings({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
+        if (!value && fromNotice)
+          router.replace("/projects", { scroll: false });
         if (!value)
           void cache.invalidateQueries(trpc.project.appStatuses.queryFilter());
         if (value) setRequestId(crypto.randomUUID());

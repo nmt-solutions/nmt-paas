@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "p17Passed": true,
+  "signedWebhooks": false,
+  "sender": null,
+  "verifiedDomain": null,
+  "keyDomain": null,
+  "permission": null,
+  "keyFingerprint": null
+}

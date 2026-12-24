@@ -13,6 +13,7 @@ import {
 import {
   JobReleases as releases,
   JobReviewEmailOutbox,
+  OwnerNotices,
   TaskRuns as runs,
   TaskSchedules as schedules,
   TaskAttempts as attempts,
@@ -455,4 +456,7 @@ export async function publishJobRelease(
     if (api?.linked) await bindJobApi(tx, service, api, requestId);
   }
   if (previous) await holdOlderRuns(tx, build, version);
+  await tx
+    .insert(OwnerNotices)
+    .values({ ownerId, requestId, event: "published" });
 }

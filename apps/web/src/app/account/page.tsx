@@ -11,6 +11,7 @@ import { useTRPC } from "@/trpc/client";
 import type { AppRouter } from "@/trpc/routers/_app";
 import { Hardware, SharedLimits, WaitingStarts, workloadNames } from "./limits";
 import { Quotes } from "./quotes";
+import { Notifications } from "./notifications";
 
 const resetDate = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -394,6 +395,7 @@ export default function AccountPage() {
           </div>
           <WaitingStarts waiting={data.capacity.waiting} />
         </div>
+        <Notifications />
         <Hardware plan={data.plan} hardware={data.hardware} />
         <UsageBreakdown usage={data.usage} balance={data.balance} />
       </div>

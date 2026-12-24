@@ -196,8 +196,16 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
     .toBe("Store at bbbbbbbb");
   await page.goto("about:blank");
   const restarted = await consoleApp.restart();
-  await page.goto(restarted + "/projects");
-  await reports.click();
+  await page.goto(restarted + "/account");
+  const notices = page.getByRole("list", { name: "Notifications" });
+  const reviews = notices.getByRole("listitem").filter({
+    has: page.getByRole("link", { name: "Review Reports" }),
+  });
+  await expect(reviews).toHaveCount(3);
+  await expect(reviews.first()).toContainText("Ledger rolled back");
+  await expect(reviews.first()).toContainText("Version 1");
+  await expect(reviews.nth(1)).toContainText("Ledger entered production");
+  await reviews.first().getByRole("link", { name: "Review Reports" }).click();
   await expect(active).toContainText(deadline);
   await expect(active).toContainText("Ledger rolled back to bbbbbbbb");
   await expect(queued).toContainText(queuedId);
