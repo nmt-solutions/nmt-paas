@@ -3,7 +3,7 @@ import type { InvalidTaskKey } from "@/services/task-credentials";
 import { catalog } from "@/services/platform-catalog";
 import { SubmissionRejected } from "@/services/task-submission";
 import type { PinUnavailable } from "@/services/task-release-pins";
-import type { ScheduleLimit } from "@/services/task-schedules";
+import type { ScheduleRejected } from "@/services/task-schedules";
 
 const failures = {
   scope: [404, "Task unavailable. Check your access."],
@@ -29,6 +29,14 @@ const failures = {
   schedules: [
     429,
     "Your account has reached its schedule limit. Remove a schedule to add another.",
+  ],
+  removed: [
+    409,
+    "This schedule was removed. Start a new schedule to run it again.",
+  ],
+  scheduleConflict: [
+    409,
+    "A different schedule was already saved. Close this form and check your schedules.",
   ],
   scheduleInput: [
     400,
@@ -83,7 +91,7 @@ export function respond<A>(
     | PinUnavailable
     | InvalidTaskKey
     | SubmissionRejected
-    | ScheduleLimit
+    | ScheduleRejected
     | { _tag: "SchemaError" }
   >,
   status = 202,

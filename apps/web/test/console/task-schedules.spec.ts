@@ -157,6 +157,17 @@ test("a scheduled task runs once per eligible minute across release, quota and w
   ).toBe(true);
   await button("Remove schedule for greet").click();
   await expect(schedules).toBeHidden();
+  const delayedSave = await page.request.post(
+    restarted + "/api/jobs/schedules",
+    {
+      headers: { Origin: restarted },
+      data: input,
+    },
+  );
+  expect(delayedSave.status()).toBe(409);
+  expect((await delayedSave.json()).message).toContain(
+    "This schedule was removed",
+  );
   await page.reload();
   await button("Release Reports").click();
   await expect(rows).toHaveCount(2);

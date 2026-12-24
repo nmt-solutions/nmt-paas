@@ -11,6 +11,7 @@ import {
   MonthlyComputeGrants as grants,
   Projects as projects,
   ProjectServices as services,
+  RemovedScheduleRequests as removedRequests,
   TaskSchedules as schedules,
 } from "@repo/database/schema";
 import { currentJobRelease } from "./job-releases";
@@ -46,14 +47,14 @@ const CreateSchedule = Schema.Struct({
 });
 const RemoveSchedule = Schema.Struct({ ...fields, scheduleId: uuid });
 
-export class ScheduleLimit extends Schema.TaggedError<ScheduleLimit>()(
-  "ScheduleLimit",
-  { reason: Schema.Literal("schedules") },
+export class ScheduleRejected extends Schema.TaggedError<ScheduleRejected>()(
+  "ScheduleRejected",
+  { reason: Schema.Literals(["schedules", "removed", "scheduleConflict"]) },
 ) {}
 
 function failure(cause: unknown) {
   if (
-    cause instanceof ScheduleLimit ||
+    cause instanceof ScheduleRejected ||
     cause instanceof PinUnavailable ||
     cause instanceof SubmissionRejected
   )
@@ -119,6 +120,18 @@ export const saveSchedule = Effect.fn("saveSchedule")(function* (
     try: () =>
       database.transaction(async (tx) => {
         const { service, terms } = await lockTaskService(tx, target);
+        // Removal and save hold the same account lock. A delayed retry must
+        // never re-enable recurring work that the owner has already stopped.
+        const [removed] = await tx
+          .select()
+          .from(removedRequests)
+          .where(
+            and(
+              eq(removedRequests.ownerId, ownerId),
+              eq(removedRequests.requestId, requestId),
+            ),
+          );
+        if (removed) throw new ScheduleRejected({ reason: "removed" });
         const release = await currentJobRelease(tx, target);
         const installation = await currentInstallation(tx, ownerId);
         if (!service.source || !installation || !release)
@@ -144,15 +157,23 @@ export const saveSchedule = Effect.fn("saveSchedule")(function* (
         const [existing] = await tx
           .select()
           .from(schedules)
-          .where(and(matches(target), eq(schedules.requestId, requestId)));
+          .where(
+            and(
+              eq(schedules.ownerId, ownerId),
+              eq(schedules.requestId, requestId),
+            ),
+          );
         if (existing) {
           if (
+            existing.projectId !== projectId ||
+            existing.environmentId !== environmentId ||
+            existing.serviceId !== serviceId ||
             existing.taskId !== taskId ||
             existing.intervalMinutes !== intervalMinutes ||
             existing.payload !== payload ||
             existing.scope !== scope
           )
-            throw new PinUnavailable({ reason: "conflict" });
+            throw new ScheduleRejected({ reason: "scheduleConflict" });
           return { id: existing.id };
         }
         if (
@@ -162,7 +183,7 @@ export const saveSchedule = Effect.fn("saveSchedule")(function* (
           throw new PinUnavailable({ reason: "task" });
         const active = await activeSchedules(tx, ownerId);
         if (active.length >= terms.maxSchedules)
-          throw new ScheduleLimit({ reason: "schedules" });
+          throw new ScheduleRejected({ reason: "schedules" });
         const [saved] = await tx
           .insert(schedules)
           .values({
@@ -197,9 +218,12 @@ export const removeSchedule = Effect.fn("removeSchedule")(function* (
         const [removed] = await tx
           .delete(schedules)
           .where(and(matches(target), eq(schedules.id, input.scheduleId)))
-          .returning({ id: schedules.id });
+          .returning({ id: schedules.id, requestId: schedules.requestId });
         if (!removed) throw new ProjectUnavailable();
-        return removed;
+        await tx
+          .insert(removedRequests)
+          .values({ ownerId, requestId: removed.requestId });
+        return { id: removed.id };
       }),
     catch: failure,
   });

@@ -26,7 +26,9 @@ After downtime, only the current minute can run. Missed minutes are skipped.
 **Schedules** shows the next time in UTC and the reason for the last skip.
 **Recent runs** shows the scheduled time alongside the run ID, version,
 status and result. **Remove** stops future occurrences and drops the
-schedule's input. Accepted runs keep their own input, immutable version,
+schedule's input. Only the account and save request IDs are kept for
+the life of the account to prevent a delayed save from restoring it.
+Accepted runs keep their own input, immutable version,
 retry policy, hardware and absolute deadline. Save another schedule to
 change the input or cadence.
 
@@ -44,8 +46,9 @@ checking eligibility use the account lock. After a downgrade, the oldest
 schedules within the new limit remain eligible. The rest skip each minute
 they are due. Removing a schedule or retiring its service frees a slot.
 
-Apply the development migration `20261224062416_task_schedules` with the
-matching database package. The existing task worker checks PostgreSQL every
+Apply the development migrations `20261224062416_task_schedules` and
+`20261224063954_removed_schedule_requests` with the matching database
+package. The existing task worker checks PostgreSQL every
 second, independently of Redis delivery. It locks the current project,
 account, service and schedule, then rechecks database time. The schedule ID
 and UTC minute identify one occurrence. PostgreSQL enforces uniqueness on

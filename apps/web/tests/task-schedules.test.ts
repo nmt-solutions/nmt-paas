@@ -37,6 +37,10 @@ test("two projects compete for the last Free schedule and only its owner can rel
 
   const first = schedule(job);
   const saved = await save(first);
+  await assert.rejects(
+    save({ ...schedule(sibling), requestId: first.requestId }),
+    { reason: "scheduleConflict" },
+  );
   await Promise.all([2, 3, 4].map((minutes) => save(schedule(job, minutes))));
   const results = await Promise.allSettled([
     save(schedule(job)),
@@ -143,6 +147,38 @@ test("competing workers recover a failed outbox write once for each due minute",
   await setMinute(106);
   await tick();
   assert.deepEqual(await receipts(), both);
+});
+
+test("a delayed save cannot restore a removed schedule or retain its input", async () => {
+  const job = await published();
+  const { ownerId } = job;
+  const input = schedule(job);
+  await setMinute(150);
+  const { id } = await Effect.runPromise(saveSchedule(ownerId, input));
+  await Effect.runPromise(
+    removeSchedule(ownerId, { ...job.target, scheduleId: id }),
+  );
+
+  await assert.rejects(Effect.runPromise(saveSchedule(ownerId, input)), {
+    reason: "removed",
+  });
+  const saved = await db.query(
+    'SELECT payload FROM "TaskSchedules" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  assert.equal(saved.rowCount, 0);
+  await setMinute(151);
+  await tick();
+  const runs = await db.query(
+    'SELECT "runId" FROM "TaskRuns" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  assert.equal(runs.rowCount, 0);
+
+  const replacement = await Effect.runPromise(
+    saveSchedule(ownerId, schedule(job)),
+  );
+  assert.notEqual(replacement.id, id);
 });
 
 test("suspension skips due work even across a worker outage and restoration inside a due minute", async () => {
@@ -264,7 +300,9 @@ test("a schedule cannot override the clock or follow a different owner, producti
     reason: "payload",
   });
   await save({});
-  await assert.rejects(save({ intervalMinutes: 2 }), { reason: "conflict" });
+  await assert.rejects(save({ intervalMinutes: 2 }), {
+    reason: "scheduleConflict",
+  });
   await db.query(`UPDATE "Projects" SET "userId"='other' WHERE id=$1`, [
     target.projectId,
   ]);

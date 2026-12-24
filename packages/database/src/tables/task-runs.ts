@@ -11,8 +11,21 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { UserAccounts } from "./account";
 import { Projects, ProjectServices } from "./project";
 import { ResourceStarts, TaskReleasePins } from "./resource-starts";
+
+// Keep a removed save request recognizable without retaining its task or input.
+export const RemovedScheduleRequests = pgTable(
+  "RemovedScheduleRequests",
+  {
+    ownerId: text()
+      .notNull()
+      .references(() => UserAccounts.ownerId, { onDelete: "cascade" }),
+    requestId: uuid().notNull(),
+  },
+  (row) => [primaryKey({ columns: [row.ownerId, row.requestId] })],
+);
 
 export const TaskSchedules = pgTable(
   "TaskSchedules",
