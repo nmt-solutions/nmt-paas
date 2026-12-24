@@ -1,5 +1,6 @@
 import "server-only";
 import { TRPCError } from "@trpc/server";
+import { serviceLists } from "@repo/database/access-layer/project.dal";
 import {
   deactivateOwnedProject,
   getOwnedProjectRetirement,
@@ -17,6 +18,7 @@ function outcome(
   );
   return {
     ...project,
+    ...serviceLists(project.services, project.productionEnvironmentId),
     // A manually linked foreign child cannot grant access through its parent.
     // Keep it in the completion check, but never expose its identity/outcome.
     apps: project.apps

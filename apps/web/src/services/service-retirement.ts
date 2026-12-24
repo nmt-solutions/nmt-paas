@@ -5,7 +5,6 @@ import { database } from "@repo/database";
 import { and, eq, exists, inArray, or, sql } from "@repo/database/drizzle-orm";
 import {
   DomainNames as names,
-  Projects,
   ProjectServices as services,
   ResourceStarts as starts,
   ServiceBindings as bindings,
@@ -33,9 +32,13 @@ export const ServiceRetirement = Schema.Struct({
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Target = typeof ServiceRetirement.Type;
 
-async function lockService(tx: Tx, ownerId: string, input: Target) {
+export async function lockServiceForRetirement(
+  tx: Tx,
+  ownerId: string,
+  input: Target,
+) {
   const { projectId, serviceId, environmentId } = input;
-  const project = await lockProject(tx, ownerId, projectId);
+  const project = await lockProject(tx, ownerId, projectId, "retirement");
   if (project.environmentId !== environmentId) throw new ProjectUnavailable();
   await lockAccountPlan(tx, ownerId);
   const key = and(
@@ -46,11 +49,14 @@ async function lockService(tx: Tx, ownerId: string, input: Target) {
   const [service] = await tx.select().from(services).where(key).for("update");
   if (
     !service ||
+    // Retained database storage still counts after the project disappears.
+    // No other service gains access through an inactive project.
+    (project.resourceStatus !== "active" && service.kind !== "database") ||
     (service.retirement && service.retirement.environmentId !== environmentId)
   ) {
     throw new ProjectUnavailable();
   }
-  return { key, retirement: service.retirement };
+  return { key, kind: service.kind, retirement: service.retirement };
 }
 
 const revokeSecrets = Effect.fn("revokeRetiredServiceSecrets")(function* (
@@ -62,7 +68,11 @@ const revokeSecrets = Effect.fn("revokeRetiredServiceSecrets")(function* (
   yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const { key, retirement } = await lockService(tx, ownerId, input);
+        const { key, retirement } = await lockServiceForRetirement(
+          tx,
+          ownerId,
+          input,
+        );
         const task = retirement?.pending.find((item) => "secrets" in item);
         if (!retirement || !task) return;
 
@@ -129,7 +139,11 @@ async function revokeRoutes(tx: Tx, ownerId: string, target: Target) {
 // never discovers a new target by service name, image tag or hostname.
 async function beginRetirement(tx: Tx, ownerId: string, input: Target) {
   const { projectId, serviceId, environmentId } = input;
-  const { key, retirement } = await lockService(tx, ownerId, input);
+  const { key, retirement } = await lockServiceForRetirement(
+    tx,
+    ownerId,
+    input,
+  );
   if (retirement) return retirement.pending;
 
   const scope = and(
@@ -220,25 +234,14 @@ export const retireService = Effect.fn("retireService")(function* (
       yield* stopRetiredExecution(ownerId, input, target).pipe(Effect.ignore);
     }
   }
-  const [saved] = yield* Effect.tryPromise({
+  const saved = yield* Effect.tryPromise({
     try: () =>
-      database
-        .select({ retirement: services.retirement })
-        .from(services)
-        .innerJoin(Projects, eq(Projects.id, services.projectId))
-        .where(
-          and(
-            eq(services.id, input.serviceId),
-            eq(services.createdBy, ownerId),
-            eq(Projects.id, input.projectId),
-            eq(Projects.userId, ownerId),
-            eq(Projects.productionEnvironmentId, input.environmentId),
-            eq(Projects.resourceStatus, "active"),
-          ),
-        ),
-    catch: () => new DefinitionUnavailable(),
+      database.transaction((tx) =>
+        lockServiceForRetirement(tx, ownerId, input),
+      ),
+    catch: (error) =>
+      error instanceof ProjectUnavailable ? error : new DefinitionUnavailable(),
   });
-  if (saved?.retirement?.environmentId !== input.environmentId)
-    return yield* new ProjectUnavailable();
+  if (!saved.retirement) return yield* new ProjectUnavailable();
   return { pending: saved.retirement.pending.length };
 });

@@ -5,23 +5,23 @@ import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
-  ProjectServices,
   ResourceStarts as starts,
   WorkloadNodes,
   PostgresBackups,
   PostgresWal,
   PostgresHistory,
 } from "@repo/database/schema";
-import { lockAccountPlan } from "./account";
 import { confirmedPostgresDetach } from "./bounded-executions";
 import { PostgresAdmission } from "./postgres-admission";
 import { checkingBackup } from "./postgres-restore";
 import {
   DefinitionUnavailable,
-  lockProject,
   ProjectUnavailable,
 } from "./project-definitions";
-import { ServiceRetirement } from "./service-retirement";
+import {
+  lockServiceForRetirement,
+  ServiceRetirement,
+} from "./service-retirement";
 
 type Target = typeof ServiceRetirement.Type;
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -101,26 +101,8 @@ export async function archiveInventory(tx: Tx, row: Start, writers: Start[]) {
 
 export async function retainedDisks(tx: Tx, ownerId: string, target: Target) {
   const { projectId, environmentId, serviceId } = target;
-  const project = await lockProject(tx, ownerId, projectId);
-  if (project.environmentId !== environmentId) throw new ProjectUnavailable();
-  await lockAccountPlan(tx, ownerId);
-  const [service] = await tx
-    .select()
-    .from(ProjectServices)
-    .where(
-      and(
-        eq(ProjectServices.id, serviceId),
-        eq(ProjectServices.projectId, projectId),
-        eq(ProjectServices.createdBy, ownerId),
-        eq(ProjectServices.kind, "database"),
-      ),
-    )
-    .for("update");
-  if (
-    !service ||
-    (service.retirement && service.retirement.environmentId !== environmentId)
-  )
-    throw new ProjectUnavailable();
+  const service = await lockServiceForRetirement(tx, ownerId, target);
+  if (service.kind !== "database") throw new ProjectUnavailable();
 
   const rows = await tx
     .select()

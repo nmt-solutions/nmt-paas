@@ -46,7 +46,9 @@ Inactivity and quota suspension start no deletion timer.
 1. Review the retained IDs. [Retire the service](service-retirement.md)
    to revoke access and finish cleanup. This leaves its data in place.
    Resolve any pending stop or credential revocation first.
-2. In the active project open **Retired services**, then **Retained data**.
+2. Open **Retired services**, then **Retained data**. If the project
+   is already retired, use **Retired projects** to finish retiring its
+   databases and manage their disks. This never reactivates the project.
    Select **Delete data** beside one disk. Check the full ID before
    confirming **Permanently delete**. This also deletes that disk's
    snapshots, automatic backups and recovery history. Other disks,

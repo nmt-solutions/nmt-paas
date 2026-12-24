@@ -114,4 +114,25 @@ test("quota suspension fences a busy database and retains its committed data", a
   ]);
   await replacement.end();
   expect(await sql.recoveredRows(backup, password)).toEqual([1]);
+
+  // Project retirement can happen before the service is retired.
+  await click("Stop database");
+  await expect(dialog.getByRole("status")).toContainText(
+    "Database stopped manually",
+  );
+  await click("Close dialog");
+  await page.getByRole("button", { name: "Manage Records" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await click("Delete project");
+  await expect(hardware).toHaveCount(0);
+  await page.reload();
+  const retired = page.getByRole("region", { name: "Retired projects" });
+  await retired.getByRole("button", { name: "Retire Database" }).click();
+  await click("Retire service");
+  await retired.getByText("Retired services (1)").click();
+  await retired.getByText("Retained data", { exact: true }).click();
+  const disk = retired.getByRole("group", { name: "Disk " + guest.volumeId });
+  await expect(disk.getByRole("button", { name: "Delete data" })).toBeVisible();
+  expect(sql.hasVolume(guest.volumeId)).toBe(true);
+  expect(objects.every((key) => sql.bucket!.objects.has(key))).toBe(true);
 });

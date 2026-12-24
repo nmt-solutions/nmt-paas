@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import toast from "@/components/toast/toast";
+import { RetireService, ServiceRetirements } from "./service-retirement";
 
 export function ProjectRetirementPanel() {
   const trpc = useTRPC();
@@ -30,10 +31,12 @@ export function ProjectRetirementPanel() {
   return (
     <section className="space-y-4" aria-label="Retired projects">
       <h2 className="text-xl font-semibold">Retired projects</h2>
-      <p className="text-sm text-muted-foreground">
-        Retired apps cannot deploy or stream logs. Cleanup can be retried
-        without restoring them.
-      </p>
+      {retired.data?.some((project) => project.apps.length) && (
+        <p className="text-sm text-muted-foreground">
+          Retired apps cannot deploy or stream logs. Cleanup can be retried
+          without restoring them.
+        </p>
+      )}
       {retired.isError && (
         <p role="alert">
           Could not load retirement outcomes.{" "}
@@ -45,7 +48,9 @@ export function ProjectRetirementPanel() {
       {retired.data?.map((project) => (
         <article key={project.id} className="glass-panel space-y-3 p-5">
           <h3 className="font-medium">{project.name}</h3>
-          <p role="status">{project.retirement?.message}</p>
+          {project.apps.length > 0 && (
+            <p role="status">{project.retirement?.message}</p>
+          )}
           <ul className="space-y-2 text-sm">
             {project.apps.map((app) => (
               <li key={app.id}>
@@ -55,6 +60,33 @@ export function ProjectRetirementPanel() {
               </li>
             ))}
           </ul>
+          {project.services.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              Retire each database to manage its stored data.
+            </p>
+          )}
+          {project.services.map((service) => (
+            <div
+              key={service.id}
+              className="flex flex-wrap items-center justify-between gap-2 text-sm"
+            >
+              <span className="min-w-0 wrap-anywhere">{service.name}</span>
+              <RetireService
+                production={{
+                  projectId: project.id,
+                  environmentId: project.productionEnvironmentId,
+                }}
+                service={service}
+              />
+            </div>
+          ))}
+          <ServiceRetirements
+            production={{
+              projectId: project.id,
+              environmentId: project.productionEnvironmentId,
+            }}
+            services={project.retiredServices}
+          />
           {project.retirement?.status !== "complete" && (
             <Button
               disabled={retry.isPending}

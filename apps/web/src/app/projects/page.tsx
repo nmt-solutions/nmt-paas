@@ -68,6 +68,7 @@ const ProjectsPage = () => {
   const [projectToDelete, setProjectToDelete] = useState<{
     id: number;
     name: string;
+    hasDatabase: boolean;
   } | null>(null);
 
   const { mutate: deleteProject, isPending } = useMutation(
@@ -140,6 +141,10 @@ const ProjectsPage = () => {
                             setProjectToDelete({
                               id: project.id,
                               name: project.name,
+                              hasDatabase: [
+                                ...project.services,
+                                ...project.retiredServices,
+                              ].some((service) => service.kind === "database"),
                             })
                           }
                         >
@@ -223,7 +228,11 @@ const ProjectsPage = () => {
         open={Boolean(projectToDelete)}
         onOpenChange={(open) => !open && setProjectToDelete(null)}
         title={`Delete ${projectToDelete?.name ?? "project"}?`}
-        description="This removes the project and its services. If cleanup stops, you can retry it here."
+        description={
+          projectToDelete?.hasDatabase
+            ? "This retires the project. Database disks and backups still count toward storage until you delete them under Retired projects."
+            : "This removes the project and its services. If cleanup stops, you can retry it here."
+        }
         confirmLabel="Delete project"
         pending={isPending}
         onConfirm={() => {

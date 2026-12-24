@@ -5,33 +5,44 @@ import env from "../env/vars";
 import { Apps, Projects, ProjectServices, ResourceStarts } from "../schema";
 import { retireAppVisibility } from "./retirement-visibility";
 
-const retirementSelection = {
-  columns: { id: true, name: true, resourceStatus: true },
-  with: {
-    apps: {
-      columns: {
-        id: true,
-        appName: true,
-        createdBy: true,
-        resourceStatus: true,
-        retirement: true,
-      },
-      orderBy: { id: "asc" as const },
+const retirementSelection = (userId: string) =>
+  ({
+    columns: {
+      id: true,
+      name: true,
+      resourceStatus: true,
+      productionEnvironmentId: true,
     },
-  },
-} as const;
+    with: {
+      services: {
+        columns: { id: true, name: true, kind: true, retirement: true },
+        where: { createdBy: userId, kind: "database" },
+        orderBy: { createdAt: "asc", id: "asc" },
+      },
+      apps: {
+        columns: {
+          id: true,
+          appName: true,
+          createdBy: true,
+          resourceStatus: true,
+          retirement: true,
+        },
+        orderBy: { id: "asc" as const },
+      },
+    },
+  }) as const;
 
 export const getOwnedProjectRetirement = (projectId: number, userId: string) =>
   database.query.Projects.findFirst({
     where: { id: projectId, userId, createdBy: userId },
-    ...retirementSelection,
+    ...retirementSelection(userId),
   });
 
 export const getOwnedRetiredProjects = (userId: string) =>
   database.query.Projects.findMany({
     where: { userId, createdBy: userId, resourceStatus: "inactive" },
     orderBy: { id: "desc" },
-    ...retirementSelection,
+    ...retirementSelection(userId),
   });
 
 /** Project lock first, then ascending app locks, all on one dedicated session.

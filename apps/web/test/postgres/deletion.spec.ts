@@ -60,12 +60,13 @@ test("retirement keeps both disks until the owner confirms a specific deletion",
   await project
     .getByRole("button", { name: "Retry cleanup for Database" })
     .click();
-  const openDisks = async () => {
-    await project.getByText("Retired services (1)").click();
-    await project.getByText("Retained data", { exact: true }).click();
+  const retired = page.getByRole("region", { name: "Retired projects" });
+  const openDisks = async (section = retired) => {
+    await section.getByText("Retired services (1)").click();
+    await section.getByText("Retained data", { exact: true }).click();
   };
-  await openDisks();
-  const disk = project.getByRole("group", { name: "Disk " + guest.volumeId });
+  await openDisks(project);
+  const disk = page.getByRole("group", { name: "Disk " + guest.volumeId });
   await disk.getByRole("button", { name: "Delete data" }).click();
   await expect(dialog).toContainText(guest.volumeId);
   await expect(dialog).toContainText("backups");
@@ -73,6 +74,17 @@ test("retirement keeps both disks until the owner confirms a specific deletion",
   expect(sql.hasVolume(guest.volumeId)).toBe(true);
   expect(sql.hasVolume(replacement.volumeId)).toBe(true);
   expect([...original].every((key) => bucket.objects.has(key))).toBe(true);
+  await project.getByRole("button", { name: "Manage Records" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(dialog).toContainText("still count toward storage");
+  await click("Delete project");
+  await expect(project).toHaveCount(0);
+  await page.reload();
+  await expect(retired).toContainText("Records");
+  await openDisks();
+  await expect(
+    retired.getByRole("group", { name: "Disk " + replacement.volumeId }),
+  ).toBeVisible();
   await db.exec(
     `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"='user_capacity'`,
   );

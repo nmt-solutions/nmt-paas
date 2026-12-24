@@ -1083,6 +1083,64 @@ test("a denied restart preserves the quota stop and exact disk after allowance r
   assert.deepEqual([...node.vms.values()], siblings);
 });
 
+test("retiring a stopped database's project keeps owner cleanup available without permitting a restart", async (t) => {
+  const { scope, owner, pg, service, admitted, checkExecution } =
+    await runningDatabase(t);
+  const { retireProject, retiredProjects } =
+    await import("../src/services/project-retirement");
+  const { retireService } = await import("../src/services/service-retirement");
+  const { postgresDisks } = await import("../src/services/postgres-retention");
+  const target = { ...pg.target, environmentId: scope.environmentId };
+  const jobId = randomUUID();
+  const otherDatabaseId = randomUUID();
+  await db.query(
+    `INSERT INTO "ProjectServices" (id,"projectId","createdBy",kind,name,retirement)
+      VALUES ($1,$2,$3,'job','Reports',null), ($4,$2,$5,'database','Foreign',$6)`,
+    [
+      jobId,
+      target.projectId,
+      owner,
+      otherDatabaseId,
+      randomUUID(),
+      { environmentId: target.environmentId, pending: [] },
+    ],
+  );
+
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  const retired = await retireProject(target.projectId, owner);
+  assert.deepEqual(retired.retiredServices, []);
+  assert.deepEqual(
+    retired.services.map((item) => item.id),
+    [target.serviceId],
+  );
+  for (const serviceId of [jobId, otherDatabaseId]) {
+    await assert.rejects(
+      admitted(retireService(owner, { ...target, serviceId })),
+      {
+        _tag: "ProjectUnavailable",
+      },
+    );
+  }
+  assert.equal(await pg.read(), null);
+  await assert.rejects(
+    admitted(requestStart(owner, { ...pg.input, requestId: randomUUID() })),
+  );
+  await assert.rejects(admitted(retireService(randomUUID(), target)));
+  await assert.rejects(admitted(postgresDisks(randomUUID(), target)));
+  assert.equal(
+    (await admitted(postgresDisks(owner, target)))[0]?.revision,
+    undefined,
+  );
+  assert.equal((await admitted(retireService(owner, target))).pending, 0);
+  assert.ok((await admitted(postgresDisks(owner, target)))[0]?.revision);
+  const [project] = await retiredProjects(owner);
+  assert.equal(project?.retiredServices[0]?.id, target.serviceId);
+  assert.equal(await pg.read(), null);
+  // The detached disk still consumes half the Free storage allowance.
+  await service(owner, "database");
+  await assert.rejects(service(owner, "database"), { _tag: "StorageLimit" });
+});
+
 test("only a settled retirement and exact signed detach authorize one owner deletion", async (t) => {
   const { scope, owner, pg, admitted, node, service, transport } =
     await runningDatabase(t);

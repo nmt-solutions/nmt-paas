@@ -2,7 +2,7 @@ import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, eq, or, sql } from "@repo/database/drizzle-orm";
 import {
   Apps,
   Projects,
@@ -92,6 +92,7 @@ export async function lockProject(
   tx: Transaction,
   userId: string,
   projectId: number,
+  purpose: "active" | "retirement" = "active",
 ) {
   // Retirement and initialization take the exclusive project lifecycle lock.
   // Do not tie up pool connections waiting for those operations to finish.
@@ -106,13 +107,22 @@ export async function lockProject(
     .select({
       id: Projects.id,
       environmentId: Projects.productionEnvironmentId,
+      resourceStatus: Projects.resourceStatus,
     })
     .from(Projects)
     .where(
       and(
         eq(Projects.id, projectId),
         eq(Projects.userId, userId),
-        eq(Projects.resourceStatus, "active"),
+        or(
+          eq(Projects.resourceStatus, "active"),
+          purpose === "retirement"
+            ? and(
+                eq(Projects.resourceStatus, "inactive"),
+                eq(Projects.createdBy, userId),
+              )
+            : undefined,
+        ),
       ),
     )
     .for("update");

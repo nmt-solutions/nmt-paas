@@ -1,6 +1,6 @@
 import { eq, InferInsertModel } from "drizzle-orm";
 import { database } from "..";
-import { Projects } from "../schema";
+import { Projects, type ProjectServices } from "../schema";
 import { UpdateInput } from "../utils/types";
 import {
   activeAppEligibility,
@@ -50,11 +50,26 @@ export const getUserProjects = async (userId: string) => {
 
   return projects.map(({ services, ...project }) => ({
     ...project,
+    ...serviceLists(services, project.productionEnvironmentId),
+  }));
+};
+
+type ServiceSummary = Pick<
+  typeof ProjectServices.$inferSelect,
+  "id" | "name" | "kind" | "retirement"
+>;
+
+// Never send the underlying cleanup tasks or credential IDs to the console.
+export function serviceLists<T extends ServiceSummary>(
+  services: T[],
+  environmentId: string,
+) {
+  return {
     services: services.flatMap(({ retirement, ...service }) =>
       retirement ? [] : [service],
     ),
     retiredServices: services.flatMap(({ retirement, id, name, kind }) =>
-      retirement?.environmentId === project.productionEnvironmentId
+      retirement?.environmentId === environmentId
         ? [
             {
               id,
@@ -68,8 +83,8 @@ export const getUserProjects = async (userId: string) => {
           ]
         : [],
     ),
-  }));
-};
+  };
+}
 
 export const createProject = async (
   params: InferInsertModel<typeof Projects>,

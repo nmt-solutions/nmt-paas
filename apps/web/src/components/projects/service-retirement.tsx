@@ -22,7 +22,12 @@ function useRetirement() {
     trpc.project.retireService.mutationOptions({
       // A lost response can follow either commit. Read the saved outcome.
       onSettled: () =>
-        client.invalidateQueries({ queryKey: trpc.project.list.queryKey() }),
+        Promise.all([
+          client.invalidateQueries({ queryKey: trpc.project.list.queryKey() }),
+          client.invalidateQueries({
+            queryKey: trpc.project.retired.queryKey(),
+          }),
+        ]),
     }),
   );
 }
