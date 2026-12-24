@@ -19,6 +19,8 @@
 Open **Account → Billing**, review the [INR quote](account-quotes.md) and
 select **Checkout**. This pays only the immediate amount. A plan payment
 buys the quoted current UTC period. It does not authorize future collection.
+Free owners can [authorize monthly renewal separately](account-renewal.md)
+after capture.
 An extension keeps the expiry and carry-forward policy accepted with its
 Order. Amounts below Razorpay’s ₹1 minimum cannot start checkout.
 

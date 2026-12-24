@@ -38,6 +38,7 @@ const { CarryForwardMonths } =
   await import("../src/services/compute-purchases");
 const { beginCheckout, checkPayment, recoverPayments } =
   await import("../src/services/payments");
+const { beginRenewal, checkRenewal } = await import("../src/services/renewals");
 
 await db.query(`
 CREATE TABLE "PaymentClock" (instant timestamptz);
@@ -173,7 +174,9 @@ test("a lost create response is recovered by receipt, without another Order or a
 });
 
 async function notify(
-  payment: ReturnType<typeof provider.capture>,
+  payment:
+    | ReturnType<typeof provider.capture>
+    | (typeof provider.subscriptions)[number],
   name: string,
 ) {
   const { acceptPaymentEvent } = await import("../src/services/payment-events");
@@ -448,4 +451,218 @@ test("crossing midnight between the owner lock and grant opening cannot fund ano
     await db.query(`CREATE OR REPLACE FUNCTION clock_timestamp() RETURNS timestamptz
       LANGUAGE sql VOLATILE AS $$ SELECT instant FROM "PaymentClock" $$`);
   }
+});
+
+test("competing consent requests can open only one subscription for the paid owner and UTC boundary", async () => {
+  const before = provider.subscriptions.length;
+  const item = await purchase("Starter plan");
+  await item.begin();
+  const order = provider.orders.at(-1)!;
+  const begin = (owner = item.owner) => run(beginRenewal(owner, item.quote.id));
+  await assert.rejects(begin());
+  provider.capture(order);
+  await item.check();
+  await assert.rejects(begin(randomUUID()));
+  const outcomes = await Promise.allSettled([begin(), begin(), begin()]);
+  assert.ok(outcomes.some((result) => result.status === "fulfilled"));
+  const resumed = await begin();
+  assert.equal(provider.subscriptions.length, before + 1);
+  const subscription = provider.subscriptions.at(-1)!;
+  assert.equal(resumed.subscriptionId, subscription.id);
+  assert.deepEqual(resumed.methods, ["card"]);
+  assert.equal(
+    subscription.plan_id,
+    paymentSettings.rateCard.plans.Starter.providerPlanId,
+  );
+  assert.equal(subscription.quantity, 1);
+  assert.equal(subscription.total_count, 12);
+  assert.equal(
+    subscription.start_at,
+    Date.parse("2028-03-01T00:00:00Z") / 1000,
+  );
+  assert.equal(subscription.expire_by, subscription.start_at);
+  assert.equal(subscription.customer_notify, false);
+  assert.equal((await item.billing()).renewal?.state, "pending");
+  assert.equal((await item.account()).includedCuHours, 1100);
+});
+
+test("a lost subscription response is recovered after restart without a second mandate or a second grant", async () => {
+  const item = await purchase("Pro plan");
+  await item.begin();
+  provider.capture(provider.orders.at(-1)!);
+  await item.check();
+  const before = provider.subscriptions.length;
+  provider.faults.loseCreate = true;
+  const begin = () => run(beginRenewal(item.owner, item.quote.id));
+  await assert.rejects(begin());
+  await assert.rejects(begin());
+  assert.equal((await item.billing()).renewal?.state, "unknown");
+  const subscription = provider.subscriptions.at(-1)!;
+  await at("2028-02-15T12:01:00Z");
+  await Promise.all([run(recoverPayments()), run(recoverPayments())]);
+  assert.equal((await item.billing()).renewal?.state, "pending");
+  assert.equal((await begin()).subscriptionId, subscription.id);
+  subscription.status = "authenticated";
+  subscription.payment_method = "card";
+  await at("2028-02-15T12:02:00Z");
+  await run(recoverPayments());
+  assert.equal((await item.billing()).renewal?.state, "authorized");
+  await assert.rejects(begin());
+  assert.equal(provider.subscriptions.length, before + 1);
+  assert.equal((await item.account()).includedCuHours, 4100);
+  await at("2028-03-01T00:00:00Z");
+  await assert.rejects(begin());
+  assert.equal((await item.account()).plan, "Free");
+  assert.equal((await item.billing()).renewal, null);
+});
+
+test("a signed cancellation fences in-flight authorization and delayed success never revives collection", async () => {
+  const item = await purchase("Starter plan");
+  await item.begin();
+  provider.capture(provider.orders.at(-1)!);
+  await item.check();
+  await run(beginRenewal(item.owner, item.quote.id));
+  const subscription = provider.subscriptions.at(-1)!;
+  subscription.status = "authenticated";
+  subscription.payment_method = "card";
+  const success = structuredClone(subscription);
+  let suspend!: () => void;
+  let resume!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    suspend = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  provider.faults.beforeReply = async () => {
+    suspend();
+    await paused;
+  };
+  const check = () => run(checkRenewal(item.owner, item.quote.id));
+  const inflight = check();
+  await delayed;
+  try {
+    subscription.status = "cancelled";
+    assert.equal(await notify(subscription, "subscription.cancelled"), 202);
+  } finally {
+    delete provider.faults.beforeReply;
+    resume();
+    await inflight;
+  }
+  assert.notEqual((await item.billing()).renewal?.state, "authorized");
+  await run(recoverPayments());
+  assert.equal((await item.billing()).renewal?.state, "cancelled");
+  await notify(success, "subscription.authenticated");
+  await run(recoverPayments());
+  assert.equal((await item.billing()).renewal?.state, "cancelled");
+  await assert.rejects(run(beginRenewal(item.owner, item.quote.id)));
+  assert.equal((await item.account()).includedCuHours, 1100);
+});
+
+test("a mismatched price, merchant or method cannot authorize the paid owner, even after buying an extension", async () => {
+  const item = await purchase("Starter plan");
+  await item.begin();
+  provider.capture(provider.orders.at(-1)!);
+  await item.check();
+  const pack = await purchase(
+    "100 CU-hours",
+    0,
+    "2028-02-15T12:16:00Z",
+    item.owner,
+  );
+  await pack.begin();
+  provider.capture(provider.orders.at(-1)!);
+  await pack.check();
+  assert.equal((await pack.billing()).renewal?.quoteId, item.quote.id);
+  const before = provider.subscriptions.length;
+  await assert.rejects(run(beginRenewal(pack.owner, pack.quote.id)));
+  const begin = (settings = paymentSettings) =>
+    run(beginRenewal(item.owner, item.quote.id), 0, settings);
+  const changed = structuredClone(paymentSettings);
+  changed.rateCard.methods[0]!.maximumRenewalPaise = 100000;
+  await assert.rejects(begin(changed));
+  const plan = provider.plans[0]!;
+  const original = structuredClone(plan);
+  try {
+    for (const fault of [
+      { item: { amount: 100000, currency: "INR" } },
+      { item: { amount: 100001, currency: "USD" } },
+      { period: "weekly" },
+      { interval: 2 },
+      { account_id: "acc_Other" },
+      { mode: "live" },
+    ]) {
+      provider.plans[0] = { ...original, ...fault };
+      await assert.rejects(begin());
+    }
+  } finally {
+    provider.plans[0] = original;
+  }
+  assert.equal(provider.subscriptions.length, before);
+  await begin();
+  const sub = provider.subscriptions.at(-1)!;
+  sub.status = "authenticated";
+  sub.payment_method = "upi";
+  await run(checkRenewal(item.owner, item.quote.id));
+  assert.equal((await item.billing()).renewal?.state, "review");
+  await assert.rejects(begin());
+  assert.equal((await pack.account()).extensions.length, 1);
+  assert.equal((await pack.account()).includedCuHours, 1100);
+});
+
+test("renewal evidence must match the fixed future plan without add-ons, other charges or a conflicting collector", async () => {
+  for (const fault of [
+    "binding",
+    "mode",
+    "start",
+    "plan",
+    "quantity",
+    "cycles",
+    "addon",
+    "charge",
+    "duplicate",
+  ]) {
+    const item = await purchase("Starter plan");
+    await item.begin();
+    provider.capture(provider.orders.at(-1)!);
+    await item.check();
+    const begin = () => run(beginRenewal(item.owner, item.quote.id));
+    provider.faults.loseCreate = true;
+    await assert.rejects(begin());
+    const sub = provider.subscriptions.at(-1)!;
+    sub.status = "authenticated";
+    sub.payment_method = "card";
+    if (fault === "binding") sub.notes.binding = "wrong";
+    if (fault === "mode") sub.notes.mode = "live";
+    if (fault === "start") sub.start_at += 86400;
+    if (fault === "plan")
+      sub.plan_id = paymentSettings.rateCard.plans.Pro.providerPlanId;
+    if (fault === "quantity") sub.quantity = 2;
+    if (fault === "cycles") sub.total_count = 36;
+    if (fault === "addon") Object.assign(sub, { addons: [{ amount: 50000 }] });
+    if (fault === "charge") Object.assign(sub, { paid_count: 1 });
+    if (fault === "duplicate")
+      provider.subscriptions.push({ ...sub, id: "sub_conflicting" });
+    await run(checkRenewal(item.owner, item.quote.id));
+    const expected =
+      fault === "binding" || fault === "plan" ? "unknown" : "review";
+    assert.equal((await item.billing()).renewal?.state, expected, fault);
+    await assert.rejects(begin());
+    assert.equal((await item.account()).includedCuHours, 1100);
+  }
+});
+
+test("a create response alone cannot establish authorization for a new subscription", async () => {
+  const item = await purchase("Starter plan");
+  await item.begin();
+  provider.capture(provider.orders.at(-1)!);
+  await item.check();
+  provider.faults.unexpectedAuthorization = true;
+  try {
+    await assert.rejects(run(beginRenewal(item.owner, item.quote.id)));
+  } finally {
+    delete provider.faults.unexpectedAuthorization;
+  }
+  assert.equal((await item.billing()).renewal?.state, "review");
+  assert.equal((await item.account()).includedCuHours, 1100);
 });

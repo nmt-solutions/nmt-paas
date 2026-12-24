@@ -65,6 +65,8 @@ function Receipt({ quote }: { quote: Quote }) {
           <p>
             {rupees.format(purchase.monthlyPaise / 100)} per month from{" "}
             {utc(quote.periodEnd)}.
+            {purchase.renewalCycles &&
+              ` Up to ${purchase.renewalCycles} monthly payments.`}
           </p>
         </>
       ) : (
@@ -148,8 +150,176 @@ type CheckoutOptions = {
 
 declare global {
   interface Window {
-    Razorpay?: new (options: CheckoutOptions) => { open: () => void };
+    Razorpay?: new (options: CheckoutOptions | RenewalOptions) => {
+      open: () => void;
+    };
   }
+}
+
+type RenewalOptions = {
+  key: string;
+  subscription_id: string;
+  config: {
+    display: {
+      blocks: { renewal: { name: string; instruments: { method: string }[] } };
+      sequence: string[];
+      preferences: { show_default_blocks: false };
+    };
+  };
+  modal: CheckoutOptions["modal"];
+  handler: (reply: {
+    razorpay_subscription_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }) => void;
+};
+
+type OrderReply = Parameters<CheckoutOptions["handler"]>[0];
+type RenewalReply = Parameters<RenewalOptions["handler"]>[0];
+
+async function confirmCheckout(
+  quoteId: string,
+  reply: OrderReply | RenewalReply,
+) {
+  // Send only the signed routing fields. Never forward instrument details.
+  const reference =
+    "razorpay_subscription_id" in reply
+      ? { razorpay_subscription_id: reply.razorpay_subscription_id }
+      : { razorpay_order_id: reply.razorpay_order_id };
+  try {
+    const response = await fetch("/api/payments/checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quoteId,
+        ...reference,
+        razorpay_payment_id: reply.razorpay_payment_id,
+        razorpay_signature: reply.razorpay_signature,
+      }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+const renewalLabels = {
+  incomplete: "Renewal is not set up.",
+  pending: "Authorization incomplete. Your current plan is paid.",
+  unknown: "Authorization incomplete. Checking renewal setup.",
+  authorized: "Renewal authorized.",
+  cancelled: "Renewal cancelled. Your current plan is paid.",
+  review: "Renewal needs review. Your current plan is paid.",
+};
+
+function MonthlyRenewal({
+  renewal,
+  refresh,
+  script,
+}: {
+  renewal: NonNullable<Billing["renewal"]>;
+  refresh: () => Promise<void>;
+  script: "loading" | "failed" | "ready";
+}) {
+  const trpc = useTRPC();
+  const { state, quoteId, available } = renewal;
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const check = useMutation(
+    trpc.account.checkRenewal.mutationOptions({ onSettled: refresh }),
+  );
+  const begin = useMutation(
+    trpc.account.beginRenewal.mutationOptions({
+      onSuccess: ({ key, subscriptionId, methods }) => {
+        if (!window.Razorpay) return;
+        setUnconfirmed(false);
+        new window.Razorpay({
+          key,
+          subscription_id: subscriptionId,
+          config: {
+            display: {
+              blocks: {
+                renewal: {
+                  name: "Monthly renewal",
+                  instruments: methods.map((method) => ({ method })),
+                },
+              },
+              sequence: ["block.renewal"],
+              preferences: { show_default_blocks: false },
+            },
+          },
+          modal: { ondismiss: () => check.mutate({ quoteId }) },
+          handler: async (reply: RenewalReply) => {
+            const confirmed = await confirmCheckout(quoteId, reply);
+            setUnconfirmed(!confirmed);
+            await refresh();
+          },
+        }).open();
+      },
+      onSettled: refresh,
+    }),
+  );
+  const canOpen = available && (state === "incomplete" || state === "pending");
+  const canCheck =
+    available &&
+    (state === "pending" || state === "unknown" || state === "authorized");
+  const busy = check.isPending || begin.isPending;
+  return (
+    <section
+      aria-labelledby="renewal-title"
+      className="mb-3 space-y-1 border-b pb-3 tabular-nums"
+    >
+      <h4 id="renewal-title" className="font-semibold">
+        Monthly renewal
+      </h4>
+      <p role="status">{renewalLabels[state]}</p>
+      <p>
+        {rupees.format(renewal.monthlyPaise / 100)} per month from{" "}
+        {utc(renewal.startsAt)}.
+      </p>
+      <p className="text-muted-foreground">
+        {renewal.monthlyCuHours.toLocaleString("en-GB")} CU-hours per month.
+        {renewal.cycles && ` Up to ${renewal.cycles} monthly payments.`}
+      </p>
+      {!available && <p>Renewal setup unavailable.</p>}
+      {canOpen && script === "failed" && (
+        <p role="alert">
+          Reload to authorize renewal. Your current plan is paid.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2 pt-1">
+        {canOpen && (
+          <Button
+            size="sm"
+            disabled={script !== "ready" || busy}
+            onClick={() => begin.mutate({ quoteId })}
+          >
+            {state === "pending" ? "Resume authorization" : "Authorize renewal"}
+          </Button>
+        )}
+        {canCheck && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              setUnconfirmed(false);
+              begin.reset();
+              check.mutate({ quoteId });
+            }}
+          >
+            Check renewal
+          </Button>
+        )}
+      </div>
+      {(canOpen || canCheck) &&
+        state !== "authorized" &&
+        (begin.isError || check.isError || unconfirmed) && (
+          <p role="alert">
+            We couldn’t confirm renewal. Your current plan is paid.
+          </p>
+        )}
+    </section>
+  );
 }
 
 export function Quotes() {
@@ -171,7 +341,13 @@ export function Quotes() {
           return 5000;
         }
         const current = state.data?.quote;
-        return current ? Math.min(current.validForMs, 15_000) : false;
+        const renewal = state.data?.renewal;
+        const interval =
+          renewal && ["pending", "unknown"].includes(renewal.state)
+            ? 5000
+            : 15000;
+        if (current) return Math.min(current.validForMs, interval);
+        return renewal ? interval : false;
       },
     }),
   );
@@ -192,7 +368,9 @@ export function Quotes() {
   const check = useMutation(
     trpc.account.checkPayment.mutationOptions({ onSettled: refresh }),
   );
-  const [ready, setReady] = useState(false);
+  const [script, setScript] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
   const [unavailableQuoteId, setUnavailableQuoteId] = useState<string>();
   const checkout = useMutation(
     trpc.account.checkout.mutationOptions({
@@ -203,22 +381,9 @@ export function Quotes() {
           amount,
           order_id: orderId,
           currency: "INR",
-          handler: async (reply) => {
-            try {
-              const response = await fetch("/api/payments/checkout", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  quoteId,
-                  razorpay_order_id: reply.razorpay_order_id,
-                  razorpay_payment_id: reply.razorpay_payment_id,
-                  razorpay_signature: reply.razorpay_signature,
-                }),
-              });
-              setUnavailableQuoteId(response.ok ? undefined : quoteId);
-            } catch {
-              setUnavailableQuoteId(quoteId);
-            }
+          handler: async (reply: OrderReply) => {
+            const confirmed = await confirmCheckout(quoteId, reply);
+            setUnavailableQuoteId(confirmed ? undefined : quoteId);
             await refresh();
           },
           modal: { ondismiss: () => void billing.refetch() },
@@ -236,7 +401,7 @@ export function Quotes() {
       <p role="alert">Quotes are unavailable. Refresh Account to try again.</p>
     );
   }
-  const { offers, checkoutReason, quote, payment } = billing.data;
+  const { offers, checkoutReason, quote, payment, renewal } = billing.data;
   const selection =
     offers.find((offer) => offer.offerKey === (selected || quote?.offerKey)) ??
     offers[0];
@@ -251,8 +416,20 @@ export function Quotes() {
     (payment?.quoteId !== quote.id ||
       payment.state === "pending" ||
       payment.state === "failed");
+  const needsScript =
+    !checkoutReason &&
+    ((canCheckout && quote.immediatePaise >= 100) ||
+      (renewal?.available &&
+        ["incomplete", "pending"].includes(renewal.state)));
   return (
     <div className="mt-2">
+      {needsScript && (
+        <Script
+          src="https://checkout.razorpay.com/v1/checkout.js"
+          onReady={() => setScript("ready")}
+          onError={() => setScript("failed")}
+        />
+      )}
       {payment && (
         <div className="mb-3 space-y-1 border-y py-3">
           <p className="font-medium" role="status">
@@ -267,7 +444,10 @@ export function Quotes() {
           </p>
           {payment.state === "granted" &&
             payment.terms.purchase.kind === "plan" && (
-              <p>Renewal is not set up.</p>
+              <p>
+                {computeHours(payment.terms.totalIncludedMilliCuMs)} included
+                CU-hours until {utc(payment.terms.periodEnd)}.
+              </p>
             )}
           {["unknown", "authorized", "review", "disputed", "refunded"].includes(
             payment.state,
@@ -288,6 +468,14 @@ export function Quotes() {
               <p role="alert">Payment check unavailable. Try again shortly.</p>
             )}
         </div>
+      )}
+      {renewal && (
+        <MonthlyRenewal
+          key={renewal.quoteId}
+          renewal={renewal}
+          refresh={refresh}
+          script={script}
+        />
       )}
       {billing.data.previousPayments.length > 0 && (
         <details className="mb-3">
@@ -365,16 +553,11 @@ export function Quotes() {
           <p>Below the ₹1 payment minimum.</p>
         ) : (
           <>
-            <Script
-              src="https://checkout.razorpay.com/v1/checkout.js"
-              onReady={() => setReady(true)}
-              onError={() => setUnavailableQuoteId(quote.id)}
-            />
             <Button
               size="sm"
               className="mt-3"
               disabled={
-                !ready ||
+                script !== "ready" ||
                 checkout.isPending ||
                 review.isPending ||
                 check.isPending
@@ -389,6 +572,7 @@ export function Quotes() {
       {!checkoutReason &&
         canCheckout &&
         ((checkout.isError && checkout.variables.quoteId === quote.id) ||
+          script === "failed" ||
           unavailableQuoteId === quote.id) && (
           <p role="alert">
             Checkout unavailable. Check payment status before trying again.

@@ -5,6 +5,7 @@ import { quotePrices } from "./quote-prices";
 
 const paymentSettings = {
   ...quotePrices,
+  rateCard: { ...quotePrices.rateCard, renewalCycles: 12 },
   merchantApproved: true,
   checkout: { mode: "test", merchantId: "acc_Disposable", verified: true },
 };
@@ -35,6 +36,22 @@ type Payment = {
   created_at: number;
 };
 
+type Subscription = {
+  id: string;
+  entity: "subscription";
+  paid_count: number;
+  plan_id: string;
+  notes: Record<string, string>;
+  status: string;
+  payment_method?: string;
+  total_count: number;
+  quantity: number;
+  start_at: number;
+  expire_by: number;
+  customer_notify: boolean;
+  created_at: number;
+};
+
 export async function razorpayFixture() {
   const key = "rzp_test_" + randomBytes(10).toString("hex");
   const secret = randomBytes(32).toString("hex");
@@ -42,10 +59,19 @@ export async function razorpayFixture() {
   const faults: {
     loseCreate: boolean;
     offline: boolean;
+    unexpectedAuthorization?: boolean;
     beforeReply?: () => Promise<void>;
   } = { loseCreate: false, offline: false };
   const orders: Order[] = [];
   const payments: Payment[] = [];
+  const subscriptions: Subscription[] = [];
+  const plans = Object.values(quotePrices.rateCard.plans).map((price) => ({
+    id: price.providerPlanId,
+    entity: "plan",
+    period: "monthly",
+    interval: 1,
+    item: { amount: price.monthlyPaise, currency: "INR" },
+  }));
   const clock = {
     fixed: 0,
     get seconds() {
@@ -83,6 +109,67 @@ export async function razorpayFixture() {
     }
     const url = new URL(request.url!, "http://127.0.0.1");
     response.setHeader("Content-Type", "application/json");
+    if (request.method === "GET") {
+      if (url.pathname === "/v1/subscriptions") {
+        const query = url.searchParams;
+        const skip = Number(query.get("skip"));
+        const items = subscriptions
+          .filter(
+            (item) =>
+              item.plan_id === query.get("plan_id") &&
+              item.created_at >= Number(query.get("from")) &&
+              item.created_at <= Number(query.get("to")),
+          )
+          .slice(skip, skip + Number(query.get("count")));
+        response.end(
+          JSON.stringify({ entity: "collection", count: items.length, items }),
+        );
+        return;
+      }
+      const plan = plans.find(
+        (item) => url.pathname === "/v1/plans/" + item.id,
+      );
+      const subscription = subscriptions.find(
+        (item) => url.pathname === "/v1/subscriptions/" + item.id,
+      );
+      if (plan || subscription) {
+        const body = JSON.stringify(plan ?? subscription);
+        if (subscription) await faults.beforeReply?.();
+        response.end(body);
+        return;
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/v1/subscriptions") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const subscription: Subscription = {
+        ...data,
+        entity: "subscription",
+        paid_count: 0,
+        id: "sub_" + randomBytes(9).toString("hex"),
+        status: "created",
+        created_at: clock.seconds,
+      };
+      subscriptions.push(subscription);
+      if (faults.unexpectedAuthorization) {
+        response.end(
+          JSON.stringify({
+            ...subscription,
+            status: "authenticated",
+            payment_method: "card",
+          }),
+        );
+        return;
+      }
+      if (faults.loseCreate) {
+        faults.loseCreate = false;
+        response.destroy();
+        return;
+      }
+      response.end(JSON.stringify(subscription));
+      return;
+    }
     if (request.method === "POST" && url.pathname === "/v1/orders") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -144,12 +231,14 @@ export async function razorpayFixture() {
       checkout: { ...paymentSettings.checkout, loopbackPort: address.port },
     },
     orders,
+    subscriptions,
+    plans,
     capture,
     payments,
     clock,
     faults,
     event(
-      payment: Payment,
+      payment: Payment | Subscription,
       event = "payment.captured",
       id = randomBytes(10).toString("hex"),
       merchantId = paymentSettings.checkout.merchantId,
@@ -161,7 +250,7 @@ export async function razorpayFixture() {
           account_id: merchantId,
           created_at: clock.seconds,
           payload: {
-            payment: { entity: payment },
+            [payment.entity]: { entity: payment },
             ...(event.startsWith("refund.") && {
               refund: { entity: { payment_id: payment.id } },
             }),
@@ -182,6 +271,16 @@ export async function razorpayFixture() {
             .update(data)
             .digest("hex"),
         },
+      };
+    },
+    renewalCallback(subscription: Subscription) {
+      const payment = "pay_" + randomBytes(9).toString("hex");
+      return {
+        razorpay_subscription_id: subscription.id,
+        razorpay_payment_id: payment,
+        razorpay_signature: createHmac("sha256", secret)
+          .update(payment + "|" + subscription.id)
+          .digest("hex"),
       };
     },
     callback(payment: Payment) {

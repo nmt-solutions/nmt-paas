@@ -9,7 +9,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import type { AccountQuotes, PaymentOrders } from "@repo/database/schema";
-import type { CheckoutBinding } from "./account-quotes";
+import type { CheckoutBinding, renewalOffer } from "./account-quotes";
 
 export type Intent = {
   quote: typeof AccountQuotes.$inferSelect;
@@ -18,6 +18,11 @@ export type Intent = {
 
 export class PaymentUnavailable extends Schema.TaggedError<PaymentUnavailable>()(
   "PaymentUnavailable",
+  {},
+) {}
+
+export class PaymentRejected extends Schema.TaggedError<PaymentRejected>()(
+  "PaymentRejected",
   {},
 ) {}
 
@@ -68,7 +73,7 @@ const payments = Schema.Struct({
   items: Schema.Array(payment),
 }).check(Schema.makeFilter((result) => result.count === result.items.length));
 
-function binding({ quote, order }: Intent) {
+export function binding({ quote, order }: Intent) {
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -80,6 +85,48 @@ function binding({ quote, order }: Intent) {
     )
     .digest("hex");
 }
+
+const plan = Schema.Struct({
+  entity: Schema.Literal("plan"),
+  account_id: Schema.optionalKey(Schema.String),
+  mode: Schema.optionalKey(Schema.String),
+  id: Schema.String,
+  period: Schema.Literal("monthly"),
+  interval: Schema.Literal(1),
+  item: Schema.Struct({ amount: Schema.Int, currency: Schema.Literal("INR") }),
+});
+export const subscriptionId = Schema.String.check(
+  Schema.isPattern(/^sub_[a-zA-Z0-9]{1,64}$/),
+);
+const subscription = Schema.Struct({
+  entity: Schema.Literal("subscription"),
+  id: subscriptionId,
+  plan_id: Schema.String,
+  quantity: Schema.Int,
+  total_count: Schema.Int,
+  start_at: Schema.Int,
+  expire_by: Schema.Int,
+  status: Schema.String,
+  notes: Schema.Struct({ binding: Schema.String, mode: Schema.String }),
+  mode: Schema.optionalKey(Schema.String),
+  account_id: Schema.optionalKey(Schema.String),
+  payment_method: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  has_scheduled_changes: Schema.optionalKey(Schema.Boolean),
+  offer_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  addons: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))),
+  paid_count: Schema.optionalKey(Schema.Int),
+  created_at: Schema.Int,
+});
+export type ProviderSubscription = typeof subscription.Type;
+type RenewalOffer = NonNullable<ReturnType<typeof renewalOffer>>;
+const listedSubscriptions = Schema.Struct({
+  entity: Schema.Literal("collection"),
+  count: Schema.Int,
+  items: Schema.Array(
+    Schema.Struct({ id: subscriptionId, notes: Schema.Unknown }),
+  ),
+}).check(Schema.makeFilter((page) => page.count === page.items.length));
+const subscriptionNotes = Schema.Struct({ binding: Schema.String });
 
 export type ProviderOrder = typeof order.Type;
 export type ProviderPayment = typeof payment.Type;
@@ -113,6 +160,7 @@ export function signedBy(
 
 export const razorpay = Effect.fn("razorpay")(function* ({
   mode,
+  merchantId,
   loopbackPort,
 }: CheckoutBinding) {
   const key = process.env.RAZORPAY_KEY_ID;
@@ -148,6 +196,76 @@ export const razorpay = Effect.fn("razorpay")(function* ({
   }
   return {
     key,
+    verifyPlan: Effect.fn("verifyPlan")(function* (offer: RenewalOffer) {
+      const observed = yield* send(
+        HttpClientRequest.get("/plans/" + offer.planId),
+        plan,
+      );
+      if (
+        observed.id !== offer.planId ||
+        observed.item.amount !== offer.amount ||
+        (observed.mode !== undefined && observed.mode !== mode) ||
+        (observed.account_id !== undefined &&
+          observed.account_id !== merchantId)
+      ) {
+        return yield* new PaymentUnavailable();
+      }
+    }),
+    createSubscription(intent: Intent, offer: RenewalOffer) {
+      const request = HttpClientRequest.post("/subscriptions").pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          plan_id: offer.planId,
+          total_count: offer.cycles,
+          quantity: 1,
+          customer_notify: false,
+          start_at: offer.start,
+          expire_by: offer.start,
+          notes: { binding: binding(intent), mode },
+        }),
+      );
+      return send(request, subscription);
+    },
+    fetchSubscription(id: string) {
+      return send(HttpClientRequest.get("/subscriptions/" + id), subscription);
+    },
+    findSubscription: Effect.fn("findSubscription")(function* (
+      intent: Intent,
+      offer: RenewalOffer,
+      from: number,
+    ) {
+      // Razorpay has no subscription receipt lookup. Search the creation
+      // window by plan, then match our opaque binding across complete pages.
+      const expected = binding(intent);
+      const matches = new Set<string>();
+      for (let skip = 0; skip < 1000; skip += 100) {
+        const request = HttpClientRequest.get("/subscriptions").pipe(
+          HttpClientRequest.setUrlParams({
+            plan_id: offer.planId,
+            from,
+            to: from + 300,
+            count: 100,
+            skip,
+          }),
+        );
+        const page = yield* send(request, listedSubscriptions);
+        for (const item of page.items) {
+          if (
+            Schema.is(subscriptionNotes)(item.notes) &&
+            item.notes.binding === expected
+          ) {
+            matches.add(item.id);
+          }
+        }
+        if (matches.size > 1) return "review";
+        if (page.count < 100) return [...matches][0];
+      }
+      // Never bind a result from an incomplete scan.
+      return "review";
+    }),
+    verifySubscription(id: string, payment: string, signature: string) {
+      // Subscription Checkout signs the payment first, unlike Orders.
+      return signedBy(Buffer.from(payment + "|" + id), signature, secret);
+    },
     verifyCheckout(orderId: string, paymentId: string, signature: string) {
       return signedBy(
         Buffer.from(orderId + "|" + paymentId),
