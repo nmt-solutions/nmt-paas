@@ -52,6 +52,7 @@ import {
   type PostgresReview,
 } from "./postgres-admission";
 import { initialEngine } from "./postgres-provision";
+import { claimUpgradeBackup, sourceOf } from "./postgres-backups";
 import {
   eligibleRange,
   resolvePostgresSize,
@@ -768,13 +769,20 @@ async function preparePostgresResize(
       run.postgresGrant !== restore.grant
     )
       throw new ProjectUnavailable();
-    const backup = await selectedBackup(
-      tx,
-      { ...request, executionId: run.executionId, volumeId: run.volumeId },
-      account.plan,
-      selected,
+    const source = sourceOf(
+      { ...request, executionId: run.executionId },
+      run.volumeId,
     );
-    if (restore.capture && !backup.canCapture) throw new SizeUnavailable();
+    const backup = await selectedBackup(tx, source, account.plan, selected);
+    if (restore.capture) {
+      if (!backup.capture) throw new SizeUnavailable();
+      await claimUpgradeBackup(
+        tx,
+        source,
+        selected.submissionId,
+        backup.capture,
+      );
+    }
     if (
       selected.upgrade &&
       !restore.capture &&

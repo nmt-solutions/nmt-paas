@@ -14,6 +14,7 @@ import {
 } from "@repo/database/schema";
 import {
   backupInProgress,
+  backupSubmission,
   historyInventory,
   historySettings,
   inventory,
@@ -123,8 +124,10 @@ export async function selectedBackup(
     .digest("hex");
   if (selection.digest && digest !== selection.digest)
     throw new SecretError({ status: 409 });
-  const canCapture = view.usage.bytes < view.policy.limit;
-  return { point, manifest: point.manifest, digest, chain, canCapture };
+  const capture = view.policy.canCapture
+    ? { createdAt: view.usage.now, expiresAt: view.policy.expiresAt }
+    : undefined;
+  return { point, manifest: point.manifest, digest, chain, capture };
 }
 
 export async function requestRestore(
@@ -152,13 +155,18 @@ export async function requestRestore(
   }
   if (checkingBackup(run) || run.pending || run.stopRequested)
     throw new SecretError({ status: 409 });
-  const { point, digest, canCapture } = await selectedBackup(
+  const { point, digest, capture } = await selectedBackup(
     tx,
     source,
     plan,
     input,
   );
-  if (input.upgrade && !canCapture) throw new SecretError({ status: 409 });
+  if (
+    input.upgrade &&
+    (!capture ||
+      (await backupSubmission(tx, source.ownerId, input.submissionId)))
+  )
+    throw new SecretError({ status: 409 });
   const restore: PostgresRestore = {
     upgrade: input.upgrade,
     reviewedBackupId: input.upgrade ? point.id : undefined,

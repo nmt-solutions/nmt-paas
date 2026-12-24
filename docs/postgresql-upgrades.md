@@ -64,7 +64,11 @@ The operation uses the existing execution JSON and backup ledger.
 The service, production environment, execution, request, prerequisite
 backup and both pins bind the confirmation. The broker rechecks the
 encrypted prerequisite, independent keys, both SQL credentials, size,
-shared allowance and capacity before interrupting connections. It blocks
+shared allowance and capacity before interrupting connections. It claims
+the backup request ID and pauses connections in the same transaction.
+If even the smallest encrypted object cannot fit, the upgrade stays
+unavailable. The exact size is checked again once the copy is compressed.
+The broker blocks
 gateway admission, sets the dedicated database connection limit to zero
 and commits a protected operation marker. It terminates consumer sessions,
 checks for outstanding sessions, prepared transactions and unlogged data,

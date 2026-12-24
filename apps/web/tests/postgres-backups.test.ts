@@ -61,6 +61,22 @@ test("a full account can recheck a newer backup before expiring an older one", (
     policy.recheckForExpiry([{ ...newer, expiresAt: 100 }, oldest]),
     "new",
   );
+  // A nonce and tag alone use 28 bytes. Without room for a payload,
+  // recheck an existing copy instead of trying to write a new one.
+  const nearlyFull = backupPolicy("Free", 100, {
+    bytes: policy.limit - 28,
+    snapshots: 0,
+  });
+  assert.equal(nearlyFull.canSnapshot, false);
+  assert.equal(
+    nearlyFull.recheckForExpiry([{ ...newer, expiresAt: 100 }, oldest]),
+    "new",
+  );
+  assert.equal(
+    backupPolicy("Free", 100, { bytes: policy.limit - 29, snapshots: 0 })
+      .canSnapshot,
+    true,
+  );
   assert.equal(policy.recheckForExpiry([oldest]), undefined);
   assert.equal(
     policy.recheckForExpiry([newer, { ...oldest, pinned: true }]),

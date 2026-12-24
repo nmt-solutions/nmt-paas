@@ -34,6 +34,8 @@ const chunkSize = 8 * 1024 * 1024;
 const overhead = 12 + 16;
 const parts = (length: number) => Math.ceil(length / chunkSize);
 const storedBytes = (length: number) => length + overhead * parts(length);
+// Even the smallest nonempty archive needs a nonce and an authentication tag.
+export const minimumArchiveBytes = storedBytes(1);
 const hash = (value: string | Buffer) =>
   createHash("sha256").update(value).digest("hex");
 

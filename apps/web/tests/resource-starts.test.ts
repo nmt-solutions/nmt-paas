@@ -1140,8 +1140,71 @@ async function restorableDatabase(t: TestContext) {
   const submit = (submissionId: string, backupId: string) =>
     request({ action: "restore", submissionId, backupId });
   await observeReadyDatabases(scope.requestId);
-  return { scope, volumeId, pg, node, points, submit, request };
+  return { scope, image, volumeId, pg, node, points, submit, request };
 }
+
+async function upgradeCandidate(t: TestContext) {
+  const { scope, image, points, pg } = await restorableDatabase(t);
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  const { postgresAccess } = await import("../src/services/postgres");
+  const { SecretCustody } = await import("../src/services/secret-custody");
+  // Model an existing volume from the previous catalog. Only the browser
+  // fixture boots the two engines and exercises the actual handoff.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{postgres,version}', '"18.4"')
+     WHERE "requestId"=$1`,
+    [scope.requestId],
+  );
+  const upgrade = {
+    from: { version: "18.4", image },
+    to: { version: "18.6", image: "sha256:" + "9".repeat(64) },
+  };
+  const submit = (submissionId: string) =>
+    Effect.runPromise(
+      postgresAccess(scope, {
+        ...scope,
+        action: "upgrade",
+        submissionId,
+        backupId: points[0]!,
+        upgrade,
+      }).pipe(
+        Effect.provideService(PostgresAdmission, {
+          image: upgrade.to.image,
+          backups: true,
+          upgrade,
+        }),
+        Effect.provide(SecretCustody.layer),
+        Effect.catchTag("SecretError", (error) => Effect.succeed(error.status)),
+      ),
+    );
+  return { pg, submit, otherPoint: points[1]! };
+}
+
+test("an upgrade cannot reuse another backup's submission ID", async (t) => {
+  const { pg, submit, otherPoint } = await upgradeCandidate(t);
+  const id = randomUUID();
+  await db.query('UPDATE "PostgresBackups" SET "submissionId"=$1 WHERE id=$2', [
+    id,
+    otherPoint,
+  ]);
+  assert.equal(await submit(id), 409);
+  assert.equal((await pg.read())?.execution?.restore, undefined);
+  assert.deepEqual(await submit(randomUUID()), { accepted: true });
+});
+
+test("an upgrade with one backup byte left keeps the writer available", async (t) => {
+  const { pg, submit, otherPoint } = await upgradeCandidate(t);
+  const { planTerms } = await import("../src/services/platform-catalog");
+  const used = planTerms("Free").maxBackupObjectBytes - 29 - 1;
+  await db.query(
+    `UPDATE "PostgresBackups" SET bytes=$1,
+       manifest=jsonb_set(manifest,'{bytes}',to_jsonb($1::bigint)) WHERE id=$2`,
+    [used, otherPoint],
+  );
+  assert.equal(await submit(randomUUID()), 409);
+  assert.equal((await pg.read())?.execution?.restore, undefined);
+});
 
 test("a restore waits for the current disk's queued snapshot", async (t) => {
   const { request, submit, points, pg, volumeId } = await restorableDatabase(t);

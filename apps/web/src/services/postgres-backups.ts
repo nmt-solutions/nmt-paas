@@ -299,7 +299,7 @@ export async function backupView(
   );
   let failure = lastFailure ?? null;
   if (!failure && incomplete) failure = "archive";
-  if (usage.bytes >= policy.limit) failure = "space";
+  if (!policy.canCapture) failure = "space";
   return {
     history: await historyView(tx, source, view, ready),
     bytes: usage.bytes,
@@ -308,6 +308,7 @@ export async function backupView(
     snapshots: usage.snapshots,
     intervalHours: policy.interval / 3_600_000,
     days: policy.days,
+    canCapture: policy.canCapture,
     canSnapshot: ready && policy.canSnapshot && !pending,
     canCheck: ready && !pending,
     failure,
@@ -323,6 +324,42 @@ export async function backupView(
       }),
     ),
   };
+}
+
+export async function backupSubmission(
+  tx: Tx,
+  ownerId: string,
+  submissionId: string,
+) {
+  const [prior] = await tx
+    .select()
+    .from(backups)
+    .where(
+      and(eq(backups.ownerId, ownerId), eq(backups.submissionId, submissionId)),
+    );
+  return prior;
+}
+
+// Claim the owner-wide ID in the same transaction that pauses connections.
+// An interrupted claim is handled by the broker's normal writing recovery.
+export async function claimUpgradeBackup(
+  tx: Tx,
+  source: Source,
+  submissionId: string,
+  schedule: Pick<Backup, "createdAt" | "expiresAt">,
+) {
+  const [created] = await tx
+    .insert(backups)
+    .values({
+      ...source,
+      ...schedule,
+      submissionId,
+      kind: "scheduled",
+      state: "writing",
+    })
+    .onConflictDoNothing()
+    .returning({ id: backups.id });
+  if (!created) throw new SecretError({ status: 409 });
 }
 
 export async function requestBackup(
@@ -347,15 +384,7 @@ export async function requestBackup(
       .where(and(owned, eq(backups.id, point.id)));
     return { id: point.id };
   }
-  const [prior] = await tx
-    .select()
-    .from(backups)
-    .where(
-      and(
-        eq(backups.ownerId, source.ownerId),
-        eq(backups.submissionId, input.submissionId),
-      ),
-    );
+  const prior = await backupSubmission(tx, source.ownerId, input.submissionId);
   if (prior) {
     if (
       prior.kind !== "manual" ||

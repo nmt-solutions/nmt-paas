@@ -1,5 +1,6 @@
 import "server-only";
 import type { PostgresBackups } from "@repo/database/schema";
+import { minimumArchiveBytes } from "./backup-objects";
 import { planTerms } from "./platform-catalog";
 
 type RetainedPoint = Pick<
@@ -16,6 +17,7 @@ export function backupPolicy(
   const limit = terms.maxBackupObjectBytes;
   const slots = terms.postgresql.maxManualSnapshots;
   const interval = terms.backupIntervalSeconds * 1000;
+  const canCapture = usage.bytes <= limit - minimumArchiveBytes;
 
   function canExpire(
     point: Pick<RetainedPoint, "expiresAt" | "pinned">,
@@ -30,7 +32,8 @@ export function backupPolicy(
     interval,
     days: terms.backupRetentionDays,
     expiresAt: now + terms.backupRetentionDays * 86_400_000,
-    canSnapshot: usage.snapshots < slots && usage.bytes < limit,
+    canCapture,
+    canSnapshot: usage.snapshots < slots && canCapture,
     canStore(bytes: number) {
       return (
         Number.isSafeInteger(bytes) && bytes > 0 && usage.bytes <= limit - bytes
@@ -47,8 +50,7 @@ export function backupPolicy(
       // suspension. Keep the newest readable one until a new upload fits.
       const newer = points.find(
         (point) =>
-          point.state === "verified" &&
-          (point.expiresAt > now || usage.bytes >= limit),
+          point.state === "verified" && (point.expiresAt > now || !canCapture),
       );
       if (!newer) return;
       const expired = points.some(

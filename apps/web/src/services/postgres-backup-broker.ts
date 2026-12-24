@@ -196,7 +196,7 @@ function claim(attachment: Attachment) {
     );
     const attempt = items.find((item) => item.kind === "scheduled");
     if (
-      usage.bytes >= policy.limit ||
+      !policy.canCapture ||
       !policy.due(scheduled?.createdAt) ||
       (attempt && usage.now - attempt.createdAt < 60_000)
     )
@@ -523,28 +523,25 @@ export const captureUpgrade = Effect.fn("capturePostgresUpgrade")(function* (
   submissionId: string,
 ) {
   const point = yield* Effect.tryPromise(() =>
-    locked(attachment, async (tx, view, run) => {
+    locked(attachment, async (_tx, view, run) => {
       const choice = run.postgresRestore;
       if (
         choice?.state !== "capturing" ||
         !choice.upgrade ||
         choice.submissionId !== submissionId ||
-        view.usage.bytes >= view.policy.limit
+        !view.policy.canCapture
       )
         throw new Error("Upgrade capture unavailable");
-      const [created] = await tx
-        .insert(backups)
-        .values({
-          ...attachment.source,
-          submissionId,
-          kind: "scheduled",
-          state: "writing",
-          createdAt: view.usage.now,
-          expiresAt: view.policy.expiresAt,
-        })
-        .returning();
-      if (!created) throw new Error("Missing backup reservation");
-      return created;
+      const reserved = view.items.find(
+        (item) =>
+          item.submissionId === submissionId &&
+          item.kind === "scheduled" &&
+          item.state === "writing" &&
+          item.requestId === attachment.source.requestId &&
+          item.executionId === attachment.source.executionId,
+      );
+      if (!reserved) throw new Error("Missing backup reservation");
+      return reserved;
     }),
   );
   yield* transfer(attachment, point);

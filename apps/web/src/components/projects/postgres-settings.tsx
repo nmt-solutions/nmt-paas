@@ -859,7 +859,7 @@ function DatabaseStatus({ target, refresh }: DatabaseProps) {
   const policy = data;
   const point =
     policy.backups?.canCheck &&
-    policy.backups.bytes < policy.backups.limit &&
+    policy.backups.canCapture &&
     !policy.backups.history.pending
       ? policy.backups.points.find((item) => item.state === "verified")
       : undefined;

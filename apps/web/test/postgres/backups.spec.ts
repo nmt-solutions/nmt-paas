@@ -102,13 +102,32 @@ test("an owner keeps an encrypted, recoverable snapshot of committed rows", asyn
   await expect(exactBytes).toBeHidden();
   await storage.click();
   await expect(exactBytes).toBeVisible();
+  const full = dialog.getByText(/Backup space full/);
+  await expect(full).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Create snapshot" }),
+  ).toBeDisabled();
+  expect(
+    (
+      await command({ action: "snapshot", submissionId: randomUUID() })
+    ).status(),
+  ).toBe(409);
+  expect([...bucket.objects.keys()]).toEqual(original);
+
+  // One small encrypted object could now fit. Only one request may claim
+  // the slot, and the real compressed base must still fail the byte check.
+  await db.query(
+    `UPDATE "PostgresBackups" SET bytes=$2::bigint,
+       manifest=jsonb_build_object('bytes',$2::bigint) WHERE id=$1`,
+    [retained, 8_000_000_000 - firstBytes - 1024],
+  );
+  await expect(full).toHaveCount(0);
   const replies = await Promise.all(
     [randomUUID(), randomUUID()].map((submissionId) =>
       command({ action: "snapshot", submissionId }),
     ),
   );
   expect(replies.map((reply) => reply.status()).sort()).toEqual([200, 409]);
-  const full = dialog.getByText(/Backup space full/);
   await expect(full).toBeVisible({ timeout: 30_000 });
   await reload();
   await expect(full).toBeVisible();

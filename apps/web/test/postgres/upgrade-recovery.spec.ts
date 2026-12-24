@@ -84,6 +84,11 @@ test("an interrupted engine change recovers only the original writer and its lat
   await expect(
     dialog.getByRole("button", { name: "Upgrade to 18.6" }),
   ).toHaveCount(0);
+  await accountForBackup(view.backups.limit - 1);
+  expect((await command(input)).status()).toBe(409);
+  expect((await client.query("SELECT id FROM records")).rows).toEqual([
+    { id: 1 },
+  ]);
   await accountForBackup(point.bytes);
   const hold = randomUUID();
   await db.query(
