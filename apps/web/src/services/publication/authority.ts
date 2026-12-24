@@ -9,6 +9,7 @@ import { database } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
+  UserAccounts,
   ResourceStarts as starts,
   WorkloadNodes,
   type SourceRelease,
@@ -114,18 +115,33 @@ export async function currentBuild(
   if (!timing?.valid) throw denied();
 
   return {
+    service,
+    plan: row.plan,
     source: service.source,
     release,
     proof,
     run,
     async inputs() {
+      // A job report carries plan-specific time, size and serialization
+      // limits. Recheck that plan at handoff, publication and receipt.
+      if (service.kind === "job") {
+        const [account] = await tx
+          .select({ plan: UserAccounts.plan })
+          .from(UserAccounts)
+          .where(eq(UserAccounts.ownerId, target.ownerId))
+          .for("share");
+        if (account?.plan !== row.plan) throw denied();
+      }
       const actual = await buildInputs(tx, target);
       if (!isDeepStrictEqual(actual, release.buildInputs)) throw denied();
       return actual;
     },
     async save(
       outcome: Provenance["outcome"],
-      extra?: Pick<Provenance, "archive" | "receipt">,
+      extra?: Pick<
+        Provenance,
+        "archive" | "receipt" | "registration" | "taskProblem"
+      >,
     ) {
       await tx
         .update(starts)

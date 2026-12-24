@@ -165,6 +165,22 @@ export type Execution = {
   credentialId?: string;
 };
 
+export type TaskRegistration = {
+  rootDirectory: string;
+  maxPayloadBytes: number;
+  maxResultBytes: number;
+  maxCheckpointBytes: number;
+  tasks: {
+    id: string;
+    module: string;
+    exportName: string;
+    hardware: ServiceHardware;
+    serialization: "json";
+    timeoutSeconds: number;
+    retries: 0;
+  }[];
+};
+
 export type SourceRelease = {
   resume?: {
     resize?: boolean;
@@ -191,6 +207,8 @@ export type SourceRelease = {
     warnings: string[];
   };
   provenance?: {
+    registration?: TaskRegistration;
+    taskProblem?: string;
     repository: string;
     branch: string;
     // The selected guest port stays in management during the offline build.

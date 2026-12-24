@@ -1,0 +1,106 @@
+import "server-only";
+import * as Schema from "effect/Schema";
+import type { report } from "@nmt/jobs/contract";
+import type { ServiceHardware, TaskRegistration } from "@repo/database/schema";
+import { planTerms } from "../platform-catalog";
+import { hardwareChoices } from "../hardware-profiles";
+import evidence from "../../config/hardware-evidence.json";
+
+export type JobBuild = {
+  modules: string[];
+  plan: string;
+  hardware: ServiceHardware;
+};
+
+export class TaskProblem extends Schema.TaggedError<TaskProblem>()(
+  "TaskProblem",
+  {
+    message: Schema.String,
+  },
+) {}
+
+const advice = {
+  id: "Use a task ID of up to 128 letters, digits, dots, dashes or underscores. Start with a letter or digit.",
+  handler: "Provide a run function.",
+  resources: "Check the profile, scratch bytes and timeout in seconds.",
+  serialization: "Use JSON for task data.",
+  options:
+    "Check task options. Only id, run, resources and serialization are supported.",
+  import: "Check imports and dependencies. Export a task from @nmt/jobs.",
+};
+
+function invalid(message: string): never {
+  throw new TaskProblem({ message });
+}
+
+// Treat every guest value as untrusted. The guest cannot grant itself
+// hardware, change catalog limits or nominate another service's source.
+export function registerTasks(
+  job: JobBuild,
+  discovery: typeof report.Type | undefined,
+  rootDirectory: string,
+): TaskRegistration {
+  const modules = new Set(job.modules);
+  const unexpected =
+    "Check the task exports and rebuild from the selected source.";
+  if (!discovery) invalid(unexpected);
+  if ("error" in discovery) {
+    if (!modules.has(discovery.module)) invalid(unexpected);
+    invalid(`${discovery.module} · ${advice[discovery.error]}`);
+  }
+  const terms = planTerms(job.plan);
+  const choices = hardwareChoices(terms, "job", evidence);
+  if (!discovery.tasks.length)
+    invalid(
+      "Export a task from @nmt/jobs in the tasks folder under the selected source root.",
+    );
+  const limit = terms.maxTaskDefinitionsPerJobService;
+  if (discovery.tasks.length > limit)
+    invalid(`This plan allows ${limit} tasks per job service.`);
+  const ids = new Map<string, string>();
+  const exports = new Set<string>();
+  const tasks = discovery.tasks.map((task) => {
+    const { module, exportName, id, resources, serialization } = task;
+    const location = module + "#" + exportName;
+    if (!modules.has(module) || exports.has(location)) invalid(unexpected);
+    exports.add(location);
+    const previous = ids.get(id);
+    if (previous)
+      invalid(
+        `Duplicate task ID “${id}” in ${previous} and ${location}. Rename one task.`,
+      );
+    ids.set(id, location);
+    const profile = resources?.profileId ?? job.hardware.profileId;
+    const scratch = resources?.scratchBytes ?? job.hardware.storageBytes;
+    const hardware = choices.find(
+      (size) => size.profileId === profile && size.storageBytes === scratch,
+    );
+    const timeoutSeconds =
+      resources?.timeoutSeconds ?? terms.maxTaskAttemptSeconds;
+    if (!hardware)
+      invalid(
+        `${module} · Choose available hardware and scratch space for ${id}.`,
+      );
+    if (timeoutSeconds > terms.maxTaskAttemptSeconds) {
+      invalid(
+        `${module} · Limit ${id} to ${terms.maxTaskAttemptSeconds} seconds or less.`,
+      );
+    }
+    return {
+      module,
+      exportName,
+      id,
+      serialization,
+      hardware,
+      timeoutSeconds,
+      retries: 0 as const,
+    };
+  });
+  return {
+    rootDirectory,
+    tasks,
+    maxPayloadBytes: terms.maxPayloadBytes,
+    maxResultBytes: terms.maxResultBytes,
+    maxCheckpointBytes: terms.maxCheckpointBytes,
+  };
+}

@@ -8,7 +8,7 @@
     "lint": "turbo run lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "check-types": "turbo run check-types",
-    "test:console": "npm run build --workspace @repo/api-sdk && npm run build --workspace @repo/database && npm run test:console --workspace web",
+    "test:console": "npm run build --workspace @nmt/jobs && npm run build --workspace @repo/api-sdk && npm run build --workspace @repo/database && npm run test:console --workspace web",
     "test:node": "npm run build --workspace @repo/api-sdk && npm run test:node --workspace @repo/api-sdk && npm run test:node --workspace api",
     "test:runtime-logs": "npm run build --workspace @repo/api-sdk && npm run build --workspace @repo/database && npm run test:runtime-logs --workspaces --if-present",
     "test:queue": "turbo run build --filter=api... && node --test tests/queue-compatibility.test.mjs",

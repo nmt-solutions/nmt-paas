@@ -3,6 +3,7 @@ import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import * as Schema from "effect/Schema";
+import { report } from "@nmt/jobs/contract";
 import { readArchive } from "./archive";
 
 const digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/));
@@ -56,7 +57,12 @@ function check(data: Buffer, markers: Buffer[]) {
     throw new SecretDetected();
 }
 
-function json<T>(bytes: Buffer, schema: Schema.Decoder<T>, markers: Buffer[]) {
+function json<T>(
+  bytes: Buffer,
+  schema: Schema.Decoder<T>,
+  markers: Buffer[],
+  strict = false,
+) {
   if (bytes.length > 4194304) reject();
   const parsed: unknown = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(bytes),
@@ -67,7 +73,10 @@ function json<T>(bytes: Buffer, schema: Schema.Decoder<T>, markers: Buffer[]) {
       return value;
     },
   );
-  return Schema.decodeUnknownSync(schema)(parsed);
+  return Schema.decodeUnknownSync(schema)(
+    parsed,
+    strict ? { onExcessProperty: "error" } : {},
+  );
 }
 
 // The collector hands over a frozen private snapshot after excluding guest
@@ -114,6 +123,7 @@ export async function inspectOutput(
   root: string,
   limits: { archiveLimit: number; unpackedLimit: number },
   markers: Buffer[],
+  job = false,
 ) {
   if (!markers.length || markers.some((item) => item.length === 0)) reject();
   if (!(await lstat(root)).isDirectory()) reject();
@@ -148,6 +158,7 @@ export async function inspectOutput(
   const { rootfs } = json(blob(config), imageConfig, markers);
   if (layers.length !== rootfs.diff_ids.length) reject();
   let unpacked = 0;
+  let discovery: typeof report.Type | undefined;
   const layerLinks = new Set<string>();
   for (const [i, layer] of layers.entries()) {
     const bytes = blob(layer);
@@ -167,13 +178,21 @@ export async function inspectOutput(
     )
       reject();
     check(contents, markers);
-    readArchive(contents, layerLinks);
+    const files = readArchive(contents, layerLinks);
+    // Read the final guest step from the same measured layers we publish.
+    // Never follow links, accept an earlier layer or extract onto management.
+    if (job && i === layers.length - 1) {
+      const entry = files.get("nmt/tasks.json");
+      if (!entry || entry.link) reject();
+      discovery = json(entry.data, report, markers, true);
+    }
   }
   // BuildKit can include a Docker compatibility index. Never publish it.
   entries.delete("manifest.json");
   if (entries.size) reject();
   await inspectCache(join(root, "cache"), limits.unpackedLimit, markers);
   return {
+    discovery,
     image: reference.digest,
     bytes: raw.length,
     unpacked,

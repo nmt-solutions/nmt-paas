@@ -18,6 +18,7 @@ import {
   ProjectServices as services,
   Projects,
   ResourceStarts as starts,
+  UserAccounts,
   ServiceOperations as operations,
   type ServiceHardware,
   type SourceRelease,
@@ -26,6 +27,11 @@ import activation from "../config/activation.json";
 import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
+import {
+  jobRegistration,
+  updateTaskSettings,
+  type TaskSettingsChange,
+} from "./job-settings";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { catalog, planTerms } from "./platform-catalog";
 import { resolveSource, SourceUnavailable } from "./production-source";
@@ -104,7 +110,10 @@ function selectedAppPort(service: Service) {
   }
 }
 
-function owned(ownerId: string, target: Target) {
+function owned(
+  ownerId: string,
+  target: Pick<Target, "projectId" | "serviceId">,
+) {
   return and(
     eq(services.projectId, target.projectId),
     eq(services.id, target.serviceId),
@@ -138,9 +147,14 @@ export function runtimeChoice(
   plan: string,
   evidence: unknown,
 ) {
-  return hardwareChoices(planTerms(plan), service.kind, evidence).find((item) =>
-    isDeepStrictEqual(item, service.hardware),
-  );
+  const choices = hardwareChoices(planTerms(plan), service.kind, evidence);
+  if (service.kind === "job" && !service.hardware) {
+    return choices.find(
+      (choice) =>
+        choice.profileId === "free-256" && choice.storageBytes === 256_000_000,
+    );
+  }
+  return choices.find((item) => isDeepStrictEqual(item, service.hardware));
 }
 
 export async function releaseAccess(
@@ -481,8 +495,19 @@ async function reviewRelease(
     eq(starts.serviceId, service.id),
     isNotNull(starts.release),
   );
+  // A prior publication still requires the existing compatibility review
+  // even if its task metadata or independent cleanup evidence is missing.
   const [published] = await tx
-    .select({ release: starts.release })
+    .select({
+      release: starts.release,
+      confirmed: sql<boolean>`
+        ${starts.execution}->>'state' = 'stopped'
+        and ${starts.execution}->>'cleanupReceipt' is not null
+        and ${starts.release}->>'id' = ${starts.requestId}::text
+        and ${starts.release}->'provenance'->>'outcome' = 'published'
+        and ${starts.release}->'provenance'->'receipt' = ${starts.execution}->'publication'
+      `,
+    })
     .from(starts)
     .where(
       and(
@@ -553,6 +578,7 @@ async function reviewRelease(
   return {
     inputs,
     installationId,
+    confirmed: published?.confirmed ? previous : null,
     target,
     apps,
     lifecycle,
@@ -1037,7 +1063,7 @@ function publicationStatus(build: Start) {
     building: "Dependencies checked",
     dependencies: "Dependency scan failed. Check the lockfile and try again.",
     source: "Source archive rejected. Check the source root and links.",
-    access: "Build access changed. Review the source and build secrets.",
+    access: "Build access changed. Review your plan, source and build secrets.",
     secret:
       "Private data found in the image or cache. Remove it and rotate the affected secrets.",
     invalid:
@@ -1047,7 +1073,7 @@ function publicationStatus(build: Start) {
     unconfirmed:
       "Could not confirm the published digest. The service is unchanged.",
     published: "Dependencies, image and cache checked",
-    failed: "Build failed before publication",
+    failed: proof.taskProblem ?? "Build failed before publication",
   };
   const sourceDenied =
     build.state === "rejected" &&
@@ -1165,10 +1191,63 @@ async function pushHistory(
   };
 }
 
+export const changeTaskSettings = Effect.fn("changeTaskSettings")(function* (
+  ownerId: string,
+  input: typeof TaskSettingsChange.Type,
+) {
+  const evidence = yield* RuntimeEvidence;
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const project = await lockProject(tx, ownerId, input.projectId);
+        if (project.environmentId !== input.environmentId)
+          throw new ProjectUnavailable();
+        const { terms } = await lockAccountPlan(tx, ownerId);
+        const [service] = await tx
+          .select()
+          .from(services)
+          .where(and(owned(ownerId, input), eq(services.kind, "job")))
+          .for("update");
+        if (!service) throw new ProjectUnavailable();
+        const review = await reviewRelease(
+          tx,
+          ownerId,
+          project.environmentId,
+          service,
+          input.registrationId,
+        );
+        const registration = await jobRegistration(
+          tx,
+          service,
+          project.environmentId,
+          review.installationId,
+          selection(service),
+          review.confirmed,
+          hardwareChoices(terms, "job", evidence),
+        );
+        if (
+          !registration?.target ||
+          registration.target.registrationId !== input.registrationId ||
+          registration.target.revision !== input.revision
+        ) {
+          throw new ReviewChanged();
+        }
+        await updateTaskSettings(tx, service, registration, input);
+      }),
+    catch: (cause) =>
+      cause instanceof ReviewChanged ||
+      cause instanceof ProjectUnavailable ||
+      cause instanceof SizeUnavailable
+        ? cause
+        : new DefinitionUnavailable(),
+  });
+});
+
 export const releaseStatus = Effect.fn("releaseStatus")(function* (
   ownerId: string,
   input: Target,
 ) {
+  const evidence = yield* RuntimeEvidence;
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
@@ -1178,14 +1257,22 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           .from(services)
           .where(owned(ownerId, input));
         if (!service) throw new ProjectUnavailable();
-        const { proposal, apps, serving, busy, target, lifecycle } =
-          await reviewRelease(
-            tx,
-            ownerId,
-            project.environmentId,
-            service,
-            input.requestId,
-          );
+        const {
+          proposal,
+          apps,
+          serving,
+          busy,
+          target,
+          lifecycle,
+          confirmed,
+          installationId,
+        } = await reviewRelease(
+          tx,
+          ownerId,
+          project.environmentId,
+          service,
+          input.requestId,
+        );
         const build = await latestRelease(tx, target, "build");
         const app =
           build && (service.kind === "frontend" || service.kind === "backend")
@@ -1267,6 +1354,18 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           status = "Resize failed";
         }
         const source = service.source;
+        let hardware = !!service.hardware;
+        let choices: ServiceHardware[] = [];
+        if (service.kind === "job") {
+          const [account] = await tx
+            .select({ plan: UserAccounts.plan })
+            .from(UserAccounts)
+            .where(eq(UserAccounts.ownerId, ownerId));
+          hardware =
+            !!account && !!runtimeChoice(service, account.plan, evidence);
+          if (account)
+            choices = hardwareChoices(planTerms(account.plan), "job", evidence);
+        }
         const history = await pushHistory(
           tx,
           target,
@@ -1314,7 +1413,16 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           selection: selection(service),
           commit: source?.commit,
           provenance,
-          hardware: !!service.hardware,
+          hardware,
+          registration: await jobRegistration(
+            tx,
+            service,
+            project.environmentId,
+            installationId,
+            selection(service),
+            confirmed,
+            choices,
+          ),
           status,
           serving: serving
             ? {

@@ -37,6 +37,7 @@ export async function exportImage(
   root: string,
   message: string,
   leak?: { target: "layer" | "cache" | "config" | "link"; value: Buffer },
+  discovery?: Buffer,
 ) {
   const files: { name: string; content: Buffer }[] = [];
   function blob(mediaType: string, content: Buffer) {
@@ -57,7 +58,10 @@ export async function exportImage(
       content: leak?.target === "layer" ? leak.value : "old",
     },
   ]);
-  const final = await archive([{ name: "app/output", content: message }]);
+  const final = await archive([
+    { name: "app/output", content: message },
+    ...(discovery ? [{ name: "nmt/tasks.json", content: discovery }] : []),
+  ]);
   const layers = [initial, final].map((raw) =>
     blob("image.layer.v1.tar+gzip", gzipSync(raw)),
   );
