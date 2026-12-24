@@ -74,6 +74,13 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
   // The next outbox sweep may be delayed. Use one instant for both the
   // status and available actions, including during a worker outage.
   const beforeDeadline = sql`${runs.deadline} > statement_timestamp()`;
+  // A worker can crash with a stop in flight. Report the same timeout for
+  // the task and its hook without waiting for a worker to flag the lost reply.
+  const stopUnconfirmed = sql<boolean>`(
+    ${starts.execution}->>'taskStopUnconfirmed'='true' or
+    (${starts.execution}->>'taskGraceUntil')::bigint + ${confirmationMs}::bigint
+      <= extract(epoch from statement_timestamp()) * 1000
+  )`;
   const hold = sql`case when exists (
     select 1 from "ResourceStarts" build
     where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
@@ -99,8 +106,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         case when ${runs.hookState}='queued' and (not (${beforeDeadline}) or ${inputExpired}) then 'expired'
         when ${runs.hookState}='running' then coalesce((
           select case
-            when ${checkStatus.unavailable}
-              or ${starts.execution}->>'taskStopUnconfirmed'='true'
+            when ${checkStatus.unavailable} or ${stopUnconfirmed}
               or (${starts.execution}->>'state'='unknown' and ${starts.execution}->>'pending'='false')
               then 'recovery'
             when ${starts.execution}->>'taskOutcome' is not null then 'finishing'
@@ -177,11 +183,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         when ${runs.state}='queued' and not (${beforeDeadline}) then 'expired'
         when ${runs.state}='queued' and ${attempts.decision}='resume' then 'waiting'
         when ${runs.state}='queued' then 'queued'
-        when ${checkStatus.unavailable} then 'recovery'
-        when ${starts.execution}->>'taskGraceUntil' is not null and (
-          (${starts.execution}->>'taskGraceUntil')::bigint + ${confirmationMs}::bigint <= extract(epoch from clock_timestamp()) * 1000
-          or ${starts.execution}->>'taskStopUnconfirmed'='true'
-        ) then 'recovery'
+        when ${checkStatus.unavailable} or ${stopUnconfirmed} then 'recovery'
         when ${runs.cancelRequestedAt} is not null then
           case when ${starts.execution}->>'stopRequested'='true'
             and ${starts.execution}->>'pending'='false' then 'recovery'

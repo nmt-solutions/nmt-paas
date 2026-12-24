@@ -1247,6 +1247,36 @@ test("a running cancellation keeps the Free slot through hook cleanup across pro
   await dispatch(sibling.id);
   assert.equal(node.vms.size, 0);
   assert.equal((await task.status()).hookState, "recovery");
+  // If the worker died before recording the lost reply, the stop would
+  // still be pending. The owner must see recovery once confirmation is overdue.
+  const key = [ownerId, command.requestId];
+  const original = await db.query(
+    'SELECT execution FROM "ResourceStarts" WHERE "ownerId"=$1 AND "requestId"=$2',
+    key,
+  );
+  const saveExecution = (execution: unknown) =>
+    db.query(
+      'UPDATE "ResourceStarts" SET execution=$3 WHERE "ownerId"=$1 AND "requestId"=$2',
+      [...key, execution],
+    );
+  const stop = original.rows[0].execution;
+  try {
+    await saveExecution({ ...stop, pending: true });
+    assert.equal((await task.status()).hookState, "finishing");
+    const overdueAt = stop.operationAt - 60_000;
+    await saveExecution({
+      ...stop,
+      pending: true,
+      operationAt: overdueAt,
+      taskGraceUntil: overdueAt,
+    });
+    const overdue = await task.status();
+    assert.equal(overdue.status, "cancelled");
+    assert.equal(overdue.hookState, "recovery");
+    assert.equal(overdue.hookAttempts[0]?.finishedAt, null);
+  } finally {
+    await saveExecution(stop);
+  }
   node.loseStop = false;
   await clean();
   await dispatch(sibling.id);

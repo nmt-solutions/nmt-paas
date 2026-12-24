@@ -8,9 +8,9 @@
 - The Jobs SDK and build report exercise registration, retry safety and
   guest handler selection. They cannot verify the account's current plan.
 - PostgreSQL, BullMQ and the signed node and guest contracts exercise
-  concurrent delivery, pinned releases, limits, revoked authority, confirmed
-  termination and measured usage. Real Linux fencing and public activation
-  require separate evidence.
+  concurrent delivery, pinned releases, limits, revoked authority, overdue
+  stop confirmations, confirmed termination and measured usage. Real Linux
+  fencing and public activation require separate evidence.
 
 ## Register on the task
 
@@ -62,6 +62,9 @@ accepted limits. The original deadline and data retention clock still apply.
 In **Projects**, open **Release** for the Jobs service. **Recent runs**
 shows the task outcome and a separate line for its hook. Open **Hook
 history** for timing, retry decisions and confirmed hardware release.
+If the worker goes offline during shutdown, the hook shows **Recovery
+required** once the confirmation window ends. Hardware stays reserved
+until the platform can verify the stop.
 
 - A confirmed handler failure selects `onFailure` after task retries end.
   A successful task, an expired queue entry or an uncertain interruption
