@@ -41,6 +41,7 @@ const request = Schema.Struct({
   ...target.fields,
   taskId,
   origin: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("console") }),
     Schema.Struct({ kind: Schema.Literal("submission"), consumerId: uuid }),
     Schema.Struct({ kind: Schema.Literal("schedule"), scheduleId: uuid }),
   ]),
@@ -70,7 +71,7 @@ function failure(cause: unknown) {
   });
 }
 
-async function lockService(tx: Tx, scope: RunTarget) {
+export async function lockTaskService(tx: Tx, scope: Omit<RunTarget, "runId">) {
   const project = await lockProject(tx, scope.ownerId, scope.projectId);
   if (project.environmentId !== scope.environmentId)
     throw new ProjectUnavailable();
@@ -143,7 +144,7 @@ export const readTaskRelease = Effect.fn("readTaskRelease")(function* (
   );
   return yield* Effect.tryPromise({
     try: async () => {
-      await lockService(tx, scope);
+      await lockTaskService(tx, scope);
       return lookup(tx, scope);
     },
     catch: failure,
@@ -165,7 +166,7 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
   return yield* Effect.tryPromise({
     try: async () => {
       const { ownerId, runId, taskId, origin } = scope;
-      const { service, terms } = await lockService(tx, scope);
+      const { service, terms } = await lockTaskService(tx, scope);
       const release = await currentJobRelease(tx, scope);
       if (!release) throw new PinUnavailable({ reason: "task" });
       const choices = hardwareChoices(terms, "job", evidence);

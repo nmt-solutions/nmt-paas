@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { randomUUID, createHash } from "node:crypto";
+import { after } from "node:test";
+import { Client } from "pg";
+import activation from "../src/config/activation.json";
+import releases from "../src/config/releases.json";
+import evidence from "../src/config/hardware-evidence.json";
+import { fixtureEvidence } from "../test/hardware-evidence";
+
+const connectionString = process.env.AUTH_TEST_DATABASE_URL;
+assert.ok(
+  connectionString &&
+    new URL(connectionString).searchParams
+      .get("options")
+      ?.startsWith("-c search_path=auth_test_"),
+);
+Object.assign(process.env, {
+  DB_ENV: "development",
+  DOTENV_CONFIG_PATH: "__no_dotenv__",
+  DEV_DATABASE_URL: connectionString,
+  PROD_DATABASE_URL: "postgres://postgres@127.0.0.1:1/unused",
+  BASE_DOMAIN: "fixture.invalid",
+});
+
+// Only this standalone disposable test process has synthetic approvals.
+activation.publicWorkloads = true;
+Object.assign(releases, {
+  enabled: true,
+  sourcePublicKey: "a".repeat(64),
+  publisherPublicKey: "b".repeat(64),
+  passed: ["P02", "P03", "P04", "P05", "P06", "P07", "P13", "P14", "P15"],
+});
+Object.assign(evidence, fixtureEvidence());
+export const db = new Client({ connectionString });
+await db.connect();
+after(() => db.end());
+
+export async function published(
+  ownerId: string = randomUUID(),
+  maxPayloadBytes = 256000,
+  sibling?: { projectId: number; environmentId: string },
+) {
+  const environmentId = sibling?.environmentId ?? randomUUID();
+  const serviceId = randomUUID();
+  const releaseId = randomUUID();
+  const projectId: number =
+    sibling?.projectId ??
+    (
+      await db.query(
+        `INSERT INTO "Projects" (name,"userId","createdBy","productionEnvironmentId")
+     VALUES ('Shop',$1,$1,$2) RETURNING id`,
+        [ownerId, environmentId],
+      )
+    ).rows[0].id;
+  await db.query(
+    `INSERT INTO "UserAccounts" ("ownerId",plan) VALUES ($1,'Free') ON CONFLICT DO NOTHING`,
+    [ownerId],
+  );
+  await db.query(
+    `INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ($1,$1,456,'completed')`,
+    [ownerId],
+  );
+  const source = {
+    repoId: 4567,
+    repository: "studio/storefront",
+    resolvedBranch: "main",
+    branch: null,
+    rootDirectory: ".",
+    commit: "a".repeat(40),
+  };
+  const settingsScope = createHash("sha256")
+    .update(
+      JSON.stringify([
+        ownerId,
+        projectId,
+        environmentId,
+        serviceId,
+        456,
+        4567,
+        "studio/storefront",
+        "main",
+        null,
+        ".",
+      ]),
+    )
+    .digest("hex");
+  const saved = await db.query(
+    `INSERT INTO "ProjectServices" (id,"projectId",name,kind,"createdBy",source)
+     VALUES ($1,$2,'Reports','job',$3,$4) RETURNING source`,
+    [serviceId, projectId, ownerId, source],
+  );
+  const sourceDigest = createHash("sha256")
+    .update(JSON.stringify([saved.rows[0].source, null]))
+    .digest("hex");
+  const hardware = {
+    catalogVersion: "2026-11-07.3",
+    profileId: "free-256",
+    cpuMillicores: 500,
+    memoryBytes: 256000000,
+    storageBytes: 256000000,
+    milliCu: 500,
+  };
+  await db.query(
+    `INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan)
+     VALUES ($1,$2,$3,$4,$5,'build',$6,'released',now(),'Free')`,
+    [ownerId, releaseId, projectId, environmentId, serviceId, hardware],
+  );
+  await db.query(
+    `INSERT INTO "JobReleases" ("ownerId","releaseId","serviceId",version,implementation)
+    VALUES ($1,$2,$3,1,$4)`,
+    [
+      ownerId,
+      releaseId,
+      serviceId,
+      {
+        settingsScope,
+        sourceDigest,
+        registration: {
+          maxPayloadBytes,
+          maxResultBytes: 1000000,
+          maxCheckpointBytes: 64000,
+          tasks: [
+            {
+              id: "greet",
+              module: "tasks/greet.ts",
+              exportName: "greet",
+              hardware,
+              serialization: "json",
+              timeoutSeconds: 900,
+              retries: 0,
+            },
+          ],
+        },
+      },
+    ],
+  );
+  const target = { projectId, environmentId, serviceId };
+  const input = {
+    ...target,
+    taskId: "greet",
+    idempotencyKey: "invoice-1",
+    payload: { name: "Asha" },
+  };
+  return { ownerId, target, input, settingsScope, releaseId };
+}

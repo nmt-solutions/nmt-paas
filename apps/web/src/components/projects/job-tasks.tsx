@@ -1,15 +1,113 @@
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@/trpc/routers/_app";
 import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
 import { selectStyle, sizeLabel } from "./hardware-settings";
+import { SubmitTask } from "./submit-task";
 
 type Registration = NonNullable<
   inferRouterOutputs<AppRouter>["project"]["releaseStatus"]["registration"]
 >;
 
 type Consumer = Registration["consumers"][number];
+
+const runLabels = {
+  queued: "Queued",
+  running: "Running",
+  terminal: "Finished",
+};
+
+function BackendKey({
+  target,
+  consumer,
+  refresh,
+}: {
+  target: NonNullable<Registration["target"]>;
+  consumer: Consumer;
+  refresh: () => Promise<unknown>;
+}) {
+  const [pending, setPending] = useState(false);
+  const [token, setToken] = useState("");
+  const [message, setMessage] = useState("");
+
+  async function issue() {
+    setPending(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/jobs/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...target, consumerId: consumer.id }),
+      });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      setToken(result.token);
+    } catch {
+      setMessage(
+        "Couldn’t confirm the key. Remove access and grant it again to start over.",
+      );
+    } finally {
+      setPending(false);
+      await refresh();
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(token);
+      setMessage("Copied");
+    } catch {
+      setMessage("Couldn’t copy the key. Allow clipboard access and retry.");
+    }
+  }
+
+  return (
+    <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+      {token ? (
+        <>
+          <p>
+            Save as NMT_JOBS_TOKEN on your server. You can only copy it now.
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={copy}>
+              Copy key
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setToken("");
+                setMessage("");
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        </>
+      ) : consumer.keyExpiresAt ? (
+        <p>
+          Key expires {consumer.keyExpiresAt.toLocaleDateString()}. Removing
+          access revokes it.
+        </p>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          className="justify-self-start"
+          aria-label={`Issue key for ${consumer.name}`}
+          onClick={issue}
+        >
+          Issue 30-day key
+        </Button>
+      )}
+      {message && <p aria-live="polite">{message}</p>}
+    </div>
+  );
+}
 
 function distinguishConsumer(consumer: Consumer, consumers: Consumer[]) {
   const matches = consumers.filter(
@@ -33,9 +131,13 @@ function label(size: ServiceHardware) {
 
 export function JobTasks({
   registration,
+  enabled,
+  recentRuns,
   refresh,
 }: {
   registration: Registration;
+  enabled: boolean;
+  recentRuns: inferRouterOutputs<AppRouter>["project"]["releaseStatus"]["recentRuns"];
   refresh: () => Promise<unknown>;
 }) {
   const trpc = useTRPC();
@@ -117,9 +219,37 @@ export function JobTasks({
                 {label(task.hardware)}
               </span>
             )}
+            {target && enabled && (
+              <SubmitTask taskId={task.id} target={target} refresh={refresh} />
+            )}
           </div>
         );
       })}
+      {recentRuns.length > 0 && (
+        <div className="grid min-w-0 gap-2">
+          <h4 className="font-medium">Recent runs</h4>
+          <ol aria-label="Recent runs" className="grid min-w-0 gap-2 text-xs">
+            {recentRuns.map((run) => (
+              <li key={run.id} className="grid gap-1">
+                <span>
+                  {run.taskId} · {runLabels[run.state]} · Version {run.version}
+                </span>
+                <code>{run.id}</code>
+                {run.state !== "terminal" && (
+                  <span className="text-muted-foreground">
+                    Deadline {run.deadline.toLocaleString()}
+                  </span>
+                )}
+                {run.expired ? (
+                  <span>Input expired</span>
+                ) : (
+                  run.expiresAt && <span>Input expires {run.expiresAt}</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       {(target || consumers.length > 0) && (
         <fieldset
           disabled={!target || change.isPending}
@@ -134,34 +264,44 @@ export function JobTasks({
           {consumers.map((consumer) => {
             const detail = distinguishConsumer(consumer, consumers);
             return (
-              <label
-                key={consumer.id}
-                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2"
-              >
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0 accent-primary"
-                  checked={consumer.enabled}
-                  disabled={!!revokeOnly && !consumer.enabled}
-                  onChange={(event) =>
-                    target &&
-                    change.mutate({
-                      ...target,
-                      consumerId: consumer.id,
-                      enabled: event.target.checked,
-                    })
-                  }
-                />
-                <span className="min-w-0">
-                  {consumer.name}
-                  {detail && (
-                    <span className="text-xs text-muted-foreground">
-                      {" "}
-                      {detail}
-                    </span>
+              <div key={consumer.id}>
+                <label className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0 accent-primary"
+                    checked={consumer.enabled}
+                    disabled={!!revokeOnly && !consumer.enabled}
+                    onChange={(event) =>
+                      target &&
+                      change.mutate({
+                        ...target,
+                        consumerId: consumer.id,
+                        enabled: event.target.checked,
+                      })
+                    }
+                  />
+                  <span className="min-w-0">
+                    {consumer.name}
+                    {detail && (
+                      <span className="text-xs text-muted-foreground">
+                        {" "}
+                        {detail}
+                      </span>
+                    )}
+                  </span>
+                </label>
+                {target &&
+                  enabled &&
+                  !revokeOnly &&
+                  consumer.enabled &&
+                  consumer.kind === "backend" && (
+                    <BackendKey
+                      target={target}
+                      consumer={consumer}
+                      refresh={refresh}
+                    />
                   )}
-                </span>
-              </label>
+              </div>
             );
           })}
           {change.isError && <p role="alert">{change.error.message}</p>}

@@ -402,6 +402,7 @@ export const JobReleases = pgTable(
 );
 
 export type TaskOrigin =
+  | { kind: "console" }
   | { kind: "submission"; consumerId: string }
   | { kind: "schedule"; scheduleId: string };
 

@@ -4,6 +4,18 @@ export const taskId = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
 );
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
+export const trigger = Schema.Struct({
+  taskId,
+  idempotencyKey: Schema.String.check(Schema.isPattern(/^[!-~]{1,128}$/)),
+  payload: Schema.Json,
+});
+
+export const receipt = Schema.Struct({
+  id: Schema.String.check(Schema.isUUID()),
+  version: positive,
+  state: Schema.Literals(["queued", "running", "terminal"]),
+  expired: Schema.Boolean,
+});
 export const resources = Schema.Struct({
   profileId: Schema.optionalKey(taskId),
   scratchBytes: Schema.optionalKey(positive),

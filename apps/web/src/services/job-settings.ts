@@ -3,9 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { taskId } from "@nmt/jobs/contract";
 import * as Schema from "effect/Schema";
 import type { database } from "@repo/database";
-import { and, eq, inArray, isNull, ne } from "@repo/database/drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices as services,
+  TaskTriggerCredentials as credentials,
   type JobReleases,
   type TaskOrigin,
   type ServiceSource,
@@ -25,6 +26,10 @@ const targetFields = {
   registrationId: uuid,
   revision: Schema.NullOr(uuid),
 };
+export const IssueTaskKey = Schema.Struct({
+  ...targetFields,
+  consumerId: uuid,
+});
 export const TaskSettingsChange = Schema.Union([
   Schema.Struct({ ...targetFields, consumerId: uuid, enabled: Schema.Boolean }),
   Schema.Struct({
@@ -113,7 +118,7 @@ export async function jobRegistration(
 
   // Only active server workloads can be consumers. Never infer callers
   // from private networking, shared source code or build credentials.
-  const members = await activeConsumers(tx, service, origin);
+  const members = await activeConsumers(tx, service, scope, origin);
   const enabled = new Set(saved?.consumers);
   const consumers = members.map((member) => ({
     ...member,
@@ -131,11 +136,31 @@ export async function jobRegistration(
 
 // Only the console needs a project-wide list. A submission locks just its
 // caller and a schedule occurrence has no calling workload.
-async function activeConsumers(tx: Tx, service: Service, origin?: TaskOrigin) {
-  if (origin?.kind === "schedule") return [];
+async function activeConsumers(
+  tx: Tx,
+  service: Service,
+  scope: string,
+  origin?: TaskOrigin,
+) {
+  if (origin && origin.kind !== "submission") return [];
   return tx
-    .select({ id: services.id, name: services.name, kind: services.kind })
+    .select({
+      id: services.id,
+      name: services.name,
+      kind: services.kind,
+      keyExpiresAt: credentials.expiresAt,
+    })
     .from(services)
+    .leftJoin(
+      credentials,
+      and(
+        eq(credentials.consumerId, services.id),
+        eq(credentials.serviceId, service.id),
+        eq(credentials.ownerId, service.createdBy),
+        eq(credentials.scope, scope),
+        sql`${credentials.expiresAt} > clock_timestamp()`,
+      ),
+    )
     .where(
       and(
         eq(services.createdBy, service.createdBy),
@@ -147,7 +172,7 @@ async function activeConsumers(tx: Tx, service: Service, origin?: TaskOrigin) {
       ),
     )
     .orderBy(services.name, services.id)
-    .for("share");
+    .for("share", { of: services });
 }
 
 export async function updateTaskSettings(
@@ -175,8 +200,21 @@ export async function updateTaskSettings(
       !registration.consumers.some((member) => member.id === input.consumerId)
     )
       throw new ProjectUnavailable();
-    if (input.enabled) enabled.add(input.consumerId);
-    else enabled.delete(input.consumerId);
+    if (input.enabled) {
+      enabled.add(input.consumerId);
+    } else {
+      enabled.delete(input.consumerId);
+      // A later re-grant must never reactivate an old credential.
+      await tx
+        .delete(credentials)
+        .where(
+          and(
+            eq(credentials.ownerId, service.createdBy),
+            eq(credentials.serviceId, service.id),
+            eq(credentials.consumerId, input.consumerId),
+          ),
+        );
+    }
   } else {
     if (!current.has(input.taskId)) throw new ProjectUnavailable();
     const hardware = registration.choices.find(

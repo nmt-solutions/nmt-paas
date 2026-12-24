@@ -4,6 +4,8 @@ import type { database } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   JobReleases as releases,
+  TaskRuns as runs,
+  TaskReleasePins as pins,
   ResourceStarts as starts,
   type ProjectServices,
 } from "@repo/database/schema";
@@ -24,6 +26,49 @@ export const releaseBuild = and(
 );
 
 export const held = sql<boolean>`${starts.release}->'compatibilityHold' is not null`;
+
+// The terminal retention clock is independent of physical collection.
+const inputExpiresAt = sql`${runs.terminalAt} + ${runs.retentionDays} * interval '24 hours'`;
+export const inputExpired = sql<boolean>`${runs.payload} IS NULL OR
+  (${runs.terminalAt} IS NOT NULL AND ${inputExpiresAt} <= clock_timestamp())`;
+
+export function recentTaskRuns(tx: Tx, scope: Scope) {
+  return tx
+    .select({
+      id: runs.runId,
+      taskId: pins.taskId,
+      version: releases.version,
+      deadline: runs.deadline,
+      state: runs.state,
+      expired: inputExpired,
+      expiresAt: sql<
+        string | null
+      >`to_char((${inputExpiresAt}) at time zone 'UTC','YYYY-MM-DD HH24:MI "UTC"')`,
+    })
+    .from(runs)
+    .innerJoin(
+      pins,
+      and(eq(pins.ownerId, runs.ownerId), eq(pins.runId, runs.runId)),
+    )
+    .innerJoin(
+      releases,
+      and(
+        eq(releases.ownerId, pins.ownerId),
+        eq(releases.releaseId, pins.releaseId),
+        eq(releases.serviceId, runs.serviceId),
+      ),
+    )
+    .where(
+      and(
+        eq(runs.ownerId, scope.ownerId),
+        eq(runs.projectId, scope.projectId),
+        eq(runs.environmentId, scope.environmentId),
+        eq(runs.serviceId, scope.serviceId),
+      ),
+    )
+    .orderBy(desc(runs.acceptedAt), desc(runs.runId))
+    .limit(5);
+}
 
 export async function currentJobRelease(tx: Tx, scope: Scope) {
   const [row] = await tx

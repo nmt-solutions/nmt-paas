@@ -82,8 +82,8 @@ access while a newer commit on the same branch is unpublished. New grants
 and size changes require a successful build of the current selection.
 
 Verified publication and cleanup create an [immutable job release](job-releases.md).
-The trigger and execution examples below describe later stories. Registration
-does not accept runs or activate providers.
+Use [durable task submission](task-submission.md) to queue a run after
+publication. Registration alone starts no run.
 
 ### Build and verification
 
@@ -135,9 +135,10 @@ is added to this flow.
 
 ## Trigger the task
 
-The calling backend configures a credential scoped to this job service once,
-using server-side secret configuration. The trigger uses that authenticated
-service context; the credential is not a task payload or a browser secret.
+Enable the backend under **Allow calls from** and issue its scoped key.
+Configure `NMT_JOBS_URL` with the console origin and `NMT_JOBS_TOKEN` with
+that key in server-side secret configuration. Never put the key in the
+payload, browser bundle or logs.
 
 ```ts
 import { tasks } from "@nmt/jobs";
@@ -150,7 +151,8 @@ console.log(run.id);
 ```
 
 The call returns the durably accepted run identity. The console shows its
-status, logs, and result:
+queue status and pinned version. Execution, logs and results belong to later
+stories. The handler above would return this result when executed.
 
 ```json
 {

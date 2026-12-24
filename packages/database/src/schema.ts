@@ -15,4 +15,5 @@ export * from "./tables/framework-config";
 export * from "./tables/disposable-targets";
 export * from "./tables/workload-nodes";
 export * from "./tables/resource-starts";
+export * from "./tables/task-runs";
 export * from "./tables/postgres-backups";

@@ -536,7 +536,9 @@ export function ReleaseSettings({
             )}
             {data.registration && (
               <JobTasks
+                enabled={data.enabled}
                 registration={data.registration}
+                recentRuns={data.recentRuns}
                 refresh={status.refetch}
               />
             )}

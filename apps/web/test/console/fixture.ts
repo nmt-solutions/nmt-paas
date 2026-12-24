@@ -90,6 +90,7 @@ type ConsoleWorker = {
     | "apply"
     | "jobs"
     | "jobReleases"
+    | "taskSubmission"
     | "push"
     | "replacement"
     | "lifecycle"
@@ -127,6 +128,7 @@ export const test = base.extend<object, ConsoleWorker>({
         : suite === "apply" ||
             suite === "jobs" ||
             suite === "jobReleases" ||
+            suite === "taskSubmission" ||
             suite === "push" ||
             suite === "replacement" ||
             suite === "lifecycle" ||
