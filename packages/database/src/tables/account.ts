@@ -194,19 +194,34 @@ export const PaymentOrders = pgTable(
 export const RenewalIntents = pgTable(
   "RenewalIntents",
   {
+    // A scheduled change needs its own identity even when the original
+    // Order already backs a different subscription.
+    id: uuid().primaryKey(),
     quoteId: uuid()
-      .primaryKey()
+      .notNull()
       .references(() => PaymentOrders.quoteId),
     ownerId: text()
       .notNull()
       .references(() => UserAccounts.ownerId),
     startsOn: date().notNull(),
     subscriptionId: text().unique(),
-    replacedBy: uuid().references(() => PaymentOrders.quoteId),
+    replacedBy: uuid(),
+    changeKey: text(),
+    nextPlan: text({ enum: ["Free", "Starter"] }),
+    downgrade: jsonb().$type<{
+      priceVersion: string;
+      planId: string;
+      cycles: number;
+      amount: number;
+      methods: string[];
+      monthlyCuHours: number;
+      start: number;
+    }>(),
     cancelRequestedAt: timestamp({ withTimezone: true }),
     state: text({
       enum: [
         "replacing",
+        "ready",
         "unknown",
         "pending",
         "authorized",
@@ -223,6 +238,12 @@ export const RenewalIntents = pgTable(
     revision: integer().notNull().default(0),
   },
   (intent) => [
+    foreignKey({ columns: [intent.replacedBy], foreignColumns: [intent.id] }),
+    check(
+      "scheduled_change",
+      sql`(${intent.changeKey} is null and ${intent.nextPlan} is null and ${intent.id} = ${intent.quoteId}) or
+       (${intent.changeKey} is not null and ${intent.nextPlan} in ('Free','Starter') and ${intent.nextPlan} is not null and ${intent.id} <> ${intent.quoteId})`,
+    ),
     uniqueIndex("one_intended_renewal")
       .on(intent.ownerId, intent.startsOn)
       .where(sql`${intent.replacedBy} is null`),
@@ -231,11 +252,11 @@ export const RenewalIntents = pgTable(
     check("renewal_boundary", sql`extract(day from ${intent.startsOn}) = 1`),
     check(
       "renewal_state",
-      sql`${intent.state} in ('replacing','unknown','pending','authorized','cancelled','review')`,
+      sql`${intent.state} in ('replacing','ready','unknown','pending','authorized','cancelled','review')`,
     ),
     check(
       "subscription_binding",
-      sql`${intent.state} in ('replacing','unknown','review') or ${intent.subscriptionId} is not null`,
+      sql`${intent.state} in ('replacing','ready','unknown','review') or ${intent.subscriptionId} is not null or (${intent.nextPlan} is not distinct from 'Free' and ${intent.state}='cancelled')`,
     ),
   ],
 );

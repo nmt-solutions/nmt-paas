@@ -1,18 +1,32 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
-import { and, eq, gt, isNull, lte, or, sql } from "@repo/database/drizzle-orm";
 import {
+  and,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from "@repo/database/drizzle-orm";
+import {
+  AccountQuotes as quotes,
+  UserAccounts as accounts,
   RenewalIntents as renewals,
   PaymentOrders as orders,
   PaymentInbox as inbox,
 } from "@repo/database/schema";
+import { currentMonth } from "./account";
 import {
   billingPolicy,
+  changeOptions,
   OfferChanged,
   paidPeriod,
   readQuoteAccount,
-  renewalOffer,
+  currentOffer,
 } from "./account-quotes";
 import {
   matchesMandate,
@@ -44,15 +58,20 @@ async function currentPeriod(
 ) {
   const account = await readQuoteAccount(tx, ownerId);
   const paid = await paidPeriod(tx, ownerId, account);
-  if (!paid || paid.quote.quoteId !== quoteId) throw new PaymentRejected();
-  const offer = renewalOffer(paid, policy.card, policy.checkout);
+  if (
+    !paid ||
+    (paid.renewal?.id ?? paid.quote.quoteId) !== quoteId ||
+    paid.renewal?.nextPlan === "Free"
+  )
+    throw new PaymentRejected();
+  const offer = currentOffer(paid, policy.card, policy.checkout);
   if (!offer) throw new PaymentRejected();
-  return { ...paid, offer };
+  return { ...paid, offer, renewalId: quoteId };
 }
 
 type Period = Awaited<ReturnType<typeof currentPeriod>>;
 type Provider = Effect.Success<ReturnType<typeof razorpay>>;
-type Terms = Pick<Period, "order" | "offer" | "quote">;
+type Terms = Pick<Period, "order" | "quote">;
 
 function matchesSubscription(
   period: Terms,
@@ -62,9 +81,52 @@ function matchesSubscription(
   return !observed.paid_count && matchesMandate(period, intent, observed);
 }
 
+async function retire(tx: Transaction, previous: Renewal, successor: string) {
+  const [retired] = await tx
+    .update(renewals)
+    .set({
+      replacedBy: successor,
+      checkAt: null,
+      revision: sql`${renewals.revision}+1`,
+    })
+    .where(
+      and(
+        eq(renewals.id, previous.id),
+        eq(renewals.revision, previous.revision),
+        isNull(renewals.replacedBy),
+      ),
+    )
+    .returning();
+  if (!retired) throw new PaymentRejected();
+  return retired;
+}
+
 async function reserve(ownerId: string, quoteId: string, policy: Policy) {
   return database.transaction(async (tx) => {
     const period = await currentPeriod(tx, ownerId, quoteId, policy);
+    if (period.renewal?.state === "ready" && period.renewal.downgrade) {
+      const [intent] = await tx
+        .update(renewals)
+        .set({
+          state: "unknown",
+          requestedAt: sql`clock_timestamp()`,
+          checkAt: sql`clock_timestamp()+interval '30 seconds'`,
+          revision: sql`${renewals.revision}+1`,
+        })
+        .where(
+          and(
+            eq(renewals.id, quoteId),
+            eq(renewals.state, "ready"),
+            gt(
+              renewals.startsOn,
+              sql`(clock_timestamp() at time zone 'UTC')::date`,
+            ),
+          ),
+        )
+        .returning();
+      if (!intent) throw new PaymentRejected();
+      return { period, intent };
+    }
     if (period.renewal) {
       if (
         period.renewal.state !== "pending" ||
@@ -78,31 +140,19 @@ async function reserve(ownerId: string, quoteId: string, policy: Policy) {
       // Only explicit replacement consent moves the slot. Keep the old
       // binding and fence reads that started before this decision.
       const previous = period.previous.renewal;
-      const [retired] = await tx
-        .update(renewals)
-        .set({
-          replacedBy: quoteId,
-          checkAt: null,
-          revision: sql`${renewals.revision}+1`,
-        })
-        .where(
-          and(
-            eq(renewals.quoteId, previous.quoteId),
-            eq(renewals.revision, previous.revision),
-            isNull(renewals.replacedBy),
-          ),
-        )
-        .returning();
-      if (!retired) throw new PaymentRejected();
-      period.previous.renewal = retired;
+      period.previous.renewal = await retire(tx, previous, quoteId);
     }
     const [intent] = await tx
       .insert(renewals)
       .values({
         ownerId,
+        id: quoteId,
         quoteId,
         startsOn: period.quote.terms.periodEnd.slice(0, 10),
-        state: period.previous ? "replacing" : "unknown",
+        state:
+          period.previous && period.previous.renewal.nextPlan !== "Free"
+            ? "replacing"
+            : "unknown",
         requestedAt: sql`clock_timestamp()`,
         checkAt: sql`clock_timestamp()+interval '30 seconds'`,
       })
@@ -112,28 +162,64 @@ async function reserve(ownerId: string, quoteId: string, policy: Policy) {
   });
 }
 
+// A cancellation can still need confirmation after midnight. Resolve
+// it by its saved identities even after the paid period has closed.
+async function pendingChange(tx: Transaction, ownerId: string, id: string) {
+  const [intent] = await tx
+    .select()
+    .from(renewals)
+    .where(
+      and(
+        eq(renewals.id, id),
+        eq(renewals.ownerId, ownerId),
+        isNull(renewals.replacedBy),
+        eq(renewals.state, "replacing"),
+        sql`${renewals.nextPlan} is not null`,
+      ),
+    );
+  if (!intent) return;
+  const [previous] = await tx
+    .select({ renewal: renewals, quote: quotes, order: orders })
+    .from(renewals)
+    .innerJoin(quotes, eq(quotes.quoteId, renewals.quoteId))
+    .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
+    .where(
+      and(
+        eq(renewals.replacedBy, id),
+        eq(renewals.ownerId, ownerId),
+        eq(renewals.startsOn, intent.startsOn),
+        eq(quotes.ownerId, ownerId),
+      ),
+    );
+  if (!previous) throw new PaymentRejected();
+  return { renewal: intent, previous };
+}
+
 // Persist the next action before sending it. A replacing row proves no
 // replacement create has been sent. Once unknown, only lookup is safe.
 async function advanceHandoff(
   intent: Renewal,
   previous: Renewal,
   policy: Policy,
-  action: "cancel" | "create" | "review",
+  action: "cancel" | "confirmed" | "review",
   subscriptionId?: string,
 ) {
   return database.transaction(async (tx) => {
-    const current = await currentPeriod(
-      tx,
-      intent.ownerId,
-      intent.quoteId,
-      policy,
-    );
-    const prior = current.previous?.renewal;
+    await tx
+      .select({ owner: accounts.ownerId })
+      .from(accounts)
+      .where(eq(accounts.ownerId, intent.ownerId))
+      .for("update");
+    const current =
+      intent.nextPlan && intent.state === "replacing"
+        ? await pendingChange(tx, intent.ownerId, intent.id)
+        : await currentPeriod(tx, intent.ownerId, intent.id, policy);
+    const prior = current?.previous?.renewal;
     if (
       !prior ||
-      prior.quoteId !== previous.quoteId ||
-      prior.replacedBy !== intent.quoteId ||
-      current.renewal?.state !== intent.state ||
+      prior.id !== previous.id ||
+      prior.replacedBy !== intent.id ||
+      current?.renewal?.state !== intent.state ||
       (action !== "review" && intent.state !== "replacing") ||
       current.renewal.revision !== intent.revision
     )
@@ -145,7 +231,7 @@ async function advanceHandoff(
         state:
           action === "review"
             ? "review"
-            : action === "create"
+            : action === "confirmed"
               ? "cancelled"
               : "unknown",
         subscriptionId,
@@ -156,7 +242,7 @@ async function advanceHandoff(
       })
       .where(
         and(
-          eq(renewals.quoteId, previous.quoteId),
+          eq(renewals.id, previous.id),
           eq(renewals.revision, previous.revision),
           action === "cancel"
             ? or(
@@ -173,22 +259,26 @@ async function advanceHandoff(
     if (!saved) throw new PaymentUnavailable();
     if (action === "cancel") return saved;
 
+    const createNow = action === "confirmed" && !intent.nextPlan;
     const [next] = await tx
       .update(renewals)
       .set({
-        state: action === "create" ? "unknown" : "review",
-        requestedAt: action === "create" ? sql`clock_timestamp()` : undefined,
-        checkAt:
-          action === "create"
-            ? sql`clock_timestamp()+interval '30 seconds'`
-            : null,
+        state:
+          action === "review"
+            ? "review"
+            : intent.nextPlan === "Free"
+              ? "cancelled"
+              : intent.nextPlan === "Starter"
+                ? "ready"
+                : "unknown",
+        requestedAt: createNow ? sql`clock_timestamp()` : undefined,
+        checkAt: createNow
+          ? sql`clock_timestamp()+interval '30 seconds'`
+          : null,
         revision: sql`${renewals.revision}+1`,
       })
       .where(
-        and(
-          eq(renewals.quoteId, intent.quoteId),
-          eq(renewals.revision, intent.revision),
-        ),
+        and(eq(renewals.id, intent.id), eq(renewals.revision, intent.revision)),
       )
       .returning();
     if (!next) throw new PaymentUnavailable();
@@ -196,26 +286,42 @@ async function advanceHandoff(
   });
 }
 
-function previousTerms(period: Period, policy: Policy) {
+type Handoff = NonNullable<Awaited<ReturnType<typeof pendingChange>>>;
+
+function previousTerms(period: Period | Handoff, policy: Policy) {
   const old = period.previous;
   if (!old) return;
   const purchase = old.quote.terms.purchase;
   if (
     old.renewal.state === "review" ||
-    old.quote.ownerId !== period.quote.ownerId ||
+    old.quote.ownerId !== old.renewal.ownerId ||
     old.order.state !== "granted" ||
     purchase.kind !== "plan" ||
-    purchase.plan !== period.quote.terms.currentPlan ||
-    old.quote.terms.periodEnd !== period.quote.terms.periodEnd
+    ("quote" in period &&
+      !period.renewal?.nextPlan &&
+      (purchase.plan !== period.quote.terms.currentPlan ||
+        old.quote.terms.periodEnd !== period.quote.terms.periodEnd))
   )
     return;
 
-  const offer = renewalOffer(
-    { ...old, purchase },
-    policy.card,
-    policy.checkout,
-  );
-  if (offer) return { ...old, offer };
+  // Cancellation uses the original terms. A rate card change must not
+  // strand a previously authorized collector.
+  const { checkout } = policy;
+  if (
+    !checkout ||
+    old.order.merchantId !== checkout.merchantId ||
+    old.order.mode !== checkout.mode ||
+    !old.quote.providerPlanId ||
+    !purchase.renewalCycles
+  )
+    return;
+  return {
+    ...old,
+    renewalId: old.renewal.id,
+    offer: {
+      planId: old.renewal.downgrade?.planId ?? old.quote.providerPlanId,
+    },
+  };
 }
 
 function stopped(observed: ProviderSubscription) {
@@ -225,7 +331,7 @@ function stopped(observed: ProviderSubscription) {
 const replaceRenewal = Effect.fn("replaceRenewal")(function* (
   provider: Provider,
   policy: Policy,
-  period: Period,
+  period: Period | Handoff,
   intent: Renewal,
 ) {
   const old = period.previous;
@@ -245,14 +351,26 @@ const replaceRenewal = Effect.fn("replaceRenewal")(function* (
   if (!id) return yield* new PaymentUnavailable();
   if (id === "review") return yield* review();
 
+  // A payment may have raced the cancellation during an outage. Stop
+  // future cycles, leaving any charge for independent reconciliation.
   let observed = yield* provider.fetchSubscription(id);
-  if (observed.id !== id || !matchesSubscription(terms, previous, observed)) {
+  // Read the clock after the provider. A request sent just before the
+  // boundary can return an already active subscription.
+  const late =
+    intent.nextPlan !== null &&
+    (observed.status === "active" || !!observed.paid_count) &&
+    (yield* store(() =>
+      database.transaction((tx) => currentMonth(tx, intent.ownerId)),
+    )) >= intent.startsOn;
+  const matches = late ? matchesMandate : matchesSubscription;
+  if (observed.id !== id || !matches(terms, previous, observed)) {
     return yield* review();
   }
   if (!stopped(observed)) {
     if (
       previous.state === "cancelled" ||
-      !["authenticated", "created"].includes(observed.status)
+      (!(late && observed.status === "active") &&
+        !["authenticated", "created"].includes(observed.status))
     ) {
       return yield* review();
     }
@@ -262,13 +380,14 @@ const replaceRenewal = Effect.fn("replaceRenewal")(function* (
     yield* provider.cancelSubscription(id);
     // Don't release the new Checkout based on an acknowledgement alone.
     observed = yield* provider.fetchSubscription(id);
-    if (!matchesSubscription(terms, previous, observed) || !stopped(observed)) {
+    if (!matches(terms, previous, observed) || !stopped(observed)) {
       return yield* new PaymentUnavailable();
     }
   }
   const next = yield* store(() =>
-    advanceHandoff(intent, previous, policy, "create", id),
+    advanceHandoff(intent, previous, policy, "confirmed", id),
   );
+  if (!("offer" in period)) return next;
   const created = yield* provider.createSubscription(period, period.offer);
   return yield* store(() => record(next, policy, created, "create"));
 });
@@ -301,7 +420,7 @@ async function record(
   source: "create" | "fetch",
 ) {
   return database.transaction(async (tx) => {
-    const { ownerId, quoteId } = intent;
+    const { ownerId, id: quoteId } = intent;
     // A delivery can arrive before we have the subscription ID locally.
     // Serialize binding and inbox delivery on the same provider identity.
     await tx.execute(
@@ -351,15 +470,36 @@ async function record(
         revision: sql`${renewals.revision} + 1`,
       })
       .where(
-        and(
-          eq(renewals.quoteId, quoteId),
-          eq(renewals.revision, intent.revision),
-        ),
+        and(eq(renewals.id, quoteId), eq(renewals.revision, intent.revision)),
       )
       .returning();
     return saved;
   });
 }
+
+const checkPrevious = Effect.fn("checkPrevious")(function* (
+  provider: Provider,
+  policy: Policy,
+  period: Period,
+  intent: Renewal,
+) {
+  if (period.previous && period.previous.renewal.nextPlan !== "Free") {
+    const previous = previousTerms(period, policy);
+    if (!previous) return yield* new PaymentRejected();
+    const old = previous.renewal;
+    if (
+      !old.subscriptionId ||
+      old.replacedBy !== intent.id ||
+      old.state !== "cancelled"
+    ) {
+      return yield* new PaymentRejected();
+    }
+    const prior = yield* provider.fetchSubscription(old.subscriptionId);
+    if (!stopped(prior) || !matchesSubscription(previous, old, prior)) {
+      return yield* store(() => advanceHandoff(intent, old, policy, "review"));
+    }
+  }
+});
 
 const verifyRenewal = Effect.fn("verifyRenewal")(function* (
   provider: Provider,
@@ -370,22 +510,8 @@ const verifyRenewal = Effect.fn("verifyRenewal")(function* (
 ) {
   const observed = yield* provider.fetchSubscription(id);
   if (observed.id !== id) return yield* new PaymentUnavailable();
-  if (period.previous) {
-    const previous = previousTerms(period, policy);
-    if (!previous) return yield* new PaymentRejected();
-    const old = previous.renewal;
-    if (
-      !old.subscriptionId ||
-      old.replacedBy !== intent.quoteId ||
-      old.state !== "cancelled"
-    ) {
-      return yield* new PaymentRejected();
-    }
-    const prior = yield* provider.fetchSubscription(old.subscriptionId);
-    if (!stopped(prior) || !matchesSubscription(previous, old, prior)) {
-      return yield* store(() => advanceHandoff(intent, old, policy, "review"));
-    }
-  }
+  const review = yield* checkPrevious(provider, policy, period, intent);
+  if (review) return review;
   return yield* store(() => record(intent, policy, observed, "fetch"));
 });
 
@@ -400,6 +526,10 @@ export const beginRenewal = Effect.fn("beginRenewal")(function* (
     database.transaction((tx) => currentPeriod(tx, ownerId, quoteId, policy)),
   );
   yield* provider.verifyPlan(paid.offer);
+  if (paid.renewal?.state === "ready") {
+    const review = yield* checkPrevious(provider, policy, paid, paid.renewal);
+    if (review) return yield* new PaymentRejected();
+  }
 
   // Recheck under the owner lock after the plan read. Only the transaction
   // that inserted this slot can send a create, including after a crash.
@@ -443,6 +573,20 @@ export const checkRenewal = Effect.fn("checkRenewal")(function* (
   const policy = yield* billingPolicy();
   if (!policy.checkout) return yield* new PaymentUnavailable();
   const provider = yield* razorpay(policy.checkout);
+  if (!reply) {
+    const pending = yield* store(() =>
+      database.transaction((tx) => pendingChange(tx, ownerId, quoteId)),
+    );
+    if (pending) {
+      const next = yield* replaceRenewal(
+        provider,
+        policy,
+        pending,
+        pending.renewal,
+      );
+      return next?.state;
+    }
+  }
   const period = yield* store(() =>
     database.transaction((tx) => currentPeriod(tx, ownerId, quoteId, policy)),
   );
@@ -459,7 +603,11 @@ export const checkRenewal = Effect.fn("checkRenewal")(function* (
   ) {
     return yield* new PaymentRejected();
   }
-  if (intent.state === "review" || intent.state === "cancelled") {
+  if (
+    intent.state === "review" ||
+    intent.state === "cancelled" ||
+    intent.state === "ready"
+  ) {
     return intent.state;
   }
 
@@ -486,10 +634,7 @@ export const checkRenewal = Effect.fn("checkRenewal")(function* (
           revision: sql`${renewals.revision}+1`,
         })
         .where(
-          and(
-            eq(renewals.quoteId, quoteId),
-            eq(renewals.revision, intent.revision),
-          ),
+          and(eq(renewals.id, quoteId), eq(renewals.revision, intent.revision)),
         ),
     );
     return "review";
@@ -498,14 +643,107 @@ export const checkRenewal = Effect.fn("checkRenewal")(function* (
   return saved?.state;
 });
 
+export const schedulePlanChange = Effect.fn("schedulePlanChange")(function* (
+  ownerId: string,
+  key: string,
+) {
+  const policy = yield* billingPolicy();
+  const intent = yield* store(() =>
+    database.transaction(async (tx) => {
+      const account = await readQuoteAccount(tx, ownerId);
+      const paid = await paidPeriod(tx, ownerId, account);
+      if (!paid) throw new PaymentRejected();
+      const slot = paid.renewal ?? paid.previous?.renewal;
+      if (slot?.changeKey === key) return slot;
+      const options = changeOptions(paid, policy.card, policy.checkout);
+      const downgrade =
+        options.downgrade?.key === key ? options.downgrade.terms : undefined;
+      if (!downgrade && options.cancelKey !== key) throw new PaymentRejected();
+      const id = randomUUID();
+      if (slot) await retire(tx, slot, id);
+      const stop = slot && slot.state !== "cancelled" && slot.state !== "ready";
+      const [saved] = await tx
+        .insert(renewals)
+        .values({
+          id,
+          ownerId,
+          quoteId: paid.quote.quoteId,
+          startsOn: paid.quote.terms.periodEnd.slice(0, 10),
+          changeKey: key,
+          nextPlan: downgrade ? "Starter" : "Free",
+          downgrade,
+          state: stop ? "replacing" : downgrade ? "ready" : "cancelled",
+          checkAt: stop ? sql`clock_timestamp()+interval '30 seconds'` : null,
+        })
+        .returning();
+      if (!saved) throw new PaymentUnavailable();
+      if ((await currentMonth(tx, ownerId)) !== paid.quote.monthStart) {
+        throw new PaymentRejected();
+      }
+      return saved;
+    }),
+  );
+  if (intent.state === "replacing") {
+    // The request is durable. A lost reply leaves reconciliation due.
+    yield* checkRenewal(ownerId, intent.id).pipe(Effect.ignore);
+  }
+});
+
+// A create may have reached the provider just as Checkout closed. Never
+// open it again. Bind only a matching identity for charge reconciliation.
+const closeAuthorization = Effect.fn("closeAuthorization")(function* (
+  provider: Provider,
+  terms: Terms,
+  intent: Renewal,
+) {
+  if (!intent.downgrade) return;
+  const id =
+    intent.subscriptionId ??
+    (yield* provider.findSubscription(
+      { ...terms, renewalId: intent.id },
+      intent.downgrade,
+      Math.floor(intent.requestedAt.getTime() / 1000),
+    ));
+  if (!id) return;
+  const observed =
+    id === "review" ? undefined : yield* provider.fetchSubscription(id);
+  const verified =
+    observed && observed.id === id && matchesMandate(terms, intent, observed);
+  // An unexpected active mandate or a conflicting binding needs review.
+  // An expired authorization cannot grant compute or authorize a retry.
+  yield* store(() =>
+    database
+      .update(renewals)
+      .set({
+        state: verified && stopped(observed) ? "cancelled" : "review",
+        subscriptionId: verified ? id : intent.subscriptionId,
+        checkAt: null,
+        revision: sql`${renewals.revision}+1`,
+      })
+      .where(
+        and(
+          eq(renewals.id, intent.id),
+          eq(renewals.revision, intent.revision),
+          isNull(renewals.replacedBy),
+        ),
+      ),
+  );
+});
+
 export const recoverRenewals = Effect.fn("recoverRenewals")(function* () {
   const { checkout } = yield* billingPolicy();
   if (!checkout) return;
   const due = yield* store(() =>
     database.transaction(async (tx) => {
       const rows = await tx
-        .select({ ownerId: renewals.ownerId, quoteId: renewals.quoteId })
+        .select({
+          intent: renewals,
+          quote: quotes,
+          order: orders,
+          ended: sql<boolean>`${renewals.startsOn} <= (clock_timestamp() at time zone 'UTC')::date`,
+        })
         .from(renewals)
+        .innerJoin(quotes, eq(quotes.quoteId, renewals.quoteId))
         .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
         .where(
           and(
@@ -513,9 +751,19 @@ export const recoverRenewals = Effect.fn("recoverRenewals")(function* () {
             eq(orders.mode, checkout.mode),
             eq(orders.state, "granted"),
             isNull(renewals.replacedBy),
-            gt(
-              renewals.startsOn,
-              sql`(clock_timestamp() at time zone 'UTC')::date`,
+            or(
+              and(
+                eq(renewals.state, "replacing"),
+                sql`${renewals.nextPlan} is not null`,
+              ),
+              and(
+                eq(renewals.nextPlan, "Starter"),
+                inArray(renewals.state, ["pending", "unknown"]),
+              ),
+              gt(
+                renewals.startsOn,
+                sql`(clock_timestamp() at time zone 'UTC')::date`,
+              ),
             ),
             lte(renewals.checkAt, sql`clock_timestamp()`),
           ),
@@ -527,15 +775,24 @@ export const recoverRenewals = Effect.fn("recoverRenewals")(function* () {
         await tx
           .update(renewals)
           .set({ checkAt: sql`clock_timestamp()+interval '30 seconds'` })
-          .where(eq(renewals.quoteId, row.quoteId));
+          .where(eq(renewals.id, row.intent.id));
       }
       return rows;
     }),
   );
   yield* Effect.forEach(
     due,
-    ({ ownerId, quoteId }) =>
-      checkRenewal(ownerId, quoteId).pipe(Effect.catch(() => Effect.void)),
+    ({ intent, order, quote, ended }) => {
+      if (ended && intent.downgrade && intent.state !== "replacing") {
+        return razorpay(checkout).pipe(
+          Effect.flatMap((provider) =>
+            closeAuthorization(provider, { order, quote }, intent),
+          ),
+          Effect.ignore,
+        );
+      }
+      return checkRenewal(intent.ownerId, intent.id).pipe(Effect.ignore);
+    },
     { concurrency: 4, discard: true },
   );
 });

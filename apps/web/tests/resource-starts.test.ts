@@ -1125,7 +1125,7 @@ async function observeReadyDatabases(...requests: string[]) {
   );
 }
 
-async function runningDatabase(t: TestContext) {
+async function runningDatabase(t: TestContext, paid = false) {
   const { service, run, node, evidence, transport, refresh } =
     await leasedService(t);
   const { checkExecution, resizePostgres } =
@@ -1149,7 +1149,24 @@ async function runningDatabase(t: TestContext) {
     memoryAvailableBytes: 36_000_000_000,
   });
   const owner = randomUUID();
+  if (paid) {
+    await db.query(
+      `INSERT INTO "UserAccounts" ("ownerId",plan,"planExpiresOn")
+      VALUES ($1,'Starter',date_trunc('month',now() at time zone 'UTC')+interval '1 month')`,
+      [owner],
+    );
+    evidence.profiles.push({
+      ...base,
+      profileId: "pg-4",
+      cpuMillicores: 4000,
+      memoryBytes: 16000000000,
+    });
+  }
   const pg = await service(owner, "database");
+  if (paid) {
+    pg.input.profileId = "pg-4";
+    await run(saveHardware(owner, pg.input));
+  }
   await pg.start();
   await admitted(checkExecution(owner, { ...pg.input, action: "start" }));
   const first = (await pg.read())!;
@@ -1177,6 +1194,34 @@ async function runningDatabase(t: TestContext) {
     resizePostgres,
   };
 }
+
+test("cleanup workers fence a paid writer at expiry even with admission closed and preserve its original usage", async (t) => {
+  const { owner, pg, scope, admitted, node } = await runningDatabase(t, true);
+  const { accountPlan } = await import("../src/services/account");
+  const { reconcileExecutions, restoreQuotaStops } =
+    await import("../src/services/bounded-executions");
+  const read = () => admitted(accountPlan(owner));
+  const before = await read();
+  const sweep = () => admitted(reconcileExecutions("cleanupOnly"));
+  await sweep();
+  assert.ok(node.vms.has(scope.executionId));
+  node.elapsed = () => 14000;
+  await atReset(before.resetsAt, async () => {
+    await Promise.all([sweep(), sweep()]);
+    assert.equal(node.vms.has(scope.executionId), false);
+    assert.equal((await pg.read())?.state, "released");
+    await admitted(restoreQuotaStops());
+    assert.equal((await pg.read())?.execution?.executionId, scope.executionId);
+    const after = await read();
+    assert.equal(after.plan, "Free");
+    assert.equal(after.usage.usedMilliCuMs, 0);
+    await assert.rejects(
+      admitted(requestStart(owner, { ...pg.input, requestId: randomUUID() })),
+      { _tag: "SizeUnavailable" },
+    );
+  });
+  assert.equal((await read()).usage.usedMilliCuMs, 56000000);
+});
 
 test("a database uses its last funded minute for shutdown and retains the hold through a lost stop", async (t) => {
   const { owner, pg, scope, admitted, node, transport, checkExecution } =

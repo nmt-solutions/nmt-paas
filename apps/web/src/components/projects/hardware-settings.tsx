@@ -166,6 +166,12 @@ function HardwareForm({
           {service.kind === "job" ? "temporary" : "data"}
         </span>
       </p>
+      {data.pausedOn && (
+        <p className="text-sm">
+          Paused · Size unavailable on {data.pausedOn}. Choose a compatible size
+          or renew to keep this size. Data retained.
+        </p>
+      )}
       {current.isError ? (
         <p role="alert">Start status unavailable.</p>
       ) : start?.isRelease && (active || start.state === "recovery") ? (
@@ -203,7 +209,11 @@ function HardwareForm({
     return (
       <>
         {saved}
-        <p className="text-sm">No verified sizes available.</p>
+        <p className="text-sm">
+          {data.pausedOn
+            ? "No verified size fits this disk."
+            : "No verified sizes available."}
+        </p>
       </>
     );
   }
@@ -239,7 +249,7 @@ function HardwareForm({
       }}
     >
       {saved ?? <p className="text-muted-foreground">No size saved yet.</p>}
-      {unavailable && (
+      {unavailable && !data.pausedOn && (
         <p role="status">Your saved size is no longer available.</p>
       )}
       <label className="grid min-w-0 gap-1">

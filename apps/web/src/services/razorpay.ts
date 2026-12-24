@@ -17,6 +17,7 @@ import type {
 import type { CheckoutBinding, renewalOffer } from "./account-quotes";
 
 export type Intent = {
+  renewalId?: string;
   quote: typeof AccountQuotes.$inferSelect;
   order: typeof PaymentOrders.$inferSelect;
 };
@@ -120,14 +121,14 @@ const refunds = Schema.Struct({
   items: Schema.Array(refund),
 }).check(Schema.makeFilter((page) => page.count === page.items.length));
 
-export function binding({ quote, order }: Intent) {
+export function binding({ quote, order, renewalId }: Intent) {
   return createHash("sha256")
     .update(
       JSON.stringify([
         order.merchantId,
         order.mode,
         quote.ownerId,
-        quote.quoteId,
+        renewalId ?? quote.quoteId,
       ]),
     )
     .digest("hex");
@@ -191,14 +192,15 @@ export function matchesMandate(
     quote.quoteId === renewal.quoteId &&
     renewal.startsOn === periodEnd.slice(0, 10) &&
     (!renewal.subscriptionId || observed.id === renewal.subscriptionId) &&
-    observed.notes.binding === binding(intent) &&
+    observed.notes.binding === binding({ ...intent, renewalId: renewal.id }) &&
     observed.notes.mode === order.mode &&
     (observed.mode === undefined || observed.mode === order.mode) &&
     (observed.account_id === undefined ||
       observed.account_id === order.merchantId) &&
-    observed.plan_id === quote.providerPlanId &&
+    observed.plan_id === (renewal.downgrade?.planId ?? quote.providerPlanId) &&
     observed.quantity === 1 &&
-    observed.total_count === purchase.renewalCycles &&
+    observed.total_count ===
+      (renewal.downgrade?.cycles ?? purchase.renewalCycles) &&
     observed.start_at === start &&
     observed.expire_by === start &&
     observed.created_at >= Math.floor(renewal.requestedAt.getTime() / 1000) &&
@@ -349,7 +351,7 @@ export const razorpay = Effect.fn("razorpay")(function* ({
     },
     findSubscription: Effect.fn("findSubscription")(function* (
       intent: Intent,
-      offer: RenewalOffer,
+      offer: Pick<RenewalOffer, "planId">,
       from: number,
     ) {
       // Razorpay has no subscription receipt lookup. Search the creation

@@ -38,7 +38,8 @@ const { CarryForwardMonths } =
   await import("../src/services/compute-purchases");
 const { beginCheckout, checkPayment, recoverPayments } =
   await import("../src/services/payments");
-const { beginRenewal, checkRenewal } = await import("../src/services/renewals");
+const { beginRenewal, checkRenewal, schedulePlanChange } =
+  await import("../src/services/renewals");
 
 await db.query(`
 CREATE TABLE "PaymentClock" (instant timestamptz);
@@ -735,6 +736,165 @@ async function authorizePlan(item: Awaited<ReturnType<typeof buyPlan>>) {
   return subscription;
 }
 
+test("cancelling after a paid upgrade stops the actual Starter collector and preserves Pro until March", async () => {
+  const starter = await buyPlan("Starter plan");
+  const previous = await authorizePlan(starter);
+  const pro = await buyPlan("Pro plan", starter.owner);
+  const key = (await pro.billing()).renewal?.cancelKey;
+  assert.ok(key);
+  const cancel = (owner = pro.owner) => run(schedulePlanChange(owner, key));
+  await assert.rejects(cancel(randomUUID()));
+  assert.equal(previous.status, "authenticated");
+  provider.faults.loseCancellation = true;
+  await cancel();
+  const pending = (await pro.billing()).renewal;
+  assert.equal(pending?.plan, "Free");
+  assert.equal(pending?.startsAt, "2028-03-01T00:00:00.000Z");
+  assert.equal(pending?.state, "replacing");
+  await Promise.allSettled([cancel(), cancel()]);
+  await at("2028-02-29T23:59:59Z");
+  await run(recoverPayments());
+  assert.equal(previous.status, "cancelled");
+  assert.equal((await pro.billing()).renewal?.state, "cancelled");
+  assert.equal((await pro.account()).includedCuHours, 4100);
+  await assert.rejects(run(beginRenewal(pro.owner, pro.quote.id)));
+  await at("2028-03-01T00:00:00Z");
+  assert.equal((await pro.account()).includedCuHours, 200);
+  assert.deepEqual(
+    provider.cancellations.filter((id) => id === previous.id),
+    [previous.id],
+  );
+});
+
+test("an interrupted cancellation remains due across midnight and never grants March compute", async () => {
+  const pro = await buyPlan("Pro plan");
+  const sub = await authorizePlan(pro);
+  const key = (await pro.billing()).renewal?.cancelKey;
+  assert.ok(key);
+  await at("2028-02-29T23:59:59Z");
+  provider.faults.dropCancellation = true;
+  await run(schedulePlanChange(pro.owner, key));
+  assert.equal(sub.status, "authenticated");
+  await at("2028-03-01T00:00:00Z");
+  await assert.rejects(run(schedulePlanChange(pro.owner, key)));
+  assert.equal((await pro.account()).includedCuHours, 200);
+  assert.equal((await pro.billing()).lastChange?.state, "replacing");
+  // Collection can win the race. Stop future cycles on the same mandate.
+  sub.status = "active";
+  sub.paid_count = 1;
+  await at("2028-03-01T00:00:31Z");
+  await run(recoverPayments());
+  assert.equal(sub.status, "cancelled");
+  assert.equal((await pro.billing()).lastChange?.state, "cancelled");
+  assert.equal((await pro.account()).includedCuHours, 200);
+});
+
+test("a subscription read crossing midnight can stop an already active collector", async (context) => {
+  const pro = await buyPlan("Pro plan");
+  const sub = await authorizePlan(pro);
+  const key = (await pro.billing()).renewal?.cancelKey;
+  assert.ok(key);
+  await at("2028-02-29T23:59:59Z");
+  context.after(() => {
+    delete provider.faults.beforeReply;
+  });
+  // The provider reaches its billing boundary during the request.
+  sub.status = "active";
+  sub.paid_count = 1;
+  provider.faults.beforeReply = async () => {
+    delete provider.faults.beforeReply;
+    await at("2028-03-01T00:00:00Z");
+  };
+  await run(schedulePlanChange(pro.owner, key));
+  assert.equal(sub.status, "cancelled");
+  assert.equal((await pro.billing()).lastChange?.state, "cancelled");
+  assert.equal((await pro.account()).includedCuHours, 200);
+});
+
+test("a lost Starter create at reset is resolved by lookup without a second Checkout", async () => {
+  const pro = await buyPlan("Pro plan");
+  const downgrade = (await pro.billing()).renewal?.downgrade;
+  assert.ok(downgrade);
+  await run(schedulePlanChange(pro.owner, downgrade.key));
+  const saved = (await pro.billing()).renewal!;
+  assert.equal(saved.state, "ready");
+  await at("2028-02-29T23:59:59Z");
+  const before = provider.subscriptions.length;
+  provider.faults.loseCreate = true;
+  await assert.rejects(run(beginRenewal(pro.owner, saved.quoteId)));
+  const sub = provider.subscriptions.at(-1)!;
+  assert.equal((await pro.billing()).renewal?.state, "unknown");
+  sub.status = "expired";
+  await at("2028-03-01T00:00:30Z");
+  await run(recoverPayments());
+  await assert.rejects(run(beginRenewal(pro.owner, saved.quoteId)));
+  assert.equal((await pro.billing()).lastChange?.state, "cancelled");
+  assert.equal(provider.subscriptions.length, before + 1);
+  assert.equal((await pro.account()).includedCuHours, 200);
+});
+
+test("a scheduled Starter downgrade needs fresh consent before the first March charge and can be cancelled independently", async () => {
+  const pro = await buyPlan("Pro plan");
+  const original = await authorizePlan(pro);
+  const pack = await purchase("100 CU-hours", 0, undefined, pro.owner);
+  await pack.begin();
+  provider.capture(provider.orders.at(-1)!);
+  await pack.check();
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=14850000000000, "purchasedUsedMilliCuMs"=90000000000 WHERE "ownerId"=$1',
+    [pro.owner],
+  );
+  await db.query(
+    'UPDATE "ComputeExtensions" SET "spentMilliCuMs"=90000000000 WHERE "ownerId"=$1',
+    [pro.owner],
+  );
+  const before = provider.subscriptions.length;
+  const option = (await pro.billing()).renewal?.downgrade;
+  assert.ok(option);
+  assert.equal(option.amount, 100001);
+  const choose = () => run(schedulePlanChange(pro.owner, option.key));
+  await Promise.all([choose(), choose()]);
+  assert.equal(original.status, "cancelled");
+  const next = (await pro.billing()).renewal;
+  assert.equal(next?.state, "ready");
+  assert.equal(next.plan, "Starter");
+  assert.equal(provider.subscriptions.length, before);
+  await assert.rejects(run(beginRenewal(pro.owner, pro.quote.id)));
+  const authorize = () => run(beginRenewal(pro.owner, next.quoteId));
+  provider.faults.loseCreate = true;
+  await Promise.allSettled([authorize(), authorize()]);
+  await at("2028-02-15T12:01:00Z");
+  await run(recoverPayments());
+  const replacement = provider.subscriptions.at(-1)!;
+  assert.equal((await authorize()).subscriptionId, replacement.id);
+  assert.equal(
+    replacement.plan_id,
+    paymentSettings.rateCard.plans.Starter.providerPlanId,
+  );
+  assert.equal(replacement.start_at, Date.parse("2028-03-01T00:00:00Z") / 1000);
+  replacement.status = "authenticated";
+  replacement.payment_method = "card";
+  await run(
+    checkRenewal(
+      pro.owner,
+      next.quoteId,
+      provider.renewalCallback(replacement),
+    ),
+  );
+  await choose();
+  const saved = (await pro.billing()).renewal;
+  assert.equal(saved?.state, "authorized");
+  assert.ok(saved.cancelKey);
+  assert.equal((await pro.account()).includedCuHours, 4100);
+  await run(schedulePlanChange(pro.owner, saved.cancelKey));
+  assert.equal(replacement.status, "cancelled");
+  assert.equal((await pro.billing()).renewal?.state, "cancelled");
+  const balance = await pro.account();
+  assert.equal(balance.usedCuHours, 4125);
+  assert.equal(balance.purchasedRemainingMilliCuMs, 270000000000);
+  assert.equal(provider.subscriptions.length, before + 1);
+});
+
 test("UPI needs fresh authorization and a conflicting old mandate blocks resuming the new one without losing spent extensions", async (context) => {
   const methods = paymentSettings.rateCard.methods;
   context.after(() => {
@@ -783,6 +943,55 @@ test("UPI needs fresh authorization and a conflicting old mandate blocks resumin
   assert.equal(balance.includedCuHours, 4100);
   assert.equal(balance.purchasedRemainingMilliCuMs, 270000000000);
   assert.equal(balance.balance.availableMilliCuMs, 11070000000000);
+});
+
+test("a Starter to Pro to Starter change reconciles charges from both retired collectors", async () => {
+  const starter = await buyPlan("Starter plan");
+  const first = await authorizePlan(starter);
+  const pro = await buyPlan("Pro plan", starter.owner);
+  const second = await authorizePlan(pro);
+  const downgrade = (await pro.billing()).renewal?.downgrade;
+  assert.ok(downgrade);
+  await run(schedulePlanChange(pro.owner, downgrade.key));
+  const scheduled = (await pro.billing()).renewal!;
+  await run(beginRenewal(pro.owner, scheduled.quoteId));
+  const intended = provider.subscriptions.at(-1)!;
+  intended.payment_method = "card";
+  intended.status = "authenticated";
+  await run(checkRenewal(pro.owner, scheduled.quoteId));
+  await at("2028-03-01T00:05:00Z");
+  for (const retired of [first, second]) {
+    await notify(retired, "subscription.charged", provider.charge(retired));
+  }
+  await run(recoverPayments());
+  assert.deepEqual(
+    (await pro.billing()).renewalCharges.map((item) => item.state),
+    ["waiting", "waiting"],
+  );
+  await notify(intended, "subscription.charged", provider.charge(intended));
+  await run(recoverPayments());
+  await run(recoverPayments());
+  const charges = (await pro.billing()).renewalCharges;
+  assert.deepEqual(
+    charges.map((item) => item.state),
+    ["refunding", "refunding"],
+  );
+  assert.deepEqual(charges.map((item) => item.amount).sort(), [100001, 400002]);
+  assert.equal((await pro.account()).includedCuHours, 200);
+});
+
+test("a conflicting previous collector blocks opening Starter Checkout", async () => {
+  const pro = await buyPlan("Pro plan");
+  const first = await authorizePlan(pro);
+  const downgrade = (await pro.billing()).renewal?.downgrade;
+  assert.ok(downgrade);
+  await run(schedulePlanChange(pro.owner, downgrade.key));
+  const saved = (await pro.billing()).renewal!;
+  first.status = "authenticated";
+  const count = provider.subscriptions.length;
+  await assert.rejects(run(beginRenewal(pro.owner, saved.quoteId)));
+  assert.equal(provider.subscriptions.length, count);
+  assert.equal((await pro.billing()).renewal?.state, "review");
 });
 
 test("duplicate March captures on both mandates reconcile one lost refund without adding compute", async () => {

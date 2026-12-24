@@ -13,7 +13,7 @@ import {
 } from "@repo/database/schema";
 import reports from "../config/hardware-evidence.json";
 import { effectivePlan, lockAccountPlan } from "./account";
-import { hardwareChoices } from "./hardware-profiles";
+import { hardwareChoices, planAllowsSize } from "./hardware-profiles";
 import { planTerms } from "./platform-catalog";
 import {
   DefinitionUnavailable,
@@ -255,6 +255,12 @@ export const serviceHardware = Effect.fn("serviceHardware")(function* (
   const evidence = yield* RuntimeEvidence;
   return {
     selection: service.selection,
+    pausedOn:
+      service.retainedBytes !== null &&
+      service.selection &&
+      !planAllowsSize(terms, service.kind, service.selection)
+        ? service.plan
+        : null,
     choices: hardwareChoices(terms, service.kind, evidence, input.hook).filter(
       (item) =>
         service.retainedBytes === null ||

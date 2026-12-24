@@ -129,6 +129,20 @@ function entitledSizes(terms: Terms, kind: Kind) {
     }));
 }
 
+export function planAllowsSize(
+  terms: Terms,
+  kind: Kind,
+  hardware: ServiceHardware,
+) {
+  const storage = kind === "database" ? terms.postgresql : terms;
+  return (
+    storage.instanceDataOptionsBytes.includes(hardware.storageBytes) &&
+    entitledSizes(terms, kind).some(
+      (size) => size.profileId === hardware.profileId,
+    )
+  );
+}
+
 // Billing describes the tier. Only hardwareChoices checks which sizes
 // have been verified for a particular workload on the host.
 export function planSizes(terms: Terms) {

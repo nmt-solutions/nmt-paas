@@ -2,7 +2,17 @@ import "server-only";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
-import { and, eq, isNull, lte, ne, or, sql } from "@repo/database/drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+} from "@repo/database/drizzle-orm";
 import {
   AccountQuotes as quotes,
   PaymentInbox as inbox,
@@ -72,7 +82,7 @@ const readEvidence = Effect.fn("readRenewalEvidence")(function* (
   if (
     order.state !== "granted" ||
     purchase.kind !== "plan" ||
-    purchase.monthlyPaise !== amount ||
+    (renewal.downgrade?.amount ?? purchase.monthlyPaise) !== amount ||
     !matchesMandate(claim, renewal, subscription)
   )
     return;
@@ -258,22 +268,28 @@ async function reconcile(claim: Claim, evidence: Evidence) {
     if (current.state === "refunding") return save("review");
     if (intended.subscriptionId !== subscriptionId) return save("waiting");
 
-    const [previous] = await tx
-      .select()
+    // Several changes can precede the same first collection. Wake every
+    // retired collector waiting for this owner's verified payment.
+    const retired = tx
+      .select({ subscription: renewals.subscriptionId })
       .from(renewals)
-      .where(eq(renewals.replacedBy, intended.quoteId));
-    if (previous?.subscriptionId) {
-      await tx
-        .update(charges)
-        .set({ checkAt: sql`clock_timestamp()` })
-        .where(
-          and(
-            eq(charges.subscriptionId, previous.subscriptionId),
-            eq(charges.period, period),
-            eq(charges.state, "waiting"),
-          ),
-        );
-    }
+      .where(
+        and(
+          eq(renewals.ownerId, renewal.ownerId),
+          eq(renewals.startsOn, renewal.startsOn),
+          isNotNull(renewals.replacedBy),
+        ),
+      );
+    await tx
+      .update(charges)
+      .set({ checkAt: sql`clock_timestamp()` })
+      .where(
+        and(
+          inArray(charges.subscriptionId, retired),
+          eq(charges.period, period),
+          eq(charges.state, "waiting"),
+        ),
+      );
     return save("captured");
   });
 }

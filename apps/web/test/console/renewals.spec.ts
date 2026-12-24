@@ -29,6 +29,7 @@ async function expectRenewalIsPrivate(
   browser: Browser,
   origin: string,
   quoteId: string,
+  offerKey?: string,
 ) {
   // Billing refreshes in the background. Keep the first owner's cookies
   // intact so a session-expired redirect cannot interrupt the other login.
@@ -50,6 +51,16 @@ async function expectRenewalIsPrivate(
         {
           headers: { Origin: origin },
           data: { json: { quoteId } },
+        },
+      );
+      expect(response.status()).toBe(409);
+    }
+    if (offerKey) {
+      const response = await other.request.post(
+        origin + "/api/trpc/account.schedulePlanChange",
+        {
+          headers: { Origin: origin },
+          data: { json: { offerKey } },
         },
       );
       expect(response.status()).toBe(409);
@@ -432,6 +443,132 @@ test("the owner explicitly replaces Starter and can recover an interrupted cance
   expect(
     provider.refundRequests.filter((id) => id === duplicate.id),
   ).toHaveLength(1);
+});
+
+test("schedule Starter, confirm a new renewal and cancel at the March boundary across tabs", async ({
+  browser,
+  page,
+  consoleApp: { host, origin, payments, db },
+}) => {
+  host.identity.id = "user_scheduled";
+  const provider = payments!;
+  const before = provider.subscriptions.length;
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.exposeFunction("complete", (id: string) => {
+    const order = provider.orders.find((row) => row.id === id);
+    if (order) return provider.callback(provider.capture(order));
+    const sub = provider.subscriptions.find((row) => row.id === id)!;
+    sub.status = "authenticated";
+    sub.payment_method = "card";
+    return provider.renewalCallback(sub);
+  });
+  await page.context().route("https://checkout.razorpay.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.Razorpay = class {
+      constructor(options) { this.options=options; }
+      async open() {
+        const {order_id, subscription_id, handler}=this.options;
+        handler(await window.complete(order_id || subscription_id));
+      }
+    }`,
+    }),
+  );
+  await openConsole(page, origin);
+  await db.exec(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=180000000000 WHERE "ownerId"='user_scheduled'`,
+  );
+  await page.goto(origin + "/account");
+  const billing = page.getByText("Billing", { exact: true });
+  await billing.click();
+  const renewal = page.getByRole("region", { name: "Monthly renewal" });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.getByLabel("Quote for").selectOption({ label: "Pro plan" });
+  await button("Review quote").click();
+  await button("Checkout").click();
+  await button("Authorize renewal").click();
+  await expect(renewal).toContainText("Renewal authorized");
+  await button("Change next plan").click();
+  await expect(renewal).toContainText("Starter · ₹1,000.01 per month");
+  const stale = await page.context().newPage();
+  await stale.goto(origin + "/account");
+  await stale.getByText("Billing", { exact: true }).click();
+  await stale.getByRole("button", { name: "Change next plan" }).click();
+  // Hold a real second consent request until the following period.
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const change = "**/api/trpc/account.schedulePlanChange**";
+  await stale.route(change, async (route) => {
+    await blocked;
+    await route.continue();
+  });
+  const sent = stale.waitForRequest(change);
+  await stale.getByRole("button", { name: "Schedule Starter" }).click();
+  const body = (await sent).postDataJSON();
+  const offerKey = (body[0] ?? body).json.offerKey;
+  expect(offerKey).toMatch(/^[a-f0-9]{64}$/);
+  host.identity.id = "user_other_schedule";
+  await expectRenewalIsPrivate(
+    browser,
+    origin,
+    provider.orders.at(-1)!.receipt,
+    offerKey,
+  );
+  host.identity.id = "user_scheduled";
+  expect(provider.subscriptions.at(-1)?.status).toBe("authenticated");
+  await button("Schedule Starter").click();
+  await expect(renewal).toContainText("Authorization needed");
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Pro until 1 March 2028 at 00:00:00 UTC");
+  await expect(renewal).toContainText(
+    "Starter from 1 March 2028 at 00:00:00 UTC",
+  );
+  await expect(page.getByText("50 of 4,100 CU-hours used")).toBeVisible();
+  expect(provider.subscriptions.at(-1)!.status).toBe("cancelled");
+  await button("Authorize Starter renewal").click();
+  await expect(renewal).toContainText("Renewal authorized");
+  const other = await page.context().newPage();
+  await other.goto(origin + "/account");
+  await other.getByText("Billing", { exact: true }).click();
+  await other.getByRole("button", { name: "Change next plan" }).click();
+  await button("Change next plan").click();
+  provider.faults.loseCancellation = true;
+  await button("Cancel renewal").click();
+  await expect(renewal).toContainText("Checking cancellation");
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Free from 1 March 2028 at 00:00:00 UTC");
+  await other.getByRole("button", { name: "Cancel renewal" }).click();
+  await expect(
+    other.getByRole("region", { name: "Monthly renewal" }),
+  ).toContainText("Renewal cancelled");
+  await page.reload();
+  await billing.click();
+  await expect(renewal).toContainText("Renewal cancelled");
+  await expect(page.getByText("4,050 CU-hours available")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await db.exec(`CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+    LANGUAGE sql VOLATILE AS $$ SELECT '2028-03-01T00:00:00Z'::timestamptz $$;`);
+  await page.reload();
+  await billing.click();
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  const rejected = stale.waitForResponse(change);
+  release();
+  expect((await rejected).status()).toBe(409);
+  await stale.close();
+  await expect(
+    page.getByText("Renewal cancelled for 1 March 2028 at 00:00:00 UTC."),
+  ).toBeVisible();
+  expect(
+    provider.subscriptions.slice(before).map((item) => item.status),
+  ).toEqual(["cancelled", "cancelled"]);
+  await other.close();
 });
 
 test("a paid upgrade keeps usage and Pro profiles when separate renewal authorization fails", async ({
