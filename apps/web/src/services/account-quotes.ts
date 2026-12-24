@@ -14,6 +14,7 @@ import {
   inArray,
   isNull,
   lte,
+  or,
   sql,
 } from "@repo/database/drizzle-orm";
 import {
@@ -33,6 +34,7 @@ import {
   ownerReservations,
 } from "./compute-reservations";
 import { billingPlan, catalog, planTerms } from "./platform-catalog";
+import { effectivePlan } from "./renewal-grace";
 
 const billing = catalog.providers.billing;
 const units = catalog.units.oneCuHourInMilliCuMilliseconds;
@@ -145,10 +147,15 @@ export async function readQuoteAccount(tx: Transaction, ownerId: string) {
     .select()
     .from(grants)
     .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)));
-  const currentPlan =
-    account.planExpiresOn && account.planExpiresOn <= monthStart
-      ? "Free"
-      : account.plan;
+  let currentPlan = account.plan;
+  if (account.planExpiresOn && account.planExpiresOn <= monthStart) {
+    const [current] = await tx
+      .select({ plan: effectivePlan })
+      .from(accounts)
+      .where(eq(accounts.ownerId, ownerId));
+    if (!current) throw new QuoteUnavailable();
+    currentPlan = current.plan;
+  }
   return {
     grant,
     currentPlan,
@@ -232,8 +239,12 @@ function availableOffers(
   if (!grant || !card) {
     return [];
   }
+  // Provisional compute cannot fund the price difference on an upgrade.
+  // Wait for the grant to reflect fallback before quoting new purchases.
+  const provisional = grant.renewalState === "provisional";
+  if (provisional && currentPlan === "Free") return [];
   const offers = [
-    ...planOffers(card, currentPlan),
+    ...(provisional ? [] : planOffers(card, currentPlan)),
     ...extensionOffers(card, months),
   ];
   // The digest identifies a selection, never an authorization. Match it
@@ -428,7 +439,7 @@ export async function paidPeriod(
   ) {
     return;
   }
-  const [receipt] = await tx
+  const [paidOrder] = await tx
     .select({ quote: quotes, order: orders })
     .from(quotes)
     .innerJoin(orders, eq(orders.quoteId, quotes.quoteId))
@@ -441,15 +452,42 @@ export async function paidPeriod(
       ),
     )
     .limit(1);
+  // A settled invoice refers to the original consent, even after the first
+  // month. Keep its immutable quote separate from the current period dates.
+  const [collection] = account.grant.renewalPaymentId
+    ? await tx
+        .select({ quote: quotes, order: orders, intent: renewals })
+        .from(charges)
+        .innerJoin(
+          renewals,
+          eq(renewals.subscriptionId, charges.subscriptionId),
+        )
+        .innerJoin(quotes, eq(quotes.quoteId, renewals.quoteId))
+        .innerJoin(orders, eq(orders.quoteId, quotes.quoteId))
+        .where(
+          and(
+            eq(charges.paymentId, account.grant.renewalPaymentId),
+            eq(charges.period, account.grant.monthStart),
+            eq(charges.state, "captured"),
+            eq(renewals.ownerId, ownerId),
+            eq(quotes.ownerId, ownerId),
+            eq(orders.state, "granted"),
+          ),
+        )
+    : [];
+  const receipt = paidOrder ?? collection;
   if (!receipt) return;
   const { terms } = receipt.quote;
   const { purchase } = terms;
+  const periodEnd = DateTime.formatIso(account.end);
+  const paidPlan = paidOrder ? undefined : collection?.intent.nextPlan;
   if (
     purchase.kind !== "plan" ||
-    purchase.plan !== account.currentPlan ||
+    (paidPlan ?? purchase.plan) !== account.currentPlan ||
     (purchase.consent === "new") !== (terms.currentPlan === "Free") ||
-    terms.periodEnd !== DateTime.formatIso(account.end) ||
-    terms.totalIncludedMilliCuMs !== account.grant.includedMilliCuMs
+    (paidOrder &&
+      (terms.periodEnd !== periodEnd ||
+        terms.totalIncludedMilliCuMs !== account.grant.includedMilliCuMs))
   ) {
     return;
   }
@@ -461,14 +499,28 @@ export async function paidPeriod(
     .where(
       and(
         eq(renewals.ownerId, ownerId),
-        eq(renewals.startsOn, account.planExpiresOn),
+        or(
+          eq(renewals.startsOn, account.planExpiresOn),
+          collection ? eq(renewals.id, collection.intent.id) : undefined,
+        ),
         isNull(renewals.replacedBy),
       ),
-    );
+    )
+    .orderBy(desc(renewals.startsOn))
+    .limit(1);
   const renewal =
     slot?.quoteId === receipt.quote.quoteId || slot?.nextPlan === "Free"
       ? slot
       : undefined;
+  let cycles = renewal?.downgrade?.cycles ?? purchase.renewalCycles;
+  if (renewal && cycles && renewal.startsOn < account.planExpiresOn) {
+    // Count scheduled UTC boundaries, not webhook deliveries or retries.
+    const first = DateTime.toPartsUtc(DateTime.makeUnsafe(renewal.startsOn));
+    const next = DateTime.toPartsUtc(account.end);
+    cycles -= (next.year - first.year) * 12 + next.month - first.month;
+    if (cycles <= 0) return;
+  }
+
   const [previous] = slot
     ? await tx
         .select({ renewal: renewals, quote: quotes, order: orders })
@@ -478,14 +530,23 @@ export async function paidPeriod(
         .where(
           and(
             eq(renewals.ownerId, ownerId),
-            eq(renewals.startsOn, account.planExpiresOn),
+            lte(renewals.startsOn, account.planExpiresOn),
             renewal
               ? eq(renewals.replacedBy, renewal.id)
               : eq(renewals.id, slot.id),
           ),
         )
     : [];
-  return { ...receipt, purchase, previous, renewal };
+  return {
+    ...receipt,
+    purchase,
+    previous,
+    renewal,
+    currentPlan: account.currentPlan,
+    cycles,
+    monthStart: account.grant.monthStart,
+    periodEnd,
+  };
 }
 
 type PaidPeriod = NonNullable<Awaited<ReturnType<typeof paidPeriod>>>;
@@ -530,7 +591,7 @@ export function renewalOffer(
 }
 
 function starterTerms(paid: PaidPeriod, card: Card | null | undefined) {
-  if (paid.purchase.plan !== "Pro" || !card?.renewalCycles) return;
+  if (paid.currentPlan !== "Pro" || !card?.renewalCycles) return;
   const starter = planOffers(card, "Free").find(
     (item) => item.purchase.plan === "Starter",
   );
@@ -545,9 +606,7 @@ function starterTerms(paid: PaidPeriod, card: Card | null | undefined) {
     methods: starter.purchase.methods.map((method) =>
       method === "enabled-cards" ? "card" : "upi",
     ),
-    start: DateTime.toEpochSeconds(
-      DateTime.makeUnsafe(paid.quote.terms.periodEnd),
-    ),
+    start: DateTime.toEpochSeconds(DateTime.makeUnsafe(paid.periodEnd)),
   };
 }
 
@@ -556,6 +615,7 @@ export function currentOffer(
   card: Card | null | undefined,
   checkout: CheckoutBinding | null | undefined,
 ) {
+  if (paid.renewal && paid.renewal.startsOn <= paid.monthStart) return;
   if (!paid.renewal?.nextPlan) return renewalOffer(paid, card, checkout);
   if (
     paid.renewal.nextPlan === "Free" ||
@@ -590,7 +650,7 @@ export function changeOptions(
       JSON.stringify([
         paid.quote.ownerId,
         paid.quote.quoteId,
-        paid.quote.terms.periodEnd,
+        paid.periodEnd,
         slot?.id,
         "Free",
       ]),
@@ -738,7 +798,7 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
                   cycles: downgrade.terms.cycles,
                 },
                 quoteId: paidPlan.renewal?.id ?? paidPlan.quote.quoteId,
-                currentPlan: paidPlan.purchase.plan,
+                currentPlan: paidPlan.currentPlan,
                 replacement: paidPlan.purchase.consent === "replacement",
                 previousState: paidPlan.previous?.renewal.state,
                 previousPlan:
@@ -749,10 +809,8 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
                 plan: paidPlan.renewal?.nextPlan ?? paidPlan.purchase.plan,
                 state: paidPlan.renewal?.state ?? ("incomplete" as const),
                 available: !!currentOffer(paidPlan, card, checkout),
-                cycles: free
-                  ? 0
-                  : (scheduled?.cycles ?? paidPlan.purchase.renewalCycles),
-                startsAt: paidPlan.quote.terms.periodEnd,
+                cycles: free ? 0 : paidPlan.cycles,
+                startsAt: paidPlan.periodEnd,
                 monthlyPaise: free
                   ? 0
                   : (scheduled?.amount ?? paidPlan.purchase.monthlyPaise),

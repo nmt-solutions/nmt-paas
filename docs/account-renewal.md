@@ -49,8 +49,8 @@ start of the subscription. It makes no promise about settlement time.
   grant a second allowance or extend the paid period.
 - Cancellation or review keeps the current plan through its paid end date.
   Never create another collector to resolve an uncertain result. Without a
-  verified renewal the existing Free fallback applies. Renewal grace and
-  settlement of later periods are separate work.
+  verified renewal or [eligible grace](renewal-grace.md), Free applies
+  at the UTC boundary.
 - Buying a one-time extension neither starts nor replaces a renewal.
 
 For next-period downgrades, cancellation, or recovery of services after a
@@ -82,7 +82,7 @@ the paid current period.
 
 ## Deployment and recovery
 
-Apply migrations through `20261224184235_renewal_handoff` before updating the console.
+Apply migrations through `20261224195712_renewal_grace` before updating the console.
 Keep the reviewed billing configuration closed. P16 still requires merchant
 approval, enabled methods and limits, approved INR prices, provider plan IDs
 and independent test-mode evidence. Only the disposable fixture sets
@@ -132,8 +132,8 @@ binding, [payment](https://razorpay.com/docs/api/payments/fetch-with-id),
 [paid invoice and billing start](https://razorpay.com/docs/api/payments/subscriptions/fetch-invoices),
 amount, currency and [existing refunds](https://razorpay.com/docs/api/refunds).
 Under the owner lock, keep one verified capture for the intended collector
-and month. A retired collector's charge waits for that evidence. This
-reconciliation never grants allowance.
+and month. That payment [settles the monthly grant](renewal-grace.md).
+A retired collector's charge waits for that evidence and adds no compute.
 
 For a verified duplicate, persist the refund decision and reuse its UUID
 as the receipt and idempotency header for the same

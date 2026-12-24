@@ -48,7 +48,7 @@ CREATE FUNCTION clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $
 `);
 
 async function at(instant: string) {
-  provider.clock.fixed = Date.parse(instant) / 1000;
+  provider.clock.fixed = Math.floor(Date.parse(instant) / 1000);
   await db.query('UPDATE "PaymentClock" SET instant=$1', [instant]);
 }
 
@@ -520,7 +520,13 @@ test("a lost subscription response is recovered after restart without a second m
   assert.equal((await item.account()).includedCuHours, 4100);
   await at("2028-03-01T00:00:00Z");
   await assert.rejects(begin());
-  assert.equal((await item.account()).plan, "Free");
+  const renewal = await item.account();
+  assert.equal(renewal.plan, "Pro");
+  assert.equal(renewal.includedCuHours, 8000);
+  assert.deepEqual(renewal.collection, {
+    state: "provisional",
+    deadline: "2028-03-03T00:00:00.000Z",
+  });
   assert.equal((await item.billing()).renewal, null);
 });
 
@@ -735,6 +741,345 @@ async function authorizePlan(item: Awaited<ReturnType<typeof buyPlan>>) {
   await run(checkRenewal(item.owner, item.quote.id));
   return subscription;
 }
+
+test("a late first visit records fallback at the original deadline without opening another window", async () => {
+  const item = await buyPlan("Starter plan");
+  await authorizePlan(item);
+  await at("2028-03-03T00:01:00Z");
+  const expired = await item.account();
+  assert.equal(expired.includedCuHours, 200);
+  assert.deepEqual(expired.collection, {
+    state: "fallback",
+    deadline: "2028-03-03T00:00:00.000Z",
+  });
+  assert.deepEqual((await item.account()).collection, expired.collection);
+});
+
+test("a revoked subscription discovered in a charge read cannot renew between scheduled polls", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-01T00:01:00Z");
+  await run(recoverPayments());
+  assert.equal((await item.account()).collection?.state, "provisional");
+  sub.status = "cancelled";
+  await notify(sub, "subscription.charged", provider.charge(sub));
+  await run(recoverPayments());
+  const result = await item.account();
+  assert.equal(result.plan, "Free");
+  assert.equal(result.collection?.state, "fallback");
+});
+
+test("a source Order dispute during verification fences the pending charge", async (context) => {
+  const item = await buyPlan("Starter plan");
+  const orderPayment = provider.payments.at(-1)!;
+  const sub = await authorizePlan(item);
+  await at("2028-03-01T01:00:00Z");
+  await run(recoverPayments());
+  await notify(sub, "subscription.charged", provider.charge(sub));
+  context.after(() => {
+    delete provider.faults.beforeReply;
+  });
+  provider.faults.beforeReply = async () => {
+    delete provider.faults.beforeReply;
+    await notify(orderPayment, "payment.dispute.created");
+  };
+  await run(recoverPayments());
+  assert.equal((await item.account()).collection?.state, "fallback");
+  assert.equal((await item.billing()).renewalCharges[0]?.state, "review");
+});
+
+test("a settled month still lets its owner cancel the recurring collector for the next boundary", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  const stale = (await item.billing()).renewal!.cancelKey!;
+  await at("2028-03-01T00:01:00Z");
+  await notify(sub, "subscription.charged", provider.charge(sub));
+  await run(recoverPayments());
+  assert.equal((await item.account()).collection?.state, "settled");
+  const renewal = (await item.billing()).renewal;
+  assert.equal(renewal?.startsAt, "2028-04-01T00:00:00.000Z");
+  assert.equal(renewal.cycles, 11);
+  assert.ok(renewal.cancelKey);
+  await assert.rejects(run(schedulePlanChange(item.owner, stale)));
+  await run(schedulePlanChange(item.owner, renewal.cancelKey));
+  assert.equal(sub.status, "cancelled");
+  assert.equal((await item.account()).plan, "Starter");
+  await at("2028-04-01T00:01:00Z");
+  assert.equal((await item.account()).plan, "Free");
+});
+
+test("a downgrade after renewal starts at the next UTC boundary and only gets Starter grace", async () => {
+  const item = await buyPlan("Pro plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-01T00:01:00Z");
+  await notify(sub, "subscription.charged", provider.charge(sub));
+  await run(recoverPayments());
+  const offer = (await item.billing()).renewal?.downgrade;
+  assert.ok(offer);
+  await run(schedulePlanChange(item.owner, offer.key));
+  assert.equal(sub.status, "cancelled");
+  const next = (await item.billing()).renewal!;
+  assert.equal(next.state, "ready");
+  await run(beginRenewal(item.owner, next.quoteId));
+  const replacement = provider.subscriptions.at(-1)!;
+  replacement.status = "authenticated";
+  replacement.payment_method = "card";
+  await run(checkRenewal(item.owner, next.quoteId));
+  assert.equal((await item.account()).plan, "Pro");
+  await at("2028-04-01T00:01:00Z");
+  const pending = await item.account();
+  assert.equal(pending.plan, "Starter");
+  assert.equal(pending.collection?.state, "provisional");
+  const duplicate = provider.charge(sub);
+  provider.invoices.at(-1)!.billing_start = replacement.start_at;
+  await notify(sub, "subscription.charged", duplicate);
+  await run(recoverPayments());
+  assert.equal((await item.account()).collection?.state, "provisional");
+  assert.equal(provider.refundRequests.includes(duplicate.id), false);
+  await notify(
+    replacement,
+    "subscription.charged",
+    provider.charge(replacement),
+  );
+  await run(recoverPayments());
+  assert.equal((await item.account()).collection?.state, "settled");
+  assert.equal((await item.billing()).renewal?.currentPlan, "Starter");
+  await run(recoverPayments());
+  assert.equal(provider.refundRequests.includes(duplicate.id), true);
+});
+
+test("a capture racing the deadline settles the same usage once and a later month needs its own invoice", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-02T23:59:59.999Z");
+  const pending = await item.account();
+  assert.equal(pending.collection?.state, "provisional");
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=900000000000
+     WHERE "ownerId"=$1 AND "monthStart"='2028-03-01'`,
+    [item.owner],
+  );
+  const payment = provider.charge(sub);
+  const deliver = () => notify(sub, "subscription.charged", payment);
+  await deliver();
+  await at("2028-03-03T00:00:00Z");
+  const expired = await item.account();
+  assert.equal(expired.exhausted, true);
+  assert.equal(expired.usedCuHours, 250);
+  assert.equal(expired.balance.availableMilliCuMs, 0);
+  await Promise.all([
+    run(recoverPayments()),
+    deliver(),
+    item.account(),
+    run(recoverPayments()),
+  ]);
+  await deliver();
+  await run(recoverPayments());
+  const confirmed = await item.account();
+  assert.equal(confirmed.plan, "Starter");
+  assert.equal(confirmed.collection?.state, "settled");
+  assert.equal(confirmed.includedCuHours, 2000);
+  assert.equal(confirmed.usedCuHours, 250);
+  assert.equal(confirmed.balance.availableMilliCuMs, 6300000000000);
+
+  await at("2028-04-01T00:00:00Z");
+  await deliver();
+  await run(recoverPayments());
+  const april = await item.account();
+  assert.equal(april.collection?.state, "provisional");
+  assert.equal(april.usedCuHours, 0);
+  assert.equal(april.includedCuHours, 2000);
+  await at("2028-05-01T00:00:00Z");
+  assert.equal((await item.account()).plan, "Free");
+});
+
+test("a signed halt, cancellation or dispute ends grace before the next provider read and keeps valid extensions", async () => {
+  for (const loss of [
+    "halted",
+    "cancelled",
+    "revoked",
+    "order dispute",
+    "renewal dispute",
+  ]) {
+    const item = await buyPlan("Starter plan");
+    const payment = provider.payments.at(-1)!;
+    const sub = await authorizePlan(item);
+    const pack = await purchase("100 CU-hours", 1, undefined, item.owner);
+    await pack.begin();
+    provider.capture(provider.orders.at(-1)!);
+    await pack.check();
+    await at("2028-03-01T12:00:00Z");
+    assert.equal((await item.account()).collection?.state, "provisional");
+    await db.query(
+      `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=900000000000
+       WHERE "ownerId"=$1 AND "monthStart"='2028-03-01'`,
+      [item.owner],
+    );
+
+    if (loss === "order dispute") {
+      await notify(payment, "payment.dispute.created");
+    } else if (loss === "renewal dispute") {
+      const capture = provider.charge(sub);
+      await notify(capture, "payment.dispute.created");
+      await notify(sub, "subscription.charged", capture);
+    } else {
+      sub.status = loss;
+      await notify(sub, "subscription." + loss);
+      await notify(sub, "subscription.activated");
+    }
+    const limited = await item.account();
+    assert.equal(limited.plan, "Free", loss);
+    assert.equal(limited.collection?.state, "fallback", loss);
+    assert.equal(limited.includedRemainingMilliCuMs, 0);
+    assert.equal(limited.usedCuHours, 250);
+    assert.equal(limited.balance.availableMilliCuMs, 360000000000);
+    assert.equal(limited.extensions[0]?.spentMilliCuMs, 0);
+    await run(recoverPayments());
+    assert.equal((await item.account()).plan, "Free", loss);
+  }
+});
+
+test("the worker checks collection without a browser, keeps retries bounded and recovers a missing charge delivery", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-01T00:01:00Z");
+  sub.status = "pending";
+  await run(recoverPayments());
+  assert.equal((await item.account()).collection?.state, "provisional");
+  await at("2028-03-01T06:02:00Z");
+  sub.status = "halted";
+  await run(recoverPayments());
+  assert.equal((await item.account()).plan, "Free");
+
+  const other = await buyPlan("Pro plan");
+  const active = await authorizePlan(other);
+  await at("2028-03-01T00:06:00Z");
+  provider.charge(active);
+  await run(recoverPayments());
+  const balance = await other.account();
+  assert.equal(balance.collection?.state, "settled");
+  assert.equal(balance.includedCuHours, 8000);
+  await at("2028-04-01T00:01:00Z");
+  active.payment_method = "upi";
+  await run(recoverPayments());
+  assert.equal((await other.account()).plan, "Free");
+});
+
+test("a crash at renewal commit leaves the grant provisional for one durable retry", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-01T00:01:00Z");
+  await item.account();
+  const payment = provider.charge(sub);
+  await notify(sub, "subscription.charged", payment);
+  await db.query(`
+    CREATE FUNCTION abort_renewal() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'Interrupted renewal';
+    END $$;
+    CREATE CONSTRAINT TRIGGER abort_renewal AFTER UPDATE ON "RenewalCharges"
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state='captured')
+      EXECUTE FUNCTION abort_renewal();
+  `);
+  try {
+    await run(recoverPayments());
+    assert.equal((await item.account()).collection?.state, "provisional");
+    assert.equal((await item.billing()).renewal, null);
+  } finally {
+    await db.query('DROP TRIGGER abort_renewal ON "RenewalCharges"');
+  }
+  await at("2028-03-01T00:01:31Z");
+  await run(recoverPayments());
+  const recovered = await item.account();
+  assert.equal(recovered.collection?.state, "settled");
+  assert.equal(recovered.includedCuHours, 2000);
+});
+
+test("a delayed March invoice cannot add grace or renew April", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-01T00:01:00Z");
+  await item.account();
+  const march = provider.charge(sub);
+  await at("2028-04-01T00:01:00Z");
+  await notify(sub, "subscription.charged", march);
+  await run(recoverPayments());
+  const current = await item.account();
+  assert.equal(current.plan, "Free");
+  assert.equal(current.collection, null);
+  assert.equal(current.includedCuHours, 200);
+  const { rows } = await db.query(
+    `
+    SELECT "renewalState" FROM "MonthlyComputeGrants"
+    WHERE "ownerId"=$1 AND "monthStart"='2028-03-01'
+  `,
+    [item.owner],
+  );
+  assert.equal(rows[0]?.renewalState, "settled");
+});
+
+test("a pending renewal cannot back a discounted upgrade, and stale offers cannot expand it", async () => {
+  const item = await buyPlan("Starter plan");
+  await authorizePlan(item);
+  const stale = (await item.billing()).offers.find(
+    (offer) => offer.label === "Pro plan",
+  );
+  assert.ok(stale);
+  await at("2028-03-01T08:00:00Z");
+  await item.account();
+  assert.deepEqual(
+    (await item.billing()).offers.map((offer) => offer.label),
+    ["100 CU-hours", "500 CU-hours", "2,000 CU-hours"],
+  );
+  await assert.rejects(run(accountQuotes(item.owner, stale)));
+  assert.equal((await item.account()).includedCuHours, 2000);
+});
+
+test("cleanup enforces the deadline with no Account visit, even when collection is offline", async () => {
+  const item = await buyPlan("Starter plan");
+  const sub = await authorizePlan(item);
+  await at("2028-03-02T23:59:59Z");
+  await item.account();
+  await at("2028-03-03T00:00:00Z");
+  await notify(sub, "subscription.revoked");
+  provider.faults.offline = true;
+  try {
+    const { reconcileExecutions } =
+      await import("../src/services/bounded-executions");
+    await run(reconcileExecutions("cleanupOnly"));
+  } finally {
+    provider.faults.offline = false;
+  }
+  const billing = await item.billing();
+  const offer = billing.offers.find(({ label }) => label === "Starter plan");
+  assert.ok(offer);
+  const { quote } = await run(accountQuotes(item.owner, offer));
+  assert.equal(quote?.includedMilliCuMs, 720000000000);
+});
+
+test("a halted debit needs real invoice evidence to restore the same grant after an outage", async () => {
+  const item = await buyPlan("Starter plan");
+  const subscription = await authorizePlan(item);
+  await at("2028-03-01T04:00:00Z");
+  await item.account();
+  subscription.status = "halted";
+  await notify(subscription, "subscription.halted");
+  await run(recoverPayments());
+  assert.equal((await item.account()).plan, "Free");
+  subscription.status = "active";
+  await notify(subscription, "subscription.activated");
+  await run(recoverPayments());
+  assert.equal((await item.account()).plan, "Free");
+  await notify(
+    subscription,
+    "subscription.charged",
+    provider.charge(subscription),
+  );
+  await run(recoverPayments());
+  const restored = await item.account();
+  assert.equal(restored.collection?.state, "settled");
+  assert.equal(restored.includedCuHours, 2000);
+});
 
 test("cancelling after a paid upgrade stops the actual Starter collector and preserves Pro until March", async () => {
   const starter = await buyPlan("Starter plan");
@@ -977,7 +1322,8 @@ test("a Starter to Pro to Starter change reconciles charges from both retired co
     ["refunding", "refunding"],
   );
   assert.deepEqual(charges.map((item) => item.amount).sort(), [100001, 400002]);
-  assert.equal((await pro.account()).includedCuHours, 200);
+  assert.equal((await pro.account()).includedCuHours, 2000);
+  assert.equal((await pro.account()).collection?.state, "settled");
 });
 
 test("a conflicting previous collector blocks opening Starter Checkout", async () => {
@@ -994,7 +1340,7 @@ test("a conflicting previous collector blocks opening Starter Checkout", async (
   assert.equal((await pro.billing()).renewal?.state, "review");
 });
 
-test("duplicate March captures on both mandates reconcile one lost refund without adding compute", async () => {
+test("duplicate March captures on both mandates reconcile one lost refund and one Pro grant", async () => {
   for (const retiredFirst of [true, false]) {
     const starter = await buyPlan("Starter plan");
     const previous = await authorizePlan(starter);
@@ -1002,7 +1348,9 @@ test("duplicate March captures on both mandates reconcile one lost refund withou
     const next = await authorizePlan(pro);
     await at("2028-03-01T00:05:00Z");
     const extra = provider.charge(previous);
-    const intended = provider.charge(next);
+    // The worker can also discover the paid invoice before a webhook.
+    // Delay the actual second capture when testing the retired one first.
+    let intended = retiredFirst ? undefined : provider.charge(next);
     const original = structuredClone(extra);
     const oldEvent = () => notify(previous, "subscription.charged", original);
     const newEvent = () => notify(next, "subscription.charged", intended);
@@ -1012,6 +1360,7 @@ test("duplicate March captures on both mandates reconcile one lost refund withou
     await run(recoverPayments());
     assert.equal(provider.refundRequests.includes(extra.id), false);
     provider.faults.loseRefund = true;
+    intended ??= provider.charge(next);
     await Promise.all([first(), second(), second()]);
     await Promise.all([run(recoverPayments()), run(recoverPayments())]);
     await run(recoverPayments());
@@ -1044,7 +1393,8 @@ test("duplicate March captures on both mandates reconcile one lost refund withou
       ),
       [extra.id],
     );
-    assert.equal((await pro.account()).includedCuHours, 200);
+    assert.equal((await pro.account()).includedCuHours, 8000);
+    assert.equal((await pro.account()).collection?.state, "settled");
     const other = randomUUID();
     await run(accountPlan(other));
     assert.deepEqual((await run(accountQuotes(other))).renewalCharges, []);

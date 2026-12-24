@@ -21,8 +21,7 @@ export const UserAccounts = pgTable(
   {
     ownerId: text().primaryKey(),
     plan: text().notNull(),
-    // Only a current-period Order sets this bound. Other plans keep their
-    // existing lifetime until a separate renewal decision replaces it.
+    // Exclusive end of verified cover. Grace never moves this boundary.
     planExpiresOn: date(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
@@ -40,6 +39,10 @@ export const MonthlyComputeGrants = pgTable(
     monthStart: date().notNull(),
     catalogVersion: text().notNull(),
     includedMilliCuMs: bigint({ mode: "number" }).notNull(),
+    renewalState: text({ enum: ["provisional", "fallback", "settled"] }),
+    renewalPaymentId: text()
+      .unique()
+      .references(() => RenewalCharges.paymentId),
     usedMilliCuMs: bigint({ mode: "number" }).notNull().default(0),
     // Part of total usage already settled against purchased compute.
     purchasedUsedMilliCuMs: bigint({ mode: "number" }).notNull().default(0),
@@ -50,6 +53,14 @@ export const MonthlyComputeGrants = pgTable(
     primaryKey({ columns: [grant.ownerId, grant.monthStart] }),
     check("month_start", sql`extract(day from ${grant.monthStart}) = 1`),
     check("positive_grant", sql`${grant.includedMilliCuMs} > 0`),
+    index("pending_renewal_grants")
+      .on(grant.monthStart, grant.ownerId)
+      .where(sql`${grant.renewalState} = 'provisional'`),
+    check(
+      "renewal_settlement",
+      sql`(${grant.renewalState} is null or ${grant.renewalState} in ('provisional','fallback','settled'))
+        and (${grant.renewalState} is not distinct from 'settled') = (${grant.renewalPaymentId} is not null)`,
+    ),
     check("nonnegative_usage", sql`${grant.usedMilliCuMs} >= 0`),
     check(
       "purchased_usage",

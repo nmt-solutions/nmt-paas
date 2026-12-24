@@ -15,6 +15,7 @@ import type {
   RenewalIntents,
 } from "@repo/database/schema";
 import type { CheckoutBinding, renewalOffer } from "./account-quotes";
+import { catalog } from "./platform-catalog";
 
 export type Intent = {
   renewalId?: string;
@@ -185,12 +186,15 @@ export function matchesMandate(
 ) {
   const { order, quote } = intent;
   const { purchase, periodEnd } = quote.terms;
-  const start = DateTime.toEpochSeconds(DateTime.makeUnsafe(periodEnd));
+  const start = DateTime.toEpochSeconds(DateTime.makeUnsafe(renewal.startsOn));
   return (
     purchase.kind === "plan" &&
     quote.ownerId === renewal.ownerId &&
     quote.quoteId === renewal.quoteId &&
-    renewal.startsOn === periodEnd.slice(0, 10) &&
+    (renewal.downgrade
+      ? renewal.downgrade.start === start &&
+        renewal.startsOn >= periodEnd.slice(0, 10)
+      : renewal.startsOn === periodEnd.slice(0, 10)) &&
     (!renewal.subscriptionId || observed.id === renewal.subscriptionId) &&
     observed.notes.binding === binding({ ...intent, renewalId: renewal.id }) &&
     observed.notes.mode === order.mode &&
@@ -208,6 +212,31 @@ export function matchesMandate(
     !observed.addons?.length &&
     !observed.has_scheduled_changes &&
     !observed.offer_id
+  );
+}
+
+// Consent and method limits are frozen with the original quote or the
+// separately approved downgrade. Recheck them on every collection read.
+export function matchesCollection(
+  intent: Intent,
+  renewal: typeof RenewalIntents.$inferSelect,
+  observed: ProviderSubscription,
+) {
+  const { purchase } = intent.quote.terms;
+  if (purchase.kind !== "plan" || !observed.payment_method) return false;
+  const amount = renewal.downgrade?.amount ?? purchase.monthlyPaise;
+  const method = observed.payment_method;
+  const permitted = renewal.downgrade
+    ? renewal.downgrade.methods.includes(method)
+    : purchase.methods.some(
+        (name) =>
+          (name === "enabled-cards" && method === "card") ||
+          (name === "enabled-upi-autopay" && method === "upi"),
+      );
+  return (
+    permitted &&
+    amount <= catalog.providers.billing.maximumAutomaticRenewalPaise &&
+    matchesMandate(intent, renewal, observed)
   );
 }
 
@@ -319,7 +348,7 @@ export const razorpay = Effect.fn("razorpay")(function* ({
     },
     findInvoice: Effect.fn("findInvoice")(function* (
       subscriptionId: string,
-      id: string,
+      target: { id: string } | { billingStart: number },
     ) {
       for (let skip = 0; skip < 1200; skip += 100) {
         const request = HttpClientRequest.get("/invoices").pipe(
@@ -330,7 +359,12 @@ export const razorpay = Effect.fn("razorpay")(function* ({
           }),
         );
         const page = yield* send(request, invoices);
-        const match = page.items.find((item) => item.id === id);
+        const match = page.items.find((item) =>
+          "id" in target
+            ? item.id === target.id
+            : item.billing_start === target.billingStart &&
+              item.status === "paid",
+        );
         if (match || page.count < 100) return match;
       }
     }),

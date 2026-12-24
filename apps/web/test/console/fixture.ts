@@ -50,7 +50,7 @@ async function seed(db: PGlite) {
   `);
 }
 
-interface ConsoleFixture {
+export interface ConsoleFixture {
   payments?: Awaited<ReturnType<typeof razorpayFixture>>;
   webhookSecret: string;
   setBranchHead: (commit: string) => Promise<void>;
@@ -118,6 +118,7 @@ type ConsoleWorker = {
     | "replacement"
     | "lifecycle"
     | "appPlan"
+    | "renewalGrace"
     | "postgresPlan"
     | "resize"
     | "apps"
@@ -134,7 +135,7 @@ export const test = base.extend<object, ConsoleWorker>({
     async ({ integrations: journey }, use) => {
       // Each journey needs an independent worker, owner and clock.
       const suite =
-        journey === "appPlan"
+        journey === "appPlan" || journey === "renewalGrace"
           ? "resize"
           : journey === "postgresPlan"
             ? "postgresResize"
@@ -202,7 +203,9 @@ export const test = base.extend<object, ConsoleWorker>({
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
         const payments =
-          suite === "payments" ? await razorpayFixture() : undefined;
+          suite === "payments" || journey === "renewalGrace"
+            ? await razorpayFixture()
+            : undefined;
         if (payments) cleanup.defer(payments.close);
         if (suite === "quotes" || payments) {
           const { quotePrices } = await import("./quote-prices");
