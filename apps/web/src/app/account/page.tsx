@@ -252,6 +252,23 @@ export default function AccountPage() {
       <p className="mt-1 text-sm text-muted-foreground">
         Shared across all projects
       </p>
+      {data.collection && (
+        <p role="status" className="mt-3 text-sm font-medium">
+          {data.collection.state === "provisional" && (
+            <>
+              Renewal pending. Your {data.plan} allowance is provisional until{" "}
+              <time dateTime={data.collection.deadline}>
+                {resetDate.format(new Date(data.collection.deadline))} UTC
+              </time>
+              . No extra charge for grace.
+            </>
+          )}
+          {data.collection.state === "fallback" &&
+            "Renewal grace ended. This month’s usage still counts. There’s no extra charge for grace."}
+          {data.collection.state === "settled" &&
+            "Renewal payment confirmed. This month’s usage is included below."}
+        </p>
+      )}
       {data.exhausted && (
         <p role="status" className="mt-4 text-sm font-medium">
           Usage quota exhausted. Compute is paused across all projects. Your

@@ -344,7 +344,9 @@ function MonthlyRenewal({
             {renewal.monthlyCuHours.toLocaleString("en-GB")} CU-hours per month.
             {renewal.cycles && ` Up to ${renewal.cycles} monthly payments.`}
           </p>
-          {!available && <p>Renewal setup unavailable.</p>}
+          {!available && state !== "authorized" && (
+            <p>Renewal setup unavailable.</p>
+          )}
         </>
       )}
       {state === "replacing" && (

@@ -26,9 +26,9 @@ Scheduling Starter stops the old renewal. The owner then chooses
 **Authorize Starter renewal** and completes a separate Checkout for the
 displayed monthly amount, start date and maximum number of payments.
 An abandoned authorization cannot start another enrollment. The current
-period is already paid. Without a new paid entitlement, the existing UTC
-reset opens Free. Authorization alone grants no compute. Renewal grace
-belongs to Story #100.
+period is already paid. At reset an eligible [renewal in grace](renewal-grace.md)
+can use Starter while collection is pending. A return to Free or an incomplete
+authorization gets no grace. A verified capture confirms the same allowance.
 
 ## Cancellation and recovery
 

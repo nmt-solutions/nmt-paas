@@ -11,8 +11,11 @@ import {
   PaymentOrders as orders,
   RenewalCharges as charges,
   RenewalIntents as renewals,
+  UserAccounts as accounts,
 } from "@repo/database/schema";
 import { billingPolicy } from "./account-quotes";
+import { lockAccountPlan } from "./account";
+import { endGrace } from "./renewal-grace";
 import { orderId, paymentId, signedBy, subscriptionId } from "./razorpay";
 
 class InvalidDelivery extends Schema.TaggedError<InvalidDelivery>()(
@@ -223,6 +226,14 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
             return prior?.digest === digest ? 202 : 409;
           }
           if (route.subscriptionId !== undefined) {
+            // Serialize loss of eligibility with the grant, reservations and
+            // settlement. Take the account before locking its mandate.
+            await tx
+              .select({ owner: accounts.ownerId })
+              .from(accounts)
+              .innerJoin(renewals, eq(renewals.ownerId, accounts.ownerId))
+              .where(eq(renewals.subscriptionId, route.subscriptionId))
+              .for("update", { of: accounts });
             if (route.charge) {
               const { paymentId, amount, orderId } = route.charge;
               const [charge] = await tx
@@ -274,13 +285,40 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
               intent &&
               !["review", "cancelled"].includes(intent.renewal.state)
             ) {
+              // A halt ends provisional cover. Keep the binding so a later
+              // paid invoice can still be verified against this same mandate.
+              const halt = body.event === "subscription.halted";
+              const { renewal } = intent;
+              let haltedPeriod = false;
+              if (
+                halt &&
+                renewal.state === "authorized" &&
+                !renewal.replacedBy
+              ) {
+                const { monthStart } = await lockAccountPlan(
+                  tx,
+                  renewal.ownerId,
+                );
+                if (monthStart && monthStart >= renewal.startsOn) {
+                  await endGrace(tx, renewal.ownerId, monthStart);
+                  haltedPeriod = true;
+                }
+              }
+              const stop =
+                (halt && !haltedPeriod) ||
+                [
+                  "subscription.revoked",
+                  "subscription.paused",
+                  "subscription.expired",
+                ].includes(body.event);
               await tx
                 .update(renewals)
                 .set({
-                  checkAt: sql`clock_timestamp()`,
+                  checkAt: stop ? null : sql`clock_timestamp()`,
                   revision: sql`${renewals.revision}+1`,
-                  state:
-                    body.event === "subscription.cancelled"
+                  state: stop
+                    ? "review"
+                    : body.event === "subscription.cancelled"
                       ? "unknown"
                       : undefined,
                 })
@@ -292,6 +330,22 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
             body.event.startsWith("refund.") ||
             body.event.startsWith("payment.dispute.")
           ) {
+            await tx
+              .select({ owner: accounts.ownerId })
+              .from(accounts)
+              .where(
+                sql`${accounts.ownerId} in (
+                select q."ownerId" from "PaymentOrders" o
+                  join "AccountQuotes" q using ("quoteId")
+                  where o."paymentId" = ${route.paymentId}
+                union
+                select r."ownerId" from "RenewalCharges" c
+                  join "RenewalIntents" r using ("subscriptionId")
+                  where c."paymentId" = ${route.paymentId}
+              )`,
+              )
+              .orderBy(accounts.ownerId)
+              .for("update");
             await tx
               .update(charges)
               .set({

@@ -115,7 +115,7 @@ export async function checkQueue(
       ),
     )
     .where(eq(accounts.ownerId, ownerId))
-    .groupBy(accounts.plan, accounts.planExpiresOn);
+    .groupBy(accounts.ownerId);
   if (!usage) throw new ProjectUnavailable();
   const terms = planTerms(usage.plan);
   if (usage.count >= terms.maxQueuedRuns)

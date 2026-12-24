@@ -15,6 +15,7 @@ import {
 } from "@repo/database/drizzle-orm";
 import {
   AccountQuotes as quotes,
+  MonthlyComputeGrants as grants,
   PaymentInbox as inbox,
   PaymentOrders as orders,
   RenewalCharges as charges,
@@ -22,7 +23,9 @@ import {
   UserAccounts as accounts,
 } from "@repo/database/schema";
 import type { CheckoutBinding } from "./account-quotes";
-import { matchesMandate, PaymentUnavailable, razorpay } from "./razorpay";
+import { currentMonth, grantExhausted } from "./account";
+import { catalog, planTerms } from "./platform-catalog";
+import { matchesCollection, PaymentUnavailable, razorpay } from "./razorpay";
 
 type Charge = typeof charges.$inferSelect;
 type Provider = Effect.Success<ReturnType<typeof razorpay>>;
@@ -83,7 +86,7 @@ const readEvidence = Effect.fn("readRenewalEvidence")(function* (
     order.state !== "granted" ||
     purchase.kind !== "plan" ||
     (renewal.downgrade?.amount ?? purchase.monthlyPaise) !== amount ||
-    !matchesMandate(claim, renewal, subscription)
+    !matchesCollection(claim, renewal, subscription)
   )
     return;
 
@@ -100,10 +103,9 @@ const readEvidence = Effect.fn("readRenewalEvidence")(function* (
   )
     return;
 
-  const invoice = yield* provider.findInvoice(
-    subscriptionId,
-    payment.invoice_id,
-  );
+  const invoice = yield* provider.findInvoice(subscriptionId, {
+    id: payment.invoice_id,
+  });
   if (!invoice) return yield* new PaymentUnavailable();
   if (
     invoice.subscription_id !== subscriptionId ||
@@ -120,7 +122,7 @@ const readEvidence = Effect.fn("readRenewalEvidence")(function* (
     return;
 
   const start = DateTime.makeUnsafe(invoice.billing_start * 1000);
-  const end = DateTime.add(DateTime.makeUnsafe(quote.terms.periodEnd), {
+  const end = DateTime.add(DateTime.makeUnsafe(renewal.startsOn), {
     months: subscription.total_count,
   });
   const period = DateTime.formatIsoDateUtc(start);
@@ -144,12 +146,99 @@ const readEvidence = Effect.fn("readRenewalEvidence")(function* (
         (charge.refundId && refund.id !== charge.refundId)))
   )
     return;
-  return { period, payment, refund };
+  return { period, payment, refund, status: subscription.status };
 });
 
 type Evidence = Effect.Success<ReturnType<typeof readEvidence>>;
 
-// Neither a signed delivery nor a captured renewal grants compute here.
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+// The owner lock serializes settlement with admission, fallback and Orders.
+// A replay can never overwrite a later purchase or extend a different month.
+async function settleRenewal(tx: Transaction, claim: Claim, period: string) {
+  const { charge, renewal, quote } = claim;
+  const { ownerId } = renewal;
+  const { purchase } = quote.terms;
+  if (purchase.kind !== "plan") return false;
+  const plan = renewal.nextPlan ?? purchase.plan;
+  if (plan !== "Starter" && plan !== "Pro") return false;
+  const terms = planTerms(plan);
+  if (
+    (renewal.downgrade?.monthlyCuHours ?? purchase.monthlyCuHours) !==
+    terms.monthlyCuHours
+  )
+    return false;
+
+  const month = await currentMonth(tx, ownerId);
+  if (period > month) return false;
+  const [account] = await tx
+    .select()
+    .from(accounts)
+    .where(eq(accounts.ownerId, ownerId));
+  const [grant] = await tx
+    .select({
+      renewalPaymentId: grants.renewalPaymentId,
+      renewalState: grants.renewalState,
+      includedMilliCuMs: grants.includedMilliCuMs,
+      exhausted: grantExhausted,
+    })
+    .from(grants)
+    .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, period)))
+    .for("update");
+  if (grant?.renewalPaymentId)
+    return grant.renewalPaymentId === charge.paymentId;
+  if (
+    !account?.planExpiresOn ||
+    (month === period && account.planExpiresOn > period)
+  )
+    return false;
+  if (
+    grant &&
+    !grant.renewalState &&
+    grant.includedMilliCuMs !==
+      catalog.plans.free.monthlyCuHours *
+        catalog.units.oneCuHourInMilliCuMilliseconds
+  )
+    return false;
+
+  const settled = {
+    renewalState: "settled" as const,
+    renewalPaymentId: charge.paymentId,
+    includedMilliCuMs:
+      terms.monthlyCuHours * catalog.units.oneCuHourInMilliCuMilliseconds,
+  };
+  await tx
+    .insert(grants)
+    .values({
+      ownerId,
+      monthStart: period,
+      catalogVersion: catalog.catalogVersion,
+      ...settled,
+    })
+    .onConflictDoUpdate({
+      target: [grants.ownerId, grants.monthStart],
+      set: {
+        ...settled,
+        // Don't start missed schedules or revive old reservations after an outage.
+        restoredAt:
+          grant?.exhausted && month === period
+            ? sql`"scheduleTime"()`
+            : undefined,
+      },
+    });
+  if (month === period) {
+    const end = DateTime.add(DateTime.makeUnsafe(period), { months: 1 });
+    await tx
+      .update(accounts)
+      .set({
+        plan,
+        planExpiresOn: DateTime.formatIsoDateUtc(end),
+      })
+      .where(eq(accounts.ownerId, ownerId));
+  }
+  return true;
+}
+
 // Resolve the intended collection first, even if the retired one arrived first.
 async function reconcile(claim: Claim, evidence: Evidence) {
   return database.transaction(async (tx) => {
@@ -242,10 +331,12 @@ async function reconcile(claim: Claim, evidence: Evidence) {
       .where(
         and(
           eq(renewals.ownerId, renewal.ownerId),
-          eq(renewals.startsOn, renewal.startsOn),
+          lte(renewals.startsOn, period),
           isNull(renewals.replacedBy),
         ),
       )
+      .orderBy(sql`${renewals.startsOn} desc`)
+      .limit(1)
       .for("update");
     if (!intended?.subscriptionId || intended.state !== "authorized")
       return save("review");
@@ -267,16 +358,48 @@ async function reconcile(claim: Claim, evidence: Evidence) {
     if (retained) return save("refunding", true);
     if (current.state === "refunding") return save("review");
     if (intended.subscriptionId !== subscriptionId) return save("waiting");
+    // Retired collectors may already be cancelled when verifying a duplicate.
+    // The collector granting this period must still be eligible.
+    if (
+      !["active", "pending", "completed", "halted"].includes(evidence.status)
+    ) {
+      return save("review");
+    }
+    // A dispute can commit during the network read, before the Order worker
+    // gets a chance to update its saved state.
+    const [source] = await tx
+      .select({ state: orders.state })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.quoteId, intended.quoteId),
+          sql`not exists (
+          select 1 from ${inbox} e
+          where e."merchantId" = ${charge.merchantId} and e.mode = ${charge.mode}
+            and e."paymentId" = "PaymentOrders"."paymentId"
+            and (e.event like 'payment.dispute.%' or e.event like 'refund.%')
+        )`,
+        ),
+      )
+      .for("update");
+    if (
+      intended.id !== renewal.id ||
+      source?.state !== "granted" ||
+      intended.cancelRequestedAt ||
+      !(await settleRenewal(tx, claim, period))
+    ) {
+      return save("review");
+    }
 
-    // Several changes can precede the same first collection. Wake every
-    // retired collector waiting for this owner's verified payment.
+    // A retired collector may have started in an earlier month. Wake only
+    // charges waiting for this owner's verified invoice period.
     const retired = tx
       .select({ subscription: renewals.subscriptionId })
       .from(renewals)
       .where(
         and(
           eq(renewals.ownerId, renewal.ownerId),
-          eq(renewals.startsOn, renewal.startsOn),
+          lte(renewals.startsOn, period),
           isNotNull(renewals.replacedBy),
         ),
       );

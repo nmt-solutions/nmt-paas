@@ -439,7 +439,8 @@ test("the owner explicitly replaces Starter and can recover an interrupted cance
   await page.reload();
   await billing.click();
   await expect(page.getByText("Renewal refunded · ₹1,000.01")).toBeVisible();
-  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  await expect(page.getByText("8,000 CU-hours available")).toBeVisible();
+  await expect(page.getByText(/Renewal payment confirmed/)).toBeVisible();
   expect(
     provider.refundRequests.filter((id) => id === duplicate.id),
   ).toHaveLength(1);

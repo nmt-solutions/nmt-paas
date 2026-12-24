@@ -42,6 +42,7 @@ import {
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { capacity, fresh, inspectNode } from "./node-enrollment";
 import { postgresEnabled } from "./postgres-admission";
+import { withinGrace } from "./renewal-grace";
 import { catalog, planTerms } from "./platform-catalog";
 import {
   DefinitionUnavailable,
@@ -507,6 +508,14 @@ export async function assessCapacity(
     node,
     allocation,
     month: clock.month,
+    // A node or inventory check may finish after the last eligible instant.
+    // Recheck the UTC cutoff in the statement granting authority.
+    periodGuard: and(
+      eq(utcMonth, clock.month),
+      grant.renewalState === "provisional"
+        ? withinGrace(clock.month)
+        : undefined,
+    ),
     storageVerified: demand.storageVerified,
     remaining,
   };
@@ -554,7 +563,7 @@ export async function reserve(
         eq(starts.requestId, request.requestId),
         eq(starts.state, "waiting"),
         sql`${starts.deadline} > clock_timestamp()`,
-        eq(utcMonth, result.month),
+        result.periodGuard,
         sql`exists (select 1 from ${nodes} where ${nodes.id} = ${node.id} and ${fresh})`,
       ),
     )

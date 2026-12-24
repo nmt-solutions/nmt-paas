@@ -16,12 +16,19 @@ import {
 import { billingPlan, catalog, planNames, planTerms } from "./platform-catalog";
 import { planSizes } from "./hardware-profiles";
 import {
+  collectionStatus,
+  effectivePlan,
+  openRenewalMonth,
+} from "./renewal-grace";
+import {
   extensionFunds,
   includedRemaining,
   issueMonth,
   ownerReservations,
   reservedCompute,
 } from "./compute-reservations";
+
+export { effectivePlan };
 
 const milliCuMsPerCuHour = catalog.units.oneCuHourInMilliCuMilliseconds;
 
@@ -33,11 +40,6 @@ export class AccountUnavailable extends Schema.TaggedError<AccountUnavailable>()
 ) {}
 
 export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
-
-// An immediate Order buys this period only. Readers that do not open a
-// grant must observe the same expiry as admission and the Account view.
-export const effectivePlan = sql<string>`case when ${accounts.planExpiresOn} <= (${utcMonth})::date
-  then 'Free' else ${accounts.plan} end`;
 
 // Sample the same clock as the workers after waiting for the owner lock.
 export async function currentMonth(tx: Transaction, ownerId: string) {
@@ -63,13 +65,15 @@ export async function lockAccountPlan(tx: Transaction, ownerId: string) {
   if (!account) {
     throw new AccountUnavailable();
   }
-  const monthStart = account.expires
-    ? await currentMonth(tx, ownerId)
-    : undefined;
-  const plan =
-    monthStart && account.expires && account.expires <= monthStart
-      ? "Free"
-      : account.plan;
+  if (!account.expires) {
+    return { plan: account.plan, terms: planTerms(account.plan) };
+  }
+  const monthStart = await currentMonth(tx, ownerId);
+  if (account.expires !== monthStart) {
+    const plan = account.expires < monthStart ? "Free" : account.plan;
+    return { plan, terms: planTerms(plan), monthStart };
+  }
+  const plan = await openRenewalMonth(tx, ownerId, monthStart);
   return { plan, terms: planTerms(plan), monthStart };
 }
 
@@ -98,14 +102,22 @@ export async function lockGrant(
   // A worker may have sampled a later month after selecting hardware.
   // Retry admission on current terms instead of opening a paid grant for
   // a period that the original Order never covered.
+  let provisional = false;
   if (monthlyCuHours > catalog.plans.free.monthlyCuHours) {
     const [account] = await tx
-      .select({ expires: accounts.planExpiresOn })
+      .select({ plan: effectivePlan, expires: accounts.planExpiresOn })
       .from(accounts)
       .where(eq(accounts.ownerId, ownerId));
-    if (!account || (account.expires && account.expires <= monthStart)) {
+    if (
+      !account ||
+      (account.expires &&
+        account.expires <= monthStart &&
+        (account.expires !== monthStart ||
+          planTerms(account.plan).monthlyCuHours !== monthlyCuHours))
+    ) {
       throw new AccountUnavailable();
     }
+    provisional = account.expires === monthStart;
   }
   await tx
     .insert(grants)
@@ -114,6 +126,7 @@ export async function lockGrant(
       monthStart,
       catalogVersion: catalog.catalogVersion,
       includedMilliCuMs: monthlyCuHours * milliCuMsPerCuHour,
+      renewalState: provisional ? "provisional" : null,
     })
     .onConflictDoNothing();
 
@@ -135,6 +148,7 @@ export async function lockGrant(
   if (!Number.isSafeInteger(remaining)) throw new AccountUnavailable();
 
   return {
+    renewalState: grant.renewalState,
     included: grant.includedMilliCuMs,
     used: grant.usedMilliCuMs,
     includedLeft,
@@ -418,6 +432,7 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
   const start = DateTime.makeUnsafe(monthStart);
   return {
     plan: grant.plan,
+    collection: collectionStatus(grant.renewalState, start),
     limits: {
       maxActiveCu: terms.maxActiveCu,
       maxSteadyLongLivedCu: terms.maxSteadyLongLivedCu,

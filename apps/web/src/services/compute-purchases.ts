@@ -72,6 +72,7 @@ export async function grantUpgrade(
     monthStart,
     account.terms.monthlyCuHours,
   );
+  if (grant.renewalState === "provisional") throw new AccountUnavailable();
   if (account.plan === plan && grant.included === includedMilliCuMs) return;
   const target = planTerms(plan).monthlyCuHours;
   if (

@@ -32,6 +32,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { effectivePlan, lockAccountPlan, recordUsage } from "./account";
+import { closeExpiredGrace } from "./renewal-grace";
 import {
   budget,
   initialWindowMs,
@@ -520,7 +521,7 @@ async function verifiedCapacity(
     throw new SizeUnavailable();
   }
   const guard = and(
-    eq(utcMonth, capacity.month),
+    capacity.periodGuard,
     sql`exists(select 1 from ${nodes} where ${nodes.id}=${capacity.node.id} and ${fresh})`,
   );
   return { guard, remaining: capacity.remaining };
@@ -583,7 +584,7 @@ async function reserveResize(
   return {
     hold: { milliCu: hardware.milliCu, allocation: capacity.allocation },
     guard: and(
-      eq(utcMonth, capacity.month),
+      capacity.periodGuard,
       sql`exists(select 1 from ${nodes} where ${nodes.id}=${capacity.node.id} and ${fresh})`,
     ),
   };
@@ -2687,6 +2688,7 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
 ) {
   // A withdrawn node can no longer receive a stop or certify cleanup.
   yield* interruptTask("unavailableNodes");
+  yield* transaction(closeExpiredGrace);
 
   // Shutdown time is part of the funded lease. The confirmation window
   // grants no compute. A shorter task, hook or build may use its entire
