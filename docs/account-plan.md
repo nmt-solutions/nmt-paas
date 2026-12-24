@@ -29,7 +29,9 @@ the saved grant and usage. If persistence fails after authentication,
 authorization code stays single-use.
 
 The first sign-in or account read in a new UTC calendar month records that
-month's allowance with zero usage. Prior periods stay intact. Each Free
+month's allowance with zero usage. Prior periods stay intact. See
+[purchased compute](compute-extensions.md) for extension expiry, upgrades
+and settlement across a reset. Each Free
 grant records [catalog 2026-11-07.3](config/platform-defaults.v1.json) and
 720,000,000,000 milli-CU-milliseconds (200 CU-hours). Project and app
 creation have no grant or usage side effects. See [Account compute

@@ -22,7 +22,12 @@ import {
   WorkloadNodes as nodes,
   type ServiceHardware,
 } from "@repo/database/schema";
-import { lockAccountPlan, lockGrant } from "./account";
+import {
+  grantExhausted,
+  lockAccountPlan,
+  lockGrant,
+  utcMonth,
+} from "./account";
 import {
   initialWindowMs,
   ownerReservations,
@@ -292,7 +297,7 @@ async function outcome(
   return result;
 }
 
-export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
+export { utcMonth };
 
 export function computeExhaustedFor(ownerId: SQLWrapper) {
   // Keep the comparison nested. Drizzle strips column qualifiers from
@@ -301,7 +306,7 @@ export function computeExhaustedFor(ownerId: SQLWrapper) {
   select 1 from ${grants}
   where ${eq(grants.ownerId, ownerId)}
     and ${grants.monthStart}=(${utcMonth})::date
-    and ${grants.usedMilliCuMs} >= ${grants.includedMilliCuMs}
+    and ${grantExhausted}
 )`;
 }
 
@@ -368,7 +373,7 @@ export async function assessCapacity(
     clock.month,
     terms.monthlyCuHours,
   );
-  if (workload !== "maintenance" && grant.used >= grant.included)
+  if (workload !== "maintenance" && grant.remaining === 0)
     return "allowance" as const;
   const heldByOwner = await ownerReservations(
     tx,
@@ -487,17 +492,23 @@ export async function assessCapacity(
   if (!nodeFits(available, request, allocation, heldOnNode, inventory))
     return "host" as const;
 
+  let remaining = 0;
+  if (workload !== "maintenance") {
+    const reserved = await reservedCompute(
+      tx,
+      request.ownerId,
+      heldByOwner,
+      clock.month,
+    );
+    remaining = grant.remaining - reserved;
+  }
+
   return {
     node,
     allocation,
     month: clock.month,
     storageVerified: demand.storageVerified,
-    remaining:
-      workload === "maintenance"
-        ? 0
-        : grant.included -
-          grant.used -
-          reservedCompute(heldByOwner, clock.month),
+    remaining,
   };
 }
 

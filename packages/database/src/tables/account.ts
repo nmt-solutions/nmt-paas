@@ -35,6 +35,8 @@ export const MonthlyComputeGrants = pgTable(
     catalogVersion: text().notNull(),
     includedMilliCuMs: bigint({ mode: "number" }).notNull(),
     usedMilliCuMs: bigint({ mode: "number" }).notNull().default(0),
+    // Part of total usage already settled against purchased compute.
+    purchasedUsedMilliCuMs: bigint({ mode: "number" }).notNull().default(0),
     grantedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     restoredAt: timestamp({ withTimezone: true }),
   },
@@ -43,6 +45,45 @@ export const MonthlyComputeGrants = pgTable(
     check("month_start", sql`extract(day from ${grant.monthStart}) = 1`),
     check("positive_grant", sql`${grant.includedMilliCuMs} > 0`),
     check("nonnegative_usage", sql`${grant.usedMilliCuMs} >= 0`),
+    check(
+      "purchased_usage",
+      sql`${grant.purchasedUsedMilliCuMs} between 0 and ${grant.usedMilliCuMs}`,
+    ),
+  ],
+);
+
+// Dates are UTC calendar boundaries. A purchase is never copied into
+// another period, even if it remains spendable there.
+export const ComputeExtensions = pgTable(
+  "ComputeExtensions",
+  {
+    purchaseId: uuid().primaryKey(),
+    ownerId: text().notNull(),
+    monthStart: date().notNull(),
+    catalogVersion: text().notNull(),
+    grantedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    carryForwardMonths: integer().notNull(),
+    expiresOn: date().notNull(),
+    grantedMilliCuMs: bigint({ mode: "number" }).notNull(),
+    spentMilliCuMs: bigint({ mode: "number" }).notNull().default(0),
+  },
+  (extension) => [
+    foreignKey({
+      columns: [extension.ownerId, extension.monthStart],
+      foreignColumns: [
+        MonthlyComputeGrants.ownerId,
+        MonthlyComputeGrants.monthStart,
+      ],
+    }),
+    index("extension_expiry").on(extension.ownerId, extension.expiresOn),
+    check(
+      "extension_balance",
+      sql`${extension.grantedMilliCuMs} > 0 and ${extension.spentMilliCuMs} between 0 and ${extension.grantedMilliCuMs}`,
+    ),
+    check(
+      "extension_term",
+      sql`${extension.carryForwardMonths} >= 0 and ${extension.expiresOn} = ${extension.monthStart} + make_interval(months => ${extension.carryForwardMonths} + 1)`,
+    ),
   ],
 );
 

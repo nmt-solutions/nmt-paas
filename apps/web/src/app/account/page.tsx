@@ -32,6 +32,53 @@ function formatHours(value: number) {
 
 type Plan = inferRouterOutputs<AppRouter>["account"]["plan"];
 
+function computeHours(units: number) {
+  return formatHours(units / 3_600_000_000);
+}
+
+function PurchasedCompute({
+  extensions,
+  purchasedRemainingMilliCuMs,
+}: Pick<Plan, "extensions" | "purchasedRemainingMilliCuMs">) {
+  return (
+    <details className="mt-3 text-sm tabular-nums">
+      <summary className="cursor-pointer font-medium text-primary">
+        <span>Purchased compute</span>
+        <span className="ml-2 inline-block font-normal text-foreground">
+          {computeHours(purchasedRemainingMilliCuMs)} CU-hours left
+        </span>
+      </summary>
+      <p className="mt-2 text-muted-foreground">
+        Included hours are used first. Purchases with the earliest expiry are
+        next.
+      </p>
+      <ul aria-label="Compute extensions" className="divide-y">
+        {extensions.map((extension, index) => {
+          const { expiresAt, expired, carryForwardMonths } = extension;
+          return (
+            <li key={index} className="py-2">
+              <p>
+                {computeHours(extension.remainingMilliCuMs)} of{" "}
+                {computeHours(extension.grantedMilliCuMs)} CU-hours left
+              </p>
+              <p className="text-muted-foreground">
+                {expired ? "Expired" : "Expires"}{" "}
+                <time dateTime={expiresAt}>
+                  {resetDate.format(new Date(expiresAt))} UTC
+                </time>
+                {" · "}
+                {carryForwardMonths === 0
+                  ? "No carry-forward"
+                  : `Carries forward ${carryForwardMonths} ${carryForwardMonths === 1 ? "month" : "months"}`}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
 function UsageBreakdown({ usage, balance }: Pick<Plan, "usage" | "balance">) {
   const [exact, setExact] = useState(false);
   function amount(units: number) {
@@ -149,6 +196,9 @@ export default function AccountPage() {
   }
 
   const { limits } = data;
+  const hasPurchases = data.extensions.length > 0;
+  const remaining =
+    data.includedRemainingMilliCuMs + data.purchasedRemainingMilliCuMs;
   const groups = [
     {
       title: "Compute",
@@ -206,32 +256,44 @@ export default function AccountPage() {
         </p>
       )}
       <p className="mt-7 font-brand text-xl font-medium tracking-tight tabular-nums sm:text-2xl">
-        {formatHours(data.usedCuHours)} of {hours.format(data.includedCuHours)}{" "}
-        CU-hours used
+        {formatHours(data.usedCuHours)}{" "}
+        {hasPurchases
+          ? "CU-hours used this month"
+          : `of ${hours.format(data.includedCuHours)} CU-hours used`}
       </p>
       <progress
         aria-label="Compute usage"
         className="mt-3 block h-2 w-full appearance-none overflow-hidden rounded-full bg-accent accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-primary"
         value={data.usedCuHours}
-        max={data.includedCuHours}
+        max={data.usedCuHours + remaining / 3_600_000_000}
       />
       <p className="mt-3 text-sm tabular-nums">
-        {formatHours(data.balance.availableMilliCuMs / 3_600_000_000)} CU-hours
-        available
+        {computeHours(data.balance.availableMilliCuMs)} CU-hours available
         {data.balance.reservedMilliCuMs > 0 && (
           <span className="text-muted-foreground">
             {" · "}
-            {formatHours(data.balance.reservedMilliCuMs / 3_600_000_000)}{" "}
-            reserved
+            {computeHours(data.balance.reservedMilliCuMs)} reserved
           </span>
         )}
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
+        {hasPurchases && (
+          <span className="block tabular-nums">
+            {computeHours(data.includedRemainingMilliCuMs)} of{" "}
+            {hours.format(data.includedCuHours)} included CU-hours left
+          </span>
+        )}
         Resets{" "}
         <time dateTime={data.resetsAt}>
           {resetDate.format(new Date(data.resetsAt))} UTC
         </time>
       </p>
+      {hasPurchases && (
+        <PurchasedCompute
+          extensions={data.extensions}
+          purchasedRemainingMilliCuMs={data.purchasedRemainingMilliCuMs}
+        />
+      )}
       <details className="mt-3 text-sm">
         <summary className="cursor-pointer font-medium text-primary">
           Billing

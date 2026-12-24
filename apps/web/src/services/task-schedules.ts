@@ -15,6 +15,7 @@ import {
   TaskSchedules as schedules,
 } from "@repo/database/schema";
 import { currentJobRelease } from "./job-releases";
+import { grantExhausted } from "./account";
 import { jobSettingsScope } from "./job-settings";
 import { minimumScheduleMinutes } from "./platform-catalog";
 import { ProjectId, ProjectUnavailable } from "./project-definitions";
@@ -248,10 +249,9 @@ async function missedDuringSuspension(
 ) {
   const reset = DateTime.startOf(due, "month");
   const month = DateTime.formatIsoDateUtc(reset);
-  const exhausted = gte(grants.usedMilliCuMs, grants.includedMilliCuMs);
   const current = and(
     eq(grants.monthStart, month),
-    or(exhausted, gte(grants.restoredAt, DateTime.toDateUtc(due))),
+    or(grantExhausted, gte(grants.restoredAt, DateTime.toDateUtc(due))),
   );
 
   // Renewal is automatic at midnight, even when the first read that creates
@@ -260,7 +260,7 @@ async function missedDuringSuspension(
   const previous = atReset
     ? and(
         sql`${grants.monthStart} = (${month}::date - interval '1 month')::date`,
-        exhausted,
+        grantExhausted,
       )
     : undefined;
   const [blocked] = await tx
