@@ -273,7 +273,11 @@ func stopServiceTask(ctx context.Context, cmd executionCommand) {
 	if cmd.Action != "stop" || !cmd.metered() || remaining <= 0 {
 		return
 	}
-	grace, cancel := context.WithTimeout(ctx, min(remaining, cmd.stopGrace()))
+	window := min(remaining, cmd.stopGraceAt(time.Now().UnixMilli()))
+	if window <= 0 {
+		return
+	}
+	grace, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
 	pid := containerdPeer(grace, socket(cmd))
 	if pid <= 1 || !inGroup(pid, cmd) || !runningSandbox(cmd) {
@@ -281,7 +285,7 @@ func stopServiceTask(ctx context.Context, cmd executionCommand) {
 	}
 	if local(grace, ctrBinary, "--address", socket(cmd), "--namespace", "nmt-check",
 		"tasks", "kill", "--signal", "SIGTERM", cmd.ExecutionID) == nil {
-		waitUntil(grace, cmd.stopGrace(), func() bool { return !runningSandbox(cmd) })
+		waitUntil(grace, window, func() bool { return !runningSandbox(cmd) })
 	}
 }
 

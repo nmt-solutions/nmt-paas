@@ -97,6 +97,7 @@ type ConsoleWorker = {
     | "taskExecution"
     | "taskRetries"
     | "taskCheckpoints"
+    | "taskCancellation"
     | "taskSchedules"
     | "push"
     | "replacement"
@@ -139,6 +140,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskExecution" ||
             suite === "taskRetries" ||
             suite === "taskCheckpoints" ||
+            suite === "taskCancellation" ||
             suite === "taskSchedules" ||
             suite === "push" ||
             suite === "replacement" ||
@@ -376,6 +378,7 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "taskExecution" ||
           suite === "taskRetries" ||
           suite === "taskCheckpoints" ||
+          suite === "taskCancellation" ||
           suite === "taskSchedules"
             ? cleanup.use(await taskRedis())
             : undefined;

@@ -26,6 +26,7 @@ const failures = {
   storage: [503, "Couldn’t confirm. Retry with the same key."],
   invalid: [400, "Check the task, JSON input and idempotency key."],
   session: [401, "Log in again."],
+  runInput: [400, "Check the run ID."],
   key: [401, "Check your Jobs credential."],
   schedules: [
     429,
@@ -96,7 +97,7 @@ export function respond<A>(
     | { _tag: "SchemaError" }
   >,
   status = 202,
-  invalid: "invalid" | "scheduleInput" = "invalid",
+  invalid: "invalid" | "scheduleInput" | "runInput" = "invalid",
 ) {
   return Effect.runPromise(
     program.pipe(

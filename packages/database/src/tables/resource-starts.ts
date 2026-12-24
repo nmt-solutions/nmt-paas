@@ -134,6 +134,8 @@ export type Execution = {
     | "cancelled";
   buildGrant?: string;
   taskGrant?: string;
+  taskGraceUntil?: number;
+  taskStopUnconfirmed?: boolean;
   taskVerifier?: string;
   taskOutcome?: "succeeded" | "failed" | "interrupted" | "checkpointed";
   stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";

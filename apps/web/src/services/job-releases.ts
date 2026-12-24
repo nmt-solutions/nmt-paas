@@ -12,6 +12,7 @@ import {
   type ProjectServices,
 } from "@repo/database/schema";
 import { jobSettingsScope } from "./job-settings";
+import { catalog } from "./platform-catalog";
 import { checkStatus, computeExhausted } from "./resource-starts";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -63,7 +64,12 @@ export function serviceSchedules(tx: Tx, scope: Scope) {
     .orderBy(schedules.createdAt, schedules.id);
 }
 
-export function recentTaskRuns(tx: Tx, scope: Scope) {
+export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
+  const confirmationMs =
+    catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000;
+  // The next outbox sweep may be delayed. Use one instant for both the
+  // status and available actions, including during a worker outage.
+  const beforeDeadline = sql`${runs.deadline} > statement_timestamp()`;
   return tx
     .select({
       id: runs.runId,
@@ -72,9 +78,12 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
       deadline: runs.deadline,
       scheduledFor: runs.scheduledFor,
       state: runs.state,
+      canCancel: sql<boolean>`${runs.state} <> 'terminal'
+        and ${runs.cancelRequestedAt} is null and ${beforeDeadline}
+        and ${starts.execution}->>'taskOutcome' is distinct from 'succeeded'`,
       retryLimit: runs.retryLimit,
       retryHold: sql<"compatibility" | "allowance" | null>`case
-        when ${runs.state}='queued' and ${attempts.decision} in ('retry','resume') then
+        when ${runs.state}='queued' and ${beforeDeadline} and ${attempts.decision} in ('retry','resume') then
           case when exists (
             select 1 from "ResourceStarts" build
             where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
@@ -100,18 +109,30 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
         | "starting"
         | "running"
         | "finishing"
+        | "cancelled"
+        | "cancelling"
         | "recovery"
         | "interrupted"
         | "succeeded"
         | "failed"
         | "expired"
       >`case
+        when ${runs.state}='terminal' and ${runs.cancelRequestedAt} is not null then 'cancelled'
         when ${runs.state}='terminal' and ${attempts.decision} in ('retry','resume','deadline') then 'expired'
         when ${runs.state}='terminal' and ${attempts.decision}='retired' then 'interrupted'
         when ${runs.state}='terminal' then coalesce(${attempts.outcome},'expired')
+        when ${runs.state}='queued' and not (${beforeDeadline}) then 'expired'
         when ${runs.state}='queued' and ${attempts.decision}='resume' then 'waiting'
         when ${runs.state}='queued' then 'queued'
         when ${checkStatus.unavailable} then 'recovery'
+        when ${starts.execution}->>'taskGraceUntil' is not null and (
+          (${starts.execution}->>'taskGraceUntil')::bigint + ${confirmationMs}::bigint <= extract(epoch from clock_timestamp()) * 1000
+          or ${starts.execution}->>'taskStopUnconfirmed'='true'
+        ) then 'recovery'
+        when ${runs.cancelRequestedAt} is not null then
+          case when ${starts.execution}->>'stopRequested'='true'
+            and ${starts.execution}->>'pending'='false' then 'recovery'
+          else 'cancelling' end
         when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'
         when ${starts.execution}->>'state'='unknown' and ${starts.execution}->>'pending'='false' then 'recovery'
         when ${starts.execution}->>'taskOutcome' is not null then 'finishing'
@@ -164,6 +185,15 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
         eq(runs.projectId, scope.projectId),
         eq(runs.environmentId, scope.environmentId),
         eq(runs.serviceId, scope.serviceId),
+        // Page by the immutable database ordering. New submissions should
+        // never push the selected run off a page during cancellation.
+        before
+          ? sql`(${runs.acceptedAt}, ${runs.runId}) < (
+          select r."acceptedAt", r."runId" from "TaskRuns" r
+          where r."ownerId" = ${scope.ownerId} and r."runId" = ${before}
+            and r."serviceId" = ${scope.serviceId}
+        )`
+          : undefined,
       ),
     )
     .orderBy(desc(runs.acceptedAt), desc(runs.runId))

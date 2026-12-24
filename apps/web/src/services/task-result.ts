@@ -9,9 +9,23 @@ import {
   TaskResults as results,
   TaskCheckpoints as checkpoints,
 } from "@repo/database/schema";
-import { inputExpired } from "./job-releases";
+import { inputExpired, recentTaskRuns } from "./job-releases";
 import { ProjectUnavailable } from "./project-definitions";
-import { lockTaskService } from "./task-release-pins";
+import { lockRunService } from "./task-release-pins";
+
+export const olderTaskRuns = Effect.fn("olderTaskRuns")(function* (
+  ownerId: string,
+  before: string,
+) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const target = await lockRunService(tx, ownerId, before);
+        return recentTaskRuns(tx, target, before);
+      }),
+    catch: () => new ProjectUnavailable(),
+  });
+});
 
 // Keep up to 16 MB of customer JSON out of the polling status response.
 export const readTaskResult = Effect.fn("readTaskResult")(function* (
@@ -30,17 +44,7 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
           eq(runs.runId, runId),
           checkpoint ? undefined : eq(runs.state, "terminal"),
         );
-        const [target] = await tx
-          .select({
-            ownerId: runs.ownerId,
-            projectId: runs.projectId,
-            environmentId: runs.environmentId,
-            serviceId: runs.serviceId,
-          })
-          .from(runs)
-          .where(key);
-        if (!target) throw new ProjectUnavailable();
-        await lockTaskService(tx, target);
+        await lockRunService(tx, ownerId, runId);
         const [saved] = await tx
           .select({
             result: checkpoint ? checkpoints.progress : results.result,

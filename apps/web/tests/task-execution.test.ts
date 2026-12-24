@@ -317,6 +317,10 @@ test("delayed notifications cannot claim, concurrent deliveries create one pinne
   await assert.rejects(submit(ticket.token));
   await setHeartbeat(heartbeat);
   await submit(ticket.token);
+  // A stale Cancel button cannot erase a success that already committed,
+  // even while the node is still preparing the cleanup receipt.
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  await Effect.runPromise(cancelTask(ownerId, { runId: run.id }));
   await assert.rejects(read());
   await assert.rejects(submit(ticket.token));
   await Effect.runPromise(reconcileExecutions());
@@ -347,6 +351,152 @@ test("delayed notifications cannot claim, concurrent deliveries create one pinne
   assert.ok(Number(usage.rows[0].charged) > 0);
   assert.equal(usage.rows[0].charged, usage.rows[0].expected);
   await assert.rejects(submit(ticket.token));
+});
+
+test("owner cancellation fences a running retryable task until signed cleanup", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    {
+      safe: true,
+      maxAdditionalAttempts: 1,
+    },
+  );
+  const { database } = await import("@repo/database");
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const status = async () => {
+    const history = await database.transaction((tx) =>
+      recentTaskRuns(tx, { ownerId, ...input }),
+    );
+    return history.find((record) => record.id === run.id)!;
+  };
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const cancel = (owner = ownerId) =>
+    Effect.runPromise(cancelTask(owner, { runId: run.id }));
+  const reconcile = () => Effect.runPromise(reconcileExecutions());
+  await publish();
+  const original = (await redis.queue.getJob(run.id))!.data;
+  await Effect.runPromise(dispatchTask(original));
+  const [vm] = node.vms.values();
+  assert.ok(vm);
+  const { bootId, credentialId, ...command } = vm;
+  const finish = (body: string) =>
+    Effect.runPromise(
+      submitTaskResult(
+        { command, bootId, credentialId },
+        node.tickets[0]!.token + "\n" + body,
+      ),
+    );
+  await assert.rejects(cancel("other"));
+  assert.equal((await status()).status, "running");
+  await Promise.all([cancel(), cancel()]);
+  assert.equal((await status()).status, "cancelling");
+  await assert.rejects(
+    db.query(
+      'UPDATE "TaskRuns" SET "cancelRequestedAt"=NULL WHERE "runId"=$1',
+      [run.id],
+    ),
+    /immutable/,
+  );
+  await assert.rejects(finish("42"));
+  await assert.rejects(finish("wait:1:42"));
+  assert.equal(node.vms.size, 1);
+  node.loseStop = true;
+  await reconcile();
+  assert.equal(node.vms.size, 0);
+  assert.equal((await status()).status, "recovery");
+  await cancel();
+  const next = await Effect.runPromise(
+    submitTask(ownerId, {
+      ...input,
+      idempotencyKey: "next",
+    }),
+  );
+  await publish();
+  const pending = (await redis.queue.getJob(next.id))!.data;
+  await Effect.runPromise(dispatchTask(pending));
+  assert.equal(node.vms.size, 0);
+  // A stale proof from a different stop command cannot close this hold.
+  node.replayStop = true;
+  await reconcile();
+  assert.equal((await status()).status, "recovery");
+  node.replayStop = false;
+  node.loseStop = false;
+  await Promise.all([reconcile(), reconcile()]);
+  const final = await status();
+  assert.equal(final.status, "cancelled");
+  assert.equal(final.attempts[0]?.decision, "cancelled");
+  await assert.rejects(Effect.runPromise(readTaskResult(ownerId, run.id)));
+  await assert.rejects(finish("42"));
+  await cancel();
+  await publish();
+  await Effect.runPromise(dispatchTask(original));
+  assert.equal(node.tickets.length, 1);
+  await Effect.runPromise(dispatchTask(pending));
+  assert.equal(node.tickets.length, 2);
+  assert.deepEqual(await status(), final);
+  const usage = await db.query(
+    'SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  assert.equal(
+    Number(usage.rows[0].usedMilliCuMs),
+    500 * node.durations.get(vm.executionId)!,
+  );
+});
+
+test("a lost stop reply never grants another 30 seconds of task cancellation grace", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  await Effect.runPromise(
+    dispatchTask((await redis.queue.getJob(run.id))!.data),
+  );
+  // Bracket the request with the same clock that issued the command.
+  // The browser, worker and database need not agree to a millisecond.
+  const databaseTime = async () => {
+    const { rows } = await db.query<{ instant: Date }>(
+      "SELECT clock_timestamp() AS instant",
+    );
+    return rows[0]!.instant.getTime();
+  };
+  const before = await databaseTime();
+  await Effect.runPromise(cancelTask(ownerId, { runId: run.id }));
+  const after = await databaseTime();
+  node.loseStop = true;
+  await Effect.runPromise(reconcileExecutions());
+  const stopScope = () => JSON.parse(node.lastStop!.report).scope;
+  const first = stopScope();
+  assert.equal(first.action, "stop");
+  assert.ok(first.taskGraceUntil >= before + 30_000);
+  assert.ok(first.taskGraceUntil <= after + 30_000);
+  await delay(25);
+  await Effect.runPromise(cancelTask(ownerId, { runId: run.id }));
+  node.loseStop = false;
+  await Effect.runPromise(reconcileExecutions());
+  const second = stopScope();
+  assert.ok(second.sequence > first.sequence);
+  assert.equal(second.taskGraceUntil, first.taskGraceUntil);
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, input))).state,
+    "terminal",
+  );
 });
 
 test("confirmed failure schedules one durable retry, with fresh authority and one metered result", async (t) => {
@@ -966,6 +1116,106 @@ test("a retryable running task reserves its queue space until its last attempt",
   await deliver();
   assert.equal(node.tickets.length, 2);
   assert.equal((await submit(100)).state, "queued");
+});
+
+test("the same absolute deadline stops active work and fences delayed capacity, quota and compatibility releases", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published();
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  // Shorten only the initial acceptance in this isolated schema.
+  await db.query(`
+    CREATE FUNCTION "shortDeadline"() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW.deadline := clock_timestamp() + interval '3 seconds';
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER "shortDeadline" BEFORE INSERT ON "TaskRuns"
+      FOR EACH ROW EXECUTE FUNCTION "shortDeadline"();
+  `);
+  t.after(async () => {
+    await db.query(
+      'DROP TRIGGER "shortDeadline" ON "TaskRuns"; DROP FUNCTION "shortDeadline"()',
+    );
+  });
+  const submit = (key: string) =>
+    Effect.runPromise(submitTask(ownerId, { ...input, idempotencyKey: key }));
+  const active = await submit("active");
+  const waiting = await submit("waiting");
+  const history = () =>
+    database.transaction((tx) => recentTaskRuns(tx, { ownerId, ...input }));
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  await publish();
+  const deliver = async (id: string) => {
+    const job = await redis.queue.getJob(id);
+    assert.ok(job);
+    await Effect.runPromise(dispatchTask(job.data));
+  };
+  await deliver(active.id);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const { bootId, credentialId, ...command } = guest;
+  await deliver(waiting.id);
+  assert.equal(node.tickets.length, 1);
+  const queued = (await history())[0]!;
+  assert.equal(queued.status, "queued");
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await deliver(waiting.id);
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await delay(Math.max(0, queued.deadline.getTime() - Date.now()) + 20);
+  // No outbox worker is polling. A stale view must not advertise
+  // another start or offer cancellation once the deadline has passed.
+  const [overdue] = await history();
+  assert.equal(overdue?.status, "expired");
+  assert.equal(overdue?.canCancel, false);
+  await assert.rejects(
+    Effect.runPromise(
+      submitTaskResult(
+        { command, bootId, credentialId },
+        node.tickets[0]!.token + "\n42",
+      ),
+    ),
+  );
+  await Effect.runPromise(cancelTask(ownerId, { runId: active.id }));
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="includedMilliCuMs"+3600000000 WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  // The old notification is still valid in Redis. Try it before the sweep.
+  await deliver(waiting.id);
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await deliver(waiting.id);
+  await publish();
+  assert.equal(node.tickets.length, 1);
+  const [held, expired] = await history();
+  assert.equal(held?.status, "expired");
+  assert.deepEqual(held?.attempts, []);
+  assert.deepEqual(held?.deadline, queued.deadline);
+  assert.equal(expired?.status, "expired");
+  assert.equal(expired?.attempts[0]?.decision, "deadline");
+  assert.equal((await submit("waiting")).state, "terminal");
 });
 
 test("the absolute deadline expires queued work even with no outbox and no capacity", async () => {

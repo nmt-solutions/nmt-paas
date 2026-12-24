@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestPinnedTaskFencesAndMetersDisposableGuest(t *testing.T) {
@@ -40,6 +41,19 @@ func TestPinnedTaskFencesAndMetersDisposableGuest(t *testing.T) {
 	}
 	cmd.Action = "stop"
 	cmd.Sequence++
+	cmd.TaskGraceUntil = cmd.IssuedAt + 30000
+	if cmd.stopGraceAt(cmd.IssuedAt+5000) != 25*time.Second || cmd.stopGraceAt(cmd.TaskGraceUntil) != 0 {
+		t.Fatal("task grace did not account for delivery delay")
+	}
+	if cmd.commandTimeoutAt(cmd.TaskGraceUntil) != 30*time.Second {
+		t.Fatal("hard stop confirmation window changed")
+	}
+	retry := cmd
+	retry.Sequence++
+	retry.TaskGraceUntil++
+	if cmd.accepts(retry, cmd.IssuedAt+6000) {
+		t.Fatal("a repeated stop extended grace")
+	}
 	result, err := manageAt(context.Background(), root, vm, cmd, cmd.IssuedAt+5000)
 	if err != nil || !result.Cleaned || result.RetainedVolumeID != "" || result.RunningMs == nil || *result.RunningMs != 5000 {
 		t.Fatal("incorrect task cleanup")

@@ -78,6 +78,15 @@ const statusTime =
 // the coordinator must agree on when an unconfirmed command can be inspected.
 export function confirmationDeadline(run: NonNullable<Start["execution"]>) {
   const limits = catalog.executionDefaults;
+  if (run.serviceStop && run.taskGrant) {
+    const graceEnd =
+      run.taskGraceUntil ??
+      run.operationAt + limits.taskCancellationGraceSeconds * 1000;
+    return (
+      Math.max(run.operationAt, graceEnd) +
+      limits.hardKillConfirmationTimeoutSeconds * 1000
+    );
+  }
   const grace = run.postgres
     ? limits.databaseStopGraceSeconds
     : limits.serviceStopGraceSeconds;

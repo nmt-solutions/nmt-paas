@@ -163,8 +163,7 @@ const heartbeatMs = limits.heartbeatSeconds * 1000;
 const finalTaskPollMs = 2000;
 const renewalMs = limits.leaseRenewalSeconds * 1000;
 const confirmationMs = limits.hardKillConfirmationTimeoutSeconds * 1000;
-const databaseGraceMs = limits.databaseStopGraceSeconds * 1000;
-const serviceGraceMs = limits.serviceStopGraceSeconds * 1000;
+const taskGraceMs = limits.taskCancellationGraceSeconds * 1000;
 
 const nowMs =
   sql<number>`floor(extract(epoch from clock_timestamp())*1000)::bigint`.mapWith(
@@ -334,6 +333,10 @@ function executionCommand(
     leaseExpiresAt: execution.leaseExpiresAt,
     issuedAt: execution.issuedAt,
     expiresAt: execution.expiresAt,
+    ...(action === "stop" &&
+      execution.taskGraceUntil !== undefined && {
+        taskGraceUntil: execution.taskGraceUntil,
+      }),
     cpuMillicores: hardware.cpuMillicores,
     memoryBytes: hardware.memoryBytes,
     storageBytes: hardware.storageBytes,
@@ -1387,8 +1390,14 @@ async function claim(
     };
     if (action === "stop") {
       if (previous.taskGrant) {
+        if (previous.stopRequested) execution.taskStopUnconfirmed = true;
         execution.taskVerifier = undefined;
         execution.taskOutcome ??= "interrupted";
+        execution.taskGraceUntil ??= Math.min(
+          now + taskGraceMs,
+          previous.leaseExpiresAt,
+          previous.expiresAt,
+        );
       }
       if (previous.postgres) {
         if (input.postgresResize) {
@@ -1562,7 +1571,11 @@ async function claim(
       ...command,
       postgresCredentialVolume: execution.postgresCredentialVolume,
     });
-  return { command, publicKey: node.publicKey };
+  return {
+    command,
+    publicKey: node.publicKey,
+    timeoutMs: confirmationDeadline(execution) - execution.operationAt,
+  };
 }
 
 function budget(item: Start, leaseEnd?: number) {
@@ -1627,14 +1640,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
     settings.publisherPublicKey,
   ).pipe(
     Effect.timeoutOrElse({
-      duration:
-        confirmationMs +
-        (command.action === "stop" &&
-        (command.postgres || command.release?.image)
-          ? command.postgres
-            ? databaseGraceMs
-            : serviceGraceMs
-          : 0),
+      duration: claimed.timeoutMs,
       orElse: () => Effect.succeed(null),
     }),
   );
@@ -2441,10 +2447,15 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
     // A task with a committed result, a lost start/heartbeat, or withdrawn
     // authority needs a fenced stop. Never retry the guest entry point.
     const taskStop = sql<boolean>`${starts.execution}->>'taskGrant' is not null
-      and (${starts.execution}->>'pending'='false' or
-        (${starts.execution}->>'operationAt')::bigint + case when ${starts.execution}->>'stopRequested'='true'
-          then ${confirmationMs + serviceGraceMs}::bigint else ${confirmationMs}::bigint end <= ${nowMs})
-      and (${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
+      and ((${starts.execution}->>'taskGraceUntil' is not null and ${starts.execution}->>'stopRequested' is null)
+        or ${starts.execution}->>'pending'='false' or
+        greatest((${starts.execution}->>'operationAt')::bigint,
+          case when ${starts.execution}->>'serviceStop'='true' then
+            coalesce((${starts.execution}->>'taskGraceUntil')::bigint,
+              (${starts.execution}->>'operationAt')::bigint + ${taskGraceMs}::bigint)
+          end) + ${confirmationMs}::bigint <= ${nowMs})
+      and (${starts.execution}->>'taskGraceUntil' is not null
+        or ${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
         or ${heartbeatAge} >= ${renewalMs}::bigint or ${computeExhausted} or ${!tasksEnabled}
         or not exists(select 1 from "UserAccounts" a where a."ownerId"=${starts.ownerId} and a.plan=${starts.plan}))`;
     const due = yield* Effect.tryPromise({

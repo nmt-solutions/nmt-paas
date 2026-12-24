@@ -68,6 +68,7 @@ func sameExecution(original, cmd executionCommand) bool {
 	cmd.Sequence = original.Sequence
 	cmd.LeaseIssuedAt = original.LeaseIssuedAt
 	cmd.LeaseExpiresAt = original.LeaseExpiresAt
+	cmd.TaskGraceUntil = original.TaskGraceUntil
 	return reflect.DeepEqual(cmd, original)
 }
 
@@ -77,7 +78,8 @@ func (current executionCommand) accepts(cmd executionCommand, now int64) bool {
 	}
 	if cmd.Action == "stop" {
 		// Management may have committed a renewal that never reached this node.
-		return true
+		return current.TaskGraceUntil == 0 ||
+			(cmd.TaskGraceUntil > 0 && cmd.TaskGraceUntil <= current.TaskGraceUntil)
 	}
 	if current.Action == "stop" || cmd.Action == "start" {
 		return false
@@ -145,7 +147,10 @@ func expireExecutions(ctx context.Context, base string, vm sandbox, now int64) {
 	}
 	for _, path := range paths {
 		cmd, err := readLease(path)
-		if err != nil || now < cmd.deadline() || finished(base, cmd) {
+		if err != nil || finished(base, cmd) {
+			continue
+		}
+		if now < cmd.deadline() && (cmd.TaskGraceUntil == 0 || now < cmd.TaskGraceUntil) {
 			continue
 		}
 		// Never follow a copied journal onto another machine or operate on

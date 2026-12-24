@@ -60,6 +60,7 @@ const Command = Schema.Struct({
   leaseExpiresAt: positive,
   issuedAt: positive,
   expiresAt: positive,
+  taskGraceUntil: Schema.optionalKey(positive),
   cpuMillicores: positive,
   memoryBytes: positive,
   storageBytes: positive,
@@ -262,6 +263,14 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     )
       return null;
     const task = scope.workload === "task-attempt" && !!payload;
+    if (
+      scope.taskGraceUntil !== undefined &&
+      (!task ||
+        scope.action !== "stop" ||
+        scope.taskGraceUntil < scope.issuedAt ||
+        scope.taskGraceUntil > Math.min(scope.expiresAt, scope.leaseExpiresAt))
+    )
+      return null;
     const serviceImage = scope.postgres?.image ?? payload?.image;
     if (
       payload &&
