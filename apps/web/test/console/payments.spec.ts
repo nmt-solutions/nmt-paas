@@ -15,12 +15,19 @@ test("an owner can resume one pending Order after reload without gaining compute
 }) => {
   host.identity.id = "user_order";
   await page.setViewportSize({ width: 375, height: 812 });
+  const opened: string[] = [];
+  await page.exposeFunction("checkoutOpened", (orderId: string) => {
+    opened.push(orderId);
+  });
   await page.route("https://checkout.razorpay.com/**", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: `window.Razorpay = class {
       constructor(options) { this.options = options; }
-      open() { this.options.modal.ondismiss(); }
+      async open() {
+        await window.checkoutOpened(this.options.order_id);
+        this.options.modal.ondismiss();
+      }
     }`,
     }),
   );
@@ -50,10 +57,15 @@ test("an owner can resume one pending Order after reload without gaining compute
   }
   await page.getByRole("button", { name: "Checkout" }).click({ timeout: 5000 });
   await expect(page.getByText("Awaiting payment")).toBeVisible();
+  const orderId = payments!.orders.at(-1)!.id;
+  await expect.poll(() => opened).toEqual([orderId]);
   await page.reload();
   await billing.click();
   await expect(page.getByText("200 CU-hours available")).toBeVisible();
-  await page.getByRole("button", { name: "Resume checkout" }).click();
+  const resume = page.getByRole("button", { name: "Resume checkout" });
+  await resume.click();
+  await expect.poll(() => opened).toEqual([orderId, orderId]);
+  await expect(resume).toBeEnabled();
   await expect(page.getByText("Awaiting payment")).toBeVisible();
   expect(
     payments!.orders
@@ -241,7 +253,9 @@ test("a failed payment and authorization give no plan until a fresh check confir
   });
   expect(response.status()).toBe(204);
   await check.click();
-  await expect(page.getByText("Waiting for capture")).toBeVisible();
+  await expect(
+    page.getByText("Waiting for payment confirmation"),
+  ).toBeVisible();
   await expect(page.getByText("200 CU-hours available")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resume checkout" }),
@@ -297,14 +311,21 @@ test("losing the create response leaves one checkable Order and a refund retains
   await page.getByRole("button", { name: "Checkout" }).click();
   await expect(page.getByText("Payment status unknown")).toBeVisible();
   await expect(page.getByRole("button", { name: /checkout/i })).toHaveCount(0);
-  await page.reload();
-  await billing.click();
   await expect(page.getByText("200 CU-hours available")).toBeVisible();
   const order = payments!.orders.at(-1)!;
   const payment = payments!.capture(order);
   const check = page.getByRole("button", { name: "Check payment" });
   await check.click();
   await expect(page.getByText("300 CU-hours available")).toBeVisible();
+  await expect(
+    page.getByText("Payment confirmed", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/Checkout unavailable/)).toHaveCount(0);
+  await page.reload();
+  await billing.click();
+  await expect(
+    page.getByText("Payment confirmed", { exact: true }),
+  ).toBeVisible();
   payment.refund_status = "full";
   payment.amount_refunded = payment.amount;
   payment.status = "refunded";

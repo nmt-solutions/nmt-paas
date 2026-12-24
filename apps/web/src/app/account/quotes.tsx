@@ -126,7 +126,7 @@ const paymentLabels = {
   pending: "Awaiting payment",
   failed: "Payment failed",
   expired: "Order expired",
-  authorized: "Waiting for capture",
+  authorized: "Waiting for payment confirmation",
   unknown: "Payment status unknown",
   review: "Payment under review",
   disputed: "Dispute under review",
@@ -193,7 +193,7 @@ export function Quotes() {
     trpc.account.checkPayment.mutationOptions({ onSettled: refresh }),
   );
   const [ready, setReady] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
+  const [unavailableQuoteId, setUnavailableQuoteId] = useState<string>();
   const checkout = useMutation(
     trpc.account.checkout.mutationOptions({
       onSuccess: ({ key, orderId, amount }, { quoteId }) => {
@@ -215,9 +215,9 @@ export function Quotes() {
                   razorpay_signature: reply.razorpay_signature,
                 }),
               });
-              setUnavailable(!response.ok);
+              setUnavailableQuoteId(response.ok ? undefined : quoteId);
             } catch {
-              setUnavailable(true);
+              setUnavailableQuoteId(quoteId);
             }
             await refresh();
           },
@@ -240,6 +240,17 @@ export function Quotes() {
   const selection =
     offers.find((offer) => offer.offerKey === (selected || quote?.offerKey)) ??
     offers[0];
+  const canCheckPayment =
+    payment &&
+    !checkoutReason &&
+    !["granted", "expired"].includes(payment.state);
+  // The persisted order takes precedence over errors from an earlier request.
+  const canCheckout =
+    quote &&
+    quote.offerKey === selection?.offerKey &&
+    (payment?.quoteId !== quote.id ||
+      payment.state === "pending" ||
+      payment.state === "failed");
   return (
     <div className="mt-2">
       {payment && (
@@ -261,20 +272,21 @@ export function Quotes() {
           {["unknown", "authorized", "review", "disputed", "refunded"].includes(
             payment.state,
           ) && <p>Don’t pay again while this is being checked.</p>}
-          {!checkoutReason &&
-            !["granted", "expired"].includes(payment.state) && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={check.isPending}
-                onClick={() => check.mutate({ quoteId: payment.quoteId })}
-              >
-                Check payment
-              </Button>
-            )}
-          {check.isError && (
-            <p role="alert">Payment check unavailable. Try again shortly.</p>
+          {canCheckPayment && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={check.isPending}
+              onClick={() => check.mutate({ quoteId: payment.quoteId })}
+            >
+              Check payment
+            </Button>
           )}
+          {canCheckPayment &&
+            check.isError &&
+            check.variables.quoteId === payment.quoteId && (
+              <p role="alert">Payment check unavailable. Try again shortly.</p>
+            )}
         </div>
       )}
       {billing.data.previousPayments.length > 0 && (
@@ -348,11 +360,7 @@ export function Quotes() {
           </Button>
         </>
       ) : (
-        quote &&
-        quote.offerKey === selection?.offerKey &&
-        (payment?.quoteId !== quote.id ||
-          payment.state === "pending" ||
-          payment.state === "failed") &&
+        canCheckout &&
         (quote.immediatePaise < 100 ? (
           <p>Below the ₹1 payment minimum.</p>
         ) : (
@@ -360,7 +368,7 @@ export function Quotes() {
             <Script
               src="https://checkout.razorpay.com/v1/checkout.js"
               onReady={() => setReady(true)}
-              onError={() => setUnavailable(true)}
+              onError={() => setUnavailableQuoteId(quote.id)}
             />
             <Button
               size="sm"
@@ -378,11 +386,14 @@ export function Quotes() {
           </>
         ))
       )}
-      {(checkout.isError || unavailable) && (
-        <p role="alert">
-          Checkout unavailable. Check payment status before trying again.
-        </p>
-      )}
+      {!checkoutReason &&
+        canCheckout &&
+        ((checkout.isError && checkout.variables.quoteId === quote.id) ||
+          unavailableQuoteId === quote.id) && (
+          <p role="alert">
+            Checkout unavailable. Check payment status before trying again.
+          </p>
+        )}
     </div>
   );
 }

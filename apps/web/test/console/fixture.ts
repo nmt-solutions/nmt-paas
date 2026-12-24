@@ -20,7 +20,7 @@ import { providers } from "./providers";
 import { domainRecords } from "./domain-records";
 import { ConsoleDatabase } from "./console-database";
 import { taskRedis } from "../task-redis";
-import { paymentSettings, razorpayFixture } from "./razorpay";
+import { razorpayFixture } from "./razorpay";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -199,7 +199,7 @@ export const test = base.extend<object, ConsoleWorker>({
           const { quotePrices } = await import("./quote-prices");
           await writeFile(
             join(dir, "src/config/billing.json"),
-            JSON.stringify(payments ? paymentSettings : quotePrices),
+            JSON.stringify(payments?.settings ?? quotePrices),
           );
         }
         if (integrations !== "pending") {

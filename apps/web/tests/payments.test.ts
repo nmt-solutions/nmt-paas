@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import * as Effect from "effect/Effect";
 import { Client } from "pg";
-import { paymentSettings, razorpayFixture } from "../test/console/razorpay";
+import { razorpayFixture } from "../test/console/razorpay";
 
 const connection = process.env.AUTH_TEST_DATABASE_URL;
 assert.ok(
@@ -13,6 +13,7 @@ assert.ok(
       ?.startsWith("-c search_path=auth_test_"),
 );
 const provider = await razorpayFixture();
+const paymentSettings = provider.settings;
 
 Object.assign(process.env, {
   ...provider.env,
@@ -80,6 +81,23 @@ async function purchase(
   const check = () => run(checkPayment(owner, quote.id));
   return { owner, quote, begin, check, account, billing };
 }
+
+test("a loopback payment adapter is available only in test mode with a valid port", async () => {
+  const owner = randomUUID();
+  await run(accountPlan(owner));
+  const billing = (checkout: unknown) =>
+    run(accountQuotes(owner), 0, { ...paymentSettings, checkout });
+  const { checkout } = paymentSettings;
+  assert.equal((await billing(checkout)).checkoutReason, "");
+  for (const invalid of [
+    { ...checkout, mode: "live" },
+    { ...checkout, loopbackPort: 0 },
+    { ...checkout, loopbackPort: 65536 },
+    { ...checkout, loopbackPort: 1.5 },
+  ]) {
+    assert.notEqual((await billing(invalid)).checkoutReason, "");
+  }
+});
 
 test("parallel capture checks restore an exhausted balance once on the original extension terms", async () => {
   const item = await purchase("100 CU-hours", 1);

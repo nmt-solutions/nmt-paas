@@ -9,6 +9,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import type { AccountQuotes, PaymentOrders } from "@repo/database/schema";
+import type { CheckoutBinding } from "./account-quotes";
 
 export type Intent = {
   quote: typeof AccountQuotes.$inferSelect;
@@ -110,22 +111,20 @@ export function signedBy(
   return timingSafeEqual(expected, Buffer.from(signature, "hex"));
 }
 
-export const razorpay = Effect.fn("razorpay")(function* (
-  mode: "test" | "live",
-) {
+export const razorpay = Effect.fn("razorpay")(function* ({
+  mode,
+  loopbackPort,
+}: CheckoutBinding) {
   const key = process.env.RAZORPAY_KEY_ID;
   const secret = process.env.RAZORPAY_KEY_SECRET;
-  const endpoint = process.env.RAZORPAY_API_URL ?? "https://api.razorpay.com";
-  const local =
-    mode === "test" && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(endpoint);
-  if (
-    !key?.startsWith("rzp_" + mode + "_") ||
-    !secret ||
-    (!local && endpoint !== "https://api.razorpay.com")
-  ) {
+  if (!key?.startsWith("rzp_" + mode + "_") || !secret) {
     return yield* new PaymentUnavailable();
   }
 
+  const endpoint =
+    mode === "test" && loopbackPort !== undefined
+      ? `http://127.0.0.1:${loopbackPort}`
+      : "https://api.razorpay.com";
   const authorize = HttpClientRequest.basicAuth(key, secret);
 
   function send<A>(

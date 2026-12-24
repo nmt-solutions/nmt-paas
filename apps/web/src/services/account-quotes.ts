@@ -52,20 +52,24 @@ const rateCard = Schema.Struct({
     );
   }),
 );
+const checkoutBinding = Schema.Struct({
+  verified: Schema.Literal(true),
+  merchantId: Schema.String.check(Schema.isPattern(/^acc_[a-zA-Z0-9]+$/)),
+  mode: Schema.Literals(["test", "live"]),
+  loopbackPort: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+  ),
+}).check(
+  Schema.makeFilter(
+    ({ mode, loopbackPort }) => mode === "test" || loopbackPort === undefined,
+  ),
+);
+export type CheckoutBinding = typeof checkoutBinding.Type;
+
 const decodeSettings = Schema.decodeUnknownOption(
   Schema.Struct({
     merchantApproved: Schema.Boolean,
-    checkout: Schema.optionalKey(
-      Schema.NullOr(
-        Schema.Struct({
-          verified: Schema.Literal(true),
-          merchantId: Schema.String.check(
-            Schema.isPattern(/^acc_[a-zA-Z0-9]+$/),
-          ),
-          mode: Schema.Literals(["test", "live"]),
-        }),
-      ),
-    ),
+    checkout: Schema.optionalKey(Schema.NullOr(checkoutBinding)),
     rateCard: Schema.NullOr(rateCard),
   }),
   { onExcessProperty: "error" },

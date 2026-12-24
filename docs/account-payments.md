@@ -40,8 +40,9 @@ settings and a loopback endpoint.
 
 The server adapter uses `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and a
 separate mode-specific `RAZORPAY_WEBHOOK_SECRET`. Only the public key ID
-goes to Standard Checkout. The optional connection `RAZORPAY_API_URL`
-allows a test-mode loopback server. Otherwise the API origin is fixed.
+goes to Standard Checkout. The disposable test harness sets a local port
+in its own copy of the billing settings. The host is fixed to loopback for
+that fixture. Live mode rejects the port and uses the fixed Razorpay origin.
 Use independent test and live credentials, webhook secrets and databases.
 Keep these settings out of workload environments. No live merchant,
 checkout, renewal mandate, refund or debit was exercised.

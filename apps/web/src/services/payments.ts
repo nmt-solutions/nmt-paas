@@ -53,7 +53,7 @@ export const beginCheckout = Effect.fn("beginCheckout")(function* (
 ) {
   const { checkout, offersFor } = yield* billingPolicy();
   if (!checkout) return yield* new PaymentRejected();
-  const provider = yield* razorpay(checkout.mode);
+  const provider = yield* razorpay(checkout);
   const intent = yield* store(() =>
     database.transaction(async (tx) => {
       const account = await readQuoteAccount(tx, ownerId);
@@ -298,14 +298,10 @@ async function grantQuote(tx: Transaction, quote: Intent["quote"]) {
   );
 }
 
-export const checkPayment = Effect.fn("checkPayment")(function* (
-  ownerId: string,
-  quoteId: string,
-  expectedPayment?: string,
+const orderProvider = Effect.fn("orderProvider")(function* (
+  order: Intent["order"],
 ) {
   const { checkout } = yield* billingPolicy();
-  const intent = yield* store(() => readIntent(ownerId, quoteId));
-  const { order, quote } = intent;
   if (
     !checkout ||
     checkout.mode !== order.mode ||
@@ -313,7 +309,17 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
   ) {
     return yield* new PaymentRejected();
   }
-  const provider = yield* razorpay(order.mode);
+  return yield* razorpay(checkout);
+});
+
+export const checkPayment = Effect.fn("checkPayment")(function* (
+  ownerId: string,
+  quoteId: string,
+  expectedPayment?: string,
+) {
+  const intent = yield* store(() => readIntent(ownerId, quoteId));
+  const { order, quote } = intent;
+  const provider = yield* orderProvider(order);
   let orderId = order.orderId;
   if (!orderId) {
     if (order.state !== "unknown" && order.state !== "review")
@@ -487,7 +493,7 @@ export const confirmCheckout = Effect.fn("confirmCheckout")(function* (
     onExcessProperty: "error",
   }).pipe(Effect.mapError(() => new PaymentRejected()));
   const { order } = yield* store(() => readIntent(ownerId, reply.quoteId));
-  const provider = yield* razorpay(order.mode);
+  const provider = yield* orderProvider(order);
   // The browser's order ID can only corroborate the server's receipt.
   if (
     order.orderId !== reply.razorpay_order_id ||

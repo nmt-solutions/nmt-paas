@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createHmac, randomBytes } from "node:crypto";
 import { quotePrices } from "./quote-prices";
 
-export const paymentSettings = {
+const paymentSettings = {
   ...quotePrices,
   merchantApproved: true,
   checkout: { mode: "test", merchantId: "acc_Disposable", verified: true },
@@ -139,6 +139,10 @@ export async function razorpayFixture() {
   if (!address || typeof address === "string")
     throw new Error("Expected a local server");
   return {
+    settings: {
+      ...paymentSettings,
+      checkout: { ...paymentSettings.checkout, loopbackPort: address.port },
+    },
     orders,
     capture,
     payments,
@@ -193,7 +197,6 @@ export async function razorpayFixture() {
       RAZORPAY_KEY_ID: key,
       RAZORPAY_KEY_SECRET: secret,
       RAZORPAY_WEBHOOK_SECRET: webhook,
-      RAZORPAY_API_URL: "http://127.0.0.1:" + address.port,
     },
     async close() {
       server.close();
