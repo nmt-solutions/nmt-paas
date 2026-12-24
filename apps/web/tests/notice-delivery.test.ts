@@ -65,7 +65,9 @@ test("only verified sending scope can dispatch an owner publication, once across
   await Promise.all([run(), run()]);
   await run();
   assert.equal(mail.messages.length, index + 1);
-  const [notice] = (await history()).items;
+  const page = await history();
+  assert.equal(page.emailEnabled, true);
+  const [notice] = page.items;
   assert.equal(notice?.status, "accepted");
   const sent = mail.messages[index]!;
   assert.ok(sent.valid);

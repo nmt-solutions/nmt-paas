@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
 import type { OwnerNotices } from "@repo/database/schema";
+import { emailScope } from "./resend";
 
 export class NoticesUnavailable extends Schema.TaggedError<NoticesUnavailable>()(
   "NoticesUnavailable",
@@ -82,5 +83,9 @@ export const ownerNotices = Effect.fn("ownerNotices")(function* (
     `),
     catch: () => new NoticesUnavailable(),
   });
-  return { items: page.rows.slice(0, 10), older: page.rows.length > 10 };
+  return {
+    items: page.rows.slice(0, 10),
+    older: page.rows.length > 10,
+    emailEnabled: Boolean(emailScope()),
+  };
 });

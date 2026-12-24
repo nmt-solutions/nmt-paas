@@ -22,6 +22,7 @@ test("exhaustion belongs to the owner and allowance, even without an Account vis
   await exhaust();
   const history = () => Effect.runPromise(ownerNotices(ownerId));
   const first = await history();
+  assert.equal(first.emailEnabled, false);
   assert.deepEqual(
     first.items.map((item) => item.event),
     ["exhausted"],

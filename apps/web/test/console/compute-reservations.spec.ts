@@ -132,7 +132,7 @@ test("an exhausted owner can sign back in and review usage, billing and the next
   await page.setViewportSize({ width: 375, height: 812 });
   await page.reload();
   await expect(page.getByText(/Usage quota exhausted/)).toBeVisible();
-  await expect(page.locator("time")).toContainText("00:00 UTC");
+  await expect(page.getByText(/^Resets .*00:00 UTC$/)).toBeVisible();
   await page.getByText("Billing", { exact: true }).click();
   await expect(page.getByText(/Starter.*2,000 CU-hours/)).toBeVisible();
   await expect(page.getByText(/Upgrades are unavailable/)).toBeVisible();

@@ -42,7 +42,7 @@ export function Notifications() {
       </div>
     );
   if (!notices.data || (!before && !notices.data.items.length)) return null;
-  const { items, older } = notices.data;
+  const { items, older, emailEnabled } = notices.data;
   return (
     <section
       id="notifications"
@@ -78,7 +78,9 @@ export function Notifications() {
                     : undefined
                 }
               >
-                {delivery[item.status]}
+                {item.status === "pending" && !emailEnabled
+                  ? "Email off"
+                  : delivery[item.status]}
               </span>
             </p>
             {item.held.map((job) => (

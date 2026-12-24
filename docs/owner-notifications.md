@@ -22,6 +22,9 @@ production cutover has one entry. When it affects jobs, the same entry lists
 the versions to review. Rolling back creates another entry, even when the
 previous release has already served traffic.
 
+**Email off** means sending is disabled in application settings. Notices
+remain available here. Messages already sent keep their delivery status.
+
 **Review** opens the affected job in Projects. Use **Release history** to
 [review and resume one version](job-compatibility-review.md). Neither the
 link nor a mail receipt changes a hold, an acknowledgment or a run deadline.

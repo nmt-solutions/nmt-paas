@@ -64,6 +64,8 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
     .getByRole("listitem")
     .filter({ hasText: "Compute allowance used up" });
   await expect(quota).toHaveCount(1);
+  await expect(quota).toContainText("Email off");
+  await expect(quota).not.toContainText("Email pending");
   await quota.getByRole("link", { name: "View allowance" }).click();
   await expect(
     page.getByRole("button", { name: "Review options" }),
