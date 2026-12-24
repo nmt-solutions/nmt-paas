@@ -6,8 +6,9 @@ import * as Schema from "effect/Schema";
 import { serialize } from "@nmt/jobs";
 import { trigger } from "@nmt/jobs/contract";
 import { database } from "@repo/database";
-import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
+  ResourceStarts as starts,
   TaskRuns as runs,
   TaskRunOutbox as outbox,
   type TaskSchedules,
@@ -25,9 +26,10 @@ import {
   retryLimit,
   PinUnavailable,
   type PinRequest,
-  type RunTarget,
 } from "./task-release-pins";
 import { authenticateBackend, InvalidTaskKey } from "./task-credentials";
+import { RuntimeEvidence } from "./service-hardware";
+import type { TaskGuest } from "./task-broker";
 
 const uuid = Schema.String.check(Schema.isUUID());
 export const ConsoleSubmission = Schema.Struct({
@@ -355,48 +357,48 @@ export const submitTask = Effect.fn("submitTask")(function* (
   });
 });
 
-// Private boundary for a verified running attempt. Its caller supplies the
-// authenticated run, never a client assertion of ancestry. No HTTP route
-// may issue a job service a root credential or choose a parent run.
+// Only the private broker supplies this authenticated guest. A run ID
+// survives retries and waits, so it cannot identify the current writer.
 export const submitChildTask = Effect.fn("submitChildTask")(function* (
-  parent: RunTarget,
+  guest: TaskGuest,
   serviceId: string,
   input: typeof trigger.Type,
 ) {
-  const { ownerId, projectId, environmentId, runId } = parent;
+  const evidence = yield* RuntimeEvidence;
+  const { authorizeTaskGuest } = yield* Effect.promise(
+    () => import("./task-broker"),
+  );
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        await lockProject(tx, ownerId, projectId);
-        const [active] = await tx
-          .select({ depth: runs.depth, rootRunId: runs.rootRunId })
-          .from(runs)
-          .where(
-            and(
-              eq(runs.ownerId, ownerId),
-              eq(runs.projectId, projectId),
-              eq(runs.environmentId, environmentId),
-              eq(runs.serviceId, parent.serviceId),
-              eq(runs.runId, runId),
-              eq(runs.state, "running"),
-              isNull(runs.cancelRequestedAt),
-              sql`${runs.deadline} > clock_timestamp()`,
-            ),
-          )
-          .for("share");
-        if (!active) throw new ProjectUnavailable();
-        return accept(
+        const { run, execution, attempt, guard } = await authorizeTaskGuest(
+          tx,
+          guest,
+          evidence,
+        );
+        if (attempt.hookNumber || !execution.taskVerifier)
+          throw new ProjectUnavailable();
+        const { ownerId, projectId, environmentId } = run;
+        const receipt = await accept(
           tx,
           ownerId,
           { ...input, projectId, environmentId, serviceId },
           {
             kind: "child",
-            consumerId: parent.serviceId,
-            parentRunId: runId,
-            rootRunId: active.rootRunId,
-            depth: active.depth + 1,
+            consumerId: run.serviceId,
+            parentRunId: run.runId,
+            rootRunId: run.rootRunId,
+            depth: run.depth + 1,
           },
         );
+        // The parent reservation is locked. Check the live lease after
+        // admission so expiry rolls back even a newly inserted child.
+        const [current] = await tx
+          .select({ id: starts.requestId })
+          .from(starts)
+          .where(guard);
+        if (!current) throw new ProjectUnavailable();
+        return receipt;
       }),
     catch: failure,
   });
