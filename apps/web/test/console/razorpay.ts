@@ -25,6 +25,7 @@ type Order = {
 
 type Payment = {
   entity: "payment";
+  invoice_id?: string;
   id: string;
   order_id: string;
   status: string;
@@ -58,6 +59,10 @@ export async function razorpayFixture() {
   const webhook = randomBytes(32).toString("hex");
   const faults: {
     loseCreate: boolean;
+    loseCancellation?: boolean;
+    dropCancellation?: boolean;
+    unavailablePayment?: string;
+    loseRefund?: boolean;
     offline: boolean;
     unexpectedAuthorization?: boolean;
     beforeReply?: () => Promise<void>;
@@ -65,6 +70,29 @@ export async function razorpayFixture() {
   const orders: Order[] = [];
   const payments: Payment[] = [];
   const subscriptions: Subscription[] = [];
+  const cancellations: string[] = [];
+  const invoices: {
+    entity: "invoice";
+    subscription_id: string;
+    billing_start: number;
+    id: string;
+    status: "paid";
+    currency: "INR";
+    amount: number;
+    amount_paid: number;
+    order_id: string;
+    payment_id: string;
+  }[] = [];
+  const refunds: {
+    id: string;
+    payment_id: string;
+    amount: number;
+    currency: "INR";
+    entity: "refund";
+    receipt: string;
+    status: string;
+  }[] = [];
+  const refundRequests: string[] = [];
   const plans = Object.values(quotePrices.rateCard.plans).map((price) => ({
     id: price.providerPlanId,
     entity: "plan",
@@ -97,6 +125,39 @@ export async function razorpayFixture() {
     payments.push(payment);
     return payment;
   }
+  function charge(subscription: Subscription) {
+    const amount = plans.find((row) => row.id === subscription.plan_id)!.item
+      .amount;
+    const payment: Payment = {
+      entity: "payment",
+      id: "pay_" + randomBytes(9).toString("hex"),
+      order_id: "order_" + randomBytes(9).toString("hex"),
+      invoice_id: "inv_" + randomBytes(9).toString("hex"),
+      status: "captured",
+      amount,
+      currency: "INR",
+      amount_refunded: 0,
+      refund_status: null,
+      captured: true,
+      created_at: clock.seconds,
+    };
+    invoices.push({
+      entity: "invoice",
+      id: payment.invoice_id!,
+      payment_id: payment.id,
+      order_id: payment.order_id,
+      subscription_id: subscription.id,
+      billing_start: subscription.start_at,
+      status: "paid",
+      currency: "INR",
+      amount,
+      amount_paid: amount,
+    });
+    payments.push(payment);
+    subscription.paid_count++;
+    if (subscription.status === "authenticated") subscription.status = "active";
+    return payment;
+  }
   const server = createServer(async (request, response) => {
     const auth = "Basic " + Buffer.from(key + ":" + secret).toString("base64");
     if (request.headers.authorization !== auth) {
@@ -109,7 +170,75 @@ export async function razorpayFixture() {
     }
     const url = new URL(request.url!, "http://127.0.0.1");
     response.setHeader("Content-Type", "application/json");
+    const payment = payments.find(
+      (item) => url.pathname.split("/")[3] === item.id,
+    );
+    if (
+      request.method === "POST" &&
+      payment &&
+      url.pathname === "/v1/payments/" + payment.id + "/refund"
+    ) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      refundRequests.push(payment.id);
+      if (
+        !data.receipt ||
+        request.headers["x-refund-idempotency"] !== data.receipt ||
+        data.amount !== payment.amount ||
+        data.speed !== "normal" ||
+        refunds.some((item) => item.payment_id === payment.id)
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+      const refund = {
+        entity: "refund" as const,
+        id: "rfnd_" + randomBytes(9).toString("hex"),
+        payment_id: payment.id,
+        amount: data.amount,
+        receipt: data.receipt,
+        currency: "INR" as const,
+        status: "pending",
+      };
+      refunds.push(refund);
+      if (faults.loseRefund) {
+        faults.loseRefund = false;
+        response.destroy();
+        return;
+      }
+      response.end(JSON.stringify(refund));
+      return;
+    }
     if (request.method === "GET") {
+      if (payment && url.pathname === "/v1/payments/" + payment.id) {
+        if (payment.id === faults.unavailablePayment) {
+          response.writeHead(503).end();
+          return;
+        }
+        response.end(JSON.stringify(payment));
+        return;
+      }
+      if (
+        payment &&
+        url.pathname === "/v1/payments/" + payment.id + "/refunds"
+      ) {
+        const items = refunds.filter((item) => item.payment_id === payment.id);
+        response.end(
+          JSON.stringify({ entity: "collection", count: items.length, items }),
+        );
+        return;
+      }
+      if (url.pathname === "/v1/invoices") {
+        const items = invoices.filter(
+          (row) =>
+            row.subscription_id === url.searchParams.get("subscription_id"),
+        );
+        response.end(
+          JSON.stringify({ entity: "collection", count: items.length, items }),
+        );
+        return;
+      }
       if (url.pathname === "/v1/subscriptions") {
         const query = url.searchParams;
         const skip = Number(query.get("skip"));
@@ -138,6 +267,35 @@ export async function razorpayFixture() {
         response.end(body);
         return;
       }
+    }
+    const previous = subscriptions.find(
+      (item) => url.pathname === "/v1/subscriptions/" + item.id + "/cancel",
+    );
+    if (request.method === "POST" && previous) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      cancellations.push(previous.id);
+      if (faults.dropCancellation) {
+        faults.dropCancellation = false;
+        response.destroy();
+        return;
+      }
+      if (
+        data.cancel_at_cycle_end !== false ||
+        previous.status === "cancelled"
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+      previous.status = "cancelled";
+      if (faults.loseCancellation) {
+        faults.loseCancellation = false;
+        response.destroy();
+        return;
+      }
+      response.end(JSON.stringify(previous));
+      return;
     }
     if (request.method === "POST" && url.pathname === "/v1/subscriptions") {
       const chunks = [];
@@ -231,6 +389,11 @@ export async function razorpayFixture() {
       checkout: { ...paymentSettings.checkout, loopbackPort: address.port },
     },
     orders,
+    charge,
+    invoices,
+    refunds,
+    refundRequests,
+    cancellations,
     subscriptions,
     plans,
     capture,
@@ -242,6 +405,7 @@ export async function razorpayFixture() {
       event = "payment.captured",
       id = randomBytes(10).toString("hex"),
       merchantId = paymentSettings.checkout.merchantId,
+      charge?: Payment,
     ) {
       const data = JSON.stringify(
         {
@@ -251,6 +415,7 @@ export async function razorpayFixture() {
           created_at: clock.seconds,
           payload: {
             [payment.entity]: { entity: payment },
+            ...(charge && { payment: { entity: charge } }),
             ...(event.startsWith("refund.") && {
               refund: { entity: { payment_id: payment.id } },
             }),

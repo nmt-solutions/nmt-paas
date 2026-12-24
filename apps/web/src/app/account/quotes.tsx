@@ -204,6 +204,8 @@ async function confirmCheckout(
 }
 
 const renewalLabels = {
+  replacing:
+    "Checking cancellation of your previous renewal. Your current plan is paid.",
   incomplete: "Renewal is not set up.",
   pending: "Authorization incomplete. Your current plan is paid.",
   unknown: "Authorization incomplete. Checking renewal setup.",
@@ -211,6 +213,25 @@ const renewalLabels = {
   cancelled: "Renewal cancelled. Your current plan is paid.",
   review: "Renewal needs review. Your current plan is paid.",
 };
+
+const chargeLabels = {
+  checking: "Checking renewal payment",
+  captured: "Renewal payment confirmed",
+  waiting: "Checking renewal payment",
+  refunding: "Refund pending",
+  refunded: "Renewal refunded",
+  review: "Renewal payment needs review",
+};
+
+function authorizationLabel(renewal: NonNullable<Billing["renewal"]>) {
+  if (renewal.state === "pending") return "Resume authorization";
+  if (renewal.previousState && renewal.previousState !== "cancelled") {
+    return "Replace renewal";
+  }
+  return renewal.replacement
+    ? `Authorize ${renewal.plan} renewal`
+    : "Authorize renewal";
+}
 
 function MonthlyRenewal({
   renewal,
@@ -261,7 +282,10 @@ function MonthlyRenewal({
   const canOpen = available && (state === "incomplete" || state === "pending");
   const canCheck =
     available &&
-    (state === "pending" || state === "unknown" || state === "authorized");
+    (state === "pending" ||
+      state === "unknown" ||
+      state === "authorized" ||
+      state === "replacing");
   const busy = check.isPending || begin.isPending;
   return (
     <section
@@ -271,8 +295,30 @@ function MonthlyRenewal({
       <h4 id="renewal-title" className="font-semibold">
         Monthly renewal
       </h4>
-      <p role="status">{renewalLabels[state]}</p>
+      <p role="status">
+        {state === "incomplete" && renewal.previousState
+          ? `${renewal.plan} renewal needs authorization.`
+          : renewalLabels[state]}
+      </p>
+      {renewal.previousState === "cancelled" && (
+        <p>{renewal.previousPlan} renewal stopped.</p>
+      )}
+      {state === "review" && renewal.previousState === "review" && (
+        <p>
+          {renewal.previousPlan} may still renew. Check with support before
+          trying again.
+        </p>
+      )}
+      {state === "incomplete" &&
+        renewal.previousState &&
+        renewal.previousState !== "cancelled" && (
+          <p>
+            {renewal.previousPlan} may still renew. Replacing it stops that
+            renewal first, even if you leave before authorizing {renewal.plan}.
+          </p>
+        )}
       <p>
+        {renewal.replacement && `${renewal.plan} · `}
         {rupees.format(renewal.monthlyPaise / 100)} per month from{" "}
         {utc(renewal.startsAt)}.
       </p>
@@ -293,7 +339,7 @@ function MonthlyRenewal({
             disabled={script !== "ready" || busy}
             onClick={() => begin.mutate({ quoteId })}
           >
-            {state === "pending" ? "Resume authorization" : "Authorize renewal"}
+            {authorizationLabel(renewal)}
           </Button>
         )}
         {canCheck && (
@@ -337,13 +383,19 @@ export function Quotes() {
           )
         )
           return 2500;
-        if (state.data?.awaitingReset) {
+        if (
+          state.data?.awaitingReset ||
+          state.data?.renewalCharges.some(
+            (charge) =>
+              charge.state === "refunding" || charge.state === "waiting",
+          )
+        ) {
           return 5000;
         }
         const current = state.data?.quote;
         const renewal = state.data?.renewal;
         const interval =
-          renewal && ["pending", "unknown"].includes(renewal.state)
+          renewal && ["pending", "unknown", "replacing"].includes(renewal.state)
             ? 5000
             : 15000;
         if (current) return Math.min(current.validForMs, interval);
@@ -476,6 +528,27 @@ export function Quotes() {
           refresh={refresh}
           script={script}
         />
+      )}
+      {billing.data.renewalCharges.length > 0 && (
+        <ul
+          aria-label="Renewal payments"
+          className="mb-3 divide-y border-b tabular-nums"
+        >
+          {billing.data.renewalCharges.map(
+            ({ state, amount, period }, index) => (
+              <li key={index} className="py-2">
+                <p role="status" className="font-medium">
+                  {chargeLabels[state]} · {rupees.format(amount / 100)}
+                </p>
+                {period && (
+                  <p className="text-muted-foreground">
+                    From {utc(period + "T00:00:00Z")}
+                  </p>
+                )}
+              </li>
+            ),
+          )}
+        </ul>
       )}
       {billing.data.previousPayments.length > 0 && (
         <details className="mb-3">

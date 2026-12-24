@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -8,7 +9,11 @@ import {
   HttpClientRequest,
   HttpClientResponse,
 } from "effect/http";
-import type { AccountQuotes, PaymentOrders } from "@repo/database/schema";
+import type {
+  AccountQuotes,
+  PaymentOrders,
+  RenewalIntents,
+} from "@repo/database/schema";
 import type { CheckoutBinding, renewalOffer } from "./account-quotes";
 
 export type Intent = {
@@ -73,6 +78,48 @@ const payments = Schema.Struct({
   items: Schema.Array(payment),
 }).check(Schema.makeFilter((result) => result.count === result.items.length));
 
+export const subscriptionId = Schema.String.check(
+  Schema.isPattern(/^sub_[a-zA-Z0-9]{1,64}$/),
+);
+const invoiceId = Schema.String.check(
+  Schema.isPattern(/^inv_[a-zA-Z0-9]{1,64}$/),
+);
+const renewalPayment = Schema.Struct({
+  ...payment.fields,
+  invoice_id: invoiceId,
+});
+const invoice = Schema.Struct({
+  entity: Schema.Literal("invoice"),
+  id: invoiceId,
+  subscription_id: subscriptionId,
+  payment_id: Schema.NullOr(paymentId),
+  order_id: Schema.NullOr(orderId),
+  status: Schema.String,
+  billing_start: Schema.NullOr(Schema.Int),
+  currency: Schema.String,
+  amount: Schema.Int,
+  amount_paid: Schema.Int,
+});
+const invoices = Schema.Struct({
+  entity: Schema.Literal("collection"),
+  count: Schema.Int,
+  items: Schema.Array(invoice),
+}).check(Schema.makeFilter((page) => page.count === page.items.length));
+const refund = Schema.Struct({
+  entity: Schema.Literal("refund"),
+  id: Schema.String.check(Schema.isPattern(/^rfnd_[a-zA-Z0-9]{1,64}$/)),
+  payment_id: paymentId,
+  amount: Schema.Int,
+  currency: Schema.String,
+  status: Schema.Literals(["pending", "processed", "failed"]),
+  receipt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const refunds = Schema.Struct({
+  entity: Schema.Literal("collection"),
+  count: Schema.Int,
+  items: Schema.Array(refund),
+}).check(Schema.makeFilter((page) => page.count === page.items.length));
+
 export function binding({ quote, order }: Intent) {
   return createHash("sha256")
     .update(
@@ -95,9 +142,6 @@ const plan = Schema.Struct({
   interval: Schema.Literal(1),
   item: Schema.Struct({ amount: Schema.Int, currency: Schema.Literal("INR") }),
 });
-export const subscriptionId = Schema.String.check(
-  Schema.isPattern(/^sub_[a-zA-Z0-9]{1,64}$/),
-);
 const subscription = Schema.Struct({
   entity: Schema.Literal("subscription"),
   id: subscriptionId,
@@ -130,6 +174,40 @@ const subscriptionNotes = Schema.Struct({ binding: Schema.String });
 
 export type ProviderOrder = typeof order.Type;
 export type ProviderPayment = typeof payment.Type;
+
+// Both authorization and later charge reconciliation must identify the
+// original fixed terms, even after a new rate card has been published.
+export function matchesMandate(
+  intent: Intent,
+  renewal: typeof RenewalIntents.$inferSelect,
+  observed: ProviderSubscription,
+) {
+  const { order, quote } = intent;
+  const { purchase, periodEnd } = quote.terms;
+  const start = DateTime.toEpochSeconds(DateTime.makeUnsafe(periodEnd));
+  return (
+    purchase.kind === "plan" &&
+    quote.ownerId === renewal.ownerId &&
+    quote.quoteId === renewal.quoteId &&
+    renewal.startsOn === periodEnd.slice(0, 10) &&
+    (!renewal.subscriptionId || observed.id === renewal.subscriptionId) &&
+    observed.notes.binding === binding(intent) &&
+    observed.notes.mode === order.mode &&
+    (observed.mode === undefined || observed.mode === order.mode) &&
+    (observed.account_id === undefined ||
+      observed.account_id === order.merchantId) &&
+    observed.plan_id === quote.providerPlanId &&
+    observed.quantity === 1 &&
+    observed.total_count === purchase.renewalCycles &&
+    observed.start_at === start &&
+    observed.expire_by === start &&
+    observed.created_at >= Math.floor(renewal.requestedAt.getTime() / 1000) &&
+    observed.created_at < start &&
+    !observed.addons?.length &&
+    !observed.has_scheduled_changes &&
+    !observed.offer_id
+  );
+}
 
 export function matchesOrder(intent: Intent, observed: ProviderOrder) {
   const { quote, order } = intent;
@@ -227,6 +305,47 @@ export const razorpay = Effect.fn("razorpay")(function* ({
     },
     fetchSubscription(id: string) {
       return send(HttpClientRequest.get("/subscriptions/" + id), subscription);
+    },
+    cancelSubscription(id: string) {
+      const request = HttpClientRequest.post(
+        "/subscriptions/" + id + "/cancel",
+      ).pipe(HttpClientRequest.bodyJsonUnsafe({ cancel_at_cycle_end: false }));
+      return send(request, subscription);
+    },
+    fetchRenewalPayment(id: string) {
+      return send(HttpClientRequest.get("/payments/" + id), renewalPayment);
+    },
+    findInvoice: Effect.fn("findInvoice")(function* (
+      subscriptionId: string,
+      id: string,
+    ) {
+      for (let skip = 0; skip < 1200; skip += 100) {
+        const request = HttpClientRequest.get("/invoices").pipe(
+          HttpClientRequest.setUrlParams({
+            subscription_id: subscriptionId,
+            skip,
+            count: 100,
+          }),
+        );
+        const page = yield* send(request, invoices);
+        const match = page.items.find((item) => item.id === id);
+        if (match || page.count < 100) return match;
+      }
+    }),
+    fetchRefunds(id: string) {
+      return send(
+        HttpClientRequest.get("/payments/" + id + "/refunds"),
+        refunds,
+      );
+    },
+    refundDuplicate(id: string, amount: number, receipt: string) {
+      const request = HttpClientRequest.post(
+        "/payments/" + id + "/refund",
+      ).pipe(
+        HttpClientRequest.setHeader("X-Refund-Idempotency", receipt),
+        HttpClientRequest.bodyJsonUnsafe({ amount, speed: "normal", receipt }),
+      );
+      return send(request, refund);
     },
     findSubscription: Effect.fn("findSubscription")(function* (
       intent: Intent,

@@ -1,5 +1,19 @@
 # Separate monthly renewal authorization
 
+## Approved acceptance boundaries for Story 58, paid upgrades
+
+- The signed-in Account journey in Chromium checks incremental checkout,
+  profiles, remaining allowance and separate replacement consent after a
+  reload. Its disposable database cannot exercise competing row locks.
+- Authenticated account actions, Checkout and the signed event inbox check
+  isolation, stale callbacks and replay. They cannot prove settlement.
+- The account and recovery services on disposable loopback PostgreSQL check
+  concurrent requests, preserved consumption, interrupted handoff and
+  duplicate renewal reconciliation. They cannot verify presentation.
+- The loopback HTTP adapter checks the identity and state of both mandates,
+  cancellation, capture and refund evidence after lost replies. These
+  synthetic contracts cannot establish eligibility or pass P16.
+
 ## Approved acceptance boundaries for Story 58, Free to paid
 
 - The signed-in Chromium journey through Account and Billing checks the
@@ -35,13 +49,37 @@ start of the subscription. It makes no promise about settlement time.
   grant a second allowance or extend the paid period.
 - Cancellation or review keeps the current plan through its paid end date.
   Never create another collector to resolve an uncertain result. Without a
-  verified renewal the existing Free fallback applies. Replacement handoff,
-  grace and settlement of later periods are separate work.
+  verified renewal the existing Free fallback applies. Renewal grace and
+  settlement of later periods are separate work.
 - Buying a one-time extension neither starts nor replaces a renewal.
+
+## Paid upgrades
+
+At the same February midpoint the synthetic Starter to Pro upgrade costs
+₹1,500.01 now, half the ₹3,000.01 monthly difference rounded up to a paise.
+The [captured Order](account-payments.md) adds 3,000 CU-hours to the existing
+1,100. The owner who spent 50 has 4,050 left. Any earlier extension debits
+stay on their original purchase. Pro profiles apply immediately, subject
+to the existing host evidence and capacity checks.
+
+The old renewal may still collect until the owner selects **Replace
+renewal**. This action stops the previous subscription first. A separate
+Checkout asks for permission to renew Pro at ₹4,000.02 per month from
+1 March at 00:00 UTC. Leaving this step incomplete can leave no renewal.
+With no prior mandate the action is **Authorize Pro renewal**. This flow
+applies to both [domestic cards](https://razorpay.com/docs/payments/subscriptions/update)
+and [UPI AutoPay](https://razorpay.com/docs/payments/subscriptions/faqs).
+
+Use **Check renewal** after an interruption. Once cancellation is confirmed,
+**Resume authorization** reopens only the saved replacement. If the two
+records disagree, stop for review. Check the owner, UTC boundary, both
+receipts, provider subscription states and signed deliveries before taking
+any action. A cancelled, abandoned or failed authorization never changes
+the paid current period.
 
 ## Deployment and recovery
 
-Apply migration `20261224180201_renewal_intents` before updating the console.
+Apply migrations through `20261224184235_renewal_handoff` before updating the console.
 Keep the reviewed billing configuration closed. P16 still requires merchant
 approval, enabled methods and limits, approved INR prices, provider plan IDs
 and independent test-mode evidence. Only the disposable fixture sets
@@ -52,7 +90,7 @@ renewal. Credentials and the payment worker follow the existing Order setup.
 The server [fetches the plan](https://razorpay.com/docs/api/payments/subscriptions/fetch-a-plan)
 and matches its monthly interval, currency and price before setup. Only
 methods still eligible under the quote, approved limits and catalog ceiling
-appear in Checkout. Under the owner lock, store one intent per owner and
+appear in Checkout. Under the owner lock, store one intended collector per owner and
 next UTC month before the only [subscription create](https://razorpay.com/docs/api/payments/subscriptions/create-subscription).
 Set quantity one, the quoted cycle count and the same boundary for start and
 authorization expiry. No add-ons or advance bill are requested.
@@ -69,6 +107,41 @@ webhooks share the payment inbox. A new delivery invalidates older reads.
 Only [fresh subscription evidence](https://razorpay.com/docs/api/payments/subscriptions/fetch-subscription-id)
 with matching terms, identity and an eligible payment method confirms
 authorization. A cancellation cannot be undone by delayed success.
+
+The handoff transaction links the original intent to its successor and
+reserves that successor in the same unique owner and month slot. The
+original binding remains available for late events. While replacing,
+resolve any missing old ID by lookup. Record the cancellation request before
+[cancelling immediately](https://razorpay.com/docs/api/payments/subscriptions/cancel-subscription).
+After an interrupted send, read the old state again. Space cancellation
+attempts by at least 30 seconds. Only confirmed cancellation or expiry
+allows the transition to a new create. Record that transition before the
+request. An unknown create allows lookup only. Recheck both subscriptions
+before resuming or confirming authorization. Setup closes at the UTC
+boundary.
+
+## Duplicate renewal charges
+
+The signed [subscription.charged](https://razorpay.com/docs/webhooks/subscriptions)
+delivery saves a payment identity alongside the existing inbox transaction.
+This work survives UTC rollover. Recovery verifies the saved subscription
+binding, [payment](https://razorpay.com/docs/api/payments/fetch-with-id),
+[paid invoice and billing start](https://razorpay.com/docs/api/payments/subscriptions/fetch-invoices),
+amount, currency and [existing refunds](https://razorpay.com/docs/api/refunds).
+Under the owner lock, keep one verified capture for the intended collector
+and month. A retired collector's charge waits for that evidence. This
+reconciliation never grants allowance.
+
+For a verified duplicate, persist the refund decision and reuse its UUID
+as the receipt and idempotency header for the same
+[normal refund](https://razorpay.com/docs/api/refunds/create-normal).
+Read provider state before any retry. An accepted refund stays pending
+until the refund is processed and the payment shows a full refund.
+An earlier [refund event](https://razorpay.com/docs/webhooks/refunds)
+also blocks another request. Conflicting evidence, partial or failed
+refunds and disputes require financial review. Check both subscriptions,
+invoices, payment and refund IDs and the inbox together. Account shows
+pending, reviewed and refunded charges after reload.
 
 ## Local verification
 
