@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -106,6 +107,7 @@ export function SubmitTask({
         setPayload("{}");
       } else {
         setAcceptedId(receipt.id);
+        if (receipt.expired) setMessage("Run data expired");
       }
     } catch {
       setMessage(
@@ -210,9 +212,13 @@ export function SubmitTask({
       )}
       <div aria-live="polite" className="empty:hidden">
         {acceptedId && (
-          <p>
+          <Link
+            href={`/projects/runs/${acceptedId}`}
+            prefetch={false}
+            className="block text-primary hover:underline"
+          >
             Accepted run <code>{acceptedId}</code>
-          </p>
+          </Link>
         )}
         {message && <p>{message}</p>}
       </div>

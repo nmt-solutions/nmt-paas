@@ -59,6 +59,7 @@ interface ConsoleFixture {
   databaseURL: string;
   tasks?: Awaited<ReturnType<typeof taskRedis>>["queue"];
   crashTaskReplica: (runId: string) => Promise<void>;
+  disconnectRun: (runId: string) => Promise<void>;
   restart: (options?: { crashWithAdmissionClosed: true }) => Promise<string>;
   activation: { publicWorkloads: boolean };
   db: PGlite;
@@ -97,6 +98,7 @@ type ConsoleWorker = {
     | "jobReleases"
     | "taskSubmission"
     | "taskExecution"
+    | "taskInspection"
     | "jobCompatibility"
     | "linkedApi"
     | "taskRetries"
@@ -144,6 +146,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
             suite === "taskExecution" ||
+            suite === "taskInspection" ||
             suite === "jobCompatibility" ||
             suite === "linkedApi" ||
             suite === "taskRetries" ||
@@ -270,7 +273,11 @@ export const test = base.extend<object, ConsoleWorker>({
               storageBytes: 2000000000,
             });
           }
-          if (integrations === "execution" || suite === "taskHooks") {
+          if (
+            integrations === "execution" ||
+            suite === "taskHooks" ||
+            suite === "taskInspection"
+          ) {
             const free = review.profiles.find(
               (profile) => profile.workload === "task-attempt",
             )!;
@@ -387,6 +394,7 @@ export const test = base.extend<object, ConsoleWorker>({
         const encryptionKey = randomBytes(32).toString("hex");
         const redis =
           suite === "taskExecution" ||
+          suite === "taskInspection" ||
           suite === "jobCompatibility" ||
           suite === "linkedApi" ||
           suite === "taskRetries" ||
@@ -522,6 +530,12 @@ export const test = base.extend<object, ConsoleWorker>({
         );
         await use({
           tasks: redis?.queue,
+          async disconnectRun(runId) {
+            const reply = once(child, "message");
+            child.send({ disconnectRun: runId });
+            const [connected] = await reply;
+            if (!connected) throw new Error("Run stream was not connected");
+          },
           async crashTaskReplica(runId) {
             if (!redis || !(await redis.queue.isPaused()))
               throw new Error("Expected a paused fixture queue");

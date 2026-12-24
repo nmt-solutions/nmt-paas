@@ -1,4 +1,5 @@
 import "server-only";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
@@ -8,9 +9,19 @@ import {
   ResourceStarts as starts,
   TaskResults as results,
   TaskCheckpoints as checkpoints,
+  TaskReleasePins as pins,
+  JobReleases as releases,
+  ProjectServices as services,
 } from "@repo/database/schema";
-import { inputExpired, recentTaskRuns } from "./job-releases";
+import { jobApi } from "./job-api";
+import {
+  inputExpired,
+  recentTaskRuns,
+  releaseBuild,
+  taskHistory,
+} from "./job-releases";
 import { ProjectUnavailable } from "./project-definitions";
+import { jobCompatibility } from "./source-releases";
 import { lockRunService } from "./task-release-pins";
 
 export const olderTaskRuns = Effect.fn("olderTaskRuns")(function* (
@@ -21,11 +32,155 @@ export const olderTaskRuns = Effect.fn("olderTaskRuns")(function* (
     try: () =>
       database.transaction(async (tx) => {
         const target = await lockRunService(tx, ownerId, before);
-        return recentTaskRuns(tx, target, before);
+        return recentTaskRuns(tx, target, { before });
       }),
     catch: () => new ProjectUnavailable(),
   });
 });
+
+type Run = Awaited<ReturnType<typeof recentTaskRuns>>[number];
+
+export const earlierTaskAttempts = Effect.fn("earlierTaskAttempts")(function* (
+  ownerId: string,
+  { runId, before }: { runId: string; before: number },
+) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        await lockRunService(tx, ownerId, runId);
+        const [page] = await tx
+          .select({ attempts: taskHistory(before) })
+          .from(runs)
+          .where(and(eq(runs.ownerId, ownerId), eq(runs.runId, runId)));
+        if (!page) throw new ProjectUnavailable();
+        return page.attempts;
+      }),
+    catch: () => new ProjectUnavailable(),
+  });
+});
+
+// Derive the log only from durable platform events. Guest output can contain
+// credentials, inputs and exception text, even on a successful attempt.
+function runLog(
+  run: Run,
+  timing: {
+    acceptedAt: Date;
+    cancelRequestedAt: Date | null;
+    terminalAt: Date | null;
+    logCutoff: number;
+  },
+) {
+  const entries: { at: number; message: string }[] = [];
+  function record(time: Date | string, message: string) {
+    const at = DateTime.toEpochMillis(DateTime.makeUnsafe(time));
+    if (at > timing.logCutoff) entries.push({ at, message });
+  }
+  record(timing.acceptedAt, "Run accepted");
+  if (timing.cancelRequestedAt)
+    record(timing.cancelRequestedAt, "Cancellation requested");
+
+  function history(attempts: Run["attempts"], label: string) {
+    for (const attempt of attempts) {
+      const name = `${label} ${attempt.number}`;
+      record(attempt.startedAt, name + " started");
+      if (!attempt.finishedAt || !attempt.outcome) continue;
+      const outcome =
+        attempt.outcome === "checkpointed"
+          ? " · Checkpoint saved"
+          : " " + attempt.outcome;
+      record(attempt.finishedAt, name + outcome + " · Hardware released");
+    }
+  }
+
+  history(run.attempts, "Attempt");
+  history(run.hookAttempts, "Hook attempt");
+  if (timing.terminalAt) {
+    record(
+      timing.terminalAt,
+      run.status === "cancelled" ? "Run cancelled" : "Run ended",
+    );
+  }
+  // Replace this small window on reconnect. Nothing accumulates per client.
+  return entries.sort((a, b) => a.at - b.at).slice(-32);
+}
+
+export const inspectTaskRun = Effect.fn("inspectTaskRun")(function* (
+  ownerId: string,
+  runId: string,
+) {
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        await tx.execute(sql`set local lock_timeout = '5s'`);
+        const target = await lockRunService(tx, ownerId, runId);
+        const [run] = await recentTaskRuns(tx, target, { runId });
+        if (!run) throw new ProjectUnavailable();
+        const [pin] = await tx
+          .select({
+            service: services,
+            release: starts.release,
+            releaseId: pins.releaseId,
+            apiAtAcceptance: pins.apiAtAcceptance,
+            acceptedAt: runs.acceptedAt,
+            cancelRequestedAt: runs.cancelRequestedAt,
+            terminalAt: runs.terminalAt,
+            // Catalog 2026-11-07.3 pins the same number of days for logs
+            // and task data. Logs age per event, including during waits.
+            logCutoff: sql<number>`extract(epoch from (statement_timestamp() -
+              ${runs.retentionDays} * interval '24 hours')) * 1000`.mapWith(
+              Number,
+            ),
+            commit: sql<string>`${releases.implementation}->>'commit'`,
+          })
+          .from(pins)
+          .innerJoin(
+            runs,
+            and(eq(runs.ownerId, pins.ownerId), eq(runs.runId, pins.runId)),
+          )
+          .innerJoin(
+            releases,
+            and(
+              eq(releases.ownerId, pins.ownerId),
+              eq(releases.releaseId, pins.releaseId),
+              eq(releases.serviceId, target.serviceId),
+            ),
+          )
+          .innerJoin(starts, releaseBuild)
+          .innerJoin(services, eq(services.id, starts.serviceId))
+          .where(
+            and(
+              eq(pins.ownerId, ownerId),
+              eq(pins.runId, runId),
+              eq(starts.projectId, target.projectId),
+              eq(starts.environmentId, target.environmentId),
+              eq(starts.workload, "build"),
+              eq(starts.state, "released"),
+              sql`${starts.release}->>'id' = ${starts.requestId}::text`,
+            ),
+          );
+        if (!pin) throw new ProjectUnavailable();
+        const api = await jobApi(tx, pin.service, target.environmentId);
+        const build = {
+          ...target,
+          requestId: pin.releaseId,
+          release: pin.release,
+        };
+        return {
+          ...run,
+          service: pin.service.name,
+          acceptedAt: pin.acceptedAt,
+          log: runLog(run, pin),
+          releaseId: pin.releaseId,
+          commit: pin.commit,
+          apiAtAcceptance: pin.apiAtAcceptance,
+          compatibility: jobCompatibility(build, pin.service, api),
+        };
+      }),
+    catch: () => new ProjectUnavailable(),
+  });
+});
+
+export type TaskInspection = Effect.Success<ReturnType<typeof inspectTaskRun>>;
 
 // Keep up to 16 MB of customer JSON out of the polling status response.
 export const readTaskResult = Effect.fn("readTaskResult")(function* (

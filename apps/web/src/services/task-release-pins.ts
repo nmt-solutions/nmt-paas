@@ -14,6 +14,7 @@ import {
 } from "@repo/database/schema";
 import { lockAccountPlan, lockGrant } from "./account";
 import { hardwareChoices } from "./hardware-profiles";
+import { jobApi } from "./job-api";
 import { currentJobRelease, held, releaseBuild } from "./job-releases";
 import { jobRegistration } from "./job-settings";
 import { catalog } from "./platform-catalog";
@@ -279,6 +280,7 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
       );
       if (grant.used >= grant.included)
         throw new PinUnavailable({ reason: "allowance" });
+      const api = await jobApi(tx, service, scope.environmentId);
       const [saved] = await tx
         .insert(pins)
         .values({
@@ -287,6 +289,15 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
           releaseId: release.releaseId,
           taskId,
           origin,
+          apiAtAcceptance: api?.linked
+            ? {
+                linked: true,
+                backendId: api.target.backendId,
+                name: api.name,
+                releaseId: api.target.releaseId,
+                commit: api.commit,
+              }
+            : { linked: false },
           hardware: task.hardware,
           hookHardware,
         })

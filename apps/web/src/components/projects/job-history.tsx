@@ -14,14 +14,16 @@ export function apiChangeLabel(change: ApiChange) {
   return `${change.name} ${action} ${change.commit.slice(0, 8)}`;
 }
 
-function CompatibilityActions({
+export function CompatibilityActions({
   item,
   pending,
   submit,
+  reviewOnly = false,
 }: {
-  item: HistoryItem;
+  item: Pick<HistoryItem, "label" | "held" | "compatibility" | "apiChange">;
   pending: boolean;
   submit: (action: "flag" | "resume") => void;
+  reviewOnly?: boolean;
 }) {
   const [reviewed, setReviewed] = useState("");
   const review = item.compatibility;
@@ -95,20 +97,24 @@ function CompatibilityActions({
           </Button>
         </>
       )}
-      <Button
-        size="sm"
-        variant="outline"
-        className="justify-self-start"
-        disabled={pending}
-        onClick={() => submit("flag")}
-      >
-        Flag external API change
-      </Button>
-      <span>
-        {item.held
-          ? "Requires a fresh review."
-          : "Pauses future attempts for this version."}
-      </span>
+      {!reviewOnly && (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            className="justify-self-start"
+            disabled={pending}
+            onClick={() => submit("flag")}
+          >
+            Flag external API change
+          </Button>
+          <span>
+            {item.held
+              ? "Requires a fresh review."
+              : "Pauses future attempts for this version."}
+          </span>
+        </>
+      )}
     </div>
   );
 }

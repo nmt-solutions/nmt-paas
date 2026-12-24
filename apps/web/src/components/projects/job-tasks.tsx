@@ -1,5 +1,6 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@/trpc/routers/_app";
@@ -34,12 +35,12 @@ const runLabels = {
   recovery: "Recovery required · Hardware held",
 };
 
-function retryLabel(limit: number) {
+export function retryLabel(limit: number) {
   if (!limit) return "Retries off";
   return `Up to ${limit} ${limit === 1 ? "retry" : "retries"}`;
 }
 
-function runLabel(run: RecentRun) {
+export function runLabel(run: RecentRun) {
   if (run.status === "waiting") return runLabels.waiting;
   if (run.status === "running" && run.attempts.at(-2)?.decision === "resume")
     return "Resumed";
@@ -49,12 +50,12 @@ function runLabel(run: RecentRun) {
   return runLabels[run.status];
 }
 
-function CancelRun({
+export function CancelRun({
   runId,
   refresh,
 }: {
   runId: string;
-  refresh: () => Promise<unknown>;
+  refresh?: () => Promise<unknown>;
 }) {
   const cancel = useMutation({
     mutationFn: async () => {
@@ -67,7 +68,7 @@ function CancelRun({
       if (!response.ok) throw new Error();
     },
     onSettled: async () => {
-      await refresh();
+      await refresh?.();
     },
   });
   return (
@@ -76,7 +77,7 @@ function CancelRun({
         size="sm"
         variant="outline"
         className="justify-self-start"
-        disabled={cancel.isPending}
+        disabled={cancel.isPending || cancel.isSuccess}
         onClick={() => cancel.mutate()}
       >
         Cancel run
@@ -94,7 +95,7 @@ function AttemptTime({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
 }
 
-function HoldNotice({ run }: { run: RecentRun }) {
+export function HoldNotice({ run }: { run: RecentRun }) {
   const hold = run.retryHold ?? run.hookHold;
   if (!hold) return null;
   if (hold === "allowance") return <span>Compute allowance used up</span>;
@@ -108,7 +109,13 @@ function HoldNotice({ run }: { run: RecentRun }) {
   );
 }
 
-function AttemptHistory({ run }: { run: RecentRun }) {
+export function AttemptHistory({
+  run,
+  inspect = false,
+}: {
+  run: RecentRun;
+  inspect?: boolean;
+}) {
   const latest = run.attempts.at(-1);
   if (!latest) return null;
   const waiting = run.status === "queued" && latest.retryAt;
@@ -131,7 +138,8 @@ function AttemptHistory({ run }: { run: RecentRun }) {
         </span>
       )}
       {latest.decision === "exhausted" && <span>Retries exhausted</span>}
-      {latest.decision === "off" && <span>Retries off</span>}
+      {!inspect && latest.decision === "off" && <span>Retries off</span>}
+      {saved && run.expired && <span>Checkpoint expired</span>}
       {saved && !run.expired && (
         <TaskData key={saved.number} id={run.id} checkpoint={saved.number} />
       )}
@@ -139,12 +147,20 @@ function AttemptHistory({ run }: { run: RecentRun }) {
         attempts={run.attempts}
         status={run.status}
         title="Attempt history"
+        inspection={inspect ? run : undefined}
+        latestCheckpoint={saved?.number}
       />
     </>
   );
 }
 
-function HookHistory({ run }: { run: RecentRun }) {
+export function HookHistory({
+  run,
+  inspect = false,
+}: {
+  run: RecentRun;
+  inspect?: boolean;
+}) {
   if (!run.hookState) return null;
   const latest = run.hookAttempts.at(-1);
   const title =
@@ -154,7 +170,9 @@ function HookHistory({ run }: { run: RecentRun }) {
       <span>
         {title} · {runLabels[run.hookState]}
       </span>
-      <HoldNotice run={run} />
+      {(!inspect || run.hookHold === "allowance") && <HoldNotice run={run} />}
+      {latest?.decision === "off" && <span>Hook retries off</span>}
+      {latest?.decision === "exhausted" && <span>Hook retries exhausted</span>}
       {run.hookState === "queued" && !run.hookHold && latest?.retryAt && (
         <span>
           Eligible from <AttemptTime value={latest.retryAt} />
@@ -173,11 +191,25 @@ function AttemptList({
   attempts,
   status,
   title,
+  inspection,
+  latestCheckpoint,
 }: {
   attempts: RecentRun["attempts"];
   status: RecentRun["status"];
   title: string;
+  inspection?: RecentRun;
+  latestCheckpoint?: number;
 }) {
+  const trpc = useTRPC();
+  const [before, setBefore] = useState<number>();
+  const page = useQuery(
+    trpc.project.earlierTaskAttempts.queryOptions(
+      inspection && before ? { runId: inspection.id, before } : skipToken,
+      { retry: false, gcTime: 0 },
+    ),
+  );
+  const visible = before ? (page.isSuccess ? page.data : []) : attempts;
+  const first = visible[0]?.number;
   const latest = attempts.at(-1);
   if (!latest) return null;
   return (
@@ -185,13 +217,40 @@ function AttemptList({
       <summary className="cursor-pointer font-medium">
         <span>{title}</span>
         <span className="ml-1 text-muted-foreground">
-          {latest.number > attempts.length
-            ? `Last ${attempts.length} of ${latest.number}`
-            : latest.number}
+          {before && first
+            ? `${first}–${before - 1} of ${latest.number}`
+            : latest.number > attempts.length
+              ? `Last ${attempts.length} of ${latest.number}`
+              : latest.number}
         </span>
       </summary>
+      {inspection && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {first && first > 1 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setBefore(first)}
+            >
+              Earlier attempts
+            </Button>
+          )}
+          {before && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setBefore(undefined)}
+            >
+              Latest attempts
+            </Button>
+          )}
+          {before && !page.isSuccess && (
+            <span>{page.isError ? "History unavailable." : "Loading…"}</span>
+          )}
+        </div>
+      )}
       <ol className="mt-2 grid gap-2 border-l pl-3">
-        {attempts.map((attempt) => (
+        {visible.map((attempt) => (
           <li key={attempt.number} className="grid gap-0.5">
             <span>
               Attempt {attempt.number} ·{" "}
@@ -215,6 +274,12 @@ function AttemptList({
                 Retry scheduled for <AttemptTime value={attempt.retryAt} />
               </span>
             )}
+            {inspection &&
+              !inspection.expired &&
+              attempt.outcome === "checkpointed" &&
+              attempt.number !== latestCheckpoint && (
+                <TaskData id={inspection.id} checkpoint={attempt.number} />
+              )}
           </li>
         ))}
       </ol>
@@ -222,10 +287,26 @@ function AttemptList({
   );
 }
 
-function TaskData({ id, checkpoint }: { id: string; checkpoint?: number }) {
-  const trpc = useTRPC();
+type TaskDataTarget = { id: string; checkpoint?: number };
+
+export function TaskData({ id, checkpoint }: TaskDataTarget) {
   const [open, setOpen] = useState(false);
-  const options = { enabled: open, gcTime: 0, retry: false };
+  return (
+    <details
+      className="min-w-0"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer font-medium">
+        {checkpoint ? "Checkpoint" : "Result"}
+      </summary>
+      {open && <TaskValue id={id} checkpoint={checkpoint} />}
+    </details>
+  );
+}
+
+function TaskValue({ id, checkpoint }: TaskDataTarget) {
+  const trpc = useTRPC();
+  const options = { gcTime: 0, retry: false };
   const label = checkpoint ? "Checkpoint" : "Result";
   const result = useQuery(
     checkpoint
@@ -236,20 +317,17 @@ function TaskData({ id, checkpoint }: { id: string; checkpoint?: number }) {
       : trpc.project.taskResult.queryOptions(id, options),
   );
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{label}</summary>
-      {open && (
-        <pre
-          role="region"
-          aria-label={checkpoint ? "Task checkpoint" : "Task result"}
-          className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono"
-        >
-          {result.isPending
-            ? "Loading…"
-            : (result.data ?? `${label} unavailable`)}
-        </pre>
-      )}
-    </details>
+    <pre
+      role="region"
+      aria-label={checkpoint ? "Task checkpoint" : "Task result"}
+      className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono"
+    >
+      {result.isPending || result.isFetching
+        ? "Loading…"
+        : result.isSuccess
+          ? result.data
+          : `${label} unavailable`}
+    </pre>
   );
 }
 
@@ -530,6 +608,13 @@ export function JobTasks({
                   </span>
                 )}
                 <code className="break-all">{run.id}</code>
+                <Link
+                  href={`/projects/runs/${run.id}`}
+                  prefetch={false}
+                  className="justify-self-start py-1 font-medium text-primary hover:underline"
+                >
+                  View run
+                </Link>
                 {run.canCancel && (
                   <CancelRun
                     runId={run.id}
