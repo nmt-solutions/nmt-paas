@@ -2,7 +2,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
-import type { database } from "@repo/database";
+import {
+  buildGrant,
+  type ExecutionCommand,
+} from "@repo/api-sdk/node-execution";
+import { database } from "@repo/database";
 import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -15,7 +19,7 @@ import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
 import { taskRetryTime } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
-import { reserve } from "./resource-starts";
+import { checkStatus, reserve } from "./resource-starts";
 import { requireIdle, SizeUnavailable } from "./service-hardware";
 import { releasesEnabled } from "./source-releases";
 import { latestCheckpoint } from "./task-checkpoints";
@@ -34,6 +38,47 @@ export const tasksEnabled = releasesEnabled && settings.taskExecution;
 export function taskKey(ownerId: string, runId: string) {
   return and(eq(runs.ownerId, ownerId), eq(runs.runId, runId));
 }
+
+// Lost assignment replies and withdrawn nodes both leave an uncertain
+// guest. Revoke only the affected authority without replacing a committed
+// result, ending the attempt or returning its hardware.
+export const interruptTask = Effect.fn("interruptTask")(function* (
+  target: ExecutionCommand | "unavailableNodes",
+) {
+  const pending = and(
+    eq(starts.state, "recovery"),
+    eq(starts.workload, "task-attempt"),
+    sql`${starts.execution}->>'taskGrant' is not null
+      and ${starts.execution}->>'taskOutcome' is null`,
+  );
+  // A sweep may leave locked rows for the next pass. A failed exchange
+  // must instead wait for its exact command or a newer decision to win.
+  const affected =
+    target === "unavailableNodes"
+      ? sql`(${starts.ownerId}, ${starts.requestId}) in (
+          select ${starts.ownerId}, ${starts.requestId}
+          from ${starts}
+          where ${and(pending, checkStatus.unavailable)}
+          for update skip locked
+        )`
+      : and(
+          pending,
+          eq(starts.ownerId, target.ownerId),
+          eq(starts.requestId, target.requestId),
+          sql`${starts.execution}->>'taskGrant' = ${buildGrant(target)}`,
+        );
+  yield* Effect.tryPromise({
+    try: () =>
+      database
+        .update(starts)
+        .set({
+          execution: sql`(${starts.execution} - 'taskVerifier') ||
+            '{"taskOutcome":"interrupted","state":"unknown"}'::jsonb`,
+        })
+        .where(affected),
+    catch: () => new ProjectUnavailable(),
+  });
+});
 
 // Recheck the pinned build, including the publisher and cleanup receipts.
 // The service's latest release can change while this run is waiting.

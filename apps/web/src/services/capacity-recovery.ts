@@ -11,9 +11,14 @@ const recovery = globalThis as typeof globalThis & {
   capacityRecoveryStarted?: boolean;
 };
 
-export function startCapacityRecovery() {
+export function startCapacityRecovery({
+  publicWorkloads,
+}: {
+  publicWorkloads: boolean;
+}) {
   if (recovery.capacityRecoveryStarted) return;
   recovery.capacityRecoveryStarted = true;
+
   async function check() {
     try {
       await Effect.runPromise(retryWaitingStarts());
@@ -27,7 +32,6 @@ export function startCapacityRecovery() {
       }, 5000).unref();
     }
   }
-  void check();
 
   async function dispatch() {
     try {
@@ -40,7 +44,6 @@ export function startCapacityRecovery() {
       }, 1000).unref();
     }
   }
-  void dispatch();
 
   async function scale() {
     try {
@@ -53,12 +56,20 @@ export function startCapacityRecovery() {
       setTimeout(() => void scale(), 2000).unref();
     }
   }
-  void scale();
 
-  // A partitioned node must not stall admission for other owners.
+  if (publicWorkloads) {
+    void check();
+    void dispatch();
+    void scale();
+  }
+
+  // Closing admission must not strand previously issued task attempts.
+  // The cleanup pass needs neither a queue worker nor a new admission.
+  const scope = publicWorkloads ? "all" : "taskCleanup";
+
   async function reconcile() {
     try {
-      await Effect.runPromise(reconcileExecutions());
+      await Effect.runPromise(reconcileExecutions(scope));
     } catch {
       console.warn("Execution cleanup unavailable. Hardware remains held.");
     } finally {

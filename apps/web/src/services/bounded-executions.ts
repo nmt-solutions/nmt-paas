@@ -97,6 +97,7 @@ import settings from "../config/releases.json";
 import {
   canContinueTask,
   finishTask,
+  interruptTask,
   prepareTask,
   tasksEnabled,
 } from "./task-attempt";
@@ -421,15 +422,24 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
-  if (
-    request.workload === "task-attempt" &&
-    request.release &&
-    !input.task &&
-    !input.recovery &&
-    !input.retirement &&
-    input.expectedSequence === undefined
-  )
-    throw new ProjectUnavailable();
+  if (request.workload === "task-attempt" && request.release) {
+    if (
+      !input.task &&
+      !input.recovery &&
+      !input.retirement &&
+      input.expectedSequence === undefined
+    )
+      throw new ProjectUnavailable();
+
+    // Check the original reservation both before sending the command and
+    // before accepting a receipt. Absence of a different VM proves nothing.
+    const run = request.execution;
+    if (
+      run &&
+      (!run.taskGrant || run.issuedIdentity !== executionIdentity(request, run))
+    )
+      throw new ProjectUnavailable();
+  }
   const retirement = service.retirement;
   if (retirement) {
     // Preserve an already claimed stop, including a resize or restart.
@@ -972,6 +982,16 @@ async function preparePostgresResize(
   };
 }
 
+// Persist the stop intent with revocation even if the process dies before
+// the next sweep. A committed result or checkpoint keeps its outcome.
+function revokeTaskAccess(run: Execution) {
+  if (!run.taskGrant) return {};
+  return {
+    taskVerifier: undefined,
+    taskOutcome: run.taskOutcome ?? "interrupted",
+  } as const;
+}
+
 // Commit the quarantine and the exact operation before any grant leaves management.
 // A crashed caller can inspect or stop this identity, never issue another start.
 async function claim(
@@ -1379,6 +1399,7 @@ async function claim(
     }
     execution = {
       ...previous,
+      ...(action === "stop" && revokeTaskAccess(previous)),
       ...(resize && { resizeHold: resize.hold }),
       sequence: previous.sequence + 1,
       operationId,
@@ -1391,8 +1412,6 @@ async function claim(
     if (action === "stop") {
       if (previous.taskGrant) {
         if (previous.stopRequested) execution.taskStopUnconfirmed = true;
-        execution.taskVerifier = undefined;
-        execution.taskOutcome ??= "interrupted";
         execution.taskGraceUntil ??= Math.min(
           now + taskGraceMs,
           previous.leaseExpiresAt,
@@ -1703,7 +1722,12 @@ const deliver = Effect.fn("deliverExecution")(function* (
       await tx
         .update(starts)
         .set({
-          execution: { ...run, pending: false, state: "unknown" },
+          execution: {
+            ...run,
+            ...revokeTaskAccess(run),
+            pending: false,
+            state: "unknown",
+          },
         })
         .where(key);
       return;
@@ -1835,10 +1859,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
         execution: {
           ...run,
           publication,
-          ...(run.taskGrant && {
-            taskVerifier: undefined,
-            taskOutcome: run.taskOutcome ?? "interrupted",
-          }),
+          ...revokeTaskAccess(run),
           resizeHold: undefined,
           pending: false,
           state: result.state,
@@ -2427,26 +2448,30 @@ export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
 
 // Re-read the work list on every pass. Only a matching sequence can claim
 // work, so a delayed sweep cannot supersede a stop or another coordinator.
-export const reconcileExecutions = Effect.fn("reconcileExecutions")(
-  function* () {
-    const expired = sql<boolean>`(least((${starts.execution}->>'expiresAt')::bigint,
+export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
+  scope: "all" | "taskCleanup" = "all",
+) {
+  // A withdrawn node can no longer receive a stop or certify cleanup.
+  yield* interruptTask("unavailableNodes");
+
+  const expired = sql<boolean>`(least((${starts.execution}->>'expiresAt')::bigint,
     (${starts.execution}->>'leaseExpiresAt')::bigint) <= ${nowMs}
     or ${starts.execution}->>'production' in ('retiring','timedOut','superseded','rolledBack','failed')
     or (${starts.execution}->>'production' = 'verifying' and
       (${starts.execution}->>'heartbeatAt')::bigint + ${renewalMs}::bigint <= ${nowMs})
     or (${starts.execution}->>'production' = 'checking' and
       least((${starts.execution}->>'readyBy')::bigint,(${starts.execution}->>'issuedAt')::bigint + ${readinessMs}::bigint) <= ${nowMs}))`;
-    const heartbeatAge = sql`${nowMs} - (${starts.execution}->>'heartbeatAt')::bigint`;
-    const leaseAge = sql`${nowMs} - (${starts.execution}->>'leaseIssuedAt')::bigint`;
-    const finalTaskPoll = sql`${starts.execution}->>'taskGrant' is not null
+  const heartbeatAge = sql`${nowMs} - (${starts.execution}->>'heartbeatAt')::bigint`;
+  const leaseAge = sql`${nowMs} - (${starts.execution}->>'leaseIssuedAt')::bigint`;
+  const finalTaskPoll = sql`${starts.execution}->>'taskGrant' is not null
       and (${starts.execution}->>'expiresAt')::bigint <= ${nowMs} + ${heartbeatMs + finalTaskPollMs}::bigint
       and ${heartbeatAge} >= ${finalTaskPollMs}::bigint`;
-    const quotaStop = sql<boolean>`${starts.workload}='database'
+  const quotaStop = sql<boolean>`${starts.workload}='database'
       and ${starts.execution}->>'stopRequested' is distinct from 'true'
       and ${computeExhausted}`;
-    // A task with a committed result, a lost start/heartbeat, or withdrawn
-    // authority needs a fenced stop. Never retry the guest entry point.
-    const taskStop = sql<boolean>`${starts.execution}->>'taskGrant' is not null
+  // A task with a committed result, a lost start/heartbeat, or withdrawn
+  // authority needs a fenced stop. Never retry the guest entry point.
+  const taskStop = sql<boolean>`${starts.execution}->>'taskGrant' is not null
       and ((${starts.execution}->>'taskGraceUntil' is not null and ${starts.execution}->>'stopRequested' is null)
         or ${starts.execution}->>'pending'='false' or
         greatest((${starts.execution}->>'operationAt')::bigint,
@@ -2458,45 +2483,49 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
         or ${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
         or ${heartbeatAge} >= ${renewalMs}::bigint or ${computeExhausted} or ${!tasksEnabled}
         or not exists(select 1 from "UserAccounts" a where a."ownerId"=${starts.ownerId} and a.plan=${starts.plan}))`;
-    const due = yield* Effect.tryPromise({
-      try: () =>
-        database
-          .select({ start: starts, expired, quotaStop, taskStop })
-          .from(starts)
-          .innerJoin(nodes, eq(nodes.id, starts.nodeId))
-          .where(
-            and(
-              eq(starts.state, "recovery"),
-              isNull(nodes.revokedAt),
-              sql`${starts.execution}->>'generation' is not null
-              and ((${taskStop}) or (${starts.execution}->>'automaticStopAt' is null
+  const due = yield* Effect.tryPromise({
+    try: () =>
+      database
+        .select({ start: starts, expired, quotaStop, taskStop })
+        .from(starts)
+        .innerJoin(nodes, eq(nodes.id, starts.nodeId))
+        .where(
+          and(
+            eq(starts.state, "recovery"),
+            isNull(nodes.revokedAt),
+            sql`${starts.execution}->>'generation' is not null`,
+            scope === "taskCleanup"
+              ? and(eq(starts.workload, "task-attempt"), taskStop)
+              : sql`((${taskStop}) or (${starts.execution}->>'automaticStopAt' is null
               and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'
                 and ${starts.execution}->>'pending'='false'
                 and ${heartbeatAge} between 0 and ${renewalMs - 1}::bigint
                 and (${heartbeatAge} >= ${heartbeatMs}::bigint or ${leaseAge} >= ${renewalMs}::bigint or (${finalTaskPoll}))
               ))))`,
-            ),
           ),
-      catch: () => new DefinitionUnavailable(),
-    });
-    yield* Effect.forEach(
-      due,
-      ({ start: item, expired, quotaStop, taskStop }) =>
-        execute(
-          item.ownerId,
-          {
-            action: expired || quotaStop || taskStop ? "stop" : "heartbeat",
-            quotaStop,
-            expectedSequence: item.execution!.sequence,
-            requestId: item.requestId,
-            projectId: item.projectId,
-            serviceId: item.serviceId,
-            hook: item.workload === "customer-hook-attempt",
-          },
-          item.workload === "build",
-        ).pipe(Effect.ignore),
-      { concurrency: 4, discard: true },
-    );
-  },
-);
+        ),
+    catch: () => new DefinitionUnavailable(),
+  });
+  yield* Effect.forEach(
+    due,
+    ({ start: item, expired, quotaStop, taskStop }) =>
+      execute(
+        item.ownerId,
+        {
+          action:
+            scope === "taskCleanup" || expired || quotaStop || taskStop
+              ? "stop"
+              : "heartbeat",
+          quotaStop,
+          expectedSequence: item.execution!.sequence,
+          requestId: item.requestId,
+          projectId: item.projectId,
+          serviceId: item.serviceId,
+          hook: item.workload === "customer-hook-attempt",
+        },
+        item.workload === "build",
+      ).pipe(Effect.ignore),
+    { concurrency: 4, discard: true },
+  );
+});

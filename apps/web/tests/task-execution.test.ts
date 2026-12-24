@@ -119,7 +119,9 @@ async function machine(t: TestContext) {
   const node = Object.assign(testNode(), {
     output: undefined as string | undefined,
     beforeStartReply: undefined as (() => Promise<void>) | undefined,
+    beforeStopReply: undefined as (() => Promise<void>) | undefined,
     loseAssignment: false,
+    dropReply: undefined as "start" | "heartbeat" | undefined,
     loseStop: false,
     replayStop: false,
     lastStop: null as ReturnType<ReturnType<typeof testNode>["execute"]>,
@@ -178,6 +180,7 @@ async function machine(t: TestContext) {
       return;
     }
     const response = node.execute(command);
+    if (node.dropReply === command.action) return res.destroy();
     if (command.action === "stop") node.lastStop = response;
     if (node.loseStop && command.action === "stop") return res.destroy();
     const guest = node.vms.get(command.executionId);
@@ -191,6 +194,7 @@ async function machine(t: TestContext) {
         })
       : response;
     if (command.action === "start") await node.beforeStartReply?.();
+    if (command.action === "stop") await node.beforeStopReply?.();
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(JSON.stringify(receipt));
@@ -206,9 +210,10 @@ async function machine(t: TestContext) {
   t.after(async () => {
     server.closeAllConnections();
     server.close();
-    await db.query('UPDATE "WorkloadNodes" SET "revokedAt"=now() WHERE id=$1', [
-      scope.nodeId,
-    ]);
+    await db.query(
+      'UPDATE "WorkloadNodes" SET "revokedAt"=now() WHERE id=$1 AND "revokedAt" IS NULL',
+      [scope.nodeId],
+    );
   });
   return Object.assign(node, { hostId: scope.hostId });
 }
@@ -405,6 +410,207 @@ test("a late startup receipt cannot assign a cancelled task to its guest", async
   assert.equal(node.tickets.length, 0);
   assert.equal(node.vms.size, 0);
   assert.equal(await status(), "cancelled");
+});
+
+async function startGuest(
+  node: Awaited<ReturnType<typeof machine>>,
+  redis: Awaited<ReturnType<typeof taskRedis>>,
+) {
+  const { ownerId, input } = await published();
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask } = await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const notification = (await redis.queue.getJob(run.id))!.data;
+  const dispatch = () => Effect.runPromise(dispatchTask(notification));
+  await dispatch();
+  const vm = [...node.vms.values()].find((item) => item.requestId === run.id);
+  assert.ok(vm);
+  const { bootId, credentialId, ...command } = vm;
+  const guest = { command, bootId, credentialId };
+  const ticket = node.tickets.at(-1);
+  return {
+    guest,
+    command,
+    dispatch,
+    report(output: string) {
+      assert.ok(ticket);
+      return Effect.runPromise(
+        submitTaskResult(guest, ticket.token + "\n" + output),
+      );
+    },
+    async status() {
+      const [current] = await database.transaction((tx) =>
+        recentTaskRuns(tx, { ownerId, ...input }),
+      );
+      assert.ok(current);
+      return current;
+    },
+  };
+}
+
+test("cleanup after a lost start receipt never reports another start or assigns a task", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  node.dropReply = "start";
+  const task = await startGuest(node, redis);
+  assert.equal((await task.status()).status, "recovery");
+  assert.equal(node.vms.size, 1);
+  let duringStop: Awaited<ReturnType<typeof task.status>> | undefined;
+  node.beforeStopReply = async () => {
+    duringStop = await task.status();
+  };
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(duringStop?.status, "finishing");
+  assert.equal(duringStop.accessRevoked, true);
+  await task.dispatch();
+  assert.equal((await task.status()).status, "interrupted");
+  assert.equal(node.tickets.length, 0);
+  assert.equal(node.vms.size, 0);
+});
+
+test("a lost task heartbeat revokes access before the next worker can request a stop", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { openTaskGuest } = await import("../src/services/task-broker");
+  const task = await startGuest(node, redis);
+  assert.equal((await task.status()).accessRevoked, false);
+
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',
+      to_jsonb((execution->>'heartbeatAt')::bigint - 10500))
+     WHERE "requestId"=$1`,
+    [task.command.requestId],
+  );
+  node.dropReply = "heartbeat";
+  await Effect.runPromise(reconcileExecutions());
+  const held = await task.status();
+  assert.equal(held.status, "recovery");
+  assert.equal(held.accessRevoked, true);
+  assert.equal(held.attempts[0]?.finishedAt, null);
+  assert.equal(node.vms.size, 1);
+  await assert.rejects(Effect.runPromise(openTaskGuest(task.guest)));
+  await assert.rejects(task.report("42"));
+  await task.dispatch();
+  await Promise.all([
+    Effect.runPromise(reconcileExecutions()),
+    Effect.runPromise(reconcileExecutions()),
+  ]);
+  assert.equal((await task.status()).status, "interrupted");
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 0);
+});
+
+test("a revoked node loses task access but cannot certify its own cleanup", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const { reconcileExecutions, executionIncidents } =
+    await import("../src/services/bounded-executions");
+  const task = await startGuest(node, redis);
+  const { command } = task;
+  await Effect.runPromise(
+    manageNode(command.operatorId, {
+      id: command.nodeId,
+      action: "revoke",
+      revision: 1,
+    }),
+  );
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions("taskCleanup"));
+  await assert.rejects(task.report("42"));
+  const held = await task.status();
+  assert.equal(held.status, "recovery");
+  assert.equal(held.accessRevoked, true);
+  assert.equal(held.attempts[0]?.finishedAt, null);
+  const incidents = await Effect.runPromise(
+    executionIncidents(command.operatorId),
+  );
+  const incident = incidents.find(
+    (item) => item.executionId === command.executionId,
+  );
+  assert.equal(incident?.reason, "Node revoked");
+  assert.equal(incident.recoverable, false);
+  assert.equal(node.vms.size, 1);
+  assert.equal(node.lastStop, null);
+});
+
+test("a locked reservation cannot delay revocation for a different owner", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const first = await startGuest(node, redis);
+  const other = await startGuest(node, redis);
+  await Effect.runPromise(
+    manageNode(first.command.operatorId, {
+      id: first.command.nodeId,
+      action: "revoke",
+      revision: 1,
+    }),
+  );
+  await db.query("BEGIN");
+  try {
+    await db.query(
+      'SELECT 1 FROM "ResourceStarts" WHERE "requestId"=$1 FOR UPDATE',
+      [first.command.requestId],
+    );
+    const sweep = Effect.runPromise(reconcileExecutions());
+    await Promise.race([sweep, delay(2000)]);
+    assert.equal((await other.status()).accessRevoked, true);
+  } finally {
+    await db.query("ROLLBACK");
+  }
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal((await first.status()).accessRevoked, true);
+  assert.equal(node.vms.size, 2);
+});
+
+test("an unrelated execution or another owner's receipt cannot release a task reservation", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const first = await startGuest(node, redis);
+  const other = await startGuest(node, redis);
+  await first.report("");
+
+  // A restored record points to an absent VM. A genuine absence receipt
+  // for it cannot establish that the originally issued guest stopped.
+  const restoreId = (id: string) =>
+    db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{executionId}',to_jsonb($1::text))
+       WHERE "ownerId"=$2 AND "requestId"=$3`,
+      [id, first.command.ownerId, first.command.requestId],
+    );
+  await restoreId(crypto.randomUUID());
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 2);
+  assert.equal((await first.status()).attempts[0]?.finishedAt, null);
+  await restoreId(first.command.executionId);
+  await Effect.runPromise(reconcileExecutions());
+  assert.deepEqual([...node.vms.keys()], [other.command.executionId]);
+  await other.report("42");
+  node.replayStop = true;
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 1);
+  const { readTaskResult } = await import("../src/services/task-result");
+  const read = () =>
+    Effect.runPromise(
+      readTaskResult(other.command.ownerId, other.command.requestId),
+    );
+  await assert.rejects(read());
+  node.replayStop = false;
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+  assert.equal(await read(), "42");
 });
 
 test("owner cancellation fences a running retryable task until signed cleanup", async (t) => {
@@ -1347,6 +1553,13 @@ test("a hold, exhausted allowance and busy Free slot keep accepted runs queued w
   node.loseAssignment = true;
   await dispatch(first.id);
   assert.equal(node.tickets.length, 1);
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const [unknown] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  assert.equal(unknown?.status, "recovery");
+  assert.equal(unknown.accessRevoked, true);
   await dispatch(second.id);
   assert.equal(
     (await Effect.runPromise(submitTask(ownerId, other.input))).state,
@@ -1365,8 +1578,6 @@ test("a hold, exhausted allowance and busy Free slot keep accepted runs queued w
   node.loseStop = false;
   node.loseAssignment = false;
   await Effect.runPromise(reconcileExecutions());
-  const { database } = await import("@repo/database");
-  const { recentTaskRuns } = await import("../src/services/job-releases");
   const [run] = await database.transaction((tx) =>
     recentTaskRuns(tx, { ownerId, ...input }),
   );

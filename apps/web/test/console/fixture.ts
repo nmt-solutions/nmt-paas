@@ -57,7 +57,7 @@ interface ConsoleFixture {
   origin: string;
   databaseURL: string;
   tasks?: Awaited<ReturnType<typeof taskRedis>>["queue"];
-  restart: () => Promise<string>;
+  restart: (options?: { crashWithAdmissionClosed: true }) => Promise<string>;
   activation: { publicWorkloads: boolean };
   db: PGlite;
   custody?: PGlite;
@@ -98,6 +98,7 @@ type ConsoleWorker = {
     | "taskRetries"
     | "taskCheckpoints"
     | "taskCancellation"
+    | "taskCleanup"
     | "taskSchedules"
     | "push"
     | "replacement"
@@ -141,6 +142,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskRetries" ||
             suite === "taskCheckpoints" ||
             suite === "taskCancellation" ||
+            suite === "taskCleanup" ||
             suite === "taskSchedules" ||
             suite === "push" ||
             suite === "replacement" ||
@@ -379,6 +381,7 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "taskRetries" ||
           suite === "taskCheckpoints" ||
           suite === "taskCancellation" ||
+          suite === "taskCleanup" ||
           suite === "taskSchedules"
             ? cleanup.use(await taskRedis())
             : undefined;
@@ -507,8 +510,18 @@ export const test = base.extend<object, ConsoleWorker>({
         );
         await use({
           tasks: redis?.queue,
-          async restart() {
-            await stop();
+          async restart(options) {
+            if (options?.crashWithAdmissionClosed) {
+              const exited = once(child, "exit");
+              child.kill("SIGKILL");
+              await exited;
+              await writeFile(
+                join(dir, "src/config/activation.json"),
+                JSON.stringify({ ...activation, publicWorkloads: false }),
+              );
+            } else {
+              await stop();
+            }
             child = launch();
             return ready();
           },

@@ -7,10 +7,10 @@ export async function register() {
       await import("./services/deployment-dispatch");
     startDeploymentDispatchRecovery();
     const { default: activation } = await import("./config/activation.json");
+    const { startCapacityRecovery } =
+      await import("./services/capacity-recovery");
+    startCapacityRecovery(activation);
     if (activation.publicWorkloads) {
-      const { startCapacityRecovery } =
-        await import("./services/capacity-recovery");
-      startCapacityRecovery();
       const { startTaskWorker } = await import("./services/task-dispatch");
       startTaskWorker();
     }
