@@ -357,7 +357,9 @@ function HistorySettings({
   history,
   busy,
   submit,
+  selectTime,
 }: {
+  selectTime: (instant: number) => void;
   history: NonNullable<Policy["backups"]>["history"];
   busy: boolean;
   submit: (command: object) => Promise<void>;
@@ -369,6 +371,13 @@ function HistorySettings({
   const utc = (ms: number) => new Date(ms).toISOString().slice(0, -1);
   const selection = time || (range ? utc(range.through) : "");
   const instant = Date.parse(selection + "Z");
+  const canSelectTime =
+    history.editable &&
+    !busy &&
+    !history.pending &&
+    range &&
+    instant >= range.from &&
+    instant <= range.through;
   return (
     <div className="grid gap-2">
       <p className="font-medium">Recovery history</p>
@@ -408,20 +417,25 @@ function HistorySettings({
               type="button"
               size="sm"
               variant="outline"
-              disabled={
-                !history.editable ||
-                busy ||
-                history.pending ||
-                !Number.isFinite(instant) ||
-                instant < range.from ||
-                instant > range.through
-              }
+              disabled={!canSelectTime}
               onClick={() => {
                 setTime(selection);
                 void submit({ action: "check-time", instant });
               }}
             >
               {history.pending ? "Checking…" : "Check time"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!canSelectTime}
+              onClick={() => {
+                setTime(selection);
+                selectTime(instant);
+              }}
+            >
+              Restore to time
             </Button>
           </div>
           <div className="flex gap-3">
@@ -506,7 +520,20 @@ function Backups({
   refresh: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string | number>();
+  const point = data.points.find(
+    (item) => item.id === selected && item.state === "verified",
+  );
+  const range = data.history.range;
+  const instant =
+    typeof selected === "number" &&
+    range &&
+    selected >= range.from &&
+    selected <= range.through
+      ? selected
+      : undefined;
+  const restoreTime = instant ?? point?.createdAt;
   const free = Math.max(0, data.limit - data.bytes);
   const pending = data.points.some((point) =>
     ["queued", "writing", "checking"].includes(point.state),
@@ -519,11 +546,26 @@ function Backups({
 
   async function submit(command: object) {
     setBusy(true);
-    setFailed(false);
+    setError("");
     try {
       await request(target, command);
-    } catch {
-      setFailed(true);
+    } catch (cause) {
+      const restoring =
+        "action" in command &&
+        (command.action === "restore" || command.action === "restore-time");
+      if (
+        restoring &&
+        cause instanceof Error &&
+        ["404", "409"].includes(cause.message)
+      ) {
+        setError("Restore point unavailable. Check the latest backups.");
+      } else if (restoring) {
+        setError(
+          "Restore reply unavailable. Check the database status before retrying.",
+        );
+      } else {
+        setError("Check the latest backup status and try again.");
+      }
     } finally {
       await refresh();
       setBusy(false);
@@ -561,12 +603,50 @@ function Backups({
             Create snapshot
           </Button>
         </div>
-        {failed && (
-          <p role="alert">Check the latest backup status and try again.</p>
+        {error && <p role="alert">{error}</p>}
+        {restoreTime && (
+          <div className="grid gap-2 border-t pt-2">
+            <p className="text-xs">
+              Restore {new Date(restoreTime).toISOString()}? Clients will
+              disconnect. The new disk uses the same size and password. The old
+              disk still counts toward storage. External access turns off.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || !data.canCheck}
+                onClick={async () => {
+                  const submissionId = crypto.randomUUID();
+                  await submit(
+                    instant !== undefined
+                      ? { action: "restore-time", instant, submissionId }
+                      : {
+                          action: "restore",
+                          backupId: point?.id,
+                          submissionId,
+                        },
+                  );
+                  setSelected(undefined);
+                }}
+              >
+                Confirm restore
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelected(undefined)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
         )}
         <HistorySettings
           key={`${data.history.version}-${data.history.maxDays}`}
           history={data.history}
+          selectTime={setSelected}
           busy={busy}
           submit={submit}
         />
@@ -598,6 +678,19 @@ function Backups({
                         ? "Checking"
                         : "Creating"}
                 </span>
+                {point.state === "verified" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !data.canCheck}
+                    onClick={() => setSelected(point.id)}
+                  >
+                    {point.kind === "manual"
+                      ? "Restore snapshot"
+                      : "Restore backup"}
+                  </Button>
+                )}
                 {point.verifiedAt && (
                   <Button
                     type="button"

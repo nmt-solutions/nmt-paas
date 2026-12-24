@@ -31,6 +31,7 @@ import {
   requestBackup,
   sourceOf,
 } from "./postgres-backups";
+import { requestRestore } from "./postgres-restore";
 import { monitorBackups } from "./postgres-backup-broker";
 import type { BackupAttachment } from "./postgres-physical";
 import { PostgresActivity } from "./postgres-activity";
@@ -225,7 +226,7 @@ const password = Effect.fnUntraced(function* (
           return postgresPassword(
             tx,
             scope,
-            run.volumeId,
+            run.postgresCredentialVolume ?? run.volumeId,
             role,
             root,
             custody,
@@ -268,6 +269,18 @@ export function addressKey(value: string) {
 
 const version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PostgresCommand = Schema.Union([
+  Schema.Struct({
+    ...PostgresTarget.fields,
+    action: Schema.Literal("restore-time"),
+    submissionId: uuid,
+    instant: Schema.Int,
+  }),
+  Schema.Struct({
+    ...PostgresTarget.fields,
+    action: Schema.Literal("restore"),
+    submissionId: uuid,
+    backupId: uuid,
+  }),
   Schema.Struct({
     ...PostgresTarget.fields,
     action: Schema.Literal("check-time"),
@@ -370,13 +383,25 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
             approval.image,
             undefined,
             input.action === "read" || input.action === "disable",
-            input.action === "snapshot" ||
+            input.action === "restore-time" ||
+              input.action === "restore" ||
+              input.action === "snapshot" ||
               input.action === "verify" ||
               input.action === "history" ||
               input.action === "check-time",
           );
         const ready = !sleeping && usage?.pressure === "normal";
         const source = sourceOf(target, run.volumeId);
+        if (input.action === "restore" || input.action === "restore-time") {
+          if (!approval.backups || !ready) throw denied();
+          await currentPostgresAccess(tx, scope, run, custody);
+          return requestRestore(tx, source, plan, run, input);
+        }
+        if (
+          run.postgresRestore?.state === "checking" &&
+          ["check-time", "history", "verify", "snapshot"].includes(input.action)
+        )
+          throw new SecretError({ status: 409 });
         if (input.action === "check-time") {
           if (!approval.backups || !ready) throw denied();
           return checkTime(tx, source, plan, input.instant);
@@ -425,7 +450,12 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
         return {
           sleeping,
           backups: approval.backups
-            ? await backupView(tx, source, plan, ready)
+            ? await backupView(
+                tx,
+                source,
+                plan,
+                ready && run.postgresRestore?.state !== "checking",
+              )
             : undefined,
           idle,
           compute: {
@@ -457,17 +487,40 @@ type Connection = (
   password?: string,
 ) => Client;
 
-const connect = Effect.fnUntraced(function* (open: () => Client) {
-  const client = yield* Effect.acquireRelease(
-    Effect.try({ try: open, catch: failure }),
-    (client) => Effect.promise(() => client.end().catch(() => undefined)),
-  );
-  client.on("error", () => {
-    /* The query fails closed on a disconnected client. */
-  });
-  yield* Effect.tryPromise({ try: () => client.connect(), catch: failure });
-  return client;
-});
+const connect = Effect.fnUntraced(
+  function* (open: () => Client) {
+    const client = yield* Effect.acquireRelease(
+      Effect.try({ try: open, catch: failure }),
+      (client) => Effect.promise(() => client.end().catch(() => undefined)),
+    );
+    client.on("error", () => {
+      /* The query fails closed on a disconnected client. */
+    });
+    yield* Effect.tryPromise({
+      try: () => client.connect(),
+      catch: (error) =>
+        error instanceof Error && "code" in error && error.code === "57P03"
+          ? ("starting" as const)
+          : failure(),
+    });
+    return client;
+  },
+  // During PITR pg_ctl can report startup while PostgreSQL is still
+  // promoting. Reopen only on that transient denial, never an auth error.
+  Effect.retry({
+    times: 50,
+    schedule: Schedule.spaced("100 millis"),
+    while: (error) => error === "starting",
+  }),
+  Effect.mapError(failure),
+);
+
+const installPasswords = `
+    CREATE FUNCTION pg_temp.install(text,text) RETURNS void LANGUAGE plpgsql AS $$
+    BEGIN
+      EXECUTE format('ALTER ROLE postgres PASSWORD %L', $1);
+      EXECUTE format('ALTER ROLE nmt_consumer PASSWORD %L', $2);
+    END $$`;
 
 // Use only the authenticated admin attachment of a fresh, dedicated cluster.
 // Bind values so SQL text, history and the management journal contain no keys.
@@ -495,11 +548,7 @@ async function prepare(
     CREATE SCHEMA app;
     GRANT USAGE, CREATE ON SCHEMA app TO nmt_consumer;
     ALTER ROLE nmt_consumer SET search_path TO app;
-    CREATE FUNCTION pg_temp.install(text,text) RETURNS void LANGUAGE plpgsql AS $$
-    BEGIN
-      EXECUTE format('ALTER ROLE postgres PASSWORD %L', $1);
-      EXECUTE format('ALTER ROLE nmt_consumer PASSWORD %L', $2);
-    END $$`);
+${installPasswords}`);
   await client.query("INSERT INTO nmt_control.identity VALUES ($1,$2)", [
     volumeId,
     limit,
@@ -562,6 +611,22 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
       try: () => buildGrant(command),
       catch: denied,
     });
+    const origin = yield* Effect.tryPromise({
+      try: () =>
+        database.transaction(async (tx) => {
+          const { run } = await writer(tx, command, approval.image, grant);
+          if (
+            run.volumeId !== volume.volumeId ||
+            run.volumeId !== command.volumeId ||
+            (run.postgresOrigin &&
+              (!approval.backups ||
+                run.postgresStaged !== run.postgresOrigin.selection.digest))
+          )
+            throw denied();
+          return run.postgresOrigin;
+        }),
+      catch: denied,
+    });
     const admin = yield* password(command, "admin", grant);
     const consumer = yield* password(command, "consumer", grant);
     // Only the verified management session outlives initialization. The
@@ -619,7 +684,51 @@ const authorizePostgres = Effect.fn("authorizePostgres")(
         );
         if (!rows[0]?.verified) throw denied();
         const address = await verifyAttachments(client);
-        if (command.postgres?.initialize) {
+        if (origin) {
+          await verifyStorageGuard(client, {
+            ...command,
+            volumeId: origin.sourceVolumeId,
+          });
+          const instant = origin.selection.instant;
+          if (instant !== undefined) {
+            // A missing signal or overridden target must not silently become
+            // a successful start at the end of the available WAL.
+            const reached = await client.query(
+              `SELECT current_setting('recovery_target_time')::timestamptz=$1
+              AND current_setting('recovery_target_action')='promote'
+              AND current_setting('recovery_target_inclusive')='on'
+              AND coalesce(pg_last_xact_replay_timestamp() <= $1,true) AS verified`,
+              [new Date(instant).toISOString()],
+            );
+            if (!reached.rows[0]?.verified) throw denied();
+          }
+          // Do not trust the archived consumer password or re-enable a
+          // revoked envelope. Reinstall the current credentials in private.
+          await client.query(`BEGIN;
+            SET LOCAL search_path TO pg_catalog;
+            SET LOCAL password_encryption TO 'scram-sha-256';
+            SET LOCAL log_statement TO 'none';
+            SET LOCAL log_parameter_max_length TO 0;
+            SET LOCAL log_parameter_max_length_on_error TO 0;
+            ${installPasswords}`);
+          const marker = await client.query(
+            `UPDATE nmt_control.identity SET volume=$1
+            WHERE volume=$2 AND data_limit=$3 AND
+              (SELECT system_identifier::text FROM pg_control_system())=$4`,
+            [
+              command.volumeId,
+              origin.sourceVolumeId,
+              command.storageBytes,
+              origin.systemId,
+            ],
+          );
+          if (marker.rowCount !== 1) throw denied();
+          await client.query("SELECT pg_temp.install($1,$2)", [
+            Redacted.value(admin).toString(),
+            Redacted.value(consumer).toString(),
+          ]);
+          await client.query("COMMIT");
+        } else if (command.postgres?.initialize) {
           await prepare(
             client,
             command.volumeId,

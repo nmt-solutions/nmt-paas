@@ -128,9 +128,30 @@ export async function persistentBytes(
       bytes: sql<string>`coalesce(sum(${detached.bytes}),0)`,
     })
     .from(detached);
-  if (!choices || !retained || !unassigned) throw new DefinitionUnavailable();
+  // Each restore adds one physical volume beyond the active service choice.
+  // During detach the source holds the second disk. After issue, the target
+  // records it even on failure. Retirement already counts each detached disk.
+  const pendingDisk = sql`${starts.state}='recovery' and ${starts.execution}->'postgresRestore'->>'state'='fencing'`;
+  const extraDisk = sql`${starts.execution}->'postgresOrigin' is not null
+    and ${Projects.resourceStatus}='active' and ${services.retirement} is null
+    and ${Projects.userId}=${ownerId} and ${services.createdBy}=${ownerId}`;
+  const [copies] = await tx
+    .select({
+      bytes: sql<string>`coalesce(sum((${starts.hardware}->>'storageBytes')::bigint *
+        ((case when ${pendingDisk} then 1 else 0 end) +
+         (case when ${extraDisk} then 1 else 0 end))),0)`,
+    })
+    .from(starts)
+    .innerJoin(services, eq(services.id, starts.serviceId))
+    .innerJoin(Projects, eq(Projects.id, starts.projectId))
+    .where(and(eq(starts.ownerId, ownerId), eq(starts.workload, "database")));
+  if (!choices || !retained || !unassigned || !copies)
+    throw new DefinitionUnavailable();
   return (
-    BigInt(choices.bytes) + BigInt(retained.bytes) + BigInt(unassigned.bytes)
+    BigInt(choices.bytes) +
+    BigInt(copies.bytes) +
+    BigInt(retained.bytes) +
+    BigInt(unassigned.bytes)
   );
 }
 

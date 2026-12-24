@@ -22,11 +22,12 @@ export type PostgresVolume = {
 // Use the mount root, since statfs under base/5 reports the project quota.
 export function mountedPostgresVolume(
   command: ExecutionCommand,
-): PostgresVolume {
+): PostgresVolume & { data: string } {
   const directory = `/var/lib/nmt/capacity/checks/${command.executionId}`;
   const root = directory + "/fs/data";
   return {
     volumeId: command.volumeId,
+    data: root + "/pgdata",
     async usedBytes() {
       const owner = await readFile(directory + "/owner", "utf8");
       const parent = await lstat(directory + "/fs");

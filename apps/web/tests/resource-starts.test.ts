@@ -1021,6 +1021,107 @@ test("database snapshots racing across two projects can claim only one Free slot
   );
 });
 
+test("an owned restore serializes concurrent choices and binds retries to one point", async (t) => {
+  const { scope, image, pg, node } = await runningDatabase(t);
+  const { database } = await import("@repo/database");
+  const { PostgresBackups } = await import("@repo/database/schema");
+  const { postgresPassword } = await import("../src/services/scoped-secrets");
+  const { postgresAccess } = await import("../src/services/postgres");
+  const { SecretCustody } = await import("../src/services/secret-custody");
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  const Redacted = await import("effect/Redacted");
+  const { ownerId, projectId, serviceId, environmentId } = scope;
+  const volumeId = (await pg.read())!.execution!.volumeId;
+  const roots = {
+    legacy: Redacted.make(randomBytes(32).toString("hex")),
+    service: Redacted.make(randomBytes(32).toString("hex")),
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const custody = yield* SecretCustody;
+      const password = yield* Effect.tryPromise(() =>
+        database.transaction((tx) =>
+          postgresPassword(
+            tx,
+            { ownerId, projectId, serviceId, environmentId },
+            volumeId,
+            "consumer",
+            roots,
+            custody,
+            true,
+          ),
+        ),
+      );
+      Redacted.value(password).fill(0);
+      Redacted.wipeUnsafe(password);
+    }).pipe(Effect.provide(SecretCustody.layer), Effect.scoped),
+  );
+
+  const now = Date.now();
+  const points = [randomUUID(), randomUUID()];
+  await database.insert(PostgresBackups).values(
+    points.map((id) => ({
+      ...scope,
+      id,
+      volumeId,
+      kind: "scheduled" as const,
+      state: "verified" as const,
+      createdAt: now,
+      verifiedAt: now,
+      expiresAt: now + 86_400_000,
+      bytes: 29,
+      manifest: {
+        keyVersion: "synthetic",
+        length: 1,
+        bytes: 29,
+        sha256: "a".repeat(64),
+      },
+    })),
+  );
+  const submit = (submissionId: string, backupId: string) =>
+    Effect.runPromise(
+      postgresAccess(scope, {
+        ...scope,
+        action: "restore",
+        submissionId,
+        backupId,
+      }).pipe(
+        Effect.provideService(PostgresAdmission, { image, backups: true }),
+        Effect.provide(SecretCustody.layer),
+        Effect.catchTag("SecretError", (error) => Effect.succeed(error.status)),
+      ),
+    );
+  await observeReadyDatabases(scope.requestId);
+  assert.equal(await submit(randomUUID(), randomUUID()), 404);
+  const requests = points.map((backupId) => ({
+    submissionId: randomUUID(),
+    backupId,
+  }));
+  const results = await Promise.all(
+    requests.map(({ submissionId, backupId }) =>
+      submit(submissionId, backupId),
+    ),
+  );
+  const winner = results.findIndex(
+    (result) => typeof result === "object" && "accepted" in result,
+  );
+  assert.ok(winner >= 0);
+  assert.equal(results[1 - winner], 409);
+  const { submissionId, backupId } = requests[winner]!;
+  assert.deepEqual(await submit(submissionId, backupId), { accepted: true });
+  assert.equal(await submit(submissionId, points[1 - winner]!), 409);
+  const current = (await pg.read())!.execution!;
+  assert.equal(current.restore?.state, "checking");
+  assert.equal(current.state, "running");
+  assert.equal(current.volumeId, volumeId);
+  const writers = [...node.vms.values()].filter((guest) => guest.postgres);
+  assert.deepEqual(
+    writers.map((guest) => guest.executionId),
+    [scope.executionId],
+  );
+});
+
 test("a database resize cannot confirm a lost start after the range maximum loses approval", async (t) => {
   const {
     node,

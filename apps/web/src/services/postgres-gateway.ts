@@ -187,7 +187,12 @@ const check = Effect.fnUntraced(
 const authorizeWake = Effect.fnUntraced(
   function* (
     tx: Tx,
-    successor: { volumeId: string; executionId: string; environmentId: string },
+    successor: {
+      volumeId: string;
+      executionId: string;
+      environmentId: string;
+      postgresCredentialVolume?: string;
+    },
     request: {
       target: DatabaseScope;
       attachment: Attachment;
@@ -212,6 +217,7 @@ const authorizeWake = Effect.fnUntraced(
         throw denied();
       const source = {
         volumeId: attachment.volumeId,
+        postgresCredentialVolume: successor.postgresCredentialVolume,
         executionId: target.executionId,
       };
       const { policy } = await authorizePeer(
@@ -226,7 +232,7 @@ const authorizeWake = Effect.fnUntraced(
       await verifyCredentials(
         tx,
         target,
-        source.volumeId,
+        source.postgresCredentialVolume ?? source.volumeId,
         password,
         root,
         custody,

@@ -465,10 +465,15 @@ export const removeExposedArtifact = Effect.fnUntraced(function* (
 export async function currentPostgresAccess(
   tx: Transaction,
   scope: Scope,
-  run: { volumeId: string; executionId: string },
+  run: {
+    volumeId: string;
+    executionId: string;
+    postgresCredentialVolume?: string;
+  },
   custody: SecretCustody["Service"],
   change?: { version: number; addresses: readonly string[] },
 ) {
+  const credentialVolume = run.postgresCredentialVolume ?? run.volumeId;
   const [consumer] = await tx
     .select({
       id: secrets.id,
@@ -488,7 +493,7 @@ export async function currentPostgresAccess(
         eq(secrets.ownerId, scope.ownerId),
         eq(secrets.serviceId, scope.serviceId),
         eq(secrets.environmentId, scope.environmentId),
-        eq(secrets.name, `@postgres/${run.volumeId}/consumer`),
+        eq(secrets.name, `@postgres/${credentialVolume}/consumer`),
         eq(secrets.version, 1),
         eq(versions.keyVersion, 1),
         isNull(secrets.revokedAt),
@@ -498,7 +503,7 @@ export async function currentPostgresAccess(
   if (!consumer) throw new SecretError({ status: 404 });
   return custody.postgresAccess(
     scope,
-    run.volumeId,
+    credentialVolume,
     run.executionId,
     consumer,
     change,

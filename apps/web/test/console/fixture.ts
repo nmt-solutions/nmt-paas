@@ -71,6 +71,9 @@ type ConsoleWorker = {
     | "postgresResize"
     | "postgresBackup"
     | "postgresHistory"
+    | "postgresRestore"
+    | "postgresRestoreFailure"
+    | "postgresRestoreTime"
     | "pending"
     | "identity"
     | "import"
@@ -104,7 +107,10 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "postgresIdle" ||
         suite === "postgresResize" ||
         suite === "postgresBackup" ||
-        suite === "postgresHistory";
+        suite === "postgresHistory" ||
+        suite === "postgresRestore" ||
+        suite === "postgresRestoreFailure" ||
+        suite === "postgresRestoreTime";
       const integrations = postgresSuite
         ? "capacity"
         : suite === "apply" ||
@@ -276,7 +282,10 @@ export const test = base.extend<object, ConsoleWorker>({
           integrations === "release" ||
           postgresSuite
         ) {
-          custody = await PGlite.create(join(root, "custody"));
+          // Restore can verify the current credentials concurrently with a
+          // gateway handshake, a browser refresh or a scheduled backup.
+          custody = new ConsoleDatabase(join(root, "custody"));
+          await custody.waitReady;
           cleanup.defer(() => custody!.close());
           await custody.exec(
             await readFile(
@@ -288,6 +297,7 @@ export const test = base.extend<object, ConsoleWorker>({
             db: custody,
             host: "127.0.0.1",
             port: 0,
+            maxConnections: 32,
           });
           await server.start();
           cleanup.defer(() => server.stop());
@@ -335,8 +345,14 @@ export const test = base.extend<object, ConsoleWorker>({
                 host.setupPostgres(
                   directory,
                   config,
-                  suite === "postgresBackup" || suite === "postgresHistory",
-                  suite === "postgresHistory" ? 5 : 600,
+                  suite === "postgresBackup" ||
+                    suite === "postgresHistory" ||
+                    suite === "postgresRestore" ||
+                    suite === "postgresRestoreFailure" ||
+                    suite === "postgresRestoreTime",
+                  suite === "postgresHistory" || suite === "postgresRestoreTime"
+                    ? 5
+                    : 600,
                 )
             : host.releases.connect.bind(host.releases);
           cleanup.defer(

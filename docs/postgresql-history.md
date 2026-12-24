@@ -15,7 +15,8 @@
   evidence cannot approve R2 or the Linux workload host.
 
 Public activation stays closed. Real acceptance depends on #69 and its
-prerequisites. Provisioning an admitted restore target belongs to #71.
+prerequisites. See [PostgreSQL restore](postgresql-restore.md) for the
+separate admission, writer handoff and SQL verification steps.
 
 ## Owner workflow
 

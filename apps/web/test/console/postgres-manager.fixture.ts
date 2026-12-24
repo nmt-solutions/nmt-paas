@@ -60,7 +60,8 @@ let offset = 0;
 type Attachment = Parameters<typeof network.postgresGateway>[0];
 let current: ReturnType<Attachment["current"]>;
 let ports: Record<string, number> | undefined;
-const endpoint = new AbortController();
+let endpoint = new AbortController();
+let endpointVolume: string | undefined;
 let recoverRows:
   | ((
       backupId: string | number,
@@ -261,6 +262,7 @@ process.on(
   }) => {
     if (previous) {
       ports = await listenForClients(scope, data, ca, sourceId, previous);
+      endpointVolume = scope.volumeId;
       process.send!({ ready: true });
       return;
     }
@@ -270,6 +272,21 @@ process.on(
       offset += seconds * 1000;
       await new Promise((resolve) => setTimeout(resolve, 1100));
       process.send!({ id });
+      return;
+    }
+    if (action === "stage-restore") {
+      const {
+        stagePostgresRestore,
+      }: typeof import("../../src/services/postgres-restore-broker") =
+        await import(services("postgres-restore-broker"));
+      const result = await Effect.runPromiseExit(
+        stagePostgresRestore(scope, resolve(".."), {
+          volumeId: scope.volumeId,
+          data,
+          usedBytes: () => clusterBytes(resolve("volumes", scope.volumeId)),
+        }),
+      );
+      process.send!({ id, ready: result._tag === "Success" });
       return;
     }
     if (action === "withdraw-key") {
@@ -376,7 +393,13 @@ recovery_target_action = 'promote'
           signal,
           open: () => createConnection({ host: "127.0.0.1", port }),
         };
+        if (ports && endpointVolume && endpointVolume !== scope.volumeId) {
+          endpoint.abort();
+          endpoint = new AbortController();
+          ports = undefined;
+        }
         ports ??= await listenForClients(scope, data, ca, sourceId);
+        endpointVolume = scope.volumeId;
         ready = true;
         process.send!({ id, ready, ports });
       });

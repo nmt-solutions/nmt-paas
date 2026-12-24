@@ -26,7 +26,7 @@ import {
   archiveInterval,
   historyInventory,
   historySettings,
-  offered,
+  recoveryChain,
   volumeScope,
   type Wal,
   type History,
@@ -60,13 +60,13 @@ function nextSegment(config: History): WalStream | undefined {
   return { systemId, timeline, first: previous.next };
 }
 
-async function readBatch(
-  attachment: Attachment,
+export async function readBatch(
+  scratch: string,
   row: Wal,
   signal: AbortSignal,
   target?: { data: string; first: number },
 ) {
-  await backupScratch(attachment.connection.scratch, async (directory) => {
+  await backupScratch(scratch, async (directory) => {
     const archive = join(directory, "received.tar.gz");
     const store = await storeFor(signal);
     await store.read(identity(row), row.manifest, archive);
@@ -143,7 +143,7 @@ async function archive(
         },
       );
       await readBatch(
-        attachment,
+        attachment.connection.scratch,
         { ...point, manifest, bytes: manifest.bytes, state: "writing" },
         signal,
       );
@@ -202,26 +202,16 @@ async function archive(
   });
 }
 
-function recoveryChain(attachment: Attachment, instant: number) {
+function lookupChain(attachment: Attachment, instant: number) {
   return locked(attachment, async (tx, view) => {
     const config = await historyInventory(tx, attachment.source, view);
-    const range = offered(view, config);
-    if (!range || range.from > instant || range.through < instant)
-      throw new WalGap();
-    const base = config.bases.find((item) => item.id === range.baseId)!;
-    const required = new Set(range.walIds);
-    const rows: Wal[] = [];
-    for (const row of config.verified) {
-      if (!required.has(row.id)) continue;
-      rows.push(row);
-      if (row.batch.through >= instant) break;
-    }
-    return { base, rows };
+    const chain = recoveryChain(view, config, instant);
+    if (!chain) throw new WalGap();
+    return chain;
   });
 }
 
-// Private offline inspection only. The caller cannot redirect recovery to
-// a guest or overwrite an existing cluster. #71 owns target admission.
+// Private inspection only. Issuing a writer requires separate admission.
 export function inspectPostgresTime(
   attachment: Attachment,
   instant: number,
@@ -239,12 +229,12 @@ export async function inspectPostgresTime<T>(
   signal: AbortSignal,
   inspect?: (data: string) => Promise<T>,
 ) {
-  const { base, rows } = await recoveryChain(attachment, instant);
+  const { base, rows } = await lookupChain(attachment, instant);
   return inspectPostgresBackup(attachment, base.id, signal, async (data) => {
     for (const row of rows) {
       try {
         await readBatch(
-          attachment,
+          attachment.connection.scratch,
           row,
           signal,
           inspect ? { data, first: base.first } : undefined,
@@ -259,7 +249,7 @@ export async function inspectPostgresTime<T>(
         throw new WalGap();
       }
     }
-    const current = await recoveryChain(attachment, instant);
+    const current = await lookupChain(attachment, instant);
     if (
       current.base.id !== base.id ||
       current.rows.length !== rows.length ||
@@ -316,7 +306,9 @@ async function reconcile(attachment: Attachment, signal: AbortSignal) {
   if (plan) {
     await inspectPostgresTime(attachment, plan.through, signal);
   }
-  const removing = await locked(attachment, async (tx, view) => {
+  const removing = await locked(attachment, async (tx, view, run) => {
+    // A restore can have been queued while a replacement was read back.
+    if (run.postgresRestore?.state === "checking") return [];
     const config = await historyInventory(tx, source, view);
     const current = expiration(view, config);
     const retry = config.rows.filter((row) => row.state === "removing");
@@ -361,7 +353,8 @@ async function reconcile(attachment: Attachment, signal: AbortSignal) {
 
 function claimHistory(attachment: Attachment) {
   const { source } = attachment;
-  return locked(attachment, async (tx, view) => {
+  return locked(attachment, async (tx, view, run) => {
+    if (run.postgresRestore?.state === "checking") return;
     const { row } = await historySettings(tx, source, view.plan);
     const last =
       row?.lastArchive ??

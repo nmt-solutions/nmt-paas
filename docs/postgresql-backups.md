@@ -17,7 +17,9 @@
 Public admission stays closed. Verify the deployed backup path on the separate
 approved host and private R2 bucket after #68 and its prerequisites. See
 [recovery history](postgresql-history.md) for continuous WAL, its migration
-and the additional approval boundaries.
+and the additional approval boundaries. See
+[PostgreSQL restore](postgresql-restore.md) for restoring an owned point
+onto a separately admitted volume.
 
 ## Owner workflow
 
