@@ -14,6 +14,13 @@ export function SubmitTask({
   const [payload, setPayload] = useState("{}");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [acceptedId, setAcceptedId] = useState<string | null>(null);
+
+  function prepareRun(nextKey: string | null) {
+    setKey(nextKey);
+    setAcceptedId(null);
+    setMessage("");
+  }
 
   async function submit() {
     const { projectId, serviceId, environmentId } = target;
@@ -55,13 +62,16 @@ export function SubmitTask({
         setMessage(run.message);
         return;
       }
-      setMessage("Accepted run " + run.id);
-      await refresh();
+      setAcceptedId(run.id);
     } catch {
-      setMessage("Couldn’t confirm. Retry with the same key.");
+      setMessage("Couldn’t confirm. Submit again to check this run.");
+      return;
     } finally {
       setPending(false);
     }
+
+    // A failed list refresh does not undo the accepted receipt.
+    await refresh().catch(() => setMessage("Reopen to refresh recent runs."));
   }
 
   if (key === null) {
@@ -71,7 +81,7 @@ export function SubmitTask({
         variant="outline"
         className="justify-self-start"
         aria-label={`Run ${taskId}`}
-        onClick={() => setKey(crypto.randomUUID())}
+        onClick={() => prepareRun(crypto.randomUUID())}
       >
         Run
       </Button>
@@ -85,51 +95,64 @@ export function SubmitTask({
         <textarea
           className="min-w-0 rounded-lg border bg-background p-2 font-mono text-sm"
           value={payload}
+          readOnly={acceptedId !== null}
           onChange={(event) => {
             setPayload(event.target.value);
             setMessage("");
           }}
         />
       </label>
-      <label className="grid gap-1">
-        Idempotency key
-        <input
-          className="min-w-0 rounded-lg border bg-background p-2 font-mono text-xs"
-          maxLength={128}
-          value={key}
-          onChange={(event) => {
-            setKey(event.target.value);
-            setMessage("");
-          }}
-        />
-      </label>
+      <details className="min-w-0 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">Retry key</summary>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            aria-label="Key for this run"
+            className="min-w-0 flex-1 rounded-lg border bg-background p-2 font-mono text-foreground"
+            maxLength={128}
+            value={key}
+            readOnly={acceptedId !== null}
+            onChange={(event) => prepareRun(event.target.value)}
+          />
+          {acceptedId === null && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => prepareRun(crypto.randomUUID())}
+            >
+              New key
+            </Button>
+          )}
+        </div>
+      </details>
+      <div aria-live="polite" className="empty:hidden">
+        {acceptedId && (
+          <p>
+            Accepted run <code>{acceptedId}</code>
+          </p>
+        )}
+        {message && <p>{message}</p>}
+      </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={!key} onClick={submit}>
-          {pending ? "Submitting…" : "Submit run"}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            setKey(crypto.randomUUID());
-            setMessage("");
-          }}
-        >
-          New key
-        </Button>
+        {acceptedId ? (
+          <Button size="sm" onClick={() => prepareRun(crypto.randomUUID())}>
+            New run
+          </Button>
+        ) : (
+          <Button size="sm" disabled={!key} onClick={submit}>
+            {pending ? "Submitting…" : "Submit run"}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
           onClick={() => {
-            setKey(null);
+            prepareRun(null);
             setPayload("{}");
-            setMessage("");
           }}
         >
           Close
         </Button>
       </div>
-      {message && <p aria-live="polite">{message}</p>}
     </fieldset>
   );
 }

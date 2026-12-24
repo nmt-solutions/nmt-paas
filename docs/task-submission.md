@@ -18,11 +18,15 @@
 ## Queue a run
 
 In **Projects**, open **Release** for a published Jobs service. Choose **Run**
-on a task, enter JSON and choose **Submit run**. The console supplies a
-random idempotency key. Keep that key and input when retrying an uncertain
-request. Use **New key** only for a separate run. Reopen the dialog to see
-the five latest runs, their IDs, pinned versions and deadlines. The form
-keeps its input in memory only. Queueing starts no compute.
+on a task, enter JSON and choose **Submit run**. If confirmation is lost,
+submit again without changing the input. The console reuses the same key
+to find the original run. Expand **Retry key** to copy the key or enter a
+saved one. The form keeps its input and key in memory only.
+
+After acceptance, **New run** keeps the input and generates a fresh key.
+Review the input and choose **Submit run** to queue it. Reopen the dialog
+to see the five latest runs, their IDs, pinned versions and deadlines.
+Queueing starts no compute.
 
 **Allow calls from** controls service access. The console uses the current
 owner's WorkOS session and a distinct console origin. It never impersonates

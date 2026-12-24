@@ -54,8 +54,13 @@ test("an owner submits a task and can find the queued run after reload", async (
   const submit = button("Submit run");
   await button("Run greet").click({ timeout: 5000 });
   await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
-  const key = dialog.getByLabel("Idempotency key");
+  const key = dialog.getByLabel("Key for this run");
+  const retryKey = dialog.getByText("Retry key", { exact: true });
+  await expect(retryKey).toBeVisible();
+  await expect(key).toBeHidden();
+  await retryKey.click();
   const original = await key.inputValue();
+  await retryKey.click();
   let accepted = "";
   await page.route(
     "**/api/jobs/runs",
@@ -68,7 +73,8 @@ test("an owner submits a task and can find the queued run after reload", async (
     { times: 1 },
   );
   await submit.click();
-  await expect(dialog).toContainText("Retry with the same key");
+  await expect(dialog).toContainText("Submit again to check this run.");
+  await expect(key).toBeHidden();
   await expect(runs).toContainText("greet · Queued · Version 1");
   const runId = await runs.locator("code").innerText();
   expect(runId).toMatch(/^[a-f0-9-]{36}$/);
@@ -79,10 +85,16 @@ test("an owner submits a task and can find the queued run after reload", async (
   await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
     timeout: 25000,
   });
+  await retryKey.click();
   await expect(key).toHaveValue(original);
   await submit.click();
   await expect(dialog).toContainText("Accepted run " + runId);
+  await expect(submit).toBeHidden();
+  await button("New run").click();
+  await expect(key).not.toHaveValue(original);
+  await expect(dialog.getByLabel("JSON input")).toHaveValue('{"name":"Asha"}');
   await expect(runs.getByRole("listitem")).toHaveCount(1);
+  await key.fill(original);
   await dialog.getByLabel("JSON input").fill('{"name":"Bella"}');
   await submit.click();
   await expect(dialog).toContainText(
@@ -101,6 +113,7 @@ test("an owner submits a task and can find the queued run after reload", async (
     await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
     await submit.click();
     await expect(dialog).toContainText("Accepted run " + runId);
+    await button("New run").click();
     await db.exec(
       `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"='user_capacity'`,
     );
