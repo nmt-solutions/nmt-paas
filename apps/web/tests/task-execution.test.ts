@@ -570,7 +570,7 @@ async function startGuest(
 test("exhaustion fences active tasks and holds only declared safe retries after cleanup", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
-  const { reconcileExecutions } =
+  const { dispatchTask, reconcileExecutions } =
     await import("../src/services/bounded-executions");
   const cleanup = () => Effect.runPromise(reconcileExecutions("cleanupOnly"));
   for (const safe of [false, true]) {
@@ -606,6 +606,31 @@ test("exhaustion fences active tasks and holds only declared safe retries after 
     const replay = await Effect.runPromise(submitTask(ownerId, input));
     assert.equal(replay.state, safe ? "queued" : "terminal");
     assert.equal(node.vms.size, 0);
+
+    await db.query(
+      'UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+3600000000 WHERE "ownerId"=$1',
+      [ownerId],
+    );
+    await task.dispatch();
+    assert.equal(node.vms.size, 0);
+    const retryAt = settled.attempts[0]?.retryAt;
+    if (retryAt)
+      await delay(Math.max(0, Date.parse(retryAt) - Date.now()) + 25);
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const notification = (await redis.queue.getJob(replay.id))!.data;
+    const deliver = () => Effect.runPromise(dispatchTask(notification));
+    await Promise.all([deliver(), deliver()]);
+    const restored = await task.status();
+    assert.deepEqual(restored.deadline, settled.deadline);
+    assert.equal(restored.attempts.length, safe ? 2 : 1);
+    assert.equal(node.vms.size, safe ? 1 : 0);
+    if (safe) {
+      const [next] = node.vms.values();
+      assert.equal(next!.release?.id, task.job.releaseId);
+      assert.notEqual(next!.executionId, task.command.executionId);
+    } else {
+      assert.equal(restored.status, "interrupted");
+    }
   }
 });
 
@@ -2157,6 +2182,13 @@ test("the same absolute deadline stops active work and fences delayed capacity, 
   await Effect.runPromise(cancelTask(ownerId, { runId: active.id }));
   await Effect.runPromise(reconcileExecutions());
   assert.equal(node.vms.size, 0);
+  const duration = node.durations.get(command.executionId)!;
+  const maximum =
+    Math.min(command.expiresAt, command.leaseExpiresAt) - command.issuedAt;
+  assert.ok(
+    duration <= maximum,
+    `guest ran ${duration} ms for a ${maximum} ms grant`,
+  );
   await db.query(
     `UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="includedMilliCuMs"+3600000000 WHERE "ownerId"=$1`,
     [ownerId],

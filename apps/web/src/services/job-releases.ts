@@ -23,6 +23,7 @@ import {
 } from "@repo/database/schema";
 import { bindJobApi, jobApi } from "./job-api";
 import { jobSettingsScope } from "./job-settings";
+import { readyDependencies } from "./source-releases";
 import { catalog } from "./platform-catalog";
 import {
   checkStatus,
@@ -98,7 +99,7 @@ export function serviceSchedules(tx: Tx, scope: Scope) {
     .orderBy(schedules.createdAt, schedules.id);
 }
 
-export function recentTaskRuns(
+export async function recentTaskRuns(
   tx: Tx,
   scope: Scope,
   { before, runId }: { before?: string; runId?: string } = {},
@@ -117,8 +118,11 @@ export function recentTaskRuns(
   )`;
   const build = aliasedTable(starts, "pinnedBuild");
   const review = sql`${build.release}->'compatibilityHold'`;
+  const dependencies = await readyDependencies(tx, scope);
   const hold = sql`case when ${review} is not null then 'compatibility'
-    when ${computeExhaustedFor(runs.ownerId)} then 'allowance' end`;
+    when ${computeExhaustedFor(runs.ownerId)} then 'allowance'
+    when coalesce(${build.release}->'apiDependencies','{}'::jsonb)
+      is distinct from ${JSON.stringify(dependencies)}::jsonb then 'dependency' end`;
   return tx
     .select({
       id: runs.runId,
@@ -158,7 +162,7 @@ export function recentTaskRuns(
             and ${starts.environmentId}=${runs.environmentId}
         ), 'recovery')
         else ${runs.hookState} end`,
-      hookHold: sql<"compatibility" | "allowance" | null>`case
+      hookHold: sql<"compatibility" | "allowance" | "dependency" | null>`case
         when ${runs.hookState}='queued' and ${beforeDeadline} and not (${inputExpired}) then ${hold}
         end`,
       hookAttempts: sql<TimelineEntry[]>`coalesce((
@@ -182,7 +186,7 @@ export function recentTaskRuns(
         and ${runs.cancelRequestedAt} is null and ${beforeDeadline}
         and ${starts.execution}->>'taskOutcome' is distinct from 'succeeded'`,
       retryLimit: runs.retryLimit,
-      retryHold: sql<"compatibility" | "allowance" | null>`case
+      retryHold: sql<"compatibility" | "allowance" | "dependency" | null>`case
         when ${runs.state}='queued' and ${beforeDeadline} then
           ${hold}
         end`,

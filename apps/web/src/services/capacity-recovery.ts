@@ -4,6 +4,7 @@ import {
   autoscalePostgres,
   dispatchReleases,
   reconcileExecutions,
+  restoreQuotaStops,
 } from "./bounded-executions";
 import { retryWaitingStarts } from "./resource-starts";
 
@@ -22,6 +23,7 @@ export function startCapacityRecovery({
   async function check() {
     try {
       await Effect.runPromise(retryWaitingStarts());
+      await Effect.runPromise(restoreQuotaStops());
     } catch {
       console.warn(
         "Capacity checks unavailable. Waiting requests will be retried.",

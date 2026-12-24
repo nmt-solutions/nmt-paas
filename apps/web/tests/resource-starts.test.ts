@@ -1202,7 +1202,7 @@ test("a racing renewal cannot spend another project's unissued hold or lose the 
 test("an owner can keep a quota-stopped database off without starting another writer", async (t) => {
   const { owner, pg, scope, admitted, node, checkExecution } =
     await runningDatabase(t);
-  const { reconcileExecutions } =
+  const { reconcileExecutions, restoreQuotaStops } =
     await import("../src/services/bounded-executions");
   await db.query(
     `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
@@ -1214,11 +1214,75 @@ test("an owner can keep a quota-stopped database off without starting another wr
   assert.equal(stopped?.postgresStopReason, "quota");
   assert.equal(node.vms.has(scope.executionId), false);
   const remaining = [...node.vms.keys()];
+  const restart = { ...pg.input, requestId: randomUUID() };
+  assert.equal(
+    (await admitted(requestStart(owner, restart))).reason,
+    "allowance",
+  );
   await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+3600000000 WHERE "ownerId"=$1',
+    [owner],
+  );
+  await admitted(restoreQuotaStops());
   const manual = (await pg.read())?.execution;
   assert.equal(manual?.postgresStopReason, "manual");
   assert.equal(manual.volumeId, stopped.volumeId);
   assert.deepEqual([...node.vms.keys()], remaining);
+});
+
+test("competing recovery workers reopen one quota-stopped writer only after funding and signed detach", async (t) => {
+  const { owner, pg, scope, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { reconcileExecutions, restoreQuotaStops } =
+    await import("../src/services/bounded-executions");
+  const original = node.vms.get(scope.executionId)!;
+  const writers = () => [...node.vms.values()].filter((vm) => vm.postgres);
+  const restore = () => admitted(restoreQuotaStops());
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1',
+    [owner],
+  );
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await admitted(reconcileExecutions("cleanupOnly"));
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+10000000 WHERE "ownerId"=$1',
+    [owner],
+  );
+  await restore();
+  assert.equal((await pg.read())?.state, "recovery");
+  assert.equal(writers().length, 0);
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  await restore();
+  assert.equal((await pg.read())?.execution?.postgresStopReason, "quota");
+  assert.equal(writers().length, 0);
+
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+3600000000 WHERE "ownerId"=$1',
+    [owner],
+  );
+  await Effect.runPromise(restoreQuotaStops());
+  assert.equal(writers().length, 0);
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await Promise.all([restore(), restore()]);
+  await restore();
+  assert.equal(writers().length, 1);
+  const [next] = writers();
+  assert.equal(next!.generation, original.generation + 1);
+  assert.equal(next!.volumeId, original.volumeId);
+  assert.equal(next!.postgres!.initialize, false);
+  assert.equal((await pg.read())?.execution?.executionId, next!.executionId);
+  await assert.rejects(
+    admitted(checkExecution(owner, { ...scope, action: "stop" })),
+  );
+  assert.deepEqual(writers(), [next]);
 });
 
 test("another owner's exhausted grant cannot stop an idle database or suppress its heartbeat", async (t) => {

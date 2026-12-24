@@ -32,7 +32,8 @@ remain available under their existing retention policies.
 **Billing**. Purchases are unavailable in this release. During suspension,
 owners can still inspect a service, record a manual stop or delete an owned
 project. **Keep database stopped** records that choice on the retained
-database without contacting the previous writer.
+database without contacting the previous writer. Once compute returns,
+[automatic recovery](compute-recovery.md) respects those choices.
 
 Accepted [tasks](task-submission.md) keep their release, deadline and
 queue entry. New submissions receive HTTP 429 with the UTC reset time.

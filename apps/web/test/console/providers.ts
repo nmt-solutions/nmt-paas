@@ -102,7 +102,9 @@ export async function providers() {
                 workload.vms.delete(guest.executionId);
               }
             },
-            Math.max(0, end - Date.now()),
+            // A disposable database clock can advance into the next grant.
+            // Never give the guest longer than its actual issued interval.
+            Math.max(0, end - Math.max(Date.now(), guest.issuedAt)),
           ).unref();
         }
       }

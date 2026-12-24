@@ -13,7 +13,7 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
   page,
   consoleApp,
 }) => {
-  test.setTimeout(240000);
+  test.setTimeout(300000);
   const { db, host, origin, tasks } = consoleApp;
   const refresh = await seed(db, host, 8000);
   host.releases.files = {
@@ -86,6 +86,42 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
   await expect(dialog).not.toContainText("on hold");
   await link.click();
   await expect(link).toBeChecked();
+  const exhaust = async () => {
+    await db.exec(`
+      UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+      WHERE "ownerId"='user_capacity'`);
+    await expect.poll(() => host.workload.vms.size, { timeout: 15000 }).toBe(0);
+  };
+  const restore = async () => {
+    await refresh();
+    await db.exec(`
+      UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="usedMilliCuMs"+3600000000
+      WHERE "ownerId"='user_capacity'`);
+  };
+  // The API's new guest exists before it can serve traffic. Deliver a real
+  // notification during that interval, then let the outbox try again.
+  await exhaust();
+  await expect(active).toContainText("Compute allowance used up");
+  host.releases.starting = "a".repeat(40);
+  await restore();
+  await expect.poll(() => host.workload.vms.size, { timeout: 15000 }).toBe(1);
+  await expect(active).toContainText("Waiting for a dependency");
+  await expect(active).toContainText(deadline);
+  await expect.poll(async () => !!(await tasks!.getJob(runId))).toBe(true);
+  await tasks!.resume();
+  await expect.poll(async () => !!(await tasks!.getJob(runId))).toBe(false);
+  await tasks!.pause();
+  expect(host.releases.assigned.size).toBe(0);
+  expect([...host.workload.vms.values()].map((vm) => vm.workload)).toEqual([
+    "backend",
+  ]);
+  host.releases.starting = "";
+  await expect(active).toContainText("sync · Queued · Version 1", {
+    timeout: 20000,
+  });
+  await db.query('UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1', [
+    runId,
+  ]);
   host.releases.deferTaskResults = true;
   await tasks!.resume();
   await expect
@@ -151,6 +187,13 @@ test("a linked API pauses queued work and retries while an assigned attempt can 
   await replace("c");
   await button("Roll back").click();
   await expect(status).toHaveText("Rolled back", { timeout: 25000 });
+  await exhaust();
+  await restore();
+  await expect
+    .poll(async () => (await page.request.get(host.releases.url)).text(), {
+      timeout: 20000,
+    })
+    .toBe("Store at bbbbbbbb");
   await page.goto("about:blank");
   const restarted = await consoleApp.restart();
   await page.goto(restarted + "/projects");
