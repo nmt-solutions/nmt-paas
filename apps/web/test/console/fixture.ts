@@ -21,6 +21,7 @@ import { domainRecords } from "./domain-records";
 import { ConsoleDatabase } from "./console-database";
 import { taskRedis } from "../task-redis";
 import { razorpayFixture } from "./razorpay";
+import { noticeMailbox } from "./notice-mail";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -52,6 +53,7 @@ async function seed(db: PGlite) {
 
 export interface ConsoleFixture {
   payments?: Awaited<ReturnType<typeof razorpayFixture>>;
+  mail?: Awaited<ReturnType<typeof noticeMailbox>>;
   webhookSecret: string;
   setBranchHead: (commit: string) => Promise<void>;
   delayCommit: (
@@ -202,6 +204,21 @@ export const test = base.extend<object, ConsoleWorker>({
           await cp(file, join(dir, file), { recursive: true });
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
+        const mail =
+          suite === "jobCompatibility" ? await noticeMailbox() : undefined;
+        if (mail) {
+          cleanup.defer(() => {
+            mail.close();
+          });
+          await writeFile(
+            join(dir, "src/config/email.json"),
+            JSON.stringify(mail.settings),
+          );
+          await writeFile(
+            join(dir, "notice-mail.json"),
+            JSON.stringify({ port: mail.port }),
+          );
+        }
         const payments =
           suite === "payments" || journey === "renewalGrace"
             ? await razorpayFixture()
@@ -492,6 +509,7 @@ export const test = base.extend<object, ConsoleWorker>({
           env: {
             NODE_ENV: "development",
             ...payments?.env,
+            ...mail?.env,
             ...(redis && {
               REDIS_HOST: redis.connection.host,
               REDIS_PORT: String(redis.connection.port),
@@ -658,6 +676,7 @@ export const test = base.extend<object, ConsoleWorker>({
           origin,
           db,
           payments,
+          mail,
           host,
           custody,
           databaseURL,

@@ -57,7 +57,9 @@ function acceptsRequest(request: NextRequest) {
     return !site && origin === null && !request.headers.has("cookie");
   }
   if (
-    (path === "/api/github/push" || path === "/api/payments/webhook") &&
+    (path === "/api/github/push" ||
+      path === "/api/payments/webhook" ||
+      path === "/api/email/webhook") &&
     request.method === "POST"
   ) {
     return !site && origin === null && !request.headers.has("cookie");

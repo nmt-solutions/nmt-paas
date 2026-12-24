@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
+import { ownerNotices } from "@/services/owner-notices";
 import { beginCheckout, checkPayment, Checkout } from "@/services/payments";
 import {
   beginRenewal,
@@ -59,6 +60,29 @@ function renewalResult<A, E>(
 }
 
 export const accountRouter = createTRPCRouter({
+  notices: authenticatedProcedure
+    .input(
+      Schema.toStandardSchemaV1(
+        Schema.Struct({
+          before: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+        }),
+        { parseOptions: { onExcessProperty: "error" } },
+      ),
+    )
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        ownerNotices(ctx.userInfo.user.id, input.before).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: "Notifications unavailable.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
   schedulePlanChange: authenticatedProcedure
     .input(
       Schema.toStandardSchemaV1(QuoteSelection, {

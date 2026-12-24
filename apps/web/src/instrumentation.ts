@@ -12,6 +12,8 @@ export async function register() {
     startCapacityRecovery(activation);
     const { startPaymentRecovery } = await import("./services/payments");
     await startPaymentRecovery();
+    const { startNoticeDelivery } = await import("./services/notice-delivery");
+    startNoticeDelivery();
     if (activation.publicWorkloads) {
       const { startTaskWorker } = await import("./services/task-dispatch");
       startTaskWorker();

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import process from "node:process";
 import next from "next";
@@ -8,6 +9,10 @@ import { github } from "./github.fixture.mjs";
 const localFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
+  if (url.href === "https://api.resend.com/emails") {
+    const { port } = JSON.parse(readFileSync("notice-mail.json", "utf8"));
+    return localFetch("http://127.0.0.1:" + port + "/emails", init);
+  }
   if (
     url.hostname === "api.github.com" ||
     (url.hostname === "github.com" &&

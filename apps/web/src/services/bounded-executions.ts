@@ -76,6 +76,7 @@ import {
   observeProduction,
   overlapMs,
   readinessMs,
+  recordProductionNotice,
   rollback,
 } from "./production";
 import {
@@ -1557,6 +1558,9 @@ async function claim(
           now >= Math.min(previous.readyBy!, previous.issuedAt + readinessMs)
             ? "timedOut"
             : "cancelled";
+        if (execution.production === "timedOut") {
+          await recordProductionNotice(tx, request, "timedOut");
+        }
       }
       execution.stopRequested = true;
       if (recovery) execution.recoveryOperator = recovery.operatorId;

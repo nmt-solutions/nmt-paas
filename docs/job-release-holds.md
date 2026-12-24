@@ -43,8 +43,8 @@ continue independently.
 
 The same commit queues one owner review request in `JobReviewEmailOutbox`
 for the publication, listing the affected release IDs. No input, checkpoint,
-result or email address is copied. A future delivery worker must resolve
-the current owner and verify the project and service before sending. Email
+result or email address is copied. The [notification worker](owner-notifications.md)
+checks the current owner, project, service and mailbox before sending. Email
 delivery is separate from [owner review](job-compatibility-review.md).
 [Linked production APIs](linked-api-holds.md) have a separate outbox for
 routing changes.

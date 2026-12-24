@@ -58,7 +58,17 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
     WHERE "ownerId"='user_capacity'`);
   await expect.poll(() => host.workload.vms.size, { timeout: 15000 }).toBe(0);
   expect((await page.request.get(endpoint)).status()).toBe(503);
-  await page.reload();
+  await page.goto(origin + "/account");
+  const quota = page
+    .getByRole("list", { name: "Notifications" })
+    .getByRole("listitem")
+    .filter({ hasText: "Compute allowance used up" });
+  await expect(quota).toHaveCount(1);
+  await quota.getByRole("link", { name: "View allowance" }).click();
+  await expect(
+    page.getByRole("button", { name: "Review options" }),
+  ).toBeVisible();
+  await page.goto(origin + "/projects");
   await button("Release Store").click();
   await expect(status).toHaveText("Recovery required");
   await expect(dialog).toContainText("Hardware remains held");
