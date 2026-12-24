@@ -1021,7 +1021,7 @@ test("database snapshots racing across two projects can claim only one Free slot
   );
 });
 
-test("an owned restore serializes concurrent choices and binds retries to one point", async (t) => {
+async function restorableDatabase(t: TestContext) {
   const { scope, image, pg, node } = await runningDatabase(t);
   const { database } = await import("@repo/database");
   const { PostgresBackups } = await import("@repo/database/schema");
@@ -1079,20 +1079,53 @@ test("an owned restore serializes concurrent choices and binds retries to one po
       },
     })),
   );
-  const submit = (submissionId: string, backupId: string) =>
+  const request = (
+    input:
+      | { action: "snapshot"; submissionId: string }
+      | { action: "restore"; submissionId: string; backupId: string },
+  ) =>
     Effect.runPromise(
-      postgresAccess(scope, {
-        ...scope,
-        action: "restore",
-        submissionId,
-        backupId,
-      }).pipe(
+      postgresAccess(scope, { ...scope, ...input }).pipe(
         Effect.provideService(PostgresAdmission, { image, backups: true }),
         Effect.provide(SecretCustody.layer),
         Effect.catchTag("SecretError", (error) => Effect.succeed(error.status)),
       ),
     );
+  const submit = (submissionId: string, backupId: string) =>
+    request({ action: "restore", submissionId, backupId });
   await observeReadyDatabases(scope.requestId);
+  return { scope, volumeId, pg, node, points, submit, request };
+}
+
+test("a restore waits for the current disk's queued snapshot", async (t) => {
+  const { request, submit, points, pg, volumeId } = await restorableDatabase(t);
+  const snapshot = await request({
+    action: "snapshot",
+    submissionId: randomUUID(),
+  });
+  assert.ok(typeof snapshot === "object" && "id" in snapshot);
+  assert.equal(await submit(randomUUID(), points[0]!), 409);
+  const run = (await pg.read())!.execution!;
+  assert.equal(run.state, "running");
+  assert.equal(run.volumeId, volumeId);
+  assert.equal(run.restore, undefined);
+});
+
+test("a restore waits for a pending recovery time check on the source", async (t) => {
+  const { scope, volumeId, submit, points } = await restorableDatabase(t);
+  const { database } = await import("@repo/database");
+  const { PostgresHistory } = await import("@repo/database/schema");
+  await database.insert(PostgresHistory).values({
+    ...scope,
+    volumeId,
+    requested: Date.now(),
+  });
+  assert.equal(await submit(randomUUID(), points[0]!), 409);
+});
+
+test("an owned restore serializes concurrent choices and binds retries to one point", async (t) => {
+  const { scope, volumeId, pg, node, points, submit } =
+    await restorableDatabase(t);
   assert.equal(await submit(randomUUID(), randomUUID()), 404);
   const requests = points.map((backupId) => ({
     submissionId: randomUUID(),

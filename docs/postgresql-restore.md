@@ -19,6 +19,7 @@ and its prerequisites on the separate approved host and private R2 bucket.
 
 Open **Projects**, **Hardware** for a running database, then **Backups**.
 Choose **Restore snapshot** or **Restore backup** beside a verified point.
+Wait for any snapshot or recovery check on that disk to finish first.
 For point-in-time recovery enter a UTC time with milliseconds in the available
 range and choose **Restore to time**. Review the selected time and confirm.
 The date beside a physical backup identifies its capture request. Only

@@ -52,6 +52,21 @@ test("restore stops at the exact selected UTC time", async ({
       })
     ).status(),
   ).toBe(409);
+  const confirm = dialog.getByRole("button", { name: "Confirm restore" });
+  await time.fill(instant.slice(0, -1));
+  await click("Restore to time");
+  await expect(confirm).toBeVisible();
+  await click("Latest");
+  await expect(confirm).toHaveCount(0);
+  await click("Restore to time");
+  await expect(confirm).toBeVisible();
+  await time.fill(instant.slice(0, -1));
+  await expect(confirm).toHaveCount(0);
+  await time.clear();
+  await expect(
+    dialog.getByRole("button", { name: "Restore to time" }),
+  ).toBeDisabled();
+
   const restore = async () => {
     await time.fill(instant.slice(0, -1));
     await click("Restore to time");
@@ -78,9 +93,9 @@ test("restore stops at the exact selected UTC time", async ({
   host.loseReply.add(guest.executionId);
   sql.loseNextStart();
   await restore();
-  await expect(dialog.getByText(/Waiting for the previous writer/)).toBeVisible(
-    { timeout: 30_000 },
-  );
+  await expect(
+    dialog.getByText(/Waiting for the database to stop/),
+  ).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => host.workload.vms.size).toBe(0);
   await page.reload();
   await hardware.click();

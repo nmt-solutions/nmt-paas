@@ -306,10 +306,10 @@ function HardwareForm({
 
 const restoreMessages = {
   checking: "Checking restore point…",
-  fencing: "Waiting for the previous writer to stop…",
+  fencing: "Waiting for the database to stop…",
   starting: "Verifying restored database…",
   capacity:
-    "Restore paused. Check storage, hardware and compute allowance before retrying.",
+    "Restore paused. Check available storage and compute, then try again.",
   key: "Restore failed. Recovery key unavailable.",
   unavailable: "Restore failed. Check backup access and try again.",
   interrupted: "Restore interrupted. The original data is retained.",

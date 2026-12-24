@@ -36,6 +36,9 @@ test("a verified snapshot replaces the writer on a distinct volume with current 
   await client.end();
   const restore = async () => {
     await snapshot.getByRole("button", { name: "Restore snapshot" }).click();
+    await expect(
+      dialog.getByText(/Restore the snapshot requested/),
+    ).toBeFocused();
     await click("Confirm restore");
   };
   await sql.withdrawRecoveryKey();
@@ -81,6 +84,24 @@ test("a verified snapshot replaces the writer on a distinct volume with current 
   ).toEqual([{ id: 1 }]);
   await restored.end();
   expect(await sql.denied("external", password)).toBe(true);
+  // Waking must reuse the restored disk and the current credential. It must
+  // neither replay the archive nor return to the detached source.
+  await sql.advanceIdle(305);
+  await expect(dialog.getByRole("status")).toContainText(
+    "Suspended after inactivity",
+    { timeout: 15_000 },
+  );
+  await refresh();
+  const awake = await sql.client("private", password);
+  expect(
+    (await awake.query("SELECT id FROM records ORDER BY id")).rows,
+  ).toEqual([{ id: 1 }]);
+  await awake.end();
+  const active = [...host.workload.vms.values()].filter((vm) => vm.postgres);
+  expect(active).toHaveLength(1);
+  expect(active[0]!.volumeId).toBe(writers[0]!.volumeId);
+  expect(active[0]!.executionId).not.toBe(writers[0]!.executionId);
+  expect(active[0]!.postgres!.initialize).toBe(false);
   await custody!.query(
     'UPDATE "SecretAuthority" SET "revokedAt"=statement_timestamp(), ciphertext=NULL WHERE name=$1',
     [`@postgres/${guest.volumeId}/consumer`],

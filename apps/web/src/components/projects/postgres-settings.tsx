@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { backupView } from "@/services/postgres-backups";
@@ -358,8 +358,10 @@ function HistorySettings({
   busy,
   submit,
   selectTime,
+  canRestore,
 }: {
-  selectTime: (instant: number) => void;
+  selectTime: (instant: number | undefined) => void;
+  canRestore: boolean;
   history: NonNullable<Policy["backups"]>["history"];
   busy: boolean;
   submit: (command: object) => Promise<void>;
@@ -367,9 +369,9 @@ function HistorySettings({
   const [days, setDays] = useState(String(history.days ?? ""));
   const value = Number(days);
   const { range, checked } = history;
-  const [time, setTime] = useState("");
+  const [time, setTime] = useState<string>();
   const utc = (ms: number) => new Date(ms).toISOString().slice(0, -1);
-  const selection = time || (range ? utc(range.through) : "");
+  const selection = time ?? (range ? utc(range.through) : "");
   const instant = Date.parse(selection + "Z");
   const canSelectTime =
     history.editable &&
@@ -378,6 +380,12 @@ function HistorySettings({
     range &&
     instant >= range.from &&
     instant <= range.through;
+
+  function changeTime(value: string) {
+    setTime(value);
+    selectTime(undefined);
+  }
+
   return (
     <div className="grid gap-2">
       <p className="font-medium">Recovery history</p>
@@ -410,7 +418,7 @@ function HistorySettings({
                 min={utc(range.from)}
                 max={utc(range.through)}
                 value={selection}
-                onChange={(e) => setTime(e.target.value)}
+                onChange={(e) => changeTime(e.target.value)}
               />
             </label>
             <Button
@@ -419,7 +427,7 @@ function HistorySettings({
               variant="outline"
               disabled={!canSelectTime}
               onClick={() => {
-                setTime(selection);
+                changeTime(selection);
                 void submit({ action: "check-time", instant });
               }}
             >
@@ -429,7 +437,7 @@ function HistorySettings({
               type="button"
               size="sm"
               variant="outline"
-              disabled={!canSelectTime}
+              disabled={!canSelectTime || !canRestore}
               onClick={() => {
                 setTime(selection);
                 selectTime(instant);
@@ -442,14 +450,14 @@ function HistorySettings({
             <button
               className="underline"
               type="button"
-              onClick={() => setTime(utc(range.from))}
+              onClick={() => changeTime(utc(range.from))}
             >
               Earliest
             </button>
             <button
               className="underline"
               type="button"
-              onClick={() => setTime(utc(range.through))}
+              onClick={() => changeTime(utc(range.through))}
             >
               Latest
             </button>
@@ -522,6 +530,12 @@ function Backups({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | number>();
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (selected !== undefined) confirmation.current?.focus();
+  }, [selected]);
+
+  const canRestore = data.canCheck && !data.history.pending;
   const point = data.points.find(
     (item) => item.id === selected && item.state === "verified",
   );
@@ -606,16 +620,25 @@ function Backups({
         {error && <p role="alert">{error}</p>}
         {restoreTime && (
           <div className="grid gap-2 border-t pt-2">
-            <p className="text-xs">
-              Restore {new Date(restoreTime).toISOString()}? Clients will
-              disconnect. The new disk uses the same size and password. The old
-              disk still counts toward storage. External access turns off.
+            <p ref={confirmation} tabIndex={-1} className="text-xs">
+              {point
+                ? point.kind === "manual"
+                  ? "Restore the snapshot requested"
+                  : "Restore the backup requested"
+                : "Restore to"}{" "}
+              {new Date(restoreTime)
+                .toISOString()
+                .replace("T", " ")
+                .slice(0, -1)}{" "}
+              UTC? Connections will close and external access will turn off. The
+              new disk keeps the same size and password. Both disks count toward
+              storage.
             </p>
             <div className="flex gap-2">
               <Button
                 type="button"
                 size="sm"
-                disabled={busy || !data.canCheck}
+                disabled={busy || !canRestore}
                 onClick={async () => {
                   const submissionId = crypto.randomUUID();
                   await submit(
@@ -647,6 +670,7 @@ function Backups({
           key={`${data.history.version}-${data.history.maxDays}`}
           history={data.history}
           selectTime={setSelected}
+          canRestore={canRestore}
           busy={busy}
           submit={submit}
         />
@@ -683,7 +707,7 @@ function Backups({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={busy || !data.canCheck}
+                    disabled={busy || !canRestore}
                     onClick={() => setSelected(point.id)}
                   >
                     {point.kind === "manual"

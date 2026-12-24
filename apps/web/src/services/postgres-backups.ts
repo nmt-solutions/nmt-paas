@@ -267,6 +267,12 @@ async function historyView(
   };
 }
 
+export function backupInProgress(items: readonly Backup[]) {
+  return items.some((item) =>
+    ["queued", "writing", "checking"].includes(item.state),
+  );
+}
+
 export async function backupView(
   tx: Tx,
   source: Source,
@@ -278,9 +284,7 @@ export async function backupView(
   const active = items.filter(
     (item) => item.state !== "failed" && item.state !== "removing",
   );
-  const pending = active.some((item) =>
-    ["writing", "queued", "checking"].includes(item.state),
-  );
+  const pending = backupInProgress(items);
   // A successful replacement resolves earlier space errors. A failed
   // schedule stays visible even if a manual snapshot subsequently succeeds.
   const lastFailure =
@@ -331,9 +335,7 @@ export async function requestBackup(
 ) {
   const { items, policy, usage, owned } = await inventory(tx, source, plan);
   const conflict = () => new SecretError({ status: 409 });
-  const busy = items.some((item) =>
-    ["queued", "writing", "checking"].includes(item.state),
-  );
+  const busy = backupInProgress(items);
   if (input.action === "verify") {
     const point = items.find((item) => item.id === input.backupId);
     if (!point) throw new SecretError({ status: 404 });

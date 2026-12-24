@@ -11,7 +11,9 @@ import {
   type PostgresOrigin,
 } from "@repo/database/schema";
 import {
+  backupInProgress,
   historyInventory,
+  historySettings,
   inventory,
   recoveryChain,
   type Source,
@@ -70,10 +72,19 @@ export async function selectedBackup(
 ) {
   const view = await inventory(tx, source, plan);
   const { instant } = selection;
-  const chain =
+  // The broker stops processing source jobs once it accepts a restore.
+  // Let work already assigned to this disk finish before replacing it.
+  if (backupInProgress(view.items)) throw new SecretError({ status: 409 });
+  const history =
     instant === undefined
       ? undefined
-      : recoveryChain(view, await historyInventory(tx, source, view), instant);
+      : await historyInventory(tx, source, view);
+  const settings = history ?? (await historySettings(tx, source, plan));
+  if (settings.row?.requested != null) throw new SecretError({ status: 409 });
+  const chain =
+    history && instant !== undefined
+      ? recoveryChain(view, history, instant)
+      : undefined;
   if (instant !== undefined && !chain) throw new SecretError({ status: 409 });
   const id = chain?.base.id ?? selection.backupId;
   const point = view.items.find((item) => item.id === id);
