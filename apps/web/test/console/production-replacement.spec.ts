@@ -224,16 +224,19 @@ test("an API replacement must become ready before production or compatibility ch
   // The start reply is lost, then cancellation also loses its reply. A
   // retry must use the same guest and retain the old route and capacity.
   const afterRollback = await review();
-  host.releases.beforeReady = async () => {
+  host.releases.beforeReady = async (scope) => {
     host.workload.failure = "lost-start";
+    // A heartbeat from the serving guest can consume a global failure.
+    // Drop only the stop reply for this replacement.
+    host.loseReply.add(scope.executionId);
   };
   await replace();
   await expect(status).toHaveText("Recovery required", { timeout: 30000 });
   expect(await response()).toBe("Store at aaaaaaaa");
   expect(host.workload.vms.size).toBe(2);
   await expect(button("Stop service")).toHaveCount(0);
-  host.workload.failure = "lost-stop";
   await button("Cancel replacement").click({ timeout: 5000 });
+  await expect.poll(() => host.loseReply.size).toBe(0);
   await expect.poll(() => host.workload.vms.size).toBe(1);
   await page.reload();
   await button("Release Ledger").click();
