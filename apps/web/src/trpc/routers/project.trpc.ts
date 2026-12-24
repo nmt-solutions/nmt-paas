@@ -11,6 +11,11 @@ import {
 } from "@/services/bounded-executions";
 import activation from "@/config/activation.json";
 import {
+  postgresDisks,
+  DeletePostgresData,
+  deletePostgresData,
+} from "@/services/postgres-retention";
+import {
   retireService,
   ServiceRetirement,
 } from "@/services/service-retirement";
@@ -197,6 +202,27 @@ function save(
 }
 
 export const projectRouter = createTRPCRouter({
+  deletePostgresData: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(DeletePostgresData, strict))
+    .mutation(({ ctx, input }) =>
+      Effect.runPromise(
+        deletePostgresData(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+      ),
+    ),
+
+  postgresDisks: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(ServiceRetirement, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        postgresDisks(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
   retireService: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ServiceRetirement, strict))
     .mutation(({ ctx, input }) =>

@@ -5,10 +5,15 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTRPC } from "@/trpc/client";
+import { PostgresDisks } from "./postgres-disks";
 
 type Production = { projectId: number; environmentId: string };
 type Service = { id: string; name: string };
-type Retired = Service & { pending: number; credentialsPending: boolean };
+type Retired = Service & {
+  kind: string;
+  pending: number;
+  credentialsPending: boolean;
+};
 
 function useRetirement() {
   const trpc = useTRPC();
@@ -141,6 +146,13 @@ export function ServiceRetirements({
                   {service.name}
                 </span>
                 <span>Cleanup complete</span>
+                {service.kind === "database" && (
+                  <PostgresDisks
+                    {...production}
+                    serviceId={service.id}
+                    retired
+                  />
+                )}
               </li>
             ))}
           </ul>

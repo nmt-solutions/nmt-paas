@@ -81,6 +81,17 @@ export async function deactivateOwnedProject(
         )
         .limit(1);
       if (issued) throw new Error("Execution cleanup pending");
+      const [deleting] = await tx
+        .select({ id: ResourceStarts.requestId })
+        .from(ResourceStarts)
+        .where(
+          and(
+            eq(ResourceStarts.projectId, project.id),
+            sql`${ResourceStarts.execution}->'postgresDeletion'->>'state' in ('pending','retry')`,
+          ),
+        )
+        .limit(1);
+      if (deleting) throw new Error("Database deletion pending");
       // Preserve the owner's retry path if only credential cleanup remains.
       const [pending] = await tx
         .select({ id: ProjectServices.id })

@@ -15,6 +15,7 @@ import {
 } from "@repo/database/drizzle-orm";
 import {
   Projects,
+  MonthlyComputeGrants as grants,
   ProjectServices,
   ResourceStarts as starts,
   NodeOccupancy,
@@ -141,6 +142,7 @@ function status(
     unavailable: boolean;
     observedAt: number;
     retainedDatabase?: boolean;
+    exhausted?: boolean;
     saved?: ServiceHardware | null;
   },
 ) {
@@ -186,6 +188,7 @@ function status(
     isRelease: !!release,
     canProvisionDatabase: workload === "database" && postgresEnabled,
     retainedDatabase: !!checkState?.retainedDatabase,
+    exhausted: !!checkState?.exhausted,
     savedDatabaseSize:
       workload === "database" ? (checkState?.saved ?? hardware) : null,
   };
@@ -203,8 +206,11 @@ export const startStatus = Effect.fn("startStatus")(function* (
           observedAt: statusTime,
           saved: ProjectServices.hardware,
           expired: sql<boolean>`${expiredWait}`,
+          exhausted: sql<boolean>`${starts.workload}='database' and ${computeExhausted}`,
           retainedDatabase: sql<boolean>`${starts.workload}='database' and exists(
             select 1 from "ResourceStarts" prior where prior."serviceId"=${starts.serviceId}
+            and prior."ownerId"=${starts.ownerId} and prior."projectId"=${starts.projectId}
+            and prior."environmentId"=${starts.environmentId}
             and prior.workload='database' and prior.state='released'
             and prior.execution->>'retainedVolumeId' is not null)`,
           ...checkStatus,
@@ -231,6 +237,11 @@ export const startStatus = Effect.fn("startStatus")(function* (
         // A cancelled replacement must not hide the serving guest's hold.
         .orderBy(
           desc(sql`${starts.state} in ('waiting','reserved','recovery')`),
+          // A denied or cancelled start has no writer. Keep the last signed
+          // stop and disk visible until the next reservation takes over.
+          desc(
+            sql`${starts.workload}='database' and ${starts.execution} is not null`,
+          ),
           desc(starts.createdAt),
         )
         .limit(1),
@@ -268,6 +279,13 @@ async function outcome(
 }
 
 export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
+
+export const computeExhausted = sql<boolean>`exists (
+  select 1 from ${grants}
+  where ${grants.ownerId}=${starts.ownerId}
+    and ${grants.monthStart}=(${utcMonth})::date
+    and ${grants.usedMilliCuMs} >= ${grants.includedMilliCuMs}
+)`;
 
 export async function assessCapacity(
   tx: Transaction,
@@ -410,6 +428,7 @@ export async function assessCapacity(
       and(
         eq(starts.nodeId, node.id),
         eq(starts.state, "released"),
+        sql`${starts.execution}->>'postgresDataRemoved' is distinct from 'true'`,
         sql`${volumeId} is not null and (
           ${starts.workload}='database' or ${starts.execution}->>'production'='serving' or exists (
             select 1 from ${ProjectServices}

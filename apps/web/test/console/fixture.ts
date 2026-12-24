@@ -68,6 +68,8 @@ type ConsoleWorker = {
     | "postgres"
     | "postgresStorage"
     | "postgresIdle"
+    | "postgresRetention"
+    | "postgresDeletion"
     | "postgresResize"
     | "postgresBackup"
     | "postgresHistory"
@@ -109,6 +111,8 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "postgres" ||
         suite === "postgresStorage" ||
         suite === "postgresIdle" ||
+        suite === "postgresRetention" ||
+        suite === "postgresDeletion" ||
         suite === "postgresResize" ||
         suite === "postgresBackup" ||
         suite === "postgresHistory" ||
@@ -351,6 +355,8 @@ export const test = base.extend<object, ConsoleWorker>({
                   directory,
                   config,
                   suite === "postgresBackup" ||
+                    suite === "postgresRetention" ||
+                    suite === "postgresDeletion" ||
                     suite === "postgresHistory" ||
                     suite === "postgresRestore" ||
                     suite === "postgresRestoreFailure" ||

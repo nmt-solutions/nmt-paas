@@ -62,6 +62,13 @@ export type PostgresOrigin = {
 };
 
 export type Execution = {
+  postgresDeletion?: {
+    attempt: string;
+    revision: string;
+    remaining: string;
+    state: "pending" | "retry" | "deleted";
+  };
+  postgresDataRemoved?: boolean;
   postgresRecoveryOf?: string;
   postgresRestore?: PostgresRestore;
   postgresOrigin?: PostgresOrigin;

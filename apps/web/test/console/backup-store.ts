@@ -7,7 +7,13 @@ export async function backupBucket() {
   const accessKeyId = randomBytes(16).toString("hex");
   const secretAccessKey = randomBytes(32).toString("hex");
   const objects = new Map<string, Buffer>();
-  const failure = { put: 0, get: 0, delete: 0, losePutReply: false };
+  const failure = {
+    put: 0,
+    get: 0,
+    delete: 0,
+    losePutReply: false,
+    loseDeleteReply: false,
+  };
   const sha = (data: Buffer | string) =>
     createHash("sha256").update(data).digest("hex");
   const mac = (key: Buffer | string, value: string) =>
@@ -64,6 +70,10 @@ export async function backupBucket() {
       res.writeHead(failure.put || 200).end();
     } else if (req.method === "DELETE") {
       if (!failure.delete) objects.delete(path);
+      if (failure.loseDeleteReply) {
+        res.destroy();
+        return;
+      }
       res.writeHead(failure.delete || 204).end();
     } else if (req.method === "GET" && !failure.get && objects.has(path)) {
       res

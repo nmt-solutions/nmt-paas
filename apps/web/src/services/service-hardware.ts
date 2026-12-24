@@ -112,6 +112,7 @@ export async function persistentBytes(
     .where(
       and(
         eq(starts.ownerId, ownerId),
+        sql`${starts.execution}->>'postgresDataRemoved' is distinct from 'true'`,
         sql`(${starts.state}='recovery' or (${starts.state}='released'
         and ${starts.execution}->>'retainedVolumeId' is not null))`,
         sql`not exists (select 1 from ${Projects} join ${services}

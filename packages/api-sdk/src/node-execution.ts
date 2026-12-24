@@ -214,6 +214,38 @@ const Report = Schema.fromJsonString(
   Schema.Struct({ scope: Command, observation: Observation }),
 );
 
+// Recheck a saved receipt without issuing another command to the node.
+// Callers must still compare the complete scope and expected observation.
+export function authenticatedExecutionReport(
+  input: unknown,
+  publicKey: string,
+) {
+  try {
+    const receipt = Schema.decodeUnknownSync(Receipt, strict)(input);
+    const pin = Schema.decodeUnknownSync(hex)(publicKey);
+    const key = createPublicKey({
+      format: "jwk",
+      key: {
+        kty: "OKP",
+        crv: "Ed25519",
+        x: Buffer.from(pin, "hex").toString("base64url"),
+      },
+    });
+    if (
+      !verify(
+        null,
+        Buffer.from("nmt-execution-v1\n" + receipt.report),
+        key,
+        Buffer.from(receipt.signature, "base64url"),
+      )
+    )
+      return null;
+    return Schema.decodeUnknownSync(Report, strict)(receipt.report);
+  } catch {
+    return null;
+  }
+}
+
 // Only an authenticated, exact-scope cleanup receipt can release a hold.
 // A timeout or denial tells us nothing about an earlier start.
 export const requestExecutionProof = Effect.fn("requestExecutionProof")(
@@ -281,27 +313,8 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
       response.data,
       strict,
     );
-    const valid = yield* Effect.try(() => {
-      const key = createPublicKey({
-        format: "jwk",
-        key: {
-          kty: "OKP",
-          crv: "Ed25519",
-          x: Buffer.from(pin, "hex").toString("base64url"),
-        },
-      });
-      return verify(
-        null,
-        Buffer.from("nmt-execution-v1\n" + receipt.report),
-        key,
-        Buffer.from(receipt.signature, "base64url"),
-      );
-    });
-    if (!valid) return null;
-    const report = yield* Schema.decodeUnknownEffect(Report)(
-      receipt.report,
-      strict,
-    );
+    const report = authenticatedExecutionReport(receipt, pin);
+    if (!report) return null;
     if (!isDeepStrictEqual(report.scope, scope)) return null;
     const result = report.observation;
     if (result.state !== "running") {

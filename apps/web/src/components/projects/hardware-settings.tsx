@@ -9,6 +9,7 @@ import type { ProjectServices, ServiceHardware } from "@repo/database/schema";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import { PostgresSettings } from "./postgres-settings";
+import { PostgresDisks, stopReasons } from "./postgres-disks";
 import activation from "@/config/activation.json";
 import {
   Dialog,
@@ -186,9 +187,11 @@ function HardwareForm({
         current.isSuccess &&
         (active ||
           sleeping ||
+          start?.retainedDatabase ||
           start?.state === "recovery" ||
           (activation.publicWorkloads && available && !editing)) && (
           <StartControls
+            canRequest={activation.publicWorkloads && !!available && !editing}
             database={service.kind === "database"}
             allowCheck={
               service.kind !== "database" && activation.publicWorkloads
@@ -331,6 +334,7 @@ const upgradeMessages = {
 };
 
 function StartControls({
+  canRequest,
   database,
   allowCheck,
   target,
@@ -338,6 +342,7 @@ function StartControls({
   start,
   refresh,
 }: {
+  canRequest: boolean;
   database: boolean;
   allowCheck: boolean;
   target: { projectId: number; serviceId: string; hook: boolean };
@@ -416,7 +421,12 @@ function StartControls({
           </>
         ) : sleeping ? (
           <>
-            <p role="status">Suspended after inactivity · Reconnect to wake</p>
+            <p role="status">
+              Suspended after inactivity ·{" "}
+              {start?.exhausted
+                ? "Compute allowance exhausted"
+                : "Reconnect to wake"}
+            </p>
             <Button
               size="sm"
               variant="outline"
@@ -431,11 +441,13 @@ function StartControls({
           <>
             <div>
               <p role="status">
-                {start.state === "reserved"
-                  ? "Hardware reserved"
-                  : start.reason === "account"
-                    ? "Waiting for account capacity"
-                    : "Waiting for capacity"}{" "}
+                {start.exhausted
+                  ? "Compute allowance exhausted"
+                  : start.state === "reserved"
+                    ? "Hardware reserved"
+                    : start.reason === "account"
+                      ? "Waiting for account capacity"
+                      : "Waiting for capacity"}{" "}
                 · Not running
               </p>
               {start.state === "waiting" && (
@@ -449,6 +461,7 @@ function StartControls({
             </div>
             {database &&
               start.canProvisionDatabase &&
+              !start.exhausted &&
               start.state === "reserved" && (
                 <Button
                   size="sm"
@@ -488,11 +501,15 @@ function StartControls({
         ) : (
           <>
             <p role="status">
-              {(start?.reason === "allowance" ||
-                execution?.postgresStopReason === "quota") &&
+              {(start?.exhausted || start?.reason === "allowance") &&
+                execution?.postgresStopReason !== "quota" &&
                 "Compute allowance exhausted · "}
-              {execution?.postgresStopReason === "administrative" &&
-                "Stopped by an administrator · "}
+              {execution?.postgresStopReason === "manual"
+                ? "Database stopped manually · "
+                : execution?.postgresStopReason === "quota" && !start?.exhausted
+                  ? "Stopped after compute ran out · "
+                  : execution?.postgresStopReason &&
+                    stopReasons[execution.postgresStopReason] + " · "}
               {start?.reason === "size" && "Size unavailable · "}
               {execution?.resizing && "Resize failed · "}
               {start?.state === "expired" && "Wait expired · "}
@@ -500,41 +517,41 @@ function StartControls({
                 (database
                   ? "Database failed · Data retained · "
                   : "VM check failed · Cleaned up · ")}
-              {execution?.state === "stopped" &&
-                (database
-                  ? "Database stopped · Data retained · "
-                  : "VM stopped · ")}
+              {execution?.state === "stopped" && !database && "VM stopped · "}
               {start?.state === "released" &&
                 !execution &&
                 "Reservation released · "}
-              Not running
+              {database && execution?.state === "stopped"
+                ? "Data retained"
+                : "Not running"}
             </p>
-            {(start?.reason === "allowance" ||
-              execution?.postgresStopReason === "quota") && (
-              <Link className="text-primary hover:underline" href="/account">
-                View allowance
-              </Link>
+            {canRequest && !start?.exhausted && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  request.mutate({
+                    ...target,
+                    requestId: crypto.randomUUID(),
+                    catalogVersion: selection.catalogVersion,
+                    profileId: selection.profileId,
+                    storageBytes: selection.storageBytes,
+                  })
+                }
+              >
+                Request start
+              </Button>
             )}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                request.mutate({
-                  ...target,
-                  requestId: crypto.randomUUID(),
-                  catalogVersion: selection.catalogVersion,
-                  profileId: selection.profileId,
-                  storageBytes: selection.storageBytes,
-                })
-              }
-            >
-              Request start
-            </Button>
           </>
         )}
       </div>
+      {(start?.exhausted || start?.reason === "allowance") && (
+        <Link className="text-primary hover:underline" href="/account">
+          View allowance
+        </Link>
+      )}
       {execution?.upgradeRecovered && (
         <p className="text-xs text-muted-foreground">
           Upgrade interrupted. Original database recovered.
@@ -579,6 +596,13 @@ function StartControls({
             }}
           />
         )}
+      {start?.retainedDatabase && !held && (
+        <PostgresDisks
+          projectId={target.projectId}
+          environmentId={start.environmentId}
+          serviceId={target.serviceId}
+        />
+      )}
       {execution && (
         <details className="min-w-0 text-xs text-muted-foreground">
           <summary className="cursor-pointer">Execution details</summary>
