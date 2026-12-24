@@ -54,6 +54,10 @@ uses the selected offline install command and runs the optional build script.
 The Jobs SDK reads Node-compatible JS and erasable TypeScript modules
 (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`). Use imports that resolve on
 the pinned Node runtime. Keep module initialization free of side effects.
+Export a task directly or use a named export such as `sendMail`. CommonJS
+modules can assign a task or an object of named tasks to `module.exports`.
+Discovery reads the object's own enumerable values and skips getters.
+Use a default export or an ASCII identifier of up to 128 characters.
 
 IDs start with a letter or digit and can use ASCII letters, digits, dots,
 underscores and dashes, up to 128 characters. A definition takes `id` and
@@ -66,10 +70,12 @@ the encoded UTF-8 byte count. Registration validates the declared format and
 records the plan's payload, result and checkpoint limits. Only a later
 execution can validate an actual handler result.
 
-The last successful build shows each task, its module, execution limits and
-available sizes. **Authorized consumers** controls which active backends and
-other job services in this project's production environment may call the job
-service. Access starts empty. No access token is issued here. Changes to a
+The last successful build shows each task, its timeout and available sizes.
+Open **Source and limits** for module paths, exports and JSON limits. Under
+**Allow calls from**, choose which active backends and other job services in
+this project's production environment may call the job service. Services with
+the same name show their types and, when needed, IDs to distinguish them.
+Access starts empty. No access token is issued here. Changes to a
 task's size or consumer access start no work. A failed build keeps the last
 successful definitions visible with their original source. Only the current
 verified selection can change settings.

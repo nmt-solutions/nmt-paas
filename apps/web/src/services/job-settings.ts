@@ -97,7 +97,7 @@ export async function jobRegistration(
   // Only active server workloads can be consumers. Never infer callers
   // from private networking, shared source code or build credentials.
   const members = await tx
-    .select({ id: services.id, name: services.name })
+    .select({ id: services.id, name: services.name, kind: services.kind })
     .from(services)
     .where(
       and(

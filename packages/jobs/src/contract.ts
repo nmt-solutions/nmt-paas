@@ -27,6 +27,7 @@ export const definition = Schema.Struct({
 
 export const issue = Schema.Literals([
   "id",
+  "exportName",
   "handler",
   "resources",
   "serialization",

@@ -21,6 +21,8 @@ export class TaskProblem extends Schema.TaggedError<TaskProblem>()(
 
 const advice = {
   id: "Use a task ID of up to 128 letters, digits, dots, dashes or underscores. Start with a letter or digit.",
+  exportName:
+    "Use a default export or a short name like sendMail. The task ID can still contain dashes.",
   handler: "Provide a run function.",
   resources: "Check the profile, scratch bytes and timeout in seconds.",
   serialization: "Use JSON for task data.",

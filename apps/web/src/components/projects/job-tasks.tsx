@@ -9,6 +9,20 @@ type Registration = NonNullable<
   inferRouterOutputs<AppRouter>["project"]["releaseStatus"]["registration"]
 >;
 
+type Consumer = Registration["consumers"][number];
+
+function distinguishConsumer(consumer: Consumer, consumers: Consumer[]) {
+  const matches = consumers.filter(
+    (other) => other.name.toLowerCase() === consumer.name.toLowerCase(),
+  );
+  if (matches.length < 2) return;
+  const type = consumer.kind === "backend" ? "Backend" : "Job service";
+  const sameKind = matches.some(
+    (other) => other.id !== consumer.id && other.kind === consumer.kind,
+  );
+  return sameKind ? `${type} · ${consumer.id}` : type;
+}
+
 function label(size: ServiceHardware) {
   const scratch =
     size.storageBytes >= 1_000_000_000
@@ -46,17 +60,10 @@ export function JobTasks({
       aria-label="Registered tasks"
       className="grid min-w-0 gap-3 border-t pt-3 wrap-anywhere"
     >
-      <div>
-        <div className="font-medium">
-          {tasks.length} {tasks.length === 1 ? "task" : "tasks"} · Last
-          successful build
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {registration.repository} · {registration.branch} ·{" "}
-          {registration.rootDirectory} ·{" "}
-          <code>{registration.commit.slice(0, 8)}</code>
-        </p>
-      </div>
+      <h3 className="font-medium">
+        {tasks.length} {tasks.length === 1 ? "task" : "tasks"} from the last
+        successful build
+      </h3>
       {tasks.map((task) => {
         const selected = choices.findIndex(
           (choice) =>
@@ -66,10 +73,12 @@ export function JobTasks({
         );
         return (
           <div key={task.id} className="grid min-w-0 gap-1">
-            <span className="font-medium">{task.id}</span>
-            <code className="text-xs text-muted-foreground">
-              {task.module} · {task.exportName}
-            </code>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="min-w-0 font-medium">{task.id}</span>
+              <span className="text-xs text-muted-foreground">
+                {task.timeoutSeconds} seconds
+              </span>
+            </div>
             {target && (choices.length > 1 || selected === -1) ? (
               <select
                 className={selectStyle}
@@ -101,32 +110,31 @@ export function JobTasks({
                 ))}
               </select>
             ) : (
-              <span>{label(task.hardware)}</span>
+              <span className="text-muted-foreground">
+                {label(task.hardware)}
+              </span>
             )}
-            <span className="text-muted-foreground">
-              {task.timeoutSeconds} seconds · Retries off
-            </span>
           </div>
         );
       })}
-      <p className="text-xs text-muted-foreground">
-        JSON limits in bytes · Payload {maxPayloadBytes.toLocaleString("en-US")}{" "}
-        · Result {maxResultBytes.toLocaleString("en-US")} · Checkpoint{" "}
-        {maxCheckpointBytes.toLocaleString("en-US")}
-      </p>
       {target ? (
-        <fieldset disabled={change.isPending} className="grid gap-2">
-          <legend className="mb-2 font-medium">Authorized consumers</legend>
+        <fieldset disabled={change.isPending} className="grid min-w-0 gap-1">
+          <legend className="mb-1 font-medium">Allow calls from</legend>
           {!consumers.length && (
             <p className="text-muted-foreground">
               No other backend or job service in this project.
             </p>
           )}
           {consumers.map((consumer) => {
+            const detail = distinguishConsumer(consumer, consumers);
             return (
-              <label key={consumer.id} className="flex items-center gap-2">
+              <label
+                key={consumer.id}
+                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2"
+              >
                 <input
                   type="checkbox"
+                  className="size-4 shrink-0 accent-primary"
                   checked={consumer.enabled}
                   onChange={(event) =>
                     change.mutate({
@@ -136,7 +144,15 @@ export function JobTasks({
                     })
                   }
                 />
-                {consumer.name}
+                <span className="min-w-0">
+                  {consumer.name}
+                  {detail && (
+                    <span className="text-xs text-muted-foreground">
+                      {" "}
+                      {detail}
+                    </span>
+                  )}
+                </span>
               </label>
             );
           })}
@@ -147,6 +163,37 @@ export function JobTasks({
           Build the current source to edit task settings.
         </p>
       )}
+      <details className="min-w-0 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">Source and limits</summary>
+        <div className="mt-2 grid gap-2">
+          <p>
+            {registration.repository} · {registration.branch} ·{" "}
+            {registration.rootDirectory || "/"} ·{" "}
+            <code>{registration.commit.slice(0, 8)}</code>
+          </p>
+          <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-1">
+            {tasks.map((task) => (
+              <div key={task.id} className="col-span-2 grid grid-cols-subgrid">
+                <dt>{task.id}</dt>
+                <dd>
+                  <code>
+                    {task.module}#{task.exportName}
+                  </code>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p>Retries off</p>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 tabular-nums">
+            <dt>JSON input</dt>
+            <dd>{maxPayloadBytes.toLocaleString("en-US")} bytes</dd>
+            <dt>Result</dt>
+            <dd>{maxResultBytes.toLocaleString("en-US")} bytes</dd>
+            <dt>Checkpoint</dt>
+            <dd>{maxCheckpointBytes.toLocaleString("en-US")} bytes</dd>
+          </dl>
+        </div>
+      </details>
     </section>
   );
 }

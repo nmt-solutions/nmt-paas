@@ -68,6 +68,40 @@ test("CommonJS tasks work with ordinary imports and generated files stay exclude
   });
 });
 
+test("CommonJS discovers assigned export objects once, without evaluating helpers", async (t) => {
+  const report = await discover(t, {
+    "tasks/reports.cjs": `const {task} = require("@nmt/jobs");
+      const tasks = {
+        daily: task({id:"daily",run(){ process.exit(1) }}),
+        weekly: task({id:"weekly",run(){ process.exit(1) }}),
+        get helper() { throw new Error("Not a task") },
+        other: {id:"other",run(){}}
+      };
+      module.exports = tasks;`,
+    "tasks/sync.cjs": `const {task} = require("@nmt/jobs");
+      module.exports = task({id:"sync",run(){ process.exit(1) }});`,
+    "tasks/ordinary.mjs": `import {task} from "@nmt/jobs";
+      export default { nested: task({id:"nested",run(){}}) };`,
+  });
+  assert.deepEqual(
+    report.tasks.map(({ id, exportName }) => [id, exportName]),
+    [
+      ["daily", "daily"],
+      ["weekly", "weekly"],
+      ["sync", "default"],
+    ],
+  );
+});
+
+test("invalid export names produce a module-specific registration error", async (t) => {
+  const report = await discover(t, {
+    "tasks/mailer.mjs": `import {task} from "@nmt/jobs";
+      const mail = task({id:"send-mail",run(){}});
+      export {mail as "send-mail"};`,
+  });
+  assert.deepEqual(report, { error: "exportName", module: "tasks/mailer.mjs" });
+});
+
 test("the guest reports actionable definition errors without module diagnostics", async (t) => {
   for (const [code, definition] of [
     ["id", '{id: "bad id", run(){}}'],

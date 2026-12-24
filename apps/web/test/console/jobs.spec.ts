@@ -20,6 +20,7 @@ test("an owner discovers ordinary tasks in one production service during Apply",
   const refresh = await seed(db, host, 8000);
   const serviceId = crypto.randomUUID();
   const backend = crypto.randomUUID();
+  const sibling = crypto.randomUUID();
   const other = crypto.randomUUID();
   await db.query(
     `INSERT INTO "ProjectServices" (id,"projectId",name,kind,"createdBy")
@@ -29,8 +30,9 @@ test("an owner discovers ordinary tasks in one production service during Apply",
   );
   await db.query(
     `INSERT INTO "ProjectServices" (id,"projectId",name,kind,"createdBy")
-     VALUES ($1,501,'Reports','job','user_capacity')`,
-    [serviceId],
+     VALUES ($1,501,'Reports','job','user_capacity'),
+            ($2,501,'Shop API','job','user_capacity')`,
+    [serviceId, sibling],
   );
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
     VALUES ('user_capacity','user_capacity',456,'completed')`);
@@ -67,6 +69,15 @@ test("an owner discovers ordinary tasks in one production service during Apply",
   await page.reload();
   await button("Release Reports").click();
   await expect(dialog).toContainText("2 tasks");
+  const tasks = dialog.getByRole("region", { name: "Registered tasks" });
+  const consumer = tasks.getByRole("checkbox", { name: "Shop API Backend" });
+  const otherService = tasks.getByRole("checkbox", { name: "Shop API Job" });
+  await expect(consumer).toBeVisible();
+  await expect(otherService).toBeVisible();
+  const details = tasks.getByText("Source and limits", { exact: true });
+  await expect(tasks.getByText(/tasks\/greet\.ts/)).toBeHidden();
+  await details.click();
+  await expect(tasks.getByText(/tasks\/greet\.ts/)).toBeVisible();
   await expect(dialog).toContainText("tasks/greet.ts");
   await expect(dialog).toContainText("tasks/daily/summary.js");
   await expect(dialog).toContainText("0.5 vCPU");
@@ -78,9 +89,16 @@ test("an owner discovers ordinary tasks in one production service during Apply",
   await expect(dialog).toContainText("apps/api");
   await expect(dialog).toContainText("release/api");
   await expect(dialog).toContainText("b".repeat(40));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect
+    .poll(() =>
+      dialog.evaluate((element) => element.scrollWidth - element.clientWidth),
+    )
+    .toBeLessThanOrEqual(1);
+  await details.click();
+  await page.setViewportSize({ width: 1280, height: 800 });
   expect(host.workload.vms.size).toBe(0);
   const image = host.releases.digest;
-  const consumer = dialog.getByRole("checkbox", { name: "Shop API" });
   await expect(consumer).toBeVisible();
   await expect(consumer).not.toBeChecked();
   await expect(dialog).not.toContainText("Other API");
@@ -111,6 +129,7 @@ test("an owner discovers ordinary tasks in one production service during Apply",
   await page.reload();
   await button("Release Reports").click();
   await expect(consumer).toBeChecked();
+  await expect(otherService).not.toBeChecked();
   const size = {
     taskId: "greet",
     catalogVersion: "2026-11-07.3",
