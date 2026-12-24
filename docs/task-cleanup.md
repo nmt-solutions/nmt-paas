@@ -7,9 +7,10 @@
   guest removal and measured usage while customer finalization is unavailable.
   This cannot establish real workload isolation.
 - The private guest and signed node contracts, PostgreSQL and the worker
-  process exercise revoked authority, failed or stale replies, concurrent
-  recovery, capacity and one-time settlement. They cannot prove physical
-  termination or authorize public activation.
+  process exercise revoked authority, failed or stale replies, missing
+  release data during a stop, concurrent recovery, capacity and one-time
+  settlement. Physical termination and public activation require separate
+  host checks.
 
 ## What owners see
 
@@ -43,7 +44,8 @@ renewal. Mandatory cleanup never invokes a customer hook.
 Every stop commits its command identity before contacting the node. An
 interrupted stop retains its confirmation window. Later requests keep the
 original grace cutoff and target the same guest. The reservation must
-match the issued identity before dispatch and on receipt. Only a matching
+match the issued identity before dispatch and on receipt. Missing release
+data keeps the reservation held until the record is restored. Only a matching
 signed terminal observation can commit the measured CU charge, release
 the hold and settle the attempt together. Normal retry, checkpoint,
 deadline and terminal retention rules still apply.

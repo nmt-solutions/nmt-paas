@@ -573,6 +573,32 @@ test("a locked reservation cannot delay revocation for a different owner", async
   assert.equal(node.vms.size, 2);
 });
 
+test("incomplete release data during a stop keeps the task reservation held", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const task = await startGuest(node, redis);
+  await task.report("42");
+  const key = [task.command.ownerId, task.command.requestId];
+  // Simulate a partial restore after the stop was sent. A signed receipt
+  // cannot settle a task as an unmetered hardware check.
+  node.beforeStopReply = async () => {
+    await db.query(
+      'UPDATE "ResourceStarts" SET release=NULL WHERE "ownerId"=$1 AND "requestId"=$2',
+      key,
+    );
+  };
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+  const reservation = await db.query(
+    'SELECT state FROM "ResourceStarts" WHERE "ownerId"=$1 AND "requestId"=$2',
+    key,
+  );
+  assert.equal(reservation.rows[0].state, "recovery");
+  assert.equal((await task.status()).attempts[0]?.finishedAt, null);
+});
+
 test("an unrelated execution or another owner's receipt cannot release a task reservation", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);

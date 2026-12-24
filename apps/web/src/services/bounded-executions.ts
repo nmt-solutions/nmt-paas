@@ -422,8 +422,9 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
-  if (request.workload === "task-attempt" && request.release) {
+  if (request.workload === "task-attempt") {
     if (
+      request.release &&
       !input.task &&
       !input.recovery &&
       !input.retirement &&
@@ -431,12 +432,13 @@ async function authorize(
     )
       throw new ProjectUnavailable();
 
-    // Check the original reservation both before sending the command and
-    // before accepting a receipt. Absence of a different VM proves nothing.
+    // Check before dispatch and again on receipt. A partial restore must
+    // never turn a metered job into an unmetered hardware check.
     const run = request.execution;
     if (
       run &&
-      (!run.taskGrant || run.issuedIdentity !== executionIdentity(request, run))
+      (Boolean(run.taskGrant) !== Boolean(request.release) ||
+        run.issuedIdentity !== executionIdentity(request, run))
     )
       throw new ProjectUnavailable();
   }
