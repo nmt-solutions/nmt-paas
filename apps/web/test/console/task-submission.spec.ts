@@ -1,0 +1,222 @@
+import { expect } from "@playwright/test";
+import { tasks } from "@nmt/jobs";
+import { env } from "node:process";
+import { openConsole, test } from "./fixture";
+import { seed } from "./capacity-fixture";
+import { pushClient } from "./push-client";
+
+test.use({
+  integrations: "taskSubmission",
+  trace: "off",
+  video: "off",
+  screenshot: "off",
+});
+test.setTimeout(180_000);
+
+test("an owner submits a task and can find the queued run after reload", async ({
+  page,
+  request,
+  consoleApp,
+}) => {
+  const { db, host, origin } = consoleApp;
+  await seed(db, host, 8000);
+  const serviceId = crypto.randomUUID();
+  const backend = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO "ProjectServices" (id,"projectId",name,kind,"createdBy")
+     VALUES ($1,501,'Reports','job','user_capacity'),
+            ($2,501,'Store API','backend','user_capacity')`,
+    [serviceId, backend],
+  );
+  await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ('user_capacity','user_capacity',456,'completed')`);
+  host.releases.files = {
+    "tasks/greet.ts":
+      'import {task} from "@nmt/jobs"; export const greet = task({id:"greet",run({name}){return name}})',
+  };
+
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await openConsole(page, origin);
+  await page.goto(origin + "/projects");
+  await button("Source for Reports").click();
+  await dialog.getByLabel("GitHub repository").selectOption("4567");
+  await button("Save source").click();
+  await expect(dialog).toBeHidden();
+  await button("Release Reports").click();
+  await button("Publish job image").click();
+  await expect(dialog.getByText(/^Current version 1/)).toBeVisible({
+    timeout: 25000,
+  });
+
+  const runs = dialog.getByRole("list", { name: "Recent runs" });
+  const submit = button("Submit run");
+  await button("Run greet").click({ timeout: 5000 });
+  await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
+  const key = dialog.getByLabel("Idempotency key");
+  const original = await key.inputValue();
+  let accepted = "";
+  await page.route(
+    "**/api/jobs/runs",
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(202);
+      accepted = (await response.json()).id;
+      await route.abort("failed");
+    },
+    { times: 1 },
+  );
+  await submit.click();
+  await expect(dialog).toContainText("Retry with the same key");
+  await expect(runs).toContainText("greet · Queued · Version 1");
+  const runId = await runs.locator("code").innerText();
+  expect(runId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(runId).toBe(accepted);
+  const head = "b".repeat(40);
+  await consoleApp.setBranchHead(head);
+  expect((await pushClient(request, consoleApp)(head)).status()).toBe(202);
+  await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
+    timeout: 25000,
+  });
+  await expect(key).toHaveValue(original);
+  await submit.click();
+  await expect(dialog).toContainText("Accepted run " + runId);
+  await expect(runs.getByRole("listitem")).toHaveCount(1);
+  await dialog.getByLabel("JSON input").fill('{"name":"Bella"}');
+  await submit.click();
+  await expect(dialog).toContainText(
+    "This key was used for a different request.",
+  );
+  await expect(runs.getByRole("listitem")).toHaveCount(1);
+  await test.step("exhaustion refuses new work without consuming the key", async () => {
+    await db.exec(
+      `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"='user_capacity'`,
+    );
+    await key.fill("next-greeting");
+    await submit.click();
+    await expect(dialog).toContainText("Usage quota exhausted");
+    await expect(runs.getByRole("listitem")).toHaveCount(1);
+    await key.fill(original);
+    await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
+    await submit.click();
+    await expect(dialog).toContainText("Accepted run " + runId);
+    await db.exec(
+      `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"='user_capacity'`,
+    );
+    await key.fill("next-greeting");
+    await submit.click();
+    await expect(runs).toContainText("greet · Queued · Version 2");
+    await expect(runs.getByRole("listitem")).toHaveCount(2);
+  });
+  await page.reload();
+  await button("Release Reports").click();
+  await expect(runs).toContainText(runId);
+  await expect(runs).toContainText("greet · Queued · Version 1");
+  await test.step("a foreign definition and forged callers cannot submit", async () => {
+    const foreign = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO "ProjectServices" (id,"projectId",name,kind,"createdBy")
+      VALUES ($1,2,'Private task','job','user_other')`,
+      [foreign],
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
+    await button("Run greet").click();
+    const endpoint = origin + "/api/jobs/runs";
+    let input: Record<string, unknown> = {};
+    await page.route(
+      endpoint,
+      async (route) => {
+        input = route.request().postDataJSON();
+        await route.continue({
+          postData: JSON.stringify({ ...input, serviceId: foreign }),
+        });
+      },
+      { times: 1 },
+    );
+    await submit.click();
+    await expect(dialog).toContainText("Task unavailable");
+    await expect(runs.getByRole("listitem")).toHaveCount(2);
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    const post = (change: object) =>
+      page.request.post(endpoint, {
+        headers: { Origin: origin },
+        data: { ...input, ...change },
+      });
+    expect((await post({ payload: "é".repeat(128_000) })).status()).toBe(413);
+    expect((await post({ payload: "a".repeat(4_002_000) })).status()).toBe(413);
+    for (const change of [
+      { ownerId: "user_other" },
+      { consumerId: backend },
+      { origin: { kind: "schedule", scheduleId: crypto.randomUUID() } },
+      { parentRunId: runId },
+    ]) {
+      expect((await post(change)).status()).toBe(400);
+    }
+    for (const change of [
+      { projectId: 2 },
+      { environmentId: crypto.randomUUID() },
+      { taskId: "unknown" },
+      { serviceId: backend },
+    ]) {
+      expect((await post(change)).status()).toBe(404);
+    }
+    expect(
+      (
+        await request.post(endpoint, {
+          headers: { Origin: origin },
+          data: input,
+        })
+      ).status(),
+    ).toBe(401);
+  });
+  await test.step("only an authorized backend may trigger or replay with its credential", async () => {
+    const consumer = dialog.getByRole("checkbox", { name: "Store API" });
+    await consumer.click();
+    await expect(consumer).toBeChecked();
+    await expect(consumer).toBeEnabled();
+    const issued = page.waitForResponse(origin + "/api/jobs/credentials");
+    await button("Issue key for Store API").click({ timeout: 5000 });
+    const response = await issued;
+    expect(response.status()).toBe(201);
+    await expect(button("Copy key")).toBeVisible();
+    await button("Done").click();
+    await expect(dialog).toContainText("Key expires");
+    env.NMT_JOBS_URL = origin;
+    env.NMT_JOBS_TOKEN = (await response.json()).token;
+    try {
+      const trigger = () =>
+        tasks.trigger(
+          "greet",
+          { name: "Asha" },
+          { idempotencyKey: "backend-test" },
+        );
+      const first = await trigger();
+      expect((await trigger()).id).toBe(first.id);
+      await expect(runs).toContainText(first.id);
+      await expect(
+        tasks.trigger("greet", { name: "Asha" }, { idempotencyKey: original }),
+      ).rejects.toMatchObject({ status: 409 });
+      await consumer.click();
+      await expect(consumer).not.toBeChecked();
+      await expect(consumer).toBeEnabled();
+      await expect(trigger()).rejects.toMatchObject({ status: 401 });
+      await consumer.click();
+      await expect(consumer).toBeChecked();
+      await expect(consumer).toBeEnabled();
+      await expect(trigger()).rejects.toMatchObject({ status: 401 });
+    } finally {
+      delete env.NMT_JOBS_TOKEN;
+      delete env.NMT_JOBS_URL;
+    }
+  });
+  await test.step("invalid numeric input is not silently submitted as null", async () => {
+    await dialog.getByLabel("JSON input").fill('{"total":1e999}');
+    await submit.click();
+    await expect(dialog).toContainText("Enter valid JSON.");
+    await expect(runs.getByRole("listitem")).toHaveCount(3);
+  });
+  expect(host.workload.vms.size).toBe(0);
+});

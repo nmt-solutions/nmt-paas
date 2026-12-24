@@ -46,7 +46,8 @@ installation, repository, branch selection or root does not transfer access.
 
 The trusted caller supplies its authenticated scope and a run ID to
 `pinTaskRelease` inside its own database transaction. A submission must name
-an authorized active consumer. Only the scheduler may supply a schedule
+an authorized active consumer or use the authenticated owner's console origin.
+Only the scheduler may supply a schedule
 origin, once per occurrence with a fresh run ID. Select a version at that
 point, never when saving a schedule. Look up the task in that version alone.
 If it was removed, fail the request. A pin holds the release and task ID,
@@ -56,9 +57,9 @@ transaction rolls back the pin.
 `readTaskRelease` resolves the original implementation under the current
 owner, project, production environment and service. Its hold status reflects
 the build's current compatibility state. A pin grants no execution authority.
-The later trigger, scheduler and dispatch workflows own authentication,
-idempotency and payloads, occurrence deduplication, admission, execution and
-rechecks of current holds. No public trigger or scheduler is added here.
+[Task submission](task-submission.md) owns caller authentication, idempotency,
+payloads and acceptance. Scheduling, delivery, execution and subsequent hold
+checks are separate workflows.
 Keep all referenced artifacts and build records for the lifetime of their
 pins. A foreign key prevents removal of a referenced version.
 

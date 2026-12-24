@@ -31,6 +31,7 @@ import { lockAccountPlan } from "./account";
 import {
   currentJobRelease,
   publishJobRelease,
+  recentTaskRuns,
   releaseBuild,
 } from "./job-releases";
 import {
@@ -1529,6 +1530,15 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           commit: source?.commit,
           provenance,
           hardware,
+          recentRuns:
+            confirmed && service.kind === "job"
+              ? await recentTaskRuns(tx, {
+                  ownerId,
+                  projectId: project.id,
+                  environmentId: project.environmentId,
+                  serviceId: service.id,
+                })
+              : [],
           registration: await jobRegistration(
             tx,
             service,

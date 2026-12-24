@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
+import { once } from "node:events";
+import { env } from "node:process";
+import test from "node:test";
+import * as jobs from "@nmt/jobs";
+
+test("tasks.trigger authenticates outside the payload and preserves a key after an uncertain reply", async (t) => {
+  const token = "nmt_jobs_" + randomBytes(32).toString("base64url");
+  const accepted = {
+    id: randomUUID(),
+    version: 2,
+    state: "queued",
+    expired: false,
+  };
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    if (
+      req.url !== "/api/jobs/trigger" ||
+      req.method !== "POST" ||
+      req.headers.authorization !== "Bearer " + token
+    ) {
+      res.writeHead(401).end();
+      return;
+    }
+    requests.push(await json(req));
+    if (requests.length === 1) {
+      req.socket.destroy();
+      return;
+    }
+    res
+      .writeHead(202, { "content-type": "application/json" })
+      .end(JSON.stringify(accepted));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  env.NMT_JOBS_URL = "http://127.0.0.1:" + server.address().port;
+  env.NMT_JOBS_TOKEN = token;
+  t.after(() => {
+    delete env.NMT_JOBS_URL;
+    delete env.NMT_JOBS_TOKEN;
+    server.close();
+  });
+
+  let key;
+  await assert.rejects(
+    jobs.tasks.trigger("greet", { name: "Asha" }),
+    (error) => {
+      key = error.idempotencyKey;
+      return (
+        typeof key === "string" &&
+        key.length > 0 &&
+        !error.message.includes(token)
+      );
+    },
+  );
+  const run = await jobs.tasks.trigger(
+    "greet",
+    { name: "Asha" },
+    { idempotencyKey: key },
+  );
+  assert.equal(run.id, accepted.id);
+  const input = {
+    taskId: "greet",
+    payload: { name: "Asha" },
+    idempotencyKey: key,
+  };
+  assert.deepEqual(requests, [input, input]);
+});
