@@ -67,6 +67,7 @@ test("the owner can follow cleanup across a lost stop reply and restart without 
     return gate;
   };
   try {
+    const beforeRun = await usage();
     await button("Run report").click();
     await button("Submit run").click();
     await expect(run).toContainText("report · Queued");
@@ -80,6 +81,9 @@ test("the owner can follow cleanup across a lost stop reply and restart without 
 
     // Even if a hook existed, neither quota nor compatibility permits it.
     await tasks!.pause();
+    // A signed observation may have recorded part of the task before the
+    // fixture overwrites the balance to simulate exhaustion.
+    const runningCharge = (await usage()) - beforeRun;
     await db.exec(`
       UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
         WHERE "ownerId"='user_capacity';
@@ -130,7 +134,9 @@ test("the owner can follow cleanup across a lost stop reply and restart without 
     expect(host.workload.vms.size).toBe(0);
     const duration = host.workload.durations.get(executionId!)!;
     expect(duration).toBeGreaterThan(0);
-    expect((await usage()) - baseline).toBe(500 * duration);
+    const cleanupCharge = (await usage()) - baseline;
+    expect(cleanupCharge).toBeGreaterThanOrEqual(0);
+    expect(runningCharge + cleanupCharge).toBe(500 * duration);
   } finally {
     releaseStop();
     releaseRetry();

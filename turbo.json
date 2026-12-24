@@ -71,6 +71,9 @@
       "cache": false,
       "persistent": true,
       "passThroughEnv": [
+        "ARTIFACT_ENDPOINT",
+        "ARTIFACT_ACCESS_KEY",
+        "ARTIFACT_SECRET",
         "RESEND_API_KEY",
         "RESEND_WEBHOOK_SECRET",
         "RAZORPAY_KEY_ID",

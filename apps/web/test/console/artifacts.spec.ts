@@ -10,7 +10,7 @@ test.use({
 });
 test.setTimeout(150000);
 
-test("an owner uploads private service data and downloads the same bytes after reload", async ({
+test("an owner uploads the full 8 MiB and downloads the same bytes after reload", async ({
   page,
   consoleApp: { origin, artifacts, db },
 }) => {
@@ -22,7 +22,9 @@ test("an owner uploads private service data and downloads the same bytes after r
   const open = page.getByRole("button", { name: "Artifacts for Reports" });
   await open.click({ timeout: 15000 });
   const dialog = page.getByRole("dialog");
-  const data = Buffer.from("a private report");
+  // Distinct parts catch truncation or reordering at the multipart boundary.
+  const data = Buffer.alloc(8 * 1024 * 1024, 65);
+  data.fill(66, 5 * 1024 * 1024);
   await dialog.getByLabel("Choose file").setInputFiles({
     name: "report.txt",
     mimeType: "text/plain",
@@ -33,6 +35,7 @@ test("an owner uploads private service data and downloads the same bytes after r
     timeout: 15000,
   });
   expect(artifacts!.objects.size).toBe(1);
+  expect(artifacts!.uploads.size).toBe(0);
   await page.reload();
   await page.setViewportSize({ width: 375, height: 812 });
   await open.click();

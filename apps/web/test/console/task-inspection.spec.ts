@@ -91,6 +91,12 @@ test("the owner follows one run across a broken connection, reload and review", 
   await dialog.getByText("Retry key", { exact: true }).click();
   const original = await dialog.getByLabel("Key for this run").inputValue();
   await button("Submit run").click();
+  await expect(runs).toContainText("sync · Paused · Version 1");
+  await expect(runs).toContainText("Waiting for a dependency");
+  // Ledger has no release. Unlink it so the run can start after review.
+  // The version history must still show the dependency at acceptance.
+  await link.click();
+  await expect(link).not.toBeChecked();
   await expect(runs).toContainText("sync · Queued · Version 1");
   const id = await runs.locator("code").innerText();
   const deadline = await runs.getByText(/^Deadline/).innerText();
