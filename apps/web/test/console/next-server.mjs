@@ -9,6 +9,14 @@ import { github } from "./github.fixture.mjs";
 const localFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
+  if (
+    url.hostname === "api.github.com" &&
+    url.pathname.startsWith("/orgs/nmt-solutions/packages/")
+  ) {
+    const { origin } = JSON.parse(readFileSync("registry.json", "utf8"));
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error();
+    return localFetch(origin + url.pathname + url.search, init);
+  }
   if (url.href === "https://api.resend.com/emails") {
     const { port } = JSON.parse(readFileSync("notice-mail.json", "utf8"));
     return localFetch("http://127.0.0.1:" + port + "/emails", init);

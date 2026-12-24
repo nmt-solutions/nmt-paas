@@ -102,12 +102,15 @@ export async function checkTaskStorage(
   limit: number,
 ) {
   const usage = await tx.execute<{ available: boolean }>(sql`
-    WITH images AS (
-      SELECT max((release #>> '{provenance,receipt,bytes}')::bigint) AS bytes
+    WITH retained AS (
+      SELECT coalesce(release #> '{provenance,receipt}', execution->'publication',
+        release #> '{provenance,upload}') AS content
       FROM "ResourceStarts"
       WHERE "ownerId"=${ownerId} AND workload='build'
-        AND release #>> '{provenance,outcome}'='published'
-      GROUP BY release #>> '{provenance,receipt,image}'
+        AND release #>> '{imageCleanup,state}' IS DISTINCT FROM 'removed'
+    ), images AS (
+      SELECT max((content->>'bytes')::bigint) AS bytes
+      FROM retained WHERE content IS NOT NULL GROUP BY content->>'image'
     )
     SELECT coalesce((SELECT sum(bytes) FROM images),0)
       + coalesce((SELECT sum("payloadBytes") FROM "TaskRuns"

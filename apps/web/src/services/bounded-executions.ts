@@ -316,7 +316,7 @@ function executionIdentity(request: Start, run: Execution) {
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
-function executionCommand(
+export function executionCommand(
   request: Start,
   execution: Execution,
   node: typeof nodes.$inferSelect,
@@ -2106,6 +2106,13 @@ const deliver = Effect.fn("deliverExecution")(function* (
 // A successor must still have evidence for the exact guest whose cleanup
 // released capacity. Do not rely on a populated receipt alone.
 function confirmedExecutionStop(row: Start, node: typeof nodes.$inferSelect) {
+  return !!confirmedStopReport(row, node);
+}
+
+export function confirmedStopReport(
+  row: Start,
+  node: typeof nodes.$inferSelect,
+) {
   const run = row.execution;
   if (
     !run?.cleanupReceipt ||
@@ -2126,7 +2133,8 @@ function confirmedExecutionStop(row: Start, node: typeof nodes.$inferSelect) {
     observation.state === run.state &&
     observation.retainedVolumeId === run.retainedVolumeId &&
     observation.runningMs === run.runningMs &&
-    isDeepStrictEqual(scope, executionCommand(row, run, node, scope.action))
+    isDeepStrictEqual(scope, executionCommand(row, run, node, scope.action)) &&
+    report
   );
 }
 

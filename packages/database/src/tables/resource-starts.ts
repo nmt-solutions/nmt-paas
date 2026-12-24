@@ -202,6 +202,16 @@ export type ApiChange = {
 };
 
 export type SourceRelease = {
+  // Every publication of the same service digest is fenced together.
+  // Keep the signed evidence intact, even after removal.
+  imageCleanup?: {
+    operatorId: string;
+    revision: string;
+    attempt: string;
+    state: "pending" | "failed" | "uncertain" | "removed";
+    versionId?: number;
+    updatedAt: string;
+  };
   resume?: {
     resize?: boolean;
     operationId: string;
@@ -257,6 +267,7 @@ export type SourceRelease = {
       | "unconfirmed"
       | "published"
       | "failed";
+    upload?: { image: string; bytes: number };
     receipt?: Execution["publication"];
   };
   buildInputs?: { id: string; version: number }[];

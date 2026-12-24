@@ -208,7 +208,7 @@ export async function stageJobRelease(
         'provenance',b.release->'provenance' || jsonb_build_object(
           'repository','studio/storefront','branch','main',
           'registration',j.implementation->'registration' || '{"rootDirectory":"."}'::jsonb)),
-      b.execution
+      b.execution - 'executionId'
     FROM "ResourceStarts" b JOIN "JobReleases" j
       ON j."ownerId"=b."ownerId" AND j."releaseId"=b."requestId"
     WHERE b."ownerId"=$1 AND b."requestId"=$2`,

@@ -98,6 +98,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     isolated: false,
     mounted: [] as string[],
     inputMatches: (expected: string) => digest === expected,
+    registry: false,
     async connect(dir: string, env: Record<string, string>) {
       directory = dir;
       manager = fork(new URL("./manager.fixture.ts", import.meta.url), [], {
@@ -267,6 +268,11 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         outputs.delete(id);
         return node.execute(scope);
       }
+      if (release.image && scope.action === "start" && this.registry) {
+        const { content } = await request({ pull: true, scope });
+        if (!content) return null;
+        images.set(release.image, Buffer.from(content));
+      }
       if (release.image && !images.has(release.image)) return null;
       if (release.image && scope.action === "start" && this.failServiceStart) {
         node.failure = "limits";
@@ -303,7 +309,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
           const result = completed.get(id)!;
           node.execute({ ...scope, action: "stop" });
           this.digest = result.publication!.image;
-          images.set(this.digest, Buffer.from(result.content!));
+          if (result.content)
+            images.set(this.digest, Buffer.from(result.content));
           return node.attest(scope, {
             state: "stopped",
             cleaned: true,

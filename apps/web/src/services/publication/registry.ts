@@ -1,4 +1,23 @@
-import { sha256, type inspectOutput } from "./inspection";
+import * as Schema from "effect/Schema";
+import { sha256, manifestSchema, type inspectOutput } from "./inspection";
+
+export function imagePartition(target: {
+  ownerId: string;
+  projectId: number;
+  environmentId: string;
+  serviceId: string;
+}) {
+  return sha256(
+    Buffer.from(
+      JSON.stringify([
+        target.ownerId,
+        target.projectId,
+        target.environmentId,
+        target.serviceId,
+      ]),
+    ),
+  ).slice(7);
+}
 
 // Management supplies a short-lived, repository-scoped Distribution client.
 // No authorization header, upload location or provider error leaves this adapter.
@@ -15,9 +34,26 @@ export function registryClient(
   bearer: string,
   signal: AbortSignal,
   request: typeof fetch = fetch,
+  scope: { partition: string; role: "publisher" | "reader" },
 ): RegistryRequest {
-  return (url, method, bytes, contentType) =>
-    request(url, {
+  const prefix = "/v2/nmt-solutions/service-" + scope.partition + "/";
+  return async (url, method, bytes, contentType) => {
+    const read = method === "GET" || method === "HEAD";
+    const write =
+      scope.role === "publisher" && (method === "POST" || method === "PUT");
+    if (
+      !bearer ||
+      !/^[a-f0-9]{64}$/.test(scope.partition) ||
+      (!read && !write) ||
+      url.origin !== registry ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !url.pathname.startsWith(prefix) ||
+      url.pathname.includes("%")
+    )
+      throw invalid();
+    return request(url, {
       method,
       body: bytes ? new Uint8Array(bytes) : undefined,
       headers: {
@@ -29,6 +65,7 @@ export function registryClient(
       cache: "no-store",
       signal,
     });
+  };
 }
 
 export async function publishManifest(
@@ -93,6 +130,14 @@ export async function publishManifest(
   )
     throw invalid();
   const read = await request(target, "GET");
+  await verifiedContent(read, output.image, output.manifest.length);
+}
+
+async function verifiedContent(
+  read: Response,
+  digest: string,
+  maximum: number,
+) {
   if (read.status !== 200 || !read.body) throw invalid();
   const parts: Buffer[] = [];
   let size = 0;
@@ -102,11 +147,49 @@ export async function publishManifest(
       const { value, done } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > output.manifest.length) throw invalid();
+      if (size > maximum) throw invalid();
       parts.push(Buffer.from(value));
     }
-    if (sha256(Buffer.concat(parts)) !== output.image) throw invalid();
+    const data = Buffer.concat(parts);
+    if (sha256(data) !== digest) throw invalid();
+    return data;
   } finally {
     await reader.cancel();
   }
+}
+
+export async function pullManifest(
+  request: RegistryRequest,
+  partition: string,
+  image: string,
+  limit: number,
+) {
+  if (!/^[0-9a-f]{64}$/.test(partition) || !/^sha256:[0-9a-f]{64}$/.test(image))
+    throw invalid();
+  const base = new URL(
+    "/v2/nmt-solutions/service-" + partition + "/",
+    registry,
+  );
+  const manifest = await verifiedContent(
+    await request(new URL("manifests/" + image, base), "GET"),
+    image,
+    Math.min(limit, 4 * 1024 * 1024),
+  );
+  const { config, layers } = Schema.decodeUnknownSync(manifestSchema)(
+    JSON.parse(manifest.toString()),
+  );
+  const blobs = new Map<string, Buffer>();
+  let remaining = limit - manifest.length;
+  for (const descriptor of [config, ...layers]) {
+    if (descriptor.size > remaining) throw invalid();
+    const bytes = await verifiedContent(
+      await request(new URL("blobs/" + descriptor.digest, base), "GET"),
+      descriptor.digest,
+      descriptor.size,
+    );
+    if (bytes.length !== descriptor.size) throw invalid();
+    remaining -= bytes.length;
+    blobs.set(descriptor.digest, bytes);
+  }
+  return { image, manifest, blobs };
 }

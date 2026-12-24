@@ -11,6 +11,12 @@ import {
 import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
+import { RegistryCleaner } from "@/services/registry-cleaner";
+import {
+  imageCleanup,
+  removeImage,
+  CleanupSelection,
+} from "@/services/image-cleanup";
 import {
   executionIncidents,
   RecoverySelection,
@@ -42,6 +48,30 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  removeImage: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(CleanupSelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        removeImage(ctx.userInfo.user.id, input).pipe(
+          Effect.provide(RegistryCleaner.layer),
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "Refresh and check the current image.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
+  imageCleanup: adminProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(imageCleanup(ctx.userInfo.user.id), { signal }),
+  ),
   executionIncidents: adminProcedure.query(({ ctx, signal }) =>
     Effect.runPromise(executionIncidents(ctx.userInfo.user.id), { signal }),
   ),

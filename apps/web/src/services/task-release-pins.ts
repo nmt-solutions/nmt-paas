@@ -236,6 +236,8 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
           throw new PinUnavailable({ reason: "conflict" });
         return existing;
       }
+      // Do not fall back to an older image after an incomplete restore.
+      if (release.imageFenced) throw new PinUnavailable({ reason: "task" });
       // Read the period only after serializing on the owner. An exhausted
       // grant rejects new work but cannot invalidate an existing receipt.
       const [clock] = await tx
