@@ -1610,6 +1610,27 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   assert.equal(await readCheckpoint(), '{"page":2}');
 });
 
+// Redis is private to each test, but the PostgreSQL outbox spans the suite.
+// One full Free queue can take the entire next batch when delivery is due again.
+async function queueFiller(t: TestContext, ownerId: string) {
+  const { input } = await published(ownerId);
+  const runIds: string[] = [];
+  t.after(async () => {
+    const { cancelTask } = await import("../src/services/task-cancellation");
+    for (const runId of runIds) {
+      await Effect.runPromise(cancelTask(ownerId, { runId }));
+    }
+  });
+
+  return async (key: number) => {
+    const run = await Effect.runPromise(
+      submitTask(ownerId, { ...input, idempotencyKey: String(key) }),
+    );
+    runIds.push(run.id);
+    return run;
+  };
+}
+
 test("a durable wait reserves a queue slot before cleanup and preserves the retry budget", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
@@ -1652,12 +1673,10 @@ test("a durable wait reserves a queue slot before cleanup and preserves the retr
   await delay(1050);
   const second = await deliver();
   assert.equal(node.tickets.at(-1)!.checkpoint, null);
-  const other = await published(ownerId);
-  const submit = (key: number) =>
-    Effect.runPromise(
-      submitTask(ownerId, { ...other.input, idempotencyKey: String(key) }),
-    );
-  for (let n = 1; n < 100; n++) await submit(n);
+  const submit = await queueFiller(t, ownerId);
+  for (let n = 1; n < 100; n++) {
+    await submit(n);
+  }
   await assert.rejects(submit(100), { reason: "count" });
   await second("");
   await reconcile();
@@ -1839,14 +1858,7 @@ test("a retryable running task reserves its queue space until its last attempt",
   };
   node.loseAssignment = true;
   await deliver();
-  const sibling = await published(ownerId);
-  const submit = (key: number) =>
-    Effect.runPromise(
-      submitTask(ownerId, {
-        ...sibling.input,
-        idempotencyKey: String(key),
-      }),
-    );
+  const submit = await queueFiller(t, ownerId);
   for (let n = 1; n < 100; n++) {
     await submit(n);
   }
