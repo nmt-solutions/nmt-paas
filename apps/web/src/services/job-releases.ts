@@ -5,6 +5,7 @@ import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   JobReleases as releases,
   TaskRuns as runs,
+  TaskAttempts as attempts,
   TaskReleasePins as pins,
   ResourceStarts as starts,
   type ProjectServices,
@@ -32,6 +33,13 @@ const inputExpiresAt = sql`${runs.terminalAt} + ${runs.retentionDays} * interval
 export const inputExpired = sql<boolean>`${runs.payload} IS NULL OR
   (${runs.terminalAt} IS NOT NULL AND ${inputExpiresAt} <= clock_timestamp())`;
 
+type Attempt = typeof attempts.$inferSelect;
+type TimelineEntry = Pick<Attempt, "number" | "outcome" | "decision"> & {
+  startedAt: string;
+  finishedAt: string | null;
+  retryAt: string | null;
+};
+
 export function recentTaskRuns(tx: Tx, scope: Scope) {
   return tx
     .select({
@@ -40,6 +48,23 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
       version: releases.version,
       deadline: runs.deadline,
       state: runs.state,
+      retryLimit: runs.retryLimit,
+      retryHold: sql<"compatibility" | "allowance" | null>`case
+        when ${runs.state}='queued' and ${attempts.decision}='retry' then
+          case when exists (
+            select 1 from "ResourceStarts" build
+            where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
+              and build.release->'compatibilityHold' is not null
+          ) then 'compatibility'
+          when ${computeExhausted} then 'allowance' end
+        end`,
+      attempts: sql<TimelineEntry[]>`coalesce((
+        select json_agg(json_build_object(
+          'number', a.number, 'startedAt', a."startedAt", 'finishedAt', a."finishedAt",
+          'outcome', a.outcome, 'decision', a.decision, 'retryAt', a."retryAt"
+        ) order by a.number) from "TaskAttempts" a
+        where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+      ), '[]'::json)`,
       status: sql<
         | "queued"
         | "starting"
@@ -51,7 +76,8 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
         | "failed"
         | "expired"
       >`case
-        when ${runs.state}='terminal' then coalesce(${starts.execution}->>'taskOutcome','expired')
+        when ${runs.state}='terminal' and ${attempts.decision} in ('retry','deadline') then 'expired'
+        when ${runs.state}='terminal' then coalesce(${attempts.outcome},'expired')
         when ${runs.state}='queued' then 'queued'
         when ${checkStatus.unavailable} then 'recovery'
         when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'
@@ -78,10 +104,24 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
       ),
     )
     .leftJoin(
+      attempts,
+      and(
+        eq(attempts.ownerId, runs.ownerId),
+        eq(attempts.runId, runs.runId),
+        eq(
+          attempts.number,
+          sql`(
+          select max(a.number) from "TaskAttempts" a
+          where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+        )`,
+        ),
+      ),
+    )
+    .leftJoin(
       starts,
       and(
         eq(starts.ownerId, runs.ownerId),
-        eq(starts.requestId, runs.runId),
+        eq(starts.requestId, attempts.requestId),
         eq(starts.serviceId, runs.serviceId),
         eq(starts.workload, "task-attempt"),
       ),

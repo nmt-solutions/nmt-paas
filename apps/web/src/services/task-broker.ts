@@ -20,7 +20,12 @@ import { verifyBudget } from "./bounded-executions";
 import { catalog, planTerms } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
 import { RuntimeEvidence } from "./service-hardware";
-import { taskKey, tasksEnabled, requirePublishedBuild } from "./task-attempt";
+import {
+  activeTaskAttempt,
+  taskKey,
+  tasksEnabled,
+  requirePublishedBuild,
+} from "./task-attempt";
 import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -38,15 +43,12 @@ function verifier(token: string) {
 // Neither the console nor the submission API accepts a guest credential.
 async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
   const { command, bootId, credentialId } = guest;
-  const {
-    ownerId,
-    projectId,
-    environmentId,
-    serviceId,
-    requestId: runId,
-  } = command;
+  const { ownerId, projectId, environmentId, serviceId, requestId } = command;
   if (!tasksEnabled || command.workload !== "task-attempt" || !command.release)
     throw new ProjectUnavailable();
+  const attempt = await activeTaskAttempt(tx, ownerId, requestId);
+  if (!attempt) throw new ProjectUnavailable();
+  const { runId } = attempt;
   const target = { ownerId, projectId, environmentId, serviceId, runId };
   const pin = await Effect.runPromise(readTaskRelease(tx, target));
   const { plan } = await lockAccountPlan(tx, ownerId);
@@ -65,7 +67,7 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
     .for("update");
   const key = and(
     eq(starts.ownerId, ownerId),
-    eq(starts.requestId, runId),
+    eq(starts.requestId, requestId),
     eq(starts.nodeId, command.nodeId),
     eq(starts.serviceId, serviceId),
     eq(starts.environmentId, environmentId),

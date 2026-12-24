@@ -180,7 +180,7 @@ export type TaskRegistration = {
     hardware: ServiceHardware;
     serialization: "json";
     timeoutSeconds: number;
-    retries: 0;
+    retries: 0 | { safe: true; maxAdditionalAttempts: number };
   }[];
 };
 

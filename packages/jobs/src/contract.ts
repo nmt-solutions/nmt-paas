@@ -22,6 +22,15 @@ export const resources = Schema.Struct({
   timeoutSeconds: Schema.optionalKey(positive),
 });
 
+// The guest knows the largest supported policy. The publisher applies
+// the owner's (possibly smaller) plan limit.
+export const retryPolicy = Schema.Struct({
+  safe: Schema.Literal(true),
+  maxAdditionalAttempts: Schema.Int.check(
+    Schema.isBetween({ minimum: 0, maximum: 10 }),
+  ),
+});
+
 const modulePath = Schema.String.check(
   Schema.isMaxLength(4096),
   Schema.makeFilter(taskModule),
@@ -34,6 +43,7 @@ export const definition = Schema.Struct({
   ),
   id: taskId,
   resources: Schema.optionalKey(resources),
+  retry: Schema.optionalKey(retryPolicy),
   serialization: Schema.Literal("json"),
 });
 
@@ -42,6 +52,7 @@ export const issue = Schema.Literals([
   "exportName",
   "handler",
   "resources",
+  "retry",
   "serialization",
   "options",
   "import",

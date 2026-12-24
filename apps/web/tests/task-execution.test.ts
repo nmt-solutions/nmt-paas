@@ -120,6 +120,8 @@ async function machine(t: TestContext) {
     output: undefined as string | undefined,
     loseAssignment: false,
     loseStop: false,
+    replayStop: false,
+    lastStop: null as ReturnType<ReturnType<typeof testNode>["execute"]>,
     tickets: [] as { token: string; payload: unknown }[],
   });
   const scope = {
@@ -163,7 +165,14 @@ async function machine(t: TestContext) {
       return;
     }
     const command = (await json(req)) as ExecutionCommand;
+    if (node.replayStop && command.action === "stop") {
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(node.lastStop));
+      return;
+    }
     const response = node.execute(command);
+    if (command.action === "stop") node.lastStop = response;
     if (node.loseStop && command.action === "stop") return res.destroy();
     const guest = node.vms.get(command.executionId);
     const receipt = guest
@@ -333,6 +342,246 @@ test("delayed notifications cannot claim, concurrent deliveries create one pinne
   assert.ok(Number(usage.rows[0].charged) > 0);
   assert.equal(usage.rows[0].charged, usage.rows[0].expected);
   await assert.rejects(submit(ticket.token));
+});
+
+test("confirmed failure schedules one durable retry, with fresh authority and one metered result", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    {
+      safe: true,
+      maxAdditionalAttempts: 1,
+    },
+  );
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  const status = async () => {
+    const [current] = await database.transaction((tx) =>
+      recentTaskRuns(tx, { ownerId, ...input }),
+    );
+    assert.ok(current);
+    return current;
+  };
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const dispatch = (id: string) => Effect.runPromise(dispatchTask(id));
+  const reconcile = () => Effect.runPromise(reconcileExecutions());
+  function guest() {
+    assert.equal(node.vms.size, 1);
+    const [vm] = node.vms.values();
+    assert.ok(vm);
+    const { bootId, credentialId, ...command } = vm;
+    return { command, bootId, credentialId };
+  }
+  const accepted = await status();
+  await publish();
+  const original = (await redis.queue.getJob(run.id))!.data;
+  await dispatch(original);
+  const first = guest();
+  const report = (body: string) =>
+    Effect.runPromise(
+      submitTaskResult(first, node.tickets[0]!.token + "\n" + body),
+    );
+  await report("");
+  node.loseStop = true;
+  await reconcile();
+  await publish();
+  await dispatch(original);
+  assert.equal((await status()).state, "running");
+  assert.equal(node.tickets.length, 1);
+
+  node.loseStop = false;
+  await reconcile();
+  const waiting = await status();
+  assert.equal(waiting.state, "queued");
+  assert.equal(waiting.attempts.length, 1);
+  const failed = waiting.attempts[0]!;
+  assert.equal(failed.outcome, "failed");
+  assert.ok(failed.retryAt && failed.finishedAt);
+  const wait = Date.parse(failed.retryAt) - Date.parse(failed.finishedAt);
+  assert.ok(wait >= 0 && wait <= 5000);
+  assert.equal(node.vms.size, 0);
+  await assert.rejects(
+    db.query('UPDATE "TaskRuns" SET "retryLimit"=3 WHERE "runId"=$1', [run.id]),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query(
+      `UPDATE "TaskAttempts" SET "retryAt"="finishedAt" WHERE "runId"=$1`,
+      [run.id],
+    ),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query('DELETE FROM "TaskAttempts" WHERE "runId"=$1', [run.id]),
+    /retention/,
+  );
+
+  // Destroy the transport and outbox while waiting. Neither loss can
+  // redraw the jitter or authorize the old request.
+  await redis.queue.obliterate({ force: true });
+  await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [run.id]);
+  await publish();
+  await dispatch(original);
+  assert.deepEqual((await status()).attempts, waiting.attempts);
+  await delay(Math.max(0, Date.parse(failed.retryAt) - Date.now()) + 10);
+  await publish();
+  const next = (await redis.queue.getJob(run.id))!.data;
+  assert.notEqual(next, original);
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"hold"}}'::jsonb WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await dispatch(next);
+  assert.equal((await status()).retryHold, "compatibility");
+  assert.equal(node.tickets.length, 1);
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold' WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  const previous = await db.query(
+    `SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await dispatch(next);
+  assert.equal((await status()).retryHold, "allowance");
+  assert.deepEqual((await status()).attempts, waiting.attempts);
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=$2 WHERE "ownerId"=$1`,
+    [ownerId, previous.rows[0].usedMilliCuMs],
+  );
+  assert.equal((await status()).retryHold, null);
+  const prior = await db.query(
+    `SELECT execution->'cleanupReceipt' AS proof FROM "ResourceStarts" WHERE "requestId"=$1`,
+    [first.command.requestId],
+  );
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution-'cleanupReceipt' WHERE "requestId"=$1`,
+    [first.command.requestId],
+  );
+  await dispatch(next);
+  assert.equal(node.vms.size, 0);
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{cleanupReceipt}',$2::jsonb) WHERE "requestId"=$1`,
+    [first.command.requestId, prior.rows[0].proof],
+  );
+  // Loss of verified capacity is a wait, not an additional attempt.
+  await db.query(
+    'INSERT INTO "NodeOccupancy" ("nodeId","cpuMillicores") VALUES ($1,$2)',
+    [first.command.nodeId, node.evidence.cpuMillicores],
+  );
+  await dispatch(next);
+  assert.deepEqual((await status()).attempts, waiting.attempts);
+  assert.equal(node.vms.size, 0);
+  await db.query('DELETE FROM "NodeOccupancy" WHERE "nodeId"=$1', [
+    first.command.nodeId,
+  ]);
+  await Promise.all([dispatch(next), dispatch(next), dispatch(original)]);
+  const second = guest();
+  assert.equal(node.tickets.length, 2);
+  assert.notEqual(first.command.requestId, second.command.requestId);
+  assert.ok(second.command.generation > first.command.generation);
+  assert.equal(second.command.release?.id, releaseId);
+  assert.equal(second.command.cpuMillicores, 500);
+  assert.equal(second.command.memoryBytes, 256000000);
+  assert.equal(second.command.storageBytes, 256000000);
+  assert.deepEqual(node.tickets[1]!.payload, { name: "Asha" });
+  await assert.rejects(report("false"));
+  await Effect.runPromise(
+    submitTaskResult(second, node.tickets[1]!.token + "\n42"),
+  );
+  node.replayStop = true;
+  await reconcile();
+  assert.equal(node.vms.size, 1);
+  assert.equal((await status()).state, "running");
+  await assert.rejects(Effect.runPromise(readTaskResult(ownerId, run.id)));
+  node.replayStop = false;
+  await reconcile();
+  await publish();
+  await dispatch(next);
+  const done = await status();
+  assert.equal(done.id, run.id);
+  assert.deepEqual(done.deadline, accepted.deadline);
+  assert.equal(done.status, "succeeded");
+  assert.deepEqual(
+    done.attempts.map((attempt) => attempt.outcome),
+    ["failed", "succeeded"],
+  );
+  assert.equal(await Effect.runPromise(readTaskResult(ownerId, run.id)), "42");
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 2);
+  const usage = await db.query(
+    `SELECT "usedMilliCuMs" AS charged, sum((execution->>'runningMs')::bigint)*500 AS expected
+      FROM "MonthlyComputeGrants" JOIN "ResourceStarts" USING ("ownerId")
+      WHERE "ownerId"=$1 AND workload='task-attempt' AND state='released' GROUP BY "usedMilliCuMs"`,
+    [ownerId],
+  );
+  assert.ok(Number(usage.rows[0].charged) > 0);
+  assert.equal(usage.rows[0].charged, usage.rows[0].expected);
+});
+
+test("a retryable running task reserves its queue space until its last attempt", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    {
+      safe: true,
+      maxAdditionalAttempts: 1,
+    },
+  );
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const deliver = async () => {
+    await publish();
+    const job = await redis.queue.getJob(run.id);
+    assert.ok(job);
+    await Effect.runPromise(dispatchTask(job.data));
+  };
+  node.loseAssignment = true;
+  await deliver();
+  const sibling = await published(ownerId);
+  const submit = (key: number) =>
+    Effect.runPromise(
+      submitTask(ownerId, {
+        ...sibling.input,
+        idempotencyKey: String(key),
+      }),
+    );
+  for (let n = 1; n < 100; n++) {
+    await submit(n);
+  }
+  await assert.rejects(submit(100), { reason: "count" });
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, input))).state,
+    "queued",
+  );
+  await assert.rejects(submit(100), { reason: "count" });
+  node.loseAssignment = false;
+  await delay(5010);
+  await deliver();
+  assert.equal(node.tickets.length, 2);
+  assert.equal((await submit(100)).state, "queued");
 });
 
 test("the absolute deadline expires queued work even with no outbox and no capacity", async () => {

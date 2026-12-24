@@ -46,8 +46,12 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
           WHERE r."ownerId"=o."ownerId" AND r."runId"=o."runId" AND r.state<>'queued'
         `);
           await tx.execute(sql`
-          INSERT INTO "TaskRunOutbox" ("ownerId","runId")
-          SELECT "ownerId","runId" FROM "TaskRuns" r
+          INSERT INTO "TaskRunOutbox" ("ownerId","runId","dueAt")
+          SELECT "ownerId","runId",coalesce((
+            SELECT a."retryAt" FROM "TaskAttempts" a
+            WHERE a."ownerId"=r."ownerId" AND a."runId"=r."runId"
+            ORDER BY a.number DESC LIMIT 1
+          ),clock_timestamp()) FROM "TaskRuns" r
           WHERE state='queued' AND deadline>clock_timestamp() AND NOT EXISTS (
             SELECT 1 FROM "TaskRunOutbox" o WHERE o."ownerId"=r."ownerId" AND o."runId"=r."runId"
           )
@@ -60,6 +64,11 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
             SELECT o."ownerId",o."runId" FROM "TaskRunOutbox" o
             JOIN "TaskRuns" r USING ("ownerId","runId")
             WHERE r.state='queued' AND r.deadline>clock_timestamp() AND o."dueAt" <= clock_timestamp()
+              AND NOT EXISTS (
+                SELECT 1 FROM "TaskAttempts" a
+                WHERE a."ownerId"=r."ownerId" AND a."runId"=r."runId"
+                  AND a."retryAt" > clock_timestamp()
+              )
             ORDER BY o."dueAt" LIMIT 100 FOR UPDATE OF o SKIP LOCKED
           ) RETURNING "notificationId" AS id,"runId"
         `);

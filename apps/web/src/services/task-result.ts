@@ -4,6 +4,7 @@ import { database } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   TaskRuns as runs,
+  TaskAttempts as attempts,
   ResourceStarts as starts,
   TaskResults as results,
 } from "@repo/database/schema";
@@ -46,10 +47,18 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
             ),
           )
           .innerJoin(
+            attempts,
+            and(
+              eq(attempts.ownerId, runs.ownerId),
+              eq(attempts.runId, runs.runId),
+              eq(attempts.outcome, "succeeded"),
+            ),
+          )
+          .innerJoin(
             starts,
             and(
               eq(starts.ownerId, runs.ownerId),
-              eq(starts.requestId, runs.runId),
+              eq(starts.requestId, attempts.requestId),
               eq(starts.serviceId, runs.serviceId),
               eq(starts.projectId, runs.projectId),
               eq(starts.environmentId, runs.environmentId),

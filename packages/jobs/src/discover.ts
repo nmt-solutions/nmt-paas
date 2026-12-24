@@ -9,6 +9,7 @@ import {
   issue,
   report,
   resources,
+  retryPolicy,
   taskId,
   taskModule,
 } from "./contract.js";
@@ -43,9 +44,14 @@ const inspectModule = Effect.fnUntraced(function* (module: string) {
         onExcessProperty: "error",
       },
     )(value.resources).pipe(Effect.mapError(() => invalid("resources")));
+    const retry = yield* Schema.decodeUnknownEffect(
+      Schema.UndefinedOr(retryPolicy),
+      { onExcessProperty: "error" },
+    )(value.retry).pipe(Effect.mapError(() => invalid("retry")));
     if (
       Object.keys(value).some(
-        (key) => !["id", "run", "serialization", "resources"].includes(key),
+        (key) =>
+          !["id", "run", "serialization", "resources", "retry"].includes(key),
       )
     ) {
       return yield* invalid("options");
@@ -56,6 +62,7 @@ const inspectModule = Effect.fnUntraced(function* (module: string) {
       id: value.id,
       serialization: "json",
       ...(selected ? { resources: selected } : {}),
+      ...(retry ? { retry } : {}),
     });
   }
   return tasks;

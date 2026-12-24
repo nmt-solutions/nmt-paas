@@ -25,9 +25,11 @@ const advice = {
     "Use a default export or a short name like sendMail. The task ID can still contain dashes.",
   handler: "Provide a run function.",
   resources: "Check the profile, scratch bytes and timeout in seconds.",
+  retry:
+    "Set retry.safe to true and provide an integer maxAdditionalAttempts from 0 to 10.",
   serialization: "Use JSON for task data.",
   options:
-    "Check task options. Only id, run, resources and serialization are supported.",
+    "Check task options. Use id, run, resources, retry and serialization.",
   import: "Check imports and dependencies. Export a task from @nmt/jobs.",
 };
 
@@ -88,6 +90,14 @@ export function registerTasks(
         `${module} · Limit ${id} to ${terms.maxTaskAttemptSeconds} seconds or less.`,
       );
     }
+    if (
+      task.retry &&
+      task.retry.maxAdditionalAttempts > terms.maxAdditionalRetryAttempts
+    ) {
+      invalid(
+        `${module} · This plan allows up to ${terms.maxAdditionalRetryAttempts} retries for ${id}.`,
+      );
+    }
     return {
       module,
       exportName,
@@ -95,7 +105,7 @@ export function registerTasks(
       serialization,
       hardware,
       timeoutSeconds,
-      retries: 0 as const,
+      retries: task.retry ?? (0 as const),
     };
   });
   return {

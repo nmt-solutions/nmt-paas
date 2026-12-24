@@ -12,7 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { Projects, ProjectServices } from "./project";
-import { TaskReleasePins } from "./resource-starts";
+import { ResourceStarts, TaskReleasePins } from "./resource-starts";
 
 // One queued row reserves one slot and exactly the encoded input bytes.
 // Preserve the original JSON text, including escapes unsupported by jsonb.
@@ -35,6 +35,7 @@ export const TaskRuns = pgTable(
     depth: integer().notNull(),
     payload: text(),
     payloadBytes: integer().notNull(),
+    retryLimit: integer().notNull().default(0),
     state: text({ enum: ["queued", "running", "terminal"] })
       .notNull()
       .default("queued"),
@@ -85,6 +86,55 @@ export const TaskRuns = pgTable(
     )`,
     ),
     check("task_run_deadline", sql`${run.deadline} > ${run.acceptedAt}`),
+    check("task_retry_limit", sql`${run.retryLimit} between 0 and 10`),
+  ],
+);
+
+// A reservation belongs to exactly one attempt. A completed attempt keeps
+// its signed stop and usage on the original ResourceStarts row.
+export const TaskAttempts = pgTable(
+  "TaskAttempts",
+  {
+    ownerId: text().notNull(),
+    runId: uuid().notNull(),
+    number: integer().notNull(),
+    requestId: uuid().notNull(),
+    startedAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    finishedAt: timestamp({ withTimezone: true }),
+    outcome: text({ enum: ["succeeded", "failed", "interrupted"] }),
+    decision: text({
+      enum: ["retry", "succeeded", "off", "exhausted", "deadline", "retired"],
+    }),
+    retryAt: timestamp({ withTimezone: true }),
+  },
+  (attempt) => [
+    primaryKey({ columns: [attempt.ownerId, attempt.runId, attempt.number] }),
+    foreignKey({
+      columns: [attempt.ownerId, attempt.runId],
+      foreignColumns: [TaskRuns.ownerId, TaskRuns.runId],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [attempt.ownerId, attempt.requestId],
+      foreignColumns: [ResourceStarts.ownerId, ResourceStarts.requestId],
+    }),
+    uniqueIndex("task_attempt_request").on(attempt.ownerId, attempt.requestId),
+    uniqueIndex("task_one_active_attempt")
+      .on(attempt.ownerId, attempt.runId)
+      .where(sql`${attempt.finishedAt} is null`),
+    check("task_attempt_number", sql`${attempt.number} between 1 and 11`),
+    check(
+      "task_attempt_outcome",
+      sql`
+      (${attempt.finishedAt} is null and ${attempt.outcome} is null and ${attempt.decision} is null and ${attempt.retryAt} is null)
+      or (${attempt.finishedAt} is not null and ${attempt.outcome} is not null and ${attempt.decision} is not null
+        and (${attempt.decision} = 'retry') = (${attempt.retryAt} is not null)
+        and ${attempt.retryAt} >= ${attempt.finishedAt}
+        and ((${attempt.outcome} = 'succeeded' and ${attempt.decision} = 'succeeded')
+          or (${attempt.outcome} in ('failed','interrupted') and ${attempt.decision} in ('retry','off','exhausted','deadline','retired'))))
+    `,
+    ),
   ],
 );
 

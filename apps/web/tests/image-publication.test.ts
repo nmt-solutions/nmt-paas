@@ -51,6 +51,10 @@ test("sealed job metadata rejects paths outside tasks, caller grants and escaped
     { module: "tasks/node_modules/pkg/task.js" },
     { consumerIds: ["unauthorized"] },
     { resources: { cpuMillicores: 10000 } },
+    { retry: { maxAdditionalAttempts: 1 } },
+    { retry: { safe: false, maxAdditionalAttempts: 1 } },
+    { retry: { safe: true, maxAdditionalAttempts: 11 } },
+    { retry: { safe: true, maxAdditionalAttempts: 1, delay: 0 } },
     { serialization: "binary" },
   ]) {
     await assert.rejects(

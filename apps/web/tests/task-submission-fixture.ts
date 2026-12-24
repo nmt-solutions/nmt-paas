@@ -41,6 +41,7 @@ export async function published(
   maxPayloadBytes = 256000,
   sibling?: { projectId: number; environmentId: string },
   timeoutSeconds = 900,
+  retries: unknown = 0,
 ) {
   const environmentId = sibling?.environmentId ?? randomUUID();
   const serviceId = randomUUID();
@@ -166,7 +167,7 @@ export async function published(
               hardware,
               serialization: "json",
               timeoutSeconds,
-              retries: 0,
+              retries,
             },
           ],
         },

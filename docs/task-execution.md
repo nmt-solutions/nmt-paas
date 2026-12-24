@@ -34,10 +34,12 @@ without the original process, Redis contents or queue event history.
 After a start, reconciliation follows the existing execution and checks
 the caller before renewing. It never sends the assignment again. A missing
 reply or a lost lease can mean a handler already ran. In that case the
-console reports an interruption once cleanup is confirmed. Check any effects
-before using **New run**. Unconfirmed cleanup keeps hardware reserved. Only
+console records an interruption once cleanup is confirmed. Only tasks with
+an explicit [safe retry policy](task-retries.md) can receive another
+attempt. Check any effects before using **New run**.
+Unconfirmed cleanup keeps hardware reserved. Only
 the signed stop or absence receipt for this execution settles usage, releases
-the reservation and closes the run.
+the reservation and settles the attempt.
 
 ## Private guest contract
 
@@ -62,7 +64,7 @@ receipt and version pin intact.
 
 ## Disposable verification
 
-Use the development migration `20261224045821_task_execution` in a fresh
+Use the development migrations through `20261224054200_task_retries` in a fresh
 loopback PostgreSQL database. The test runner applies the migration chain in
 a private schema. Set `AUTH_TEST_DATABASE_URL` to the disposable server.
 Provide `redis-server` (Redis 7) on PATH for the tests. They create

@@ -6,6 +6,51 @@ import { db, published } from "./task-submission-fixture";
 
 const { submitTask } = await import("../src/services/task-submission");
 
+test("a new pin requires a safe policy within the current plan even after a downgrade", async () => {
+  for (const [plan, limit] of [
+    ["Free", 3],
+    ["Starter", 5],
+    ["Pro", 10],
+  ] as const) {
+    for (const retry of [
+      { safe: true, maxAdditionalAttempts: limit + 1 },
+      { safe: false, maxAdditionalAttempts: 1 },
+      { safe: true, maxAdditionalAttempts: limit },
+    ]) {
+      const { ownerId, input } = await published(
+        undefined,
+        256000,
+        undefined,
+        900,
+        retry,
+      );
+      await db.query('UPDATE "UserAccounts" SET plan=$1 WHERE "ownerId"=$2', [
+        plan,
+        ownerId,
+      ]);
+      const submit = () => Effect.runPromise(submitTask(ownerId, input));
+      if (retry.maxAdditionalAttempts === limit) {
+        const accepted = await submit();
+        await db.query(
+          `UPDATE "UserAccounts" SET plan='Free' WHERE "ownerId"=$1`,
+          [ownerId],
+        );
+        assert.deepEqual(await submit(), accepted);
+        if (plan !== "Free") {
+          await assert.rejects(
+            Effect.runPromise(
+              submitTask(ownerId, { ...input, idempotencyKey: "second" }),
+            ),
+            { reason: "size" },
+          );
+        }
+      } else {
+        await assert.rejects(submit(), { reason: "size" });
+      }
+    }
+  }
+});
+
 test("simultaneous retries reserve a single payload, version and outbox intent", async () => {
   const { ownerId, input, releaseId } = await published();
   const results = await Promise.all(

@@ -64,7 +64,9 @@ underscores and dashes, up to 128 characters. A definition takes `id` and
 `run`. The optional `resources` object accepts `profileId`, `scratchBytes`
 and `timeoutSeconds`. The service's **Task** size supplies defaults. Without a
 saved choice, the verified Free profile is used when eligible. The plan sets
-the maximum attempt duration. The only supported `serialization` is `"json"`.
+the maximum attempt duration. To opt in to [safe retries](task-retries.md),
+add `retry: { safe: true, maxAdditionalAttempts: 2 }` to a repeatable task.
+The only supported `serialization` is `"json"`.
 The SDK's `serialize(value, maxBytes)` checks a lossless JSON round trip and
 the encoded UTF-8 byte count. Registration validates the declared format and
 records the plan's payload, result and checkpoint limits. Only a later

@@ -48,7 +48,7 @@ test("an owner discovers ordinary tasks in one production service during Apply",
         process.exit(1);
       }});`,
     "apps/api/tasks/daily/summary.js": `import {task} from "@nmt/jobs";
-      export default task({id:"summary", resources:{timeoutSeconds:120}, run(){process.exit(1)}});`,
+      export default task({id:"summary", retry:{safe:true,maxAdditionalAttempts:3}, resources:{timeoutSeconds:120}, run(){process.exit(1)}});`,
   };
   await openConsole(page, origin);
   await page.goto(origin + "/projects");
@@ -84,6 +84,7 @@ test("an owner discovers ordinary tasks in one production service during Apply",
   await expect(dialog).toContainText("256 MB scratch");
   await expect(dialog).toContainText("120 seconds");
   await expect(dialog).toContainText("Retries off");
+  await expect(dialog).toContainText("Up to 3 retries");
   await expect(dialog).toContainText("JSON");
   await expect(dialog).toContainText("256,000");
   await expect(dialog).toContainText("apps/api");
@@ -195,6 +196,10 @@ test("an owner discovers ordinary tasks in one production service during Apply",
       "Choose available hardware",
     ],
     ['{id:"private",run(){},serialization:"binary"}', "Use JSON"],
+    [
+      '{id:"private",run(){},retry:{safe:true,maxAdditionalAttempts:4}}',
+      "This plan allows up to 3 retries",
+    ],
     [
       '{id:"private",run(){},resources:{timeoutSeconds:901}}',
       "900 seconds or less",

@@ -13,6 +13,8 @@ type Registration = NonNullable<
 >;
 
 type Consumer = Registration["consumers"][number];
+type RecentRun =
+  inferRouterOutputs<AppRouter>["project"]["releaseStatus"]["recentRuns"][number];
 
 const runLabels = {
   queued: "Queued",
@@ -25,6 +27,77 @@ const runLabels = {
   expired: "Deadline passed",
   recovery: "Checking stop · Hardware held",
 };
+
+function retryLabel(limit: number) {
+  if (!limit) return "Retries off";
+  return `Up to ${limit} ${limit === 1 ? "retry" : "retries"}`;
+}
+
+function runLabel(run: RecentRun) {
+  if (run.retryHold) return "Retry paused";
+  if (run.state === "queued" && run.attempts.length) return "Retry queued";
+  if (run.attempts.at(-1)?.decision === "deadline")
+    return "No time left for a retry";
+  return runLabels[run.status];
+}
+
+function AttemptTime({ value }: { value: string }) {
+  return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
+}
+
+function AttemptHistory({ run }: { run: RecentRun }) {
+  const latest = run.attempts.at(-1);
+  if (!latest) return null;
+  const waiting = run.state === "queued" && latest.retryAt;
+  return (
+    <>
+      {run.retryHold === "compatibility" && (
+        <span>Compatibility review needed</span>
+      )}
+      {run.retryHold === "allowance" && <span>Compute allowance used up</span>}
+      {waiting && !run.retryHold && (
+        <span>
+          Eligible from <AttemptTime value={waiting} />
+        </span>
+      )}
+      {latest.decision === "exhausted" && <span>Retries exhausted</span>}
+      {latest.decision === "off" && <span>Retries off</span>}
+      <details>
+        <summary className="cursor-pointer font-medium">
+          <span>Attempt history</span>
+          <span className="ml-1 text-muted-foreground">
+            {latest.number} of {run.retryLimit + 1}
+          </span>
+        </summary>
+        <ol className="mt-2 grid gap-2 border-l pl-3">
+          {run.attempts.map((attempt) => (
+            <li key={attempt.number} className="grid gap-0.5">
+              <span>
+                Attempt {attempt.number} ·{" "}
+                {attempt.outcome === "interrupted"
+                  ? "Interrupted"
+                  : runLabels[attempt.outcome ?? run.status]}
+              </span>
+              <span className="text-muted-foreground">
+                Started <AttemptTime value={attempt.startedAt} />
+              </span>
+              {attempt.finishedAt && (
+                <span className="text-muted-foreground">
+                  Stopped <AttemptTime value={attempt.finishedAt} />
+                </span>
+              )}
+              {attempt.retryAt && (
+                <span>
+                  Retry scheduled for <AttemptTime value={attempt.retryAt} />
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </>
+  );
+}
 
 function TaskResult({ id }: { id: string }) {
   const trpc = useTRPC();
@@ -213,7 +286,10 @@ export function JobTasks({
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="min-w-0 font-medium">{task.id}</span>
               <span className="text-xs text-muted-foreground">
-                {task.timeoutSeconds} seconds
+                {task.timeoutSeconds} seconds ·{" "}
+                {retryLabel(
+                  task.retries ? task.retries.maxAdditionalAttempts : 0,
+                )}
               </span>
             </div>
             {target &&
@@ -266,9 +342,10 @@ export function JobTasks({
             {recentRuns.map((run) => (
               <li key={run.id} className="grid min-w-0 gap-1 break-words">
                 <span>
-                  {run.taskId} · {runLabels[run.status]} · Version {run.version}
+                  {run.taskId} · {runLabel(run)} · Version {run.version}
                 </span>
                 <code className="break-all">{run.id}</code>
+                <AttemptHistory run={run} />
                 {run.status === "succeeded" && !run.expired && (
                   <TaskResult id={run.id} />
                 )}
@@ -396,7 +473,6 @@ export function JobTasks({
               </div>
             ))}
           </dl>
-          <p>Retries off</p>
           <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 tabular-nums">
             <dt>JSON input</dt>
             <dd>{maxPayloadBytes.toLocaleString("en-US")} bytes</dd>
