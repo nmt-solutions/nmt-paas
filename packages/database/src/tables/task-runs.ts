@@ -93,16 +93,45 @@ export const TaskRunOutbox = pgTable(
   {
     ownerId: text().notNull(),
     runId: uuid().notNull(),
+    notificationId: uuid().unique(),
+    dueAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
     createdAt: timestamp({ withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
   },
   (intent) => [
+    index("task_due").on(intent.dueAt),
     primaryKey({ columns: [intent.ownerId, intent.runId] }),
     foreignKey({
       columns: [intent.ownerId, intent.runId],
       foreignColumns: [TaskRuns.ownerId, TaskRuns.runId],
     }),
+  ],
+);
+
+// The customer result has its own shorter retention period. Never put the
+// result or the guest credential in a permanent reservation or receipt.
+export const TaskResults = pgTable(
+  "TaskResults",
+  {
+    ownerId: text().notNull(),
+    runId: uuid().notNull(),
+    executionId: uuid().notNull(),
+    generation: integer().notNull(),
+    result: text().notNull(),
+  },
+  (result) => [
+    primaryKey({ columns: [result.ownerId, result.runId] }),
+    foreignKey({
+      columns: [result.ownerId, result.runId],
+      foreignColumns: [TaskRuns.ownerId, TaskRuns.runId],
+    }).onDelete("cascade"),
+    check(
+      "task_result_size",
+      sql`octet_length(${result.result}) between 1 and 16000000`,
+    ),
   ],
 );
 

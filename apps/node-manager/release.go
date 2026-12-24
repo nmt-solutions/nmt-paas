@@ -77,6 +77,14 @@ func (cmd executionCommand) validPayload() bool {
 		return release.ID == cmd.RequestID && release.Image == "" && release.Port == 0 && release.Slot == "" &&
 			cmd.CPU == cpu && cmd.Memory == memory && cmd.Storage == scratch && duration == seconds*1000
 	}
+	if cmd.Workload == "task-attempt" {
+		timeout := map[int64]int64{1000000000: 900, 4000000000: 7200, 8000000000: 86400}[release.ArchiveLimit]
+		start := time.UnixMilli(cmd.IssuedAt).UTC()
+		end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+		return release.ID != cmd.RequestID && imagePattern.MatchString(release.Image) &&
+			release.Image != "sha256:"+strings.Repeat("0", 64) && release.Port == 0 &&
+			release.Slot == "" && duration <= timeout*1000 && cmd.ExpiresAt < end
+	}
 	if release.Slot != "" && release.Slot != "a" && release.Slot != "b" {
 		return false
 	}

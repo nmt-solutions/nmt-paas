@@ -18,6 +18,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { providers } from "./providers";
 import { domainRecords } from "./domain-records";
 import { ConsoleDatabase } from "./console-database";
+import { taskRedis } from "../task-redis";
 
 async function seed(db: PGlite) {
   const migrations = resolve("../../packages/database/database/development");
@@ -55,6 +56,7 @@ interface ConsoleFixture {
   ) => Promise<{ checking: Promise<unknown>; resume: () => Promise<void> }>;
   origin: string;
   databaseURL: string;
+  tasks?: Awaited<ReturnType<typeof taskRedis>>["queue"];
   activation: { publicWorkloads: boolean };
   db: PGlite;
   custody?: PGlite;
@@ -91,6 +93,7 @@ type ConsoleWorker = {
     | "jobs"
     | "jobReleases"
     | "taskSubmission"
+    | "taskExecution"
     | "push"
     | "replacement"
     | "lifecycle"
@@ -129,6 +132,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "jobs" ||
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
+            suite === "taskExecution" ||
             suite === "push" ||
             suite === "replacement" ||
             suite === "lifecycle" ||
@@ -361,6 +365,17 @@ export const test = base.extend<object, ConsoleWorker>({
         );
 
         const encryptionKey = randomBytes(32).toString("hex");
+        const redis =
+          suite === "taskExecution"
+            ? cleanup.use(await taskRedis())
+            : undefined;
+        if (redis) {
+          await redis.queue.pause();
+          await writeFile(
+            join(dir, "src/config/releases.json"),
+            JSON.stringify({ taskExecution: true }),
+          );
+        }
         const serviceKey = randomBytes(32).toString("hex");
         if (integrations === "release" || postgresSuite) {
           const connect = postgresSuite
@@ -405,6 +420,11 @@ export const test = base.extend<object, ConsoleWorker>({
           stdio: ["ignore", "ignore", "inherit", "ipc"],
           env: {
             NODE_ENV: "development",
+            ...(redis && {
+              REDIS_HOST: redis.connection.host,
+              REDIS_PORT: String(redis.connection.port),
+              REDIS_PASSWORD: redis.connection.password,
+            }),
             TEMP: dir,
             HOME: dir,
             USERPROFILE: dir,
@@ -461,6 +481,7 @@ export const test = base.extend<object, ConsoleWorker>({
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
         await use({
+          tasks: redis?.queue,
           webhookSecret,
           async delayCommit(commit) {
             const ready = once(child, "message");

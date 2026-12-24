@@ -1,0 +1,64 @@
+// Guest entry point. This file is never imported by management.
+import { readFile, rename, writeFile } from "node:fs/promises";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import { definition } from "./contract.js";
+import { serialize } from "./index.js";
+import { loadTaskModule } from "./modules.js";
+import { definitions } from "./task.js";
+
+const assignment = Schema.fromJsonString(
+  Schema.Struct({
+    token: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+    module: definition.fields.module,
+    exportName: definition.fields.exportName,
+    id: definition.fields.id,
+    payload: Schema.Json,
+    maxResultBytes: Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: 16000000 }),
+    ),
+  }),
+);
+
+const execute = Effect.fnUntraced(function* (input: string, output: string) {
+  // The broker supplies the assignment only after observing this boot.
+  const raw = yield* Effect.tryPromise(() => readFile(input, "utf8")).pipe(
+    Effect.retry({ times: 300, schedule: Schedule.spaced("100 millis") }),
+  );
+  const job = yield* Schema.decodeUnknownEffect(assignment)(raw);
+  const result = yield* Effect.tryPromise(async () => {
+    const entries = await loadTaskModule(job.module);
+    const value = entries.find(([name]) => name === job.exportName)?.[1];
+    if (
+      !Predicate.isObject(value) ||
+      !definitions.has(value) ||
+      value.id !== job.id ||
+      !Predicate.isFunction(value.run)
+    ) {
+      throw new Error("Task unavailable");
+    }
+    return serialize(await value.run(job.payload), job.maxResultBytes);
+  }).pipe(Effect.catch(() => Effect.succeed("")));
+  yield* Effect.tryPromise(() =>
+    writeFile(output, job.token + "\n" + result, { flag: "wx" }),
+  );
+});
+
+const [input, output] = process.argv.slice(2);
+if (input && output) {
+  await Effect.runPromise(execute(input, output));
+} else {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* execute("/run/nmt-task/assignment", "/scratch/pending");
+      yield* Effect.tryPromise(() =>
+        rename("/scratch/pending", "/scratch/result"),
+      );
+      // Keep this sandbox observable until the node confirms collection and
+      // requests shutdown. Its independent lease bounds this wait.
+      while (true) yield* Effect.sleep("1 second");
+    }),
+  );
+}

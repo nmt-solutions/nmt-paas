@@ -10,7 +10,7 @@ import {
   type ProjectServices,
 } from "@repo/database/schema";
 import { jobSettingsScope } from "./job-settings";
-import { computeExhausted } from "./resource-starts";
+import { checkStatus, computeExhausted } from "./resource-starts";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
@@ -40,6 +40,25 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
       version: releases.version,
       deadline: runs.deadline,
       state: runs.state,
+      status: sql<
+        | "queued"
+        | "starting"
+        | "running"
+        | "finishing"
+        | "recovery"
+        | "interrupted"
+        | "succeeded"
+        | "failed"
+        | "expired"
+      >`case
+        when ${runs.state}='terminal' then coalesce(${starts.execution}->>'taskOutcome','expired')
+        when ${runs.state}='queued' then 'queued'
+        when ${checkStatus.unavailable} then 'recovery'
+        when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'
+        when ${starts.execution}->>'state'='unknown' and ${starts.execution}->>'pending'='false' then 'recovery'
+        when ${starts.execution}->>'taskOutcome' is not null then 'finishing'
+        when ${checkStatus.expiredCheck} then 'recovery'
+        else 'running' end`,
       expired: inputExpired,
       expiresAt: sql<
         string | null
@@ -56,6 +75,15 @@ export function recentTaskRuns(tx: Tx, scope: Scope) {
         eq(releases.ownerId, pins.ownerId),
         eq(releases.releaseId, pins.releaseId),
         eq(releases.serviceId, runs.serviceId),
+      ),
+    )
+    .leftJoin(
+      starts,
+      and(
+        eq(starts.ownerId, runs.ownerId),
+        eq(starts.requestId, runs.runId),
+        eq(starts.serviceId, runs.serviceId),
+        eq(starts.workload, "task-attempt"),
       ),
     )
     .where(

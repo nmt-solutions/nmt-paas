@@ -151,8 +151,8 @@ console.log(run.id);
 ```
 
 The call returns the durably accepted run identity. The console shows its
-queue status and pinned version. Execution, logs and results belong to later
-stories. The handler above would return this result when executed.
+queue status and pinned version. Where [task execution](task-execution.md)
+is enabled, open **Result** after a successful run to see the handler output.
 
 ```json
 {

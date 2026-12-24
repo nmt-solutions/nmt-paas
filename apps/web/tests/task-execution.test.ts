@@ -1,0 +1,528 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { test, type TestContext } from "node:test";
+import { json } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
+import * as Effect from "effect/Effect";
+import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
+import {
+  signingKey,
+  fixtureChallenge,
+} from "../../../tests/node-credentials.mjs";
+import { testNode } from "../../../tests/preflight-fixture";
+import evidence from "../src/config/hardware-evidence.json";
+import { fixtureEvidence } from "../test/hardware-evidence";
+import { taskRedis } from "../test/task-redis";
+import { db, published } from "./task-submission-fixture";
+
+const { submitTask } = await import("../src/services/task-submission");
+const { publishTaskNotifications } =
+  await import("../src/services/task-dispatch");
+
+test("PostgreSQL rebuilds a lost intent and replaces a lost BullMQ delivery after restart", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { host, port, password } = redis.connection;
+  const worker = () =>
+    fork(new URL("./task-worker.fixture.ts", import.meta.url), [node.hostId], {
+      execArgv: ["--import", "./tests/server-only.mjs", "--import", "tsx"],
+      env: {
+        AUTH_TEST_DATABASE_URL: process.env.AUTH_TEST_DATABASE_URL,
+        REDIS_HOST: host,
+        REDIS_PORT: String(port),
+        REDIS_PASSWORD: password,
+        NODE_SIGNING_KEY: signingKey,
+        API_BASE_URL: process.env.API_BASE_URL,
+        NODE_ENV: "test",
+      },
+    });
+  async function untilReady(check: () => Promise<boolean>) {
+    for (let i = 0; i < 300; i++) {
+      if (await check()) return;
+      await delay(100);
+    }
+    assert.fail("Worker did not reach the expected state");
+  }
+  await redis.queue.pause();
+  const { ownerId, input } = await published();
+  const { id } = await Effect.runPromise(submitTask(ownerId, input));
+  await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [id]);
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const originalWorker = worker();
+  try {
+    await untilReady(async () => (await redis.queue.getWaitingCount()) === 1);
+  } finally {
+    const exited = once(originalWorker, "exit");
+    originalWorker.kill();
+    await exited;
+  }
+  const first = await redis.queue.getWaiting();
+  assert.equal(first.length, 1);
+  assert.match(first[0]!.data, /^[a-f0-9-]{36}$/);
+  await redis.queue.obliterate({ force: true });
+  await redis.queue.pause();
+  await db.query('UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1', [
+    id,
+  ]);
+  const recovered = worker();
+  try {
+    await untilReady(async () => (await redis.queue.getWaitingCount()) === 1);
+    const next = await redis.queue.getWaiting();
+    assert.notEqual(next[0]!.data, first[0]!.data);
+    await redis.queue.add("dispatch", first[0]!.data);
+    await redis.queue.add("dispatch", next[0]!.data);
+    await redis.queue.resume();
+    await untilReady(
+      async () =>
+        node.tickets.length === 1 &&
+        (await redis.queue.getActiveCount()) === 0 &&
+        (await redis.queue.getWaitingCount()) === 0,
+    );
+    await publish();
+    assert.equal(node.vms.size, 1);
+    assert.equal(node.tickets.length, 1);
+    assert.equal(
+      (await Effect.runPromise(submitTask(ownerId, input))).state,
+      "running",
+    );
+  } finally {
+    const exited = once(recovered, "exit");
+    recovered.kill();
+    await exited;
+  }
+  // The worker that knew the plaintext credential is gone. A new
+  // coordinator can collect the existing guest's output without reissuing it.
+  node.output = '{"answer":42}';
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb((execution->>'heartbeatAt')::bigint - 10500))
+     WHERE "requestId"=$1`,
+    [id],
+  );
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions());
+  const { readTaskResult } = await import("../src/services/task-result");
+  assert.equal(
+    await Effect.runPromise(readTaskResult(ownerId, id)),
+    node.output,
+  );
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 0);
+});
+
+async function machine(t: TestContext) {
+  const node = Object.assign(testNode(), {
+    output: undefined as string | undefined,
+    loseAssignment: false,
+    loseStop: false,
+    tickets: [] as { token: string; payload: unknown }[],
+  });
+  const scope = {
+    nodeId: crypto.randomUUID(),
+    hostId: randomBytes(32).toString("hex"),
+    ownerId: "operator",
+    action: "enroll",
+    challenge: crypto.randomUUID(),
+  };
+  const review = fixtureEvidence();
+  for (const profile of review.profiles)
+    profile.measurements.hostId = scope.hostId;
+  Object.assign(evidence, review);
+  await db.query(
+    `INSERT INTO "WorkloadNodes"
+    (id,"hostId","ownerId",name,"publicKey","bundleDigest",revision,action,challenge,"startedAt","finishedAt","enrolledAt",receipt)
+    VALUES ($1,$2,$3,'Private',$4,repeat('3',64),1,'enroll',$5,now(),now(),now(),$6)`,
+    [
+      scope.nodeId,
+      scope.hostId,
+      scope.ownerId,
+      node.publicKey,
+      scope.challenge,
+      node.sign(scope),
+    ],
+  );
+  const server = createServer(async (req, res) => {
+    if (fixtureChallenge(req, res)) return;
+    if (req.url?.endsWith("/node/tasks")) {
+      const { assignment } = (await json(req)) as { assignment?: string };
+      if (assignment)
+        node.tickets.push(
+          JSON.parse(Buffer.from(assignment, "base64").toString("utf8")),
+        );
+      if (node.loseAssignment && assignment) return res.destroy();
+      if (node.output !== undefined && !assignment) {
+        res.writeHead(200).end(node.tickets[0]!.token + "\n" + node.output);
+        return;
+      }
+      res.writeHead(204).end();
+      return;
+    }
+    const command = (await json(req)) as ExecutionCommand;
+    const response = node.execute(command);
+    if (node.loseStop && command.action === "stop") return res.destroy();
+    const guest = node.vms.get(command.executionId);
+    const receipt = guest
+      ? node.attest(command, {
+          state: "running",
+          stage: "ready",
+          image: command.release?.image,
+          bootId: guest.bootId,
+          credentialId: guest.credentialId,
+        })
+      : response;
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(receipt));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: signingKey,
+    API_BASE_URL: "http://127.0.0.1:" + address.port + "/api/v1",
+  });
+  t.after(async () => {
+    server.closeAllConnections();
+    server.close();
+    await db.query('UPDATE "WorkloadNodes" SET "revokedAt"=now() WHERE id=$1', [
+      scope.nodeId,
+    ]);
+  });
+  return Object.assign(node, { hostId: scope.hostId });
+}
+
+test("delayed notifications cannot claim, concurrent deliveries create one pinned VM", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published();
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask } = await import("../src/services/bounded-executions");
+  async function dispatchId() {
+    await db.query(
+      'UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1',
+      [run.id],
+    );
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const result = await db.query(
+      'SELECT "notificationId" FROM "TaskRunOutbox" WHERE "runId"=$1',
+      [run.id],
+    );
+    return result.rows[0].notificationId;
+  }
+  const stale = await dispatchId();
+  const current = await dispatchId();
+  await Effect.runPromise(dispatchTask(stale));
+  assert.equal(node.vms.size, 0);
+  await Promise.all([
+    Effect.runPromise(dispatchTask(current)),
+    Effect.runPromise(dispatchTask(current)),
+  ]);
+  assert.equal(node.vms.size, 1);
+  const [guest] = node.vms.values();
+  assert.equal(guest?.release?.id, releaseId);
+  assert.equal(guest?.requestId, run.id);
+  assert.equal(guest?.workload, "task-attempt");
+  assert.equal(guest?.release?.port, undefined);
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, input))).state,
+    "running",
+  );
+  assert.ok(guest);
+  const { openTaskGuest, submitTaskResult } =
+    await import("../src/services/task-broker");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const grant = { ...guest };
+  const { bootId, credentialId, ...command } = grant;
+  const attempt = { command, bootId, credentialId };
+  const open = (scope = attempt) => Effect.runPromise(openTaskGuest(scope));
+  await assert.rejects(
+    open({ ...attempt, command: { ...command, generation: 2 } }),
+  );
+  assert.equal(node.tickets.length, 1);
+  const ticket = node.tickets[0]!;
+  assert.deepEqual(ticket.payload, { name: "Asha" });
+  await assert.rejects(open());
+  const submit = (token: string, scope = attempt) =>
+    Effect.runPromise(
+      submitTaskResult(scope, token + '\n{"message":"Hello, Asha!"}'),
+    );
+  await assert.rejects(submit("0".repeat(64)));
+  await assert.rejects(
+    submit(ticket.token, { ...attempt, bootId: crypto.randomUUID() }),
+  );
+  await assert.rejects(
+    submit(ticket.token, {
+      ...attempt,
+      command: { ...command, generation: 2 },
+    }),
+  );
+  await assert.rejects(
+    submit(ticket.token, {
+      ...attempt,
+      command: { ...command, leaseExpiresAt: command.leaseExpiresAt + 1 },
+    }),
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      submitTaskResult(
+        attempt,
+        ticket.token + "\n" + JSON.stringify("é".repeat(500000)),
+      ),
+    ),
+  );
+  const { readTaskResult } = await import("../src/services/task-result");
+  const read = (owner = ownerId) =>
+    Effect.runPromise(readTaskResult(owner, run.id));
+  // A valid token and matching command cannot outlive the database heartbeat.
+  const saved = await db.query(
+    `SELECT execution->>'heartbeatAt' AS beat FROM "ResourceStarts" WHERE "requestId"=$1`,
+    [run.id],
+  );
+  const setHeartbeat = (ms: number) =>
+    db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb($1::bigint)) WHERE "requestId"=$2`,
+      [ms, run.id],
+    );
+  const heartbeat = Number(saved.rows[0].beat);
+  await setHeartbeat(heartbeat - 31000);
+  await assert.rejects(submit(ticket.token));
+  await setHeartbeat(heartbeat);
+  await submit(ticket.token);
+  await assert.rejects(read());
+  await assert.rejects(submit(ticket.token));
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, input))).state,
+    "terminal",
+  );
+  assert.equal(await read(), '{"message":"Hello, Asha!"}');
+  await assert.rejects(read("another-owner"));
+  await assert.rejects(
+    db.query('UPDATE "TaskResults" SET result=\'false\' WHERE "runId"=$1', [
+      run.id,
+    ]),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query('DELETE FROM "TaskResults" WHERE "runId"=$1', [run.id]),
+    /retention/,
+  );
+  const usage = await db.query(
+    `SELECT "usedMilliCuMs"::bigint AS charged,(execution->>'runningMs')::bigint*500 AS expected
+    FROM "MonthlyComputeGrants" JOIN "ResourceStarts" USING ("ownerId")
+    WHERE "requestId"=$1`,
+    [run.id],
+  );
+  assert.ok(Number(usage.rows[0].charged) > 0);
+  assert.equal(usage.rows[0].charged, usage.rows[0].expected);
+  await assert.rejects(submit(ticket.token));
+});
+
+test("the absolute deadline expires queued work even with no outbox and no capacity", async () => {
+  await using redis = await taskRedis();
+  const { ownerId, input } = await published();
+  const original = await Effect.runPromise(submitTask(ownerId, input));
+  const id = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO "TaskReleasePins" ("ownerId","runId","releaseId","taskId","origin",hardware)
+    SELECT "ownerId",$1,"releaseId","taskId","origin",hardware FROM "TaskReleasePins" WHERE "runId"=$2`,
+    [id, original.id],
+  );
+  await db.query(
+    `INSERT INTO "TaskRuns" ("ownerId","runId","projectId","environmentId","serviceId","keyHash",fingerprint,"rootRunId",depth,
+    payload,"payloadBytes","retentionDays","acceptedAt",deadline)
+    SELECT "ownerId",$1,"projectId","environmentId","serviceId",repeat('a',64),fingerprint,$1,0,payload,"payloadBytes",7,
+    now()-interval '8 days',now()-interval '1 day' FROM "TaskRuns" WHERE "runId"=$2`,
+    [id, original.id],
+  );
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const expired = await db.query(
+    `SELECT state,(SELECT count(*)::int FROM "TaskRunOutbox" WHERE "runId"=$1) intents
+    FROM "TaskRuns" WHERE "runId"=$1`,
+    [id],
+  );
+  assert.deepEqual(expired.rows, [{ state: "terminal", intents: 0 }]);
+});
+
+test("a hold, exhausted allowance and busy Free slot keep accepted runs queued without an attempt", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published();
+  const first = await Effect.runPromise(submitTask(ownerId, input));
+  const other = await published(ownerId);
+  const second = await Effect.runPromise(submitTask(ownerId, other.input));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const dispatch = async (id: string) => {
+    await db.query(
+      'UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1',
+      [id],
+    );
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const { rows } = await db.query(
+      'SELECT "notificationId" FROM "TaskRunOutbox" WHERE "runId"=$1',
+      [id],
+    );
+    await Effect.runPromise(dispatchTask(rows[0].notificationId));
+  };
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"hold"}}'::jsonb WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await dispatch(first.id);
+  await db.query(
+    `UPDATE "ResourceStarts" SET release=release-'compatibilityHold', execution=execution-'cleanupReceipt' WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await dispatch(first.id);
+  assert.equal(node.vms.size, 0);
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=execution||'{"cleanupReceipt":"fixture"}'::jsonb WHERE "requestId"=$1`,
+    [releaseId],
+  );
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await dispatch(first.id);
+  assert.equal(node.vms.size, 0);
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  node.loseAssignment = true;
+  await dispatch(first.id);
+  assert.equal(node.tickets.length, 1);
+  await dispatch(second.id);
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, other.input))).state,
+    "queued",
+  );
+  node.loseStop = true;
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+  await dispatch(second.id);
+  assert.equal(node.tickets.length, 1);
+  const attempts = await db.query(
+    `SELECT state FROM "ResourceStarts" WHERE "ownerId"=$1 AND workload='task-attempt'`,
+    [ownerId],
+  );
+  assert.deepEqual(attempts.rows, [{ state: "recovery" }]);
+  node.loseStop = false;
+  node.loseAssignment = false;
+  await Effect.runPromise(reconcileExecutions());
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const [run] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  assert.equal(run?.status, "interrupted");
+  await dispatch(second.id);
+  assert.equal(node.tickets.length, 2);
+  const [active] = node.vms.values();
+  assert.equal(active?.requestId, second.id);
+});
+
+test("expired terminal data is collected without losing the accepted key or code pin", async () => {
+  await using redis = await taskRedis();
+  const { ownerId, input } = await published();
+  // Backdate a single disposable acceptance. Retention guards stay enabled.
+  await db.query(
+    `ALTER TABLE "TaskRuns" ALTER COLUMN "acceptedAt" SET DEFAULT now()-interval '45 days'`,
+  );
+  const run = await Effect.runPromise(submitTask(ownerId, input)).finally(() =>
+    db.query(
+      `ALTER TABLE "TaskRuns" ALTER COLUMN "acceptedAt" SET DEFAULT statement_timestamp()`,
+    ),
+  );
+  await db.query(
+    `INSERT INTO "TaskResults" ("ownerId","runId","executionId",generation,result) VALUES ($1,$2,gen_random_uuid(),1,'42')`,
+    [ownerId, run.id],
+  );
+  await db.query(
+    `UPDATE "TaskRuns" SET state='terminal',"terminalAt"=now()-interval '8 days' WHERE "runId"=$1`,
+    [run.id],
+  );
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const remaining = await db.query(
+    `SELECT payload,result FROM "TaskRuns" LEFT JOIN "TaskResults" USING ("ownerId","runId") WHERE "runId"=$1`,
+    [run.id],
+  );
+  assert.deepEqual(remaining.rows, [{ payload: null, result: null }]);
+  assert.deepEqual(await Effect.runPromise(submitTask(ownerId, input)), {
+    ...run,
+    state: "terminal",
+    expired: true,
+  });
+});
+
+test("a changed source binding revokes active authority before the next task exchange", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { rows } = await db.query(
+    'SELECT "notificationId" FROM "TaskRunOutbox" WHERE "runId"=$1',
+    [run.id],
+  );
+  await Effect.runPromise(dispatchTask(rows[0].notificationId));
+  assert.equal(node.tickets.length, 1);
+  await db.query(
+    `UPDATE "ProjectServices" SET source=source||'{"branch":"other"}'::jsonb WHERE id=$1`,
+    [input.serviceId],
+  );
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb((execution->>'heartbeatAt')::bigint - 10500))
+    WHERE "requestId"=$1`,
+    [run.id],
+  );
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 1);
+  const stopped = await db.query(
+    `SELECT r.state,t.result FROM "TaskRuns" r LEFT JOIN "TaskResults" t USING ("ownerId","runId") WHERE r."runId"=$1`,
+    [run.id],
+  );
+  assert.deepEqual(stopped.rows, [{ state: "terminal", result: null }]);
+});
+
+test("a short attempt collects a handler failure before the regular heartbeat", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  node.output = "";
+  const { ownerId, input } = await published(undefined, 256000, undefined, 9);
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { rows } = await db.query(
+    'SELECT "notificationId" FROM "TaskRunOutbox" WHERE "runId"=$1',
+    [run.id],
+  );
+  await Effect.runPromise(dispatchTask(rows[0].notificationId));
+  assert.equal(node.tickets.length, 1);
+  await delay(2200);
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions());
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const [outcome] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  assert.equal(outcome?.status, "failed");
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 1);
+});

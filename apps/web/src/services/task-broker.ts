@@ -1,0 +1,277 @@
+import "server-only";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import * as Effect from "effect/Effect";
+import { serialize } from "@nmt/jobs";
+import {
+  buildGrant,
+  taskExchange,
+  type ExecutionCommand,
+} from "@repo/api-sdk/node-execution";
+import { database } from "@repo/database";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  ResourceStarts as starts,
+  TaskRuns as runs,
+  TaskResults,
+} from "@repo/database/schema";
+import { lockAccountPlan } from "./account";
+import { verifyBudget } from "./bounded-executions";
+import { catalog, planTerms } from "./platform-catalog";
+import { ProjectUnavailable } from "./project-definitions";
+import { RuntimeEvidence } from "./service-hardware";
+import { taskKey, tasksEnabled, requirePublishedBuild } from "./task-attempt";
+import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
+
+type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+export type TaskGuest = {
+  command: ExecutionCommand;
+  bootId: string;
+  credentialId: string;
+};
+
+function verifier(token: string) {
+  return createHash("sha256").update(token).digest();
+}
+
+// Only the reviewed private machine broker can supply a signed VM identity.
+// Neither the console nor the submission API accepts a guest credential.
+async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
+  const { command, bootId, credentialId } = guest;
+  const {
+    ownerId,
+    projectId,
+    environmentId,
+    serviceId,
+    requestId: runId,
+  } = command;
+  if (!tasksEnabled || command.workload !== "task-attempt" || !command.release)
+    throw new ProjectUnavailable();
+  const target = { ownerId, projectId, environmentId, serviceId, runId };
+  const pin = await Effect.runPromise(readTaskRelease(tx, target));
+  const { plan } = await lockAccountPlan(tx, ownerId);
+  const [run] = await tx
+    .select()
+    .from(runs)
+    .where(
+      and(
+        taskKey(ownerId, runId),
+        eq(runs.serviceId, serviceId),
+        eq(runs.projectId, projectId),
+        eq(runs.environmentId, environmentId),
+        eq(runs.state, "running"),
+      ),
+    )
+    .for("update");
+  const key = and(
+    eq(starts.ownerId, ownerId),
+    eq(starts.requestId, runId),
+    eq(starts.nodeId, command.nodeId),
+    eq(starts.serviceId, serviceId),
+    eq(starts.environmentId, environmentId),
+    eq(starts.projectId, projectId),
+    eq(starts.state, "recovery"),
+    eq(starts.workload, "task-attempt"),
+  );
+  const [request] = await tx.select().from(starts).where(key).for("update");
+  const execution = request?.execution;
+  if (
+    !pin ||
+    !run?.payload ||
+    !request ||
+    request.plan !== plan ||
+    pin.releaseId !== command.release.id ||
+    pin.image !== command.release.image ||
+    !isDeepStrictEqual(request.hardware, pin.task.hardware) ||
+    !execution?.heartbeatAt ||
+    execution.pending ||
+    execution.stopRequested ||
+    execution.state !== "running" ||
+    execution.taskOutcome ||
+    execution.executionId !== command.executionId ||
+    execution.generation !== command.generation ||
+    execution.volumeId !== command.volumeId ||
+    execution.issuedAt !== command.issuedAt ||
+    execution.expiresAt !== command.expiresAt ||
+    execution.sequence !== command.sequence ||
+    execution.operationId !== command.operationId ||
+    execution.leaseExpiresAt !== command.leaseExpiresAt ||
+    execution.leaseIssuedAt !== command.leaseIssuedAt ||
+    execution.bootId !== bootId ||
+    execution.credentialId !== credentialId ||
+    execution.taskGrant !== buildGrant(command)
+  )
+    throw new ProjectUnavailable();
+  await Effect.runPromise(
+    pinTaskRelease(tx, { ...target, taskId: pin.task.id, origin: pin.origin }),
+  );
+  const end = Math.min(
+    run.deadline.getTime(),
+    execution.expiresAt,
+    execution.leaseExpiresAt,
+  );
+  const freshUntil = Math.min(
+    end,
+    execution.heartbeatAt +
+      catalog.executionDefaults.leaseRenewalSeconds * 1000,
+  );
+  const budget = await verifyBudget(
+    tx,
+    request,
+    evidence,
+    request.hardware.milliCu * (end - execution.issuedAt),
+  );
+  const guard = and(
+    key,
+    budget,
+    sql`clock_timestamp() < to_timestamp(${freshUntil}::double precision /1000)`,
+  );
+  return {
+    guard,
+    execution,
+    pin,
+    run,
+    maxResultBytes: Math.min(
+      pin.maxResultBytes,
+      planTerms(plan).maxResultBytes,
+    ),
+  };
+}
+
+export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
+  guest: TaskGuest,
+) {
+  const evidence = yield* RuntimeEvidence;
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const { execution, guard, run, pin, maxResultBytes } = await authorize(
+          tx,
+          guest,
+          evidence,
+        );
+        if (
+          guest.command.action !== "start" ||
+          execution.taskVerifier ||
+          pin.held
+        )
+          throw new ProjectUnavailable();
+        await requirePublishedBuild(tx, run, pin);
+        const token = randomBytes(32).toString("hex");
+        const [saved] = await tx
+          .update(starts)
+          .set({
+            execution: {
+              ...execution,
+              taskVerifier: verifier(token).toString("hex"),
+            },
+          })
+          .where(guard)
+          .returning({ id: starts.requestId });
+        if (!saved) throw new ProjectUnavailable();
+        const { id, module, exportName } = pin.task;
+        return {
+          token,
+          id,
+          module,
+          exportName,
+          maxResultBytes,
+          payload: JSON.parse(run.payload!) as unknown,
+        };
+      }),
+    catch: () => new ProjectUnavailable(),
+  });
+});
+
+// The guest writes a single line credential followed by compact JSON. Empty
+// output after the newline denotes handler failure. Never retain diagnostics.
+export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
+  guest: TaskGuest,
+  output: string,
+) {
+  const evidence = yield* RuntimeEvidence;
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const { execution, guard, run, maxResultBytes } = await authorize(
+          tx,
+          guest,
+          evidence,
+        );
+        const token = output.slice(0, 64);
+        if (
+          !execution.taskVerifier ||
+          output[64] !== "\n" ||
+          !timingSafeEqual(
+            verifier(token),
+            Buffer.from(execution.taskVerifier, "hex"),
+          )
+        )
+          throw new ProjectUnavailable();
+        const result = output.slice(65);
+        if (result) {
+          if (
+            Buffer.byteLength(result) > maxResultBytes ||
+            serialize(JSON.parse(result), maxResultBytes) !== result
+          )
+            throw new ProjectUnavailable();
+          await tx.insert(TaskResults).values({
+            ownerId: run.ownerId,
+            runId: run.runId,
+            executionId: execution.executionId,
+            generation: execution.generation,
+            result,
+          });
+        }
+        const [saved] = await tx
+          .update(starts)
+          .set({
+            execution: {
+              ...execution,
+              taskOutcome: result ? "succeeded" : "failed",
+              taskVerifier: undefined,
+            },
+          })
+          .where(guard)
+          .returning({ id: starts.requestId });
+        if (!saved) throw new ProjectUnavailable();
+      }),
+    catch: () => new ProjectUnavailable(),
+  });
+});
+
+export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
+  guest: TaskGuest,
+) {
+  const { command } = guest;
+  const exchange = Effect.gen(function* () {
+    const assignment =
+      command.action === "start" ? yield* openTaskGuest(guest) : undefined;
+    const output = yield* taskExchange(guest, assignment);
+    if (output !== undefined) yield* submitTaskResult(guest, output);
+  });
+  // A missing assignment reply can mean the handler already ran. Withdraw
+  // this generation and let reconciliation stop it without sending it again.
+  yield* exchange.pipe(
+    Effect.catch(() =>
+      Effect.tryPromise({
+        try: () =>
+          database
+            .update(starts)
+            .set({
+              execution: sql`jsonb_set(${starts.execution} - 'taskVerifier','{state}','"unknown"')`,
+            })
+            .where(
+              and(
+                eq(starts.ownerId, command.ownerId),
+                eq(starts.requestId, command.requestId),
+                eq(starts.state, "recovery"),
+                sql`${starts.execution}->>'taskGrant'=${buildGrant(command)}
+        and ${starts.execution}->>'taskOutcome' is null`,
+              ),
+            ),
+        catch: () => new ProjectUnavailable(),
+      }),
+    ),
+  );
+});

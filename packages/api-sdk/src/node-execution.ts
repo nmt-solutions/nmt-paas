@@ -261,6 +261,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
       (scope.postgres && payload)
     )
       return null;
+    const task = scope.workload === "task-attempt" && !!payload;
     const serviceImage = scope.postgres?.image ?? payload?.image;
     if (
       payload &&
@@ -269,11 +270,16 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
           payload.slot !== undefined ||
           payload.port !== undefined ||
           payload.id !== scope.requestId
-        : !payload.image ||
-          (scope.action === "start" && !payload.slot) ||
-          payload.port === undefined ||
-          payload.id === scope.requestId ||
-          (scope.workload !== "frontend" && scope.workload !== "backend"))
+        : task
+          ? !payload.image ||
+            payload.port !== undefined ||
+            payload.slot !== undefined ||
+            payload.id === scope.requestId
+          : !payload.image ||
+            (scope.action === "start" && !payload.slot) ||
+            payload.port === undefined ||
+            payload.id === scope.requestId ||
+            (scope.workload !== "frontend" && scope.workload !== "backend"))
     )
       return null;
     const initialService =
@@ -322,7 +328,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
         const limit =
           Math.min(scope.expiresAt, scope.leaseExpiresAt) - scope.issuedAt;
         if (
-          result.retainedVolumeId !== scope.volumeId ||
+          result.retainedVolumeId !== (task ? undefined : scope.volumeId) ||
           result.runningMs === undefined ||
           result.runningMs > limit
         )
@@ -355,7 +361,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
           return null;
       } else if (quota) return null;
       if (serviceImage) {
-        if (result.stage !== "starting" && result.stage !== "ready")
+        if (result.stage !== "ready" && (task || result.stage !== "starting"))
           return null;
       } else if (payload) {
         if (
@@ -411,4 +417,55 @@ export const requestExecution = Effect.fnUntraced(function* (
 ) {
   const proof = yield* requestExecutionProof(input, publicKey);
   return proof?.observation ?? null;
+});
+
+// The signed control receipt contains no payload or secret. Transfer bytes
+// only over the private tunnel after verifying the task VM's signed identity.
+export const taskExchange = Effect.fn("taskExchange")(function* (
+  guest: { command: ExecutionCommand; bootId: string; credentialId: string },
+  assignment?: unknown,
+) {
+  const scope = yield* Schema.decodeUnknownEffect(Command)(
+    guest.command,
+    strict,
+  );
+  const bootId = yield* Schema.decodeUnknownEffect(uuid)(guest.bootId);
+  const credentialId = yield* Schema.decodeUnknownEffect(hex)(
+    guest.credentialId,
+  );
+  const invalid = new Error("Task channel unavailable");
+  if (
+    scope.workload !== "task-attempt" ||
+    !scope.release?.image ||
+    scope.release.port ||
+    scope.release.slot ||
+    scope.action === "stop" ||
+    (assignment !== undefined) !== (scope.action === "start")
+  )
+    return yield* Effect.fail(invalid);
+  const response = yield* Effect.tryPromise({
+    try: async (signal) =>
+      axios.request<Buffer>({
+        ...(await nodePost("/node/tasks", {
+          scope,
+          bootId,
+          credentialId,
+          ...(assignment !== undefined && {
+            assignment: Buffer.from(JSON.stringify(assignment)).toString(
+              "base64",
+            ),
+          }),
+        })),
+        signal,
+        responseType: "arraybuffer",
+        maxBodyLength: 5500000,
+        maxContentLength: 16000065,
+      }),
+    catch: () => invalid,
+  });
+  if (response.status === 204) return;
+  if (response.status !== 200) return yield* Effect.fail(invalid);
+  return yield* Effect.try(() =>
+    new TextDecoder("utf-8", { fatal: true }).decode(response.data),
+  );
 });

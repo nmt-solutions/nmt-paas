@@ -1,0 +1,155 @@
+import "server-only";
+import { Queue, Worker } from "bullmq";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import { database } from "@repo/database";
+import { sql } from "@repo/database/drizzle-orm";
+import { dispatchTask } from "./bounded-executions";
+import { DefinitionUnavailable } from "./project-definitions";
+import { tasksEnabled } from "./task-attempt";
+
+// Never couple a PostgreSQL transaction to a Redis connection. A crash before
+// or after addBulk has the same recovery path. Replacing the notification
+// fences delayed deliveries even if Redis lost every job and event.
+export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
+  function* (queue: Queue) {
+    const batch = yield* Effect.tryPromise({
+      try: () =>
+        database.transaction(async (tx) => {
+          // Expire the two customer values together. The acceptance row, key
+          // and release pin have a separate, longer lifetime.
+          await tx.execute(sql`
+          WITH expired AS (
+            SELECT r."ownerId",r."runId" FROM "TaskRuns" r
+            LEFT JOIN "TaskResults" t USING ("ownerId","runId")
+            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t.result IS NOT NULL)
+              AND r."terminalAt" + r."retentionDays" * interval '24 hours' <= clock_timestamp()
+            ORDER BY r."terminalAt" LIMIT 100 FOR UPDATE OF r SKIP LOCKED
+          ), collected AS (
+            DELETE FROM "TaskResults" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
+          )
+          UPDATE "TaskRuns" SET payload=NULL WHERE ("ownerId","runId") IN (SELECT * FROM expired)
+        `);
+          // Absolute time continues through holds, capacity waits and Redis
+          // outages. Expiry needs neither an assignment nor an attempt.
+          await tx.execute(sql`
+          UPDATE "TaskRuns" SET state='terminal',"terminalAt"=clock_timestamp()
+          WHERE ("ownerId","runId") IN (
+            SELECT "ownerId","runId" FROM "TaskRuns"
+            WHERE state='queued' AND deadline<=clock_timestamp()
+            ORDER BY deadline LIMIT 100 FOR UPDATE SKIP LOCKED
+          )
+        `);
+          await tx.execute(sql`
+          DELETE FROM "TaskRunOutbox" o USING "TaskRuns" r
+          WHERE r."ownerId"=o."ownerId" AND r."runId"=o."runId" AND r.state<>'queued'
+        `);
+          await tx.execute(sql`
+          INSERT INTO "TaskRunOutbox" ("ownerId","runId")
+          SELECT "ownerId","runId" FROM "TaskRuns" r
+          WHERE state='queued' AND deadline>clock_timestamp() AND NOT EXISTS (
+            SELECT 1 FROM "TaskRunOutbox" o WHERE o."ownerId"=r."ownerId" AND o."runId"=r."runId"
+          )
+          ORDER BY "acceptedAt" LIMIT 100 ON CONFLICT DO NOTHING
+        `);
+          const result = await tx.execute<{ id: string; runId: string }>(sql`
+          UPDATE "TaskRunOutbox" SET "notificationId"=gen_random_uuid(),
+            "dueAt"=clock_timestamp()+interval '30 seconds'
+          WHERE ("ownerId","runId") IN (
+            SELECT o."ownerId",o."runId" FROM "TaskRunOutbox" o
+            JOIN "TaskRuns" r USING ("ownerId","runId")
+            WHERE r.state='queued' AND r.deadline>clock_timestamp() AND o."dueAt" <= clock_timestamp()
+            ORDER BY o."dueAt" LIMIT 100 FOR UPDATE OF o SKIP LOCKED
+          ) RETURNING "notificationId" AS id,"runId"
+        `);
+          return result.rows;
+        }),
+      catch: () => new DefinitionUnavailable(),
+    });
+    if (!batch.length) return;
+    // Bound even the initial Redis handshake. Database expiry and recovery
+    // must keep progressing during an outage. Late adds carry stale IDs.
+    yield* Effect.tryPromise({
+      try: () =>
+        queue.addBulk(
+          batch.map(({ id, runId }) => ({
+            name: "dispatch",
+            data: id,
+            opts: { jobId: runId, removeOnComplete: true, removeOnFail: true },
+          })),
+        ),
+      catch: () => new DefinitionUnavailable(),
+    }).pipe(Effect.timeout("3 seconds"));
+  },
+);
+
+const redisConnection = Schema.Struct({
+  REDIS_HOST: Schema.NonEmptyString,
+  REDIS_PORT: Schema.NumberFromString.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 1, maximum: 65535 }),
+  ),
+  REDIS_PASSWORD: Schema.NonEmptyString,
+});
+const unavailable = () =>
+  console.warn("Task delivery is unavailable. Queued runs are saved.");
+
+export const taskWorker = Effect.fn("taskWorker")(function* () {
+  if (!tasksEnabled) return;
+  const config = yield* Schema.decodeUnknownEffect(redisConnection)(
+    process.env,
+  );
+  const connection = {
+    host: config.REDIS_HOST,
+    port: config.REDIS_PORT,
+    password: config.REDIS_PASSWORD,
+  };
+  const queue = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      new Queue("task-runs", {
+        connection: {
+          ...connection,
+          maxRetriesPerRequest: 1,
+          connectTimeout: 1000,
+          commandTimeout: 1500,
+        },
+      }).on("error", unavailable),
+    ),
+    (queue) => Effect.promise(() => queue.close()),
+  );
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      new Worker(
+        "task-runs",
+        async (job) => {
+          if (job.name === "dispatch") {
+            await Effect.runPromise(dispatchTask(job.data));
+          }
+        },
+        { connection, concurrency: 4 },
+      ).on("error", unavailable),
+    ),
+    (worker) => Effect.promise(() => worker.close()),
+  );
+  while (true) {
+    yield* publishTaskNotifications(queue).pipe(
+      Effect.catch(() => Effect.sync(unavailable)),
+    );
+    yield* Effect.sleep("1 second");
+  }
+}, Effect.scoped);
+
+const runtime = globalThis as typeof globalThis & {
+  taskWorkerStarted?: boolean;
+};
+export function startTaskWorker() {
+  if (!tasksEnabled || runtime.taskWorkerStarted) return;
+  runtime.taskWorkerStarted = true;
+  const worker = Effect.runFork(
+    taskWorker().pipe(Effect.catch(() => Effect.sync(unavailable))),
+  );
+  const stop = () => Effect.runFork(Fiber.interrupt(worker));
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}

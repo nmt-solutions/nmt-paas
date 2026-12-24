@@ -1,5 +1,6 @@
 {
   "enabled": false,
+  "taskExecution": false,
   "publisherPublicKey": "",
   "sourcePublicKey": "",
   "passed": []

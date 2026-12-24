@@ -1,8 +1,9 @@
 import { generateKeyPairSync, randomUUID } from "node:crypto";
-import { fork, type ChildProcess } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { resolve } from "node:path";
-import { readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import type { ProductionLookup } from "../../src/services/hosted-ingress";
@@ -45,7 +46,10 @@ type Reply = {
 export function releaseFixture(node: ReturnType<typeof testNode>) {
   const client = generateKeyPairSync("ed25519");
   const images = new Map<string, Buffer>();
+  const outputs = new Map<string, Buffer>();
+  const assigned = new Set<string>();
   const completed = new Map<string, Reply>();
+  const sources = new Map<string, Record<string, string>>();
   let manager: ChildProcess;
   let directory: string;
   let digest = "";
@@ -130,6 +134,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       };
     },
     async context(input: object) {
+      if ("release" in input)
+        sources.set((input.release as { id: string }).id, { ...this.files });
       const { signature } = await request({
         context: input,
         files: this.files,
@@ -138,6 +144,69 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       return signature ? { signature } : null;
     },
     productionTarget,
+    assigned,
+    async taskChannel({
+      scope,
+      bootId,
+      credentialId,
+      assignment,
+    }: {
+      scope: ExecutionCommand;
+      bootId: string;
+      credentialId: string;
+      assignment?: string;
+    }) {
+      const guest = node.vms.get(scope.executionId);
+      if (
+        !guest ||
+        guest.bootId !== bootId ||
+        guest.credentialId !== credentialId ||
+        !guest.release ||
+        guest.requestId !== scope.requestId ||
+        guest.generation !== scope.generation
+      )
+        throw new Error("Stale task");
+      if (!assignment) return outputs.get(guest.executionId);
+      if (assigned.has(guest.executionId))
+        throw new Error("Repeated assignment");
+      assigned.add(guest.executionId);
+      const root = join(directory, "guest-" + guest.executionId);
+      const sdk = resolve("../../packages/jobs");
+      const modules = resolve("../../node_modules");
+      const input = Buffer.from(assignment, "base64");
+      const job = JSON.parse(input.toString("utf8"));
+      const source = sources.get(guest.release.id)?.[job.module];
+      if (!source || job.module !== "tasks/greet.ts")
+        throw new Error("Missing fixture task");
+      try {
+        await mkdir(join(root, "tasks"), { recursive: true });
+        await writeFile(join(root, job.module), source);
+        await writeFile(join(root, "input"), input);
+        const output = join(root, "output");
+        await promisify(execFile)(
+          process.execPath,
+          [
+            "--permission",
+            "--allow-fs-read=" + root,
+            "--allow-fs-read=" + sdk,
+            "--allow-fs-read=" + modules,
+            "--allow-fs-write=" + output,
+            join(sdk, "dist/execute.js"),
+            "input",
+            "output",
+          ],
+          {
+            cwd: root,
+            env: { NODE_ENV: "test" },
+            timeout: 10000,
+            windowsHide: true,
+          },
+        );
+        outputs.set(scope.executionId, await readFile(output));
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
     async taskRelease(operation: PinOperation) {
       const reply = await request({ operation });
       if (reply.failure) throw new Error(reply.failure);
@@ -178,7 +247,10 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     async execute(scope: ExecutionCommand) {
       const release = scope.release!;
       const id = scope.executionId;
-      if (scope.action === "stop") return node.execute(scope);
+      if (scope.action === "stop") {
+        outputs.delete(id);
+        return node.execute(scope);
+      }
       if (scope.workload === "build") {
         if (scope.action === "start") {
           const result = await request({

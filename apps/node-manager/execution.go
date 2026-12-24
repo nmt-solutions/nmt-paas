@@ -96,6 +96,10 @@ const serviceStopGrace = 30 * time.Second
 const cleanupTimeout = 30 * time.Second
 
 func (cmd executionCommand) isService() bool {
+	return cmd.metered() && cmd.Workload != "task-attempt"
+}
+
+func (cmd executionCommand) metered() bool {
 	return cmd.Postgres != nil || (cmd.Release != nil && cmd.Release.Image != "")
 }
 
@@ -107,7 +111,7 @@ func (cmd executionCommand) stopGrace() time.Duration {
 }
 
 func (cmd executionCommand) commandTimeout() time.Duration {
-	if cmd.Action == "stop" && cmd.isService() {
+	if cmd.Action == "stop" && cmd.metered() {
 		return cmd.stopGrace() + cleanupTimeout
 	}
 	return cleanupTimeout

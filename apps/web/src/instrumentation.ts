@@ -11,6 +11,8 @@ export async function register() {
       const { startCapacityRecovery } =
         await import("./services/capacity-recovery");
       startCapacityRecovery();
+      const { startTaskWorker } = await import("./services/task-dispatch");
+      startTaskWorker();
     }
   }
 }

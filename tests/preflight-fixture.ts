@@ -79,7 +79,8 @@ export function testNode() {
             cleaned: true,
             runningMs: durations.get(id),
             retainedVolumeId:
-              scope.postgres || scope.release?.image
+              scope.postgres ||
+              (scope.release?.image && scope.workload !== "task-attempt")
                 ? scope.volumeId
                 : undefined,
           };

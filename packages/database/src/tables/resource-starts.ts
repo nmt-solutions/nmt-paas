@@ -133,6 +133,9 @@ export type Execution = {
     | "superseded"
     | "cancelled";
   buildGrant?: string;
+  taskGrant?: string;
+  taskVerifier?: string;
+  taskOutcome?: "succeeded" | "failed" | "interrupted";
   stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";
   publication?: {
     image: string;
