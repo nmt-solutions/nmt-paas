@@ -58,6 +58,25 @@ type TimelineEntry = Pick<Attempt, "number" | "outcome" | "decision"> & {
   resumeAt: string | null;
 };
 
+// A run can wait 10,000 times. Page by immutable attempt number so a new
+// execution cannot shift older entries or load their JSON into the stream.
+export function taskHistory(before?: number) {
+  const end = before ?? sql`${attempts.number} + 1`;
+  // Drizzle drops column qualifiers in a single-table projection. Explicit
+  // outer references keep the page correlated even without the list joins.
+  return sql<TimelineEntry[]>`coalesce((
+    select json_agg(json_build_object(
+      'number', a.number, 'startedAt', a."startedAt", 'finishedAt', a."finishedAt",
+      'outcome', a.outcome, 'decision', a.decision, 'retryAt', a."retryAt",
+      'resumeAt', c."resumeAt"
+    ) order by a.number) from "TaskAttempts" a
+    left join "TaskCheckpoints" c using ("ownerId","runId",number)
+    where a."ownerId"="TaskRuns"."ownerId" and a."runId"="TaskRuns"."runId"
+      and a."hookNumber" is null
+      and a.number >= (${end})::integer - 12 and a.number < (${end})::integer
+  ), '[]'::json)`;
+}
+
 export function serviceSchedules(tx: Tx, scope: Scope) {
   return tx
     .select({
@@ -79,7 +98,11 @@ export function serviceSchedules(tx: Tx, scope: Scope) {
     .orderBy(schedules.createdAt, schedules.id);
 }
 
-export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
+export function recentTaskRuns(
+  tx: Tx,
+  scope: Scope,
+  { before, runId }: { before?: string; runId?: string } = {},
+) {
   const confirmationMs =
     catalog.executionDefaults.hardKillConfirmationTimeoutSeconds * 1000;
   // The next outbox sweep may be delayed. Use one instant for both the
@@ -163,19 +186,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         when ${runs.state}='queued' and ${beforeDeadline} then
           ${hold}
         end`,
-      // A run can wait 10,000 times. Bound the polling response and load
-      // customer progress separately, only when the owner asks for it.
-      attempts: sql<TimelineEntry[]>`coalesce((
-        select json_agg(json_build_object(
-          'number', a.number, 'startedAt', a."startedAt", 'finishedAt', a."finishedAt",
-          'outcome', a.outcome, 'decision', a.decision, 'retryAt', a."retryAt",
-          'resumeAt', c."resumeAt"
-        ) order by a.number) from "TaskAttempts" a
-        left join "TaskCheckpoints" c using ("ownerId","runId",number)
-        where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
-          and a."hookNumber" is null
-          and a.number > ${attempts.number} - 12
-      ), '[]'::json)`,
+      attempts: taskHistory(),
       status: sql<
         | "queued"
         | "waiting"
@@ -268,6 +279,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         eq(runs.projectId, scope.projectId),
         eq(runs.environmentId, scope.environmentId),
         eq(runs.serviceId, scope.serviceId),
+        runId ? eq(runs.runId, runId) : undefined,
         // Page by the immutable database ordering. New submissions should
         // never push the selected run off a page during cancellation.
         before

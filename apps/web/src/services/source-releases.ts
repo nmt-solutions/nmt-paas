@@ -1274,8 +1274,16 @@ async function jobBuilds(
 
 // Use the live declaration, including an API awaiting its first release.
 // Historical reasons on a hold can outlive the link that caused them.
-function jobCompatibility(
-  build: Start,
+export function jobCompatibility(
+  build: Pick<
+    Start,
+    | "ownerId"
+    | "projectId"
+    | "environmentId"
+    | "serviceId"
+    | "requestId"
+    | "release"
+  >,
   job: Service,
   api: Awaited<ReturnType<typeof jobApi>>,
 ) {

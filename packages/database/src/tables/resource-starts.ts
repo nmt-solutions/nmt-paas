@@ -496,6 +496,18 @@ export const TaskReleasePins = pgTable(
     releaseId: uuid().notNull(),
     taskId: text().notNull(),
     origin: jsonb().$type<TaskOrigin>().notNull(),
+    // Null predates dependency snapshots. A later review cannot reconstruct
+    // the production version that was linked when this run was accepted.
+    apiAtAcceptance: jsonb().$type<
+      | { linked: false }
+      | {
+          linked: true;
+          backendId: string;
+          name: string;
+          releaseId: string | null;
+          commit?: string;
+        }
+    >(),
     hardware: jsonb().$type<ServiceHardware>().notNull(),
     hookHardware: jsonb().$type<ServiceHardware>(),
   },

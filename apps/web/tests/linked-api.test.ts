@@ -112,6 +112,7 @@ test("a job binds the production version on declaration and again at publication
     { _tag: "ReviewChanged" },
   );
   const linked = (await status()).api!;
+  const accepted = await Effect.runPromise(submitTask(ownerId, job.input));
   const next = await stageJobRelease(job);
   const second = await production(2);
   await assert.rejects(
@@ -121,6 +122,17 @@ test("a job binds the production version on declaration and again at publication
     { _tag: "ReviewChanged" },
   );
   await next.publish();
+  const { inspectTaskRun } = await import("../src/services/task-result");
+  const detail = await Effect.runPromise(inspectTaskRun(ownerId, accepted.id));
+  assert.equal(detail.releaseId, releaseId);
+  assert.deepEqual(detail.apiAtAcceptance, {
+    linked: true,
+    backendId,
+    name: "Ledger",
+    releaseId: first,
+    commit: "a".repeat(40),
+  });
+  assert.equal(detail.compatibility?.linked?.target.releaseId, second);
   const history = await Effect.runPromise(jobHistory(ownerId, target));
   assert.deepEqual(
     history.map((row) => [row.releaseId, row.apiDependencies]),

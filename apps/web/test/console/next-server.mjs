@@ -45,5 +45,22 @@ process.on("disconnect", async () => {
 });
 
 await app.prepare();
+// Chromium can keep an existing EventSource open in offline emulation.
+// Cut the real response socket without disturbing other console traffic.
+const runStreams = new Map();
+server.on("request", (request, response) => {
+  if (!request.url?.startsWith("/api/jobs/runs/")) return;
+  const path = request.url;
+  runStreams.set(path, response);
+  response.once("close", () => {
+    if (runStreams.get(path) === response) runStreams.delete(path);
+  });
+});
+process.on("message", ({ disconnectRun }) => {
+  if (!disconnectRun) return;
+  const response = runStreams.get("/api/jobs/runs/" + disconnectRun);
+  response?.destroy();
+  process.send(Boolean(response));
+});
 server.on("request", app.getRequestHandler());
 process.send(origin);

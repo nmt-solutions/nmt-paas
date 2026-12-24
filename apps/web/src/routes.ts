@@ -86,6 +86,14 @@ export const appRoutes: Route[] = [
     isSidebarItem: false,
   },
   {
+    label: "Task run",
+    path: "/projects/runs/:runId",
+    icon: FileBox,
+    isProtected: true,
+    sidebar: true,
+    isSidebarItem: false,
+  },
+  {
     label: "Application",
     path: "/projects/:projectId/apps/:appId",
     icon: FileBox,

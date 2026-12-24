@@ -1823,6 +1823,47 @@ test("Free permits 100 voluntary waits and a final execution with retries off", 
   }
   assert.equal(await Effect.runPromise(readTaskResult(ownerId, run.id)), "100");
   assert.equal(node.tickets.length, 101);
+
+  const { inspectTaskRun, earlierTaskAttempts } =
+    await import("../src/services/task-result");
+  const detail = await Effect.runPromise(inspectTaskRun(ownerId, run.id));
+  assert.equal(detail.attempts[0]?.number, 90);
+  assert.equal(detail.attempts.at(-1)?.number, 101);
+  assert.ok(detail.log.length <= 32);
+  assert.match(detail.log.at(-1)!.message, /Run ended/);
+  assert.ok(!JSON.stringify(detail).includes("Asha"));
+  const earlier = (owner: string, before: number) =>
+    Effect.runPromise(earlierTaskAttempts(owner, { runId: run.id, before }));
+  await assert.rejects(earlier("another-owner", 90), {
+    _tag: "ProjectUnavailable",
+  });
+  // A valid cursor on a different owner's empty run must not return
+  // attempt metadata from this run, even when numbers would match.
+  const other = await published();
+  const queued = await Effect.runPromise(
+    submitTask(other.ownerId, other.input),
+  );
+  const empty = await Effect.runPromise(
+    earlierTaskAttempts(other.ownerId, { runId: queued.id, before: 4 }),
+  );
+  assert.deepEqual(empty, []);
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  await Effect.runPromise(cancelTask(other.ownerId, { runId: queued.id }));
+  const page = await earlier(ownerId, 90);
+  assert.equal(page.length, 12);
+  assert.equal(page[0]?.number, 78);
+  assert.equal(page.at(-1)?.number, 89);
+  assert.equal(page.at(-1)?.decision, "resume");
+  assert.ok(!JSON.stringify(page).includes("progress"));
+  assert.equal(
+    await Effect.runPromise(readTaskResult(ownerId, run.id, 89)),
+    "89",
+  );
+  const oldest = await earlier(ownerId, 4);
+  assert.deepEqual(
+    oldest.map((attempt) => attempt.number),
+    [1, 2, 3],
+  );
 });
 
 test("a held wait expires on its original deadline and only terminal retention collects progress", async (t) => {
