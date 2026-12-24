@@ -950,9 +950,13 @@ export async function verifiedAppImage(tx: Tx, request: Start) {
   }
   const terms = planTerms(request.plan);
   const { image, port, slot, resume, ...source } = release;
+  const receipt = release.provenance?.receipt;
   if (
     !image ||
     !slot ||
+    !receipt ||
+    receipt.bytes > terms.maxOciArchiveBytes ||
+    receipt.unpacked > terms.maxUnpackedImageBytes ||
     release.supersededBy ||
     release.buildOnly ||
     port !== (release.provenance?.port ?? ports[request.workload]) ||
@@ -972,12 +976,16 @@ export async function verifiedAppImage(tx: Tx, request: Start) {
         eq(starts.environmentId, request.environmentId),
         eq(starts.requestId, release.id),
         eq(starts.workload, "build"),
-        eq(starts.plan, request.plan),
+        resume ? undefined : eq(starts.plan, request.plan),
         eq(starts.state, "released"),
       ),
     );
+  if (!origin) return false;
+  // The signed publication stays bound to the original build limits.
+  // A resumed guest gets today's limits after the verified image fits.
+  const built = planTerms(origin.plan);
   return (
-    !!origin?.execution?.cleanupReceipt &&
+    !!origin.execution?.cleanupReceipt &&
     origin.execution.state === "stopped" &&
     origin.execution.publication?.image === image &&
     origin.release?.provenance?.outcome === "published" &&
@@ -985,7 +993,11 @@ export async function verifiedAppImage(tx: Tx, request: Start) {
       origin.execution.publication,
       origin.release.provenance.receipt,
     ) &&
-    isDeepStrictEqual(origin.release, source)
+    isDeepStrictEqual(origin.release, {
+      ...source,
+      archiveLimit: built.maxOciArchiveBytes,
+      unpackedLimit: built.maxUnpackedImageBytes,
+    })
   );
 }
 
@@ -1804,20 +1816,27 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
           } else status = "Stopped after compute ran out";
         }
         const source = service.source;
-        let hardware = !!service.hardware;
+        const [account] = await tx
+          .select({ plan: effectivePlan })
+          .from(UserAccounts)
+          .where(eq(UserAccounts.ownerId, ownerId));
+        const hardware =
+          !!account && !!runtimeChoice(service, account.plan, evidence);
+        if (
+          !hardware &&
+          account &&
+          lifecycle?.observed === "stopped" &&
+          lifecycle.desired === "running" &&
+          !exhausted &&
+          !busy
+        ) {
+          status = "Paused · Size unavailable on " + account.plan;
+        }
         let choices: ServiceHardware[] = [];
         let scheduleLimit = 0;
-        if (service.kind === "job") {
-          const [account] = await tx
-            .select({ plan: effectivePlan })
-            .from(UserAccounts)
-            .where(eq(UserAccounts.ownerId, ownerId));
-          hardware =
-            !!account && !!runtimeChoice(service, account.plan, evidence);
-          if (account) {
-            scheduleLimit = planTerms(account.plan).maxSchedules;
-            choices = hardwareChoices(planTerms(account.plan), "job", evidence);
-          }
+        if (service.kind === "job" && account) {
+          scheduleLimit = planTerms(account.plan).maxSchedules;
+          choices = hardwareChoices(planTerms(account.plan), "job", evidence);
         }
         const history = await pushHistory(
           tx,

@@ -204,6 +204,7 @@ async function confirmCheckout(
 }
 
 const renewalLabels = {
+  ready: "Authorization needed.",
   replacing:
     "Checking cancellation of your previous renewal. Your current plan is paid.",
   incomplete: "Renewal is not set up.",
@@ -224,6 +225,7 @@ const chargeLabels = {
 };
 
 function authorizationLabel(renewal: NonNullable<Billing["renewal"]>) {
+  if (renewal.state === "ready") return "Authorize Starter renewal";
   if (renewal.state === "pending") return "Resume authorization";
   if (renewal.previousState && renewal.previousState !== "cancelled") {
     return "Replace renewal";
@@ -279,14 +281,19 @@ function MonthlyRenewal({
       onSettled: refresh,
     }),
   );
-  const canOpen = available && (state === "incomplete" || state === "pending");
-  const canCheck =
+  const [changing, setChanging] = useState(false);
+  const schedule = useMutation(
+    trpc.account.schedulePlanChange.mutationOptions({ onSettled: refresh }),
+  );
+  const { cancelKey, downgrade } = renewal;
+  const free = renewal.plan === "Free";
+  const canOpen =
     available &&
-    (state === "pending" ||
-      state === "unknown" ||
-      state === "authorized" ||
-      state === "replacing");
-  const busy = check.isPending || begin.isPending;
+    (state === "incomplete" || state === "pending" || state === "ready");
+  const canCheck =
+    state === "replacing" ||
+    (available && ["pending", "unknown", "authorized"].includes(state));
+  const busy = check.isPending || begin.isPending || schedule.isPending;
   return (
     <section
       aria-labelledby="renewal-title"
@@ -295,6 +302,15 @@ function MonthlyRenewal({
       <h4 id="renewal-title" className="font-semibold">
         Monthly renewal
       </h4>
+      <p>
+        {renewal.currentPlan} until {utc(renewal.startsAt)}.
+      </p>
+      {renewal.plan !== renewal.currentPlan && (
+        <p className="font-medium">
+          {renewal.plan} from {utc(renewal.startsAt)}
+          {!free && " with confirmed payment"}.
+        </p>
+      )}
       <p role="status">
         {state === "incomplete" && renewal.previousState
           ? `${renewal.plan} renewal needs authorization.`
@@ -317,16 +333,26 @@ function MonthlyRenewal({
             renewal first, even if you leave before authorizing {renewal.plan}.
           </p>
         )}
-      <p>
-        {renewal.replacement && `${renewal.plan} · `}
-        {rupees.format(renewal.monthlyPaise / 100)} per month from{" "}
-        {utc(renewal.startsAt)}.
-      </p>
-      <p className="text-muted-foreground">
-        {renewal.monthlyCuHours.toLocaleString("en-GB")} CU-hours per month.
-        {renewal.cycles && ` Up to ${renewal.cycles} monthly payments.`}
-      </p>
-      {!available && <p>Renewal setup unavailable.</p>}
+      {!free && (
+        <>
+          <p>
+            {renewal.replacement && `${renewal.plan} · `}
+            {rupees.format(renewal.monthlyPaise / 100)} per month from{" "}
+            {utc(renewal.startsAt)}.
+          </p>
+          <p className="text-muted-foreground">
+            {renewal.monthlyCuHours.toLocaleString("en-GB")} CU-hours per month.
+            {renewal.cycles && ` Up to ${renewal.cycles} monthly payments.`}
+          </p>
+          {!available && <p>Renewal setup unavailable.</p>}
+        </>
+      )}
+      {state === "replacing" && (
+        <p>
+          The previous renewal may still collect until cancellation is
+          confirmed.
+        </p>
+      )}
       {canOpen && script === "failed" && (
         <p role="alert">
           Reload to authorize renewal. Your current plan is paid.
@@ -357,6 +383,56 @@ function MonthlyRenewal({
           </Button>
         )}
       </div>
+      {cancelKey && (
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={changing}
+            disabled={busy}
+            onClick={() => setChanging(!changing)}
+          >
+            Change next plan
+          </Button>
+          {changing && (
+            <div className="mt-2 space-y-2 rounded-lg border bg-card p-3">
+              <p>
+                Keep {renewal.currentPlan} until {utc(renewal.startsAt)}.
+                Changing plans stops the existing renewal first. Services that
+                no longer fit will pause. Your data stays in place.
+              </p>
+              {downgrade && (
+                <>
+                  <p>
+                    Starter · {rupees.format(downgrade.amount / 100)} per month
+                    for up to {downgrade.cycles} payments. Authorize separately
+                    before the reset.
+                  </p>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => schedule.mutate({ offerKey: downgrade.key })}
+                  >
+                    Schedule Starter
+                  </Button>
+                </>
+              )}
+              <p>Free · No monthly charge.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => schedule.mutate({ offerKey: cancelKey })}
+              >
+                Cancel renewal
+              </Button>
+              {schedule.isError && (
+                <p role="alert">Check your renewal before trying again.</p>
+              )}
+            </div>
+          )}
+        </>
+      )}
       {(canOpen || canCheck) &&
         state !== "authorized" &&
         (begin.isError || check.isError || unconfirmed) && (
@@ -385,6 +461,7 @@ export function Quotes() {
           return 2500;
         if (
           state.data?.awaitingReset ||
+          state.data?.lastChange?.state === "replacing" ||
           state.data?.renewalCharges.some(
             (charge) =>
               charge.state === "refunding" || charge.state === "waiting",
@@ -453,7 +530,8 @@ export function Quotes() {
       <p role="alert">Quotes are unavailable. Refresh Account to try again.</p>
     );
   }
-  const { offers, checkoutReason, quote, payment, renewal } = billing.data;
+  const { offers, checkoutReason, quote, payment, renewal, lastChange } =
+    billing.data;
   const selection =
     offers.find((offer) => offer.offerKey === (selected || quote?.offerKey)) ??
     offers[0];
@@ -472,7 +550,7 @@ export function Quotes() {
     !checkoutReason &&
     ((canCheckout && quote.immediatePaise >= 100) ||
       (renewal?.available &&
-        ["incomplete", "pending"].includes(renewal.state)));
+        ["incomplete", "pending", "ready"].includes(renewal.state)));
   return (
     <div className="mt-2">
       {needsScript && (
@@ -528,6 +606,20 @@ export function Quotes() {
           refresh={refresh}
           script={script}
         />
+      )}
+      {lastChange && (
+        <p role="status" className="mb-3">
+          {lastChange.state === "replacing"
+            ? "Cancellation still pending for "
+            : lastChange.state === "review"
+              ? "Renewal needs review for "
+              : lastChange.state === "cancelled"
+                ? "Renewal cancelled for "
+                : "Starter requested for "}
+          {utc(lastChange.startsOn + "T00:00:00Z")}.
+          {lastChange.state === "replacing" &&
+            " The previous renewal may still collect."}
+        </p>
       )}
       {billing.data.renewalCharges.length > 0 && (
         <ul

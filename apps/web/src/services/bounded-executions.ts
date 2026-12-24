@@ -42,6 +42,7 @@ import { startDemand } from "./capacity-policy";
 import { admitQueuedPushes } from "./automatic-releases";
 import {
   hardwareChoices,
+  planAllowsSize,
   platformHardware,
   postgresSizes,
 } from "./hardware-profiles";
@@ -138,6 +139,7 @@ type Operation = Omit<Input, "action"> & {
   expectedSequence?: number;
   expectedExecutionId?: string;
   quotaStop?: boolean;
+  planStop?: boolean;
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
   retirement?: boolean;
@@ -598,8 +600,13 @@ async function resumeService(
 ) {
   const { execution, release, nodeId, workload } = request;
   const hardware = resizeHardware ?? request.hardware;
+  const terms = planTerms(request.plan);
+  const receipt = release?.provenance?.receipt;
   if (
     !release ||
+    !receipt ||
+    receipt.bytes > terms.maxOciArchiveBytes ||
+    receipt.unpacked > terms.maxUnpackedImageBytes ||
     !execution?.cleanupReceipt ||
     !execution.confirmedAt ||
     !nodeId ||
@@ -620,6 +627,8 @@ async function resumeService(
     hardware,
     {
       ...release,
+      archiveLimit: terms.maxOciArchiveBytes,
+      unpackedLimit: terms.maxUnpackedImageBytes,
       resume: {
         ...(action === "resize" && { resize: true }),
         operationId,
@@ -687,7 +696,7 @@ async function acceptServiceCommand(
   }
   if (
     action !== "stop" &&
-    (!releasesEnabled || account.plan !== request.plan)
+    (!releasesEnabled || (action !== "start" && account.plan !== request.plan))
   ) {
     throw new SizeUnavailable();
   }
@@ -715,9 +724,19 @@ async function acceptServiceCommand(
     if (!(await verifiedAppImage(tx, request))) throw new ReviewChanged();
     if (command.action === "start") {
       if (command.startSize) resizeHardware = current.hardware;
+      if (request.plan !== account.plan) {
+        if (!request.nodeId || !(await readyDependencies(tx, request)))
+          throw new SizeUnavailable();
+        const [signer] = await tx
+          .select()
+          .from(nodes)
+          .where(eq(nodes.id, request.nodeId));
+        if (!signer || !confirmedDetach(request, signer))
+          throw new SizeUnavailable();
+      }
       start = await resumeService(
         tx,
-        request,
+        { ...request, plan: account.plan },
         service,
         operationId,
         evidence,
@@ -1007,6 +1026,25 @@ function revokeTaskAccess(run: Execution) {
     taskVerifier: undefined,
     taskOutcome: run.taskOutcome ?? "interrupted",
   } as const;
+}
+
+function incompatibleSize(request: Start, plan: string) {
+  if (plan === request.plan) return false;
+  const terms = planTerms(plan);
+  if (request.workload === "database") {
+    const range = request.execution?.postgresRange;
+    return (
+      !planAllowsSize(terms, "database", request.hardware) ||
+      (range !== undefined && range.max > terms.postgresql.maxAutoscalingCu)
+    );
+  }
+  if (
+    request.release &&
+    (request.workload === "frontend" || request.workload === "backend")
+  ) {
+    return !planAllowsSize(terms, request.workload, request.hardware);
+  }
+  return false;
 }
 
 // Commit the quarantine and the exact operation before any grant leaves management.
@@ -1363,6 +1401,17 @@ async function claim(
     )
       throw new ProjectUnavailable();
     const now = clock.now;
+    if (input.planStop) {
+      const periodEnded =
+        issueMonth(previous.issuedAt) < clock.month &&
+        now >= previous.expiresAt;
+      if (
+        previous.stopRequested ||
+        (!periodEnded && !incompatibleSize(request, account.plan))
+      ) {
+        throw new ProjectUnavailable();
+      }
+    }
     if (
       (request.release || previous.postgres) &&
       action === "inspect" &&
@@ -2662,7 +2711,15 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
   const finalTaskPoll = sql`${starts.execution}->>'taskGrant' is not null
       and (${starts.execution}->>'expiresAt')::bigint <= ${nowMs} + ${heartbeatMs + finalTaskPollMs}::bigint
       and ${heartbeatAge} >= ${finalTaskPollMs}::bigint`;
-  // Diagnostics and platform maintenance do not consume customer compute.
+  // A paid lease can expire while the platform is closed. Still obtain
+  // the signed detach so the owner can recover the disk on a smaller plan.
+  const currentPlan = sql<string>`(select ${effectivePlan} from "UserAccounts" where "UserAccounts"."ownerId"=${starts.ownerId})`;
+  const periodEnded = sql<boolean>`${hardEnd} <= ${nowMs}
+    and date_trunc('month', to_timestamp((${starts.execution}->>'issuedAt')::double precision/1000)
+        at time zone 'UTC')::date < (${utcMonth})::date`;
+  const checkPlan = sql<boolean>`(${starts.release} is not null or ${starts.workload}='database')
+    and ${starts.execution}->>'stopRequested' is distinct from 'true'
+    and (${currentPlan} <> ${starts.plan} or (${periodEnded}))`;
   const quotaStop = sql<boolean>`(${starts.release} is not null or ${starts.workload}='database')
       and ${starts.execution}->>'stopRequested' is distinct from 'true'
       and date_trunc('month', to_timestamp((${starts.execution}->>'issuedAt')::double precision/1000)
@@ -2685,7 +2742,14 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
   const due = yield* Effect.tryPromise({
     try: () =>
       database
-        .select({ start: starts, expired, quotaStop, taskStop })
+        .select({
+          start: starts,
+          expired,
+          quotaStop,
+          taskStop,
+          periodEnded,
+          currentPlan,
+        })
         .from(starts)
         .innerJoin(nodes, eq(nodes.id, starts.nodeId))
         .where(
@@ -2694,8 +2758,8 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
             isNull(nodes.revokedAt),
             sql`${starts.execution}->>'generation' is not null`,
             scope === "cleanupOnly"
-              ? sql`((${quotaStop}) or (${taskStop}))`
-              : sql`((${taskStop}) or (${starts.execution}->>'automaticStopAt' is null
+              ? sql`((${quotaStop}) or (${taskStop}) or (${checkPlan}))`
+              : sql`((${taskStop}) or (${checkPlan}) or (${starts.execution}->>'automaticStopAt' is null
               and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'
                 and ${starts.execution}->>'pending'='false'
@@ -2708,15 +2772,29 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
   });
   yield* Effect.forEach(
     due,
-    ({ start: item, expired, quotaStop, taskStop }) =>
-      execute(
+    ({
+      start: item,
+      expired,
+      quotaStop,
+      taskStop,
+      periodEnded,
+      currentPlan,
+    }) => {
+      const stopForPlan =
+        !item.execution?.stopRequested &&
+        (scope === "cleanupOnly" || !expired) &&
+        (periodEnded || incompatibleSize(item, currentPlan));
+      if (scope === "cleanupOnly" && !stopForPlan && !quotaStop && !taskStop)
+        return Effect.void;
+      return execute(
         item.ownerId,
         {
           action:
-            scope === "cleanupOnly" || expired || quotaStop || taskStop
+            stopForPlan || expired || quotaStop || taskStop
               ? "stop"
               : "heartbeat",
           quotaStop,
+          planStop: stopForPlan,
           expectedSequence: item.execution!.sequence,
           expectedExecutionId: item.execution!.executionId,
           requestId: item.requestId,
@@ -2725,7 +2803,8 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
           hook: item.workload === "customer-hook-attempt",
         },
         item.workload === "build",
-      ).pipe(Effect.ignore),
+      ).pipe(Effect.ignore);
+    },
     { concurrency: 4, discard: true },
   );
 });

@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
 import { beginCheckout, checkPayment, Checkout } from "@/services/payments";
-import { beginRenewal, checkRenewal } from "@/services/renewals";
+import {
+  beginRenewal,
+  checkRenewal,
+  schedulePlanChange,
+} from "@/services/renewals";
 import { accountQuotes, QuoteSelection } from "@/services/account-quotes";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
 
@@ -55,6 +59,18 @@ function renewalResult<A, E>(
 }
 
 export const accountRouter = createTRPCRouter({
+  schedulePlanChange: authenticatedProcedure
+    .input(
+      Schema.toStandardSchemaV1(QuoteSelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      renewalResult(
+        schedulePlanChange(ctx.userInfo.user.id, input.offerKey),
+        signal,
+      ),
+    ),
   beginRenewal: renewalProcedure.mutation(({ ctx, input, signal }) =>
     renewalResult(beginRenewal(ctx.userInfo.user.id, input.quoteId), signal),
   ),

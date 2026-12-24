@@ -284,7 +284,7 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
                       ? "unknown"
                       : undefined,
                 })
-                .where(eq(renewals.quoteId, intent.renewal.quoteId));
+                .where(eq(renewals.id, intent.renewal.id));
             }
             return 202;
           }

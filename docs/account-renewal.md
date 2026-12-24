@@ -53,6 +53,9 @@ start of the subscription. It makes no promise about settlement time.
   settlement of later periods are separate work.
 - Buying a one-time extension neither starts nor replaces a renewal.
 
+For next-period downgrades, cancellation, or recovery of services after a
+paid period ends, see [Scheduled plan changes](scheduled-plan-changes.md).
+
 ## Paid upgrades
 
 At the same February midpoint the synthetic Starter to Pro upgrade costs

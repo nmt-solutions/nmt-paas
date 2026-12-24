@@ -315,6 +315,7 @@ export function ReleaseSettings({
                   )}
                 <div className="flex flex-wrap gap-2">
                   {data.lifecycle.canStart &&
+                    data.hardware &&
                     !data.exhausted &&
                     data.enabled &&
                     !data.busy && (
@@ -467,7 +468,11 @@ export function ReleaseSettings({
             {!data.enabled ? (
               <p>Builds are unavailable while platform checks are pending.</p>
             ) : !data.hardware ? (
-              <p>Save a size in Hardware first.</p>
+              <p>
+                {data.lifecycle?.observed === "stopped"
+                  ? "Your data is retained. Choose a compatible size in Hardware or renew your plan."
+                  : "Save a size in Hardware first."}
+              </p>
             ) : (
               !data.exhausted &&
               !data.busy &&

@@ -117,6 +117,8 @@ type ConsoleWorker = {
     | "push"
     | "replacement"
     | "lifecycle"
+    | "appPlan"
+    | "postgresPlan"
     | "resize"
     | "apps"
     | "retirement"
@@ -129,7 +131,14 @@ export const test = base.extend<object, ConsoleWorker>({
   channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
   integrations: ["identity", { scope: "worker", option: true }],
   consoleApp: [
-    async ({ integrations: suite }, use) => {
+    async ({ integrations: journey }, use) => {
+      // Each journey needs an independent worker, owner and clock.
+      const suite =
+        journey === "appPlan"
+          ? "resize"
+          : journey === "postgresPlan"
+            ? "postgresResize"
+            : journey;
       // Apply tests have their own owner, registry and node clock.
       const upgrade =
         suite === "postgresUpgrade" || suite === "postgresUpgradeRecovery";

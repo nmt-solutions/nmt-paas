@@ -1,4 +1,5 @@
 import "server-only";
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -12,8 +13,7 @@ import {
   eq,
   inArray,
   isNull,
-  ne,
-  or,
+  lte,
   sql,
 } from "@repo/database/drizzle-orm";
 import {
@@ -429,10 +429,9 @@ export async function paidPeriod(
     return;
   }
   const [receipt] = await tx
-    .select({ quote: quotes, order: orders, renewal: renewals })
+    .select({ quote: quotes, order: orders })
     .from(quotes)
     .innerJoin(orders, eq(orders.quoteId, quotes.quoteId))
-    .leftJoin(renewals, eq(renewals.quoteId, quotes.quoteId))
     .where(
       and(
         eq(quotes.ownerId, ownerId),
@@ -454,26 +453,39 @@ export async function paidPeriod(
   ) {
     return;
   }
-  const [previous] =
-    purchase.consent === "replacement"
-      ? await tx
-          .select({ renewal: renewals, quote: quotes, order: orders })
-          .from(renewals)
-          .innerJoin(quotes, eq(quotes.quoteId, renewals.quoteId))
-          .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
-          .where(
-            and(
-              eq(renewals.ownerId, ownerId),
-              eq(renewals.startsOn, account.planExpiresOn),
-              ne(renewals.quoteId, receipt.quote.quoteId),
-              or(
-                isNull(renewals.replacedBy),
-                eq(renewals.replacedBy, receipt.quote.quoteId),
-              ),
-            ),
-          )
-      : [];
-  return { ...receipt, purchase, previous };
+  // An upgrade may have been paid before the owner changes the original
+  // renewal. The owner and UTC boundary identify the actual collector.
+  const [slot] = await tx
+    .select()
+    .from(renewals)
+    .where(
+      and(
+        eq(renewals.ownerId, ownerId),
+        eq(renewals.startsOn, account.planExpiresOn),
+        isNull(renewals.replacedBy),
+      ),
+    );
+  const renewal =
+    slot?.quoteId === receipt.quote.quoteId || slot?.nextPlan === "Free"
+      ? slot
+      : undefined;
+  const [previous] = slot
+    ? await tx
+        .select({ renewal: renewals, quote: quotes, order: orders })
+        .from(renewals)
+        .innerJoin(quotes, eq(quotes.quoteId, renewals.quoteId))
+        .innerJoin(orders, eq(orders.quoteId, renewals.quoteId))
+        .where(
+          and(
+            eq(renewals.ownerId, ownerId),
+            eq(renewals.startsOn, account.planExpiresOn),
+            renewal
+              ? eq(renewals.replacedBy, renewal.id)
+              : eq(renewals.id, slot.id),
+          ),
+        )
+    : [];
+  return { ...receipt, purchase, previous, renewal };
 }
 
 type PaidPeriod = NonNullable<Awaited<ReturnType<typeof paidPeriod>>>;
@@ -517,6 +529,83 @@ export function renewalOffer(
   };
 }
 
+function starterTerms(paid: PaidPeriod, card: Card | null | undefined) {
+  if (paid.purchase.plan !== "Pro" || !card?.renewalCycles) return;
+  const starter = planOffers(card, "Free").find(
+    (item) => item.purchase.plan === "Starter",
+  );
+  if (!starter || !/^plan_[a-zA-Z0-9]{14}$/.test(starter.providerPlanId))
+    return;
+  return {
+    priceVersion: card.version,
+    planId: starter.providerPlanId,
+    cycles: card.renewalCycles,
+    amount: starter.purchase.monthlyPaise,
+    monthlyCuHours: starter.purchase.monthlyCuHours,
+    methods: starter.purchase.methods.map((method) =>
+      method === "enabled-cards" ? "card" : "upi",
+    ),
+    start: DateTime.toEpochSeconds(
+      DateTime.makeUnsafe(paid.quote.terms.periodEnd),
+    ),
+  };
+}
+
+export function currentOffer(
+  paid: PaidPeriod,
+  card: Card | null | undefined,
+  checkout: CheckoutBinding | null | undefined,
+) {
+  if (!paid.renewal?.nextPlan) return renewalOffer(paid, card, checkout);
+  if (
+    paid.renewal.nextPlan === "Free" ||
+    !checkout ||
+    checkout.mode !== paid.order.mode ||
+    checkout.merchantId !== paid.order.merchantId
+  )
+    return;
+  const terms = starterTerms(paid, card);
+  if (terms && isDeepStrictEqual(terms, paid.renewal.downgrade)) return terms;
+}
+
+export function changeOptions(
+  paid: PaidPeriod,
+  card: Card | null | undefined,
+  checkout: CheckoutBinding | null | undefined,
+) {
+  const slot = paid.renewal ?? paid.previous?.renewal;
+  if (
+    !checkout ||
+    checkout.mode !== paid.order.mode ||
+    checkout.merchantId !== paid.order.merchantId ||
+    slot?.state === "replacing" ||
+    slot?.state === "review" ||
+    slot?.nextPlan === "Free"
+  )
+    return {};
+  // Bind the decision to the paid period and the collector shown. A stale
+  // tab cannot cancel a newly authorized replacement.
+  const cancelKey = createHash("sha256")
+    .update(
+      JSON.stringify([
+        paid.quote.ownerId,
+        paid.quote.quoteId,
+        paid.quote.terms.periodEnd,
+        slot?.id,
+        "Free",
+      ]),
+    )
+    .digest("hex");
+  const terms = !slot?.nextPlan ? starterTerms(paid, card) : undefined;
+  const downgrade = terms && {
+    terms,
+    key: createHash("sha256")
+      .update(JSON.stringify([cancelKey, terms]))
+      .digest("hex"),
+  };
+  return { cancelKey, downgrade };
+}
+
 export const accountQuotes = Effect.fn("accountQuotes")(function* (
   ownerId: string,
   selection?: typeof QuoteSelection.Type,
@@ -530,6 +619,27 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
         const { grant, now, end } = account;
         const offers = offersFor(account);
         const paidPlan = await paidPeriod(tx, ownerId, account);
+        const changes = paidPlan && changeOptions(paidPlan, card, checkout);
+        const downgrade = changes?.downgrade;
+        const scheduled = paidPlan?.renewal?.downgrade;
+        const free = paidPlan?.renewal?.nextPlan === "Free";
+        const [lastChange] = await tx
+          .select({
+            startsOn: renewals.startsOn,
+            plan: renewals.nextPlan,
+            state: renewals.state,
+          })
+          .from(renewals)
+          .where(
+            and(
+              eq(renewals.ownerId, ownerId),
+              isNull(renewals.replacedBy),
+              sql`${renewals.nextPlan} is not null`,
+              lte(renewals.startsOn, DateTime.formatIsoDateUtc(account.start)),
+            ),
+          )
+          .orderBy(desc(renewals.startsOn))
+          .limit(1);
         const renewalCharges = await tx
           .select({
             state: charges.state,
@@ -618,19 +728,38 @@ export const accountQuotes = Effect.fn("accountQuotes")(function* (
         return {
           awaitingReset: !grant,
           renewalCharges,
+          lastChange,
           renewal: paidPlan
             ? {
-                quoteId: paidPlan.quote.quoteId,
+                cancelKey: changes?.cancelKey,
+                downgrade: downgrade && {
+                  key: downgrade.key,
+                  amount: downgrade.terms.amount,
+                  cycles: downgrade.terms.cycles,
+                },
+                quoteId: paidPlan.renewal?.id ?? paidPlan.quote.quoteId,
+                currentPlan: paidPlan.purchase.plan,
                 replacement: paidPlan.purchase.consent === "replacement",
                 previousState: paidPlan.previous?.renewal.state,
-                previousPlan: paidPlan.quote.terms.currentPlan,
-                plan: paidPlan.purchase.plan,
+                previousPlan:
+                  paidPlan.previous?.renewal.nextPlan ??
+                  (paidPlan.previous?.quote.terms.purchase.kind === "plan"
+                    ? paidPlan.previous.quote.terms.purchase.plan
+                    : undefined),
+                plan: paidPlan.renewal?.nextPlan ?? paidPlan.purchase.plan,
                 state: paidPlan.renewal?.state ?? ("incomplete" as const),
-                available: !!renewalOffer(paidPlan, card, checkout),
-                cycles: paidPlan.purchase.renewalCycles,
+                available: !!currentOffer(paidPlan, card, checkout),
+                cycles: free
+                  ? 0
+                  : (scheduled?.cycles ?? paidPlan.purchase.renewalCycles),
                 startsAt: paidPlan.quote.terms.periodEnd,
-                monthlyPaise: paidPlan.purchase.monthlyPaise,
-                monthlyCuHours: paidPlan.purchase.monthlyCuHours,
+                monthlyPaise: free
+                  ? 0
+                  : (scheduled?.amount ?? paidPlan.purchase.monthlyPaise),
+                monthlyCuHours: free
+                  ? catalog.plans.free.monthlyCuHours
+                  : (scheduled?.monthlyCuHours ??
+                    paidPlan.purchase.monthlyCuHours),
               }
             : null,
           offers: offers.map(({ label, offerKey }) => ({ label, offerKey })),
