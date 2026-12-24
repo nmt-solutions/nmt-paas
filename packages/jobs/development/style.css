@@ -1,0 +1,140 @@
+body {
+  --paper: #f4f6ff;
+  --ink: #17213b;
+  --muted: #53607b;
+  --card: #fff;
+  --line: #dce2f2;
+  --input: #a8b8d6;
+  --primary: #2b4cf2;
+  --accent: #4e1a70;
+  --error: #ae2929;
+  color-scheme: light;
+  background: var(--paper);
+  color: var(--ink);
+  margin: 0;
+  font:
+    1rem/1.5 "Manrope Variable",
+    Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    color-scheme: dark;
+    --paper: #0e1426;
+    --ink: #eff2ff;
+    --muted: #b7c4e0;
+    --card: #182139;
+    --line: #30405f;
+    --input: #506280;
+    --primary: #acbbff;
+    --accent: #deb9ff;
+    --error: #ff9fa2;
+  }
+}
+main {
+  max-width: 36rem;
+  margin: auto;
+  padding: clamp(1rem, 5vw, 3rem) 1rem;
+}
+header,
+form div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+header {
+  justify-content: space-between;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+strong {
+  font-family: "Geist Variable", Arial, sans-serif;
+  color: var(--accent);
+}
+span {
+  color: var(--primary);
+  font-size: 0.9rem;
+}
+h1,
+h2 {
+  font-family: "Space Grotesk Variable", Arial, sans-serif;
+  letter-spacing: -0.035em;
+}
+h2 {
+  font-size: 1.2rem;
+  margin: 0;
+}
+form,
+section {
+  background: var(--card);
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  margin: 1rem 0;
+}
+label {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+select,
+textarea,
+button {
+  color: inherit;
+  background: var(--card);
+  font: inherit;
+  font-weight: 400;
+  border: 1px solid var(--input);
+  border-radius: 0.65rem;
+  padding: 0.65rem;
+}
+select,
+textarea {
+  display: block;
+  margin-top: 0.4rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+textarea,
+pre,
+code {
+  font:
+    0.9rem/1.5 "Geist Mono Variable",
+    monospace;
+}
+textarea {
+  resize: vertical;
+}
+button {
+  background: #2b4cf2;
+  color: white;
+  border: none;
+  padding-inline: 1.1rem;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+pre {
+  white-space: pre-wrap;
+  max-height: 15rem;
+  overflow: auto;
+  background: var(--paper);
+  padding: 0.75rem;
+  border-radius: 0.65rem;
+}
+p,
+small,
+code {
+  color: var(--muted);
+}
+code {
+  font-size: 0.78rem;
+}
+[role="alert"] {
+  color: var(--error);
+}

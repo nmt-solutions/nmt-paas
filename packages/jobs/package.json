@@ -3,8 +3,12 @@
   "version": "0.1.0",
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "development"
   ],
+  "bin": {
+    "nmt-jobs-dev": "dist/dev.js"
+  },
   "exports": {
     ".": "./dist/index.js",
     "./contract": "./dist/contract.js"
