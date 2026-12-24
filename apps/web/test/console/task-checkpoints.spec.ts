@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openConsole, test } from "./fixture";
+import { deliverWhileHeld, openConsole, simulateReview, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 
@@ -76,18 +76,6 @@ test("a released wait costs no runtime CU and the restarted handler receives its
   const stopped = await usage();
   expect(stopped).toBeGreaterThan(baseline);
   expect(stopped - baseline).toBe(500 * host.workload.durations.get(first!)!);
-  await page.goto("about:blank");
-  const restarted = await consoleApp.restart();
-  await page.goto(restarted + "/projects");
-  await button("Release Reports").click();
-  await expect(runs).toContainText(id);
-  await expect(runs).toContainText(deadline);
-  await runs.getByText("Checkpoint", { exact: true }).click();
-  await expect(
-    runs.getByRole("region", { name: "Task checkpoint" }),
-  ).toContainText('{"page":2}');
-  expect(await usage()).toBe(stopped);
-  expect(host.releases.assigned.size).toBe(1);
   // Publish different code while delivery is paused. Only the original
   // export can turn the saved page into 42 rows.
   await refresh();
@@ -98,20 +86,28 @@ test("a released wait costs no runtime CU and the restarted handler receives its
   );
   const head = "b".repeat(40);
   await consoleApp.setBranchHead(head);
-  const push = pushClient(request, {
-    origin: restarted,
-    webhookSecret: consoleApp.webhookSecret,
-  });
-  expect((await push(head)).status()).toBe(202);
+  expect((await pushClient(request, consoleApp)(head)).status()).toBe(202);
   await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
     timeout: 25000,
   });
-  await db.exec(`UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb
-    WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1)`);
   await expect(runs).toContainText("Compatibility review needed");
-  await db.exec(`UPDATE "ResourceStarts" SET release=release-'compatibilityHold'
-    WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1)`);
   const beforeResume = await usage();
+  await page.goto("about:blank");
+  const restarted = await consoleApp.restart();
+  await page.goto(restarted + "/projects");
+  await button("Release Reports").click();
+  await expect(runs).toContainText(id);
+  await expect(runs).toContainText(deadline);
+  await expect(runs).toContainText("Compatibility review needed");
+  await runs.getByText("Checkpoint", { exact: true }).click();
+  await expect(
+    runs.getByRole("region", { name: "Task checkpoint" }),
+  ).toContainText('{"page":2}');
+  await refresh();
+  await deliverWhileHeld(consoleApp, id);
+  expect(await usage()).toBe(beforeResume);
+  expect(host.releases.assigned.size).toBe(1);
+  await simulateReview(db, id);
   await tasks!.resume();
   await expect(runs).toContainText("sync · Resumed · Version 1", {
     timeout: 45000,

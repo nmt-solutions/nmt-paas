@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openConsole, test } from "./fixture";
+import { deliverWhileHeld, openConsole, simulateReview, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 
@@ -83,8 +83,6 @@ test("an owner follows one retry through restart, sees exhaustion and reviews an
   await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
     timeout: 25000,
   });
-  await db.exec(`UPDATE "ResourceStarts" SET release=release||'{"compatibilityHold":{"id":"review"}}'::jsonb
-    WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1)`);
   await expect(latest).toContainText("Compatibility review needed");
   await page.goto("about:blank");
   const restarted = await consoleApp.restart();
@@ -96,8 +94,8 @@ test("an owner follows one retry through restart, sees exhaustion and reviews an
   await expect(latest).toContainText(due);
   host.releases.taskDependencyDown = false;
   await refresh();
-  await db.exec(`UPDATE "ResourceStarts" SET release=release-'compatibilityHold'
-    WHERE "requestId" IN (SELECT "releaseId" FROM "JobReleases" WHERE version=1)`);
+  await deliverWhileHeld(consoleApp, runId);
+  await simulateReview(db, runId);
   await tasks!.resume();
   await expect(latest).toContainText("sync · Succeeded · Version 1", {
     timeout: 45000,

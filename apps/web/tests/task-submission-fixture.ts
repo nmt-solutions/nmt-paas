@@ -186,6 +186,56 @@ export async function published(
   return { ownerId, target, input, settingsScope, releaseId };
 }
 
+// Model another completed build of the same source. The browser suite
+// exercises the signed publisher and cleanup path before this transaction.
+export async function stageJobRelease(
+  job: Awaited<ReturnType<typeof published>>,
+) {
+  const { database } = await import("@repo/database");
+  const { and, eq } = await import("@repo/database/drizzle-orm");
+  const { ResourceStarts } = await import("@repo/database/schema");
+  const { lockTaskService } = await import("../src/services/task-release-pins");
+  const { publishJobRelease } = await import("../src/services/job-releases");
+  const { ownerId, releaseId, target } = job;
+  const requestId = randomUUID();
+  await db.query(
+    `INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId",
+      "serviceId",workload,hardware,state,deadline,plan,release,execution)
+    SELECT b."ownerId",$3,b."projectId",b."environmentId",b."serviceId",b.workload,
+      b.hardware,b.state,now(),b.plan,
+      jsonb_build_object('id',$3::uuid,'buildOnly',true,'repoId',4567,'installationId',456,
+        'commit',b.release->'commit','sourceDigest',b.release->'sourceDigest',
+        'provenance',b.release->'provenance' || jsonb_build_object(
+          'repository','studio/storefront','branch','main',
+          'registration',j.implementation->'registration' || '{"rootDirectory":"."}'::jsonb)),
+      b.execution
+    FROM "ResourceStarts" b JOIN "JobReleases" j
+      ON j."ownerId"=b."ownerId" AND j."releaseId"=b."requestId"
+    WHERE b."ownerId"=$1 AND b."requestId"=$2`,
+    [ownerId, releaseId, requestId],
+  );
+  return {
+    requestId,
+    publish(beforeCommit?: () => void) {
+      return database.transaction(async (tx) => {
+        const { service } = await lockTaskService(tx, { ownerId, ...target });
+        const [build] = await tx
+          .select()
+          .from(ResourceStarts)
+          .where(
+            and(
+              eq(ResourceStarts.ownerId, ownerId),
+              eq(ResourceStarts.requestId, requestId),
+            ),
+          );
+        assert.ok(build);
+        await publishJobRelease(tx, build, service);
+        beforeCommit?.();
+      });
+    },
+  };
+}
+
 // Start with one published 256-byte image on Free. Retain two distinct
 // images in other projects without allocating gigabytes of fixture data.
 export async function leaveTaskStorage(

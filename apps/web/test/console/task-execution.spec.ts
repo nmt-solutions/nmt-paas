@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import { openConsole, test } from "./fixture";
 import { seed } from "./capacity-fixture";
+import { pushClient } from "./push-client";
 
 test.use({
   integrations: "taskExecution",
@@ -8,14 +9,15 @@ test.use({
   video: "off",
   screenshot: "off",
 });
-test.setTimeout(180_000);
+test.setTimeout(240_000);
 
-test("the owner sees a queued task run once and can reopen its result", async ({
+test("a job release lets running work finish and holds queued starts across restart", async ({
   page,
+  request,
   consoleApp,
 }) => {
-  const { db, host, origin } = consoleApp;
-  await seed(db, host, 8000);
+  const { db, host, origin, tasks } = consoleApp;
+  const refresh = await seed(db, host, 8000);
   const serviceId = crypto.randomUUID();
   const backend = crypto.randomUUID();
   await db.query(
@@ -53,26 +55,75 @@ test("the owner sees a queued task run once and can reopen its result", async ({
   await submit.click();
   await expect(runs).toContainText("greet · Queued · Version 1");
   const runId = await runs.locator("code").innerText();
-  await consoleApp.tasks!.resume();
+  const rows = runs.locator(":scope > li");
+  const active = rows.filter({ hasText: runId });
+  host.releases.deferTaskResults = true;
+  await tasks!.resume();
   await expect(runs).toContainText("greet · Running · Version 1", {
     timeout: 20000,
   });
   await expect(runs).toContainText(runId);
   expect(host.workload.vms.size).toBe(1);
   await expect.poll(() => host.releases.assigned.size).toBe(1);
-  await expect(runs).toContainText("greet · Succeeded · Version 1", {
+  await tasks!.pause();
+  await button("New run").click();
+  await submit.click();
+  await expect(rows).toHaveCount(2);
+  const queuedId = await rows.first().locator("code").innerText();
+  const queued = rows.filter({ hasText: queuedId });
+  const deadline = await queued.getByText(/^Deadline/).innerText();
+  await expect.poll(async () => !!(await tasks!.getJob(queuedId))).toBe(true);
+
+  host.releases.files["tasks/greet.ts"] = host.releases.files[
+    "tasks/greet.ts"
+  ]!.replace("Hello", "Welcome");
+  const head = "b".repeat(40);
+  await consoleApp.setBranchHead(head);
+  expect((await pushClient(request, consoleApp)(head)).status()).toBe(202);
+  await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
+    timeout: 25000,
+  });
+  await expect(active).toContainText("greet · Running · Version 1");
+  await expect(active).not.toContainText("Compatibility review needed");
+  host.releases.deferTaskResults = false;
+  await expect(active).toContainText("greet · Succeeded · Version 1", {
     timeout: 25000,
   });
   expect(host.workload.vms.size).toBe(0);
   expect(host.releases.assigned.size).toBe(1);
-  await page.reload();
+  await expect(queued).toContainText("greet · Paused · Version 1");
+  await expect(queued).toContainText("Compatibility review needed");
+  await expect(dialog).toContainText("Version 2 was published");
+  await page.goto("about:blank");
+  const restarted = await consoleApp.restart();
+  await page.goto(restarted + "/projects");
   await button("Release Reports").click();
-  await expect(runs).toContainText(runId);
-  await expect(runs.getByRole("listitem")).toHaveCount(1);
-  await runs.getByText("Result", { exact: true }).click();
-  await expect(runs.getByRole("region", { name: "Task result" })).toContainText(
-    "Hello, Asha!",
-  );
+  await expect(rows).toHaveCount(2);
+  await expect(queued).toContainText(deadline);
+  await expect(queued).toContainText("Compatibility review needed");
+  await expect(dialog).toContainText("Version 2 was published");
+  await active.getByText("Result", { exact: true }).click();
+  await expect(
+    active.getByRole("region", { name: "Task result" }),
+  ).toContainText("Hello, Asha!");
+  await refresh();
+  await tasks!.resume();
+  await expect.poll(async () => !!(await tasks!.getJob(queuedId))).toBe(false);
+  await button("Run greet").click();
+  await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
+  await submit.click();
+  const latest = rows.first();
+  await expect(latest).toContainText("greet · Succeeded · Version 2", {
+    timeout: 45000,
+  });
+  await latest.getByText("Result", { exact: true }).click();
+  await expect(
+    latest.getByRole("region", { name: "Task result" }),
+  ).toContainText("Welcome, Asha!");
+  await expect(queued).toContainText("greet · Paused · Version 1");
+  await expect(queued).toContainText(deadline);
+  expect(host.releases.assigned.size).toBe(2);
+  expect(host.workload.vms.size).toBe(0);
   await page.setViewportSize({ width: 375, height: 812 });
   expect(
     await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),

@@ -16,7 +16,12 @@ import { testNode } from "../../../tests/preflight-fixture";
 import evidence from "../src/config/hardware-evidence.json";
 import { fixtureEvidence } from "../test/hardware-evidence";
 import { taskRedis } from "../test/task-redis";
-import { db, leaveTaskStorage, published } from "./task-submission-fixture";
+import {
+  db,
+  leaveTaskStorage,
+  published,
+  stageJobRelease,
+} from "./task-submission-fixture";
 
 const { submitTask } = await import("../src/services/task-submission");
 const { publishTaskNotifications } =
@@ -366,6 +371,63 @@ test("delayed notifications cannot claim, concurrent deliveries create one pinne
   await assert.rejects(submit(ticket.token));
 });
 
+test("publication fences a racing dispatch and fresh deliveries after allowance restoration", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const job = await published();
+  const { ownerId, input, target } = job;
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask } = await import("../src/services/bounded-executions");
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const notification = async () => {
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    return (await redis.queue.getJob(run.id))!.data;
+  };
+  const original = await notification();
+  const next = await stageJobRelease(job);
+  let delivery: Promise<void> | undefined;
+  await next.publish(() => {
+    // Start the claim while the publication still owns the project lock.
+    delivery = Effect.runPromise(dispatchTask(original));
+  });
+  await delivery;
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 0);
+
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0 WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await db.query('UPDATE "TaskRunOutbox" SET "dueAt"=now() WHERE "runId"=$1', [
+    run.id,
+  ]);
+  const renewed = await notification();
+  assert.notEqual(renewed, original);
+  await Promise.all(
+    [original, renewed, renewed].map((id) =>
+      Effect.runPromise(dispatchTask(id)),
+    ),
+  );
+  const [held] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...target }),
+  );
+  assert.equal(held?.retryHold, "compatibility");
+  assert.equal(held.heldByVersion, 2);
+  assert.equal(held.version, 1);
+  assert.deepEqual(held.attempts, []);
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 0);
+  // Keep this held intent out of later tests' bounded delivery batches.
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  await Effect.runPromise(cancelTask(ownerId, { runId: run.id }));
+});
+
 test("a late startup receipt cannot assign a cancelled task to its guest", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
@@ -423,14 +485,8 @@ async function startGuest(
   redis: Awaited<ReturnType<typeof taskRedis>>,
   hooks?: { onCancel: object },
 ) {
-  const { ownerId, input } = await published(
-    undefined,
-    256000,
-    undefined,
-    900,
-    0,
-    hooks,
-  );
+  const job = await published(undefined, 256000, undefined, 900, 0, hooks);
+  const { ownerId, input } = job;
   const { database } = await import("@repo/database");
   const { recentTaskRuns } = await import("../src/services/job-releases");
   const { dispatchTask } = await import("../src/services/bounded-executions");
@@ -446,6 +502,7 @@ async function startGuest(
   const guest = { command, bootId, credentialId };
   const ticket = node.tickets.at(-1);
   return {
+    job,
     guest,
     command,
     dispatch,
@@ -464,6 +521,32 @@ async function startGuest(
     },
   };
 }
+
+test("a guest running alone at publication can save a checkpoint but its resume is held", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const task = await startGuest(node, redis);
+  const next = await stageJobRelease(task.job);
+  await next.publish();
+  const active = await task.status();
+  assert.equal(active.status, "running");
+  assert.equal(active.retryHold, null);
+
+  await task.report('wait:1:{"page":2}');
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  await Effect.runPromise(reconcileExecutions());
+  const waiting = await task.status();
+  assert.equal(waiting.status, "waiting");
+  assert.equal(waiting.retryHold, "compatibility");
+  assert.equal(waiting.heldByVersion, 2);
+  assert.equal(waiting.version, 1);
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 1);
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  await Effect.runPromise(cancelTask(task.job.ownerId, { runId: waiting.id }));
+  assert.equal((await task.status()).status, "cancelled");
+});
 
 test("cleanup after a lost start receipt never reports another start or assigns a task", async (t) => {
   await using redis = await taskRedis();
