@@ -18,6 +18,13 @@ async function guest(t, input = {}) {
     export const greet = task({
       id: "welcome",
       run: async ({ name }) => ({ message: "Hello, " + name + "!" }),
+      onFailure: {
+        async run({ name }, {runId}) {
+          if (name !== "Asha" || runId !== "8c6f1704-6cad-44c2-a7c2-74d307c4c2cc")
+            throw Error("wrong run");
+        }
+      },
+      onCancel: {run() {throw Error("private")}},
     });
     export const other = task({id: "other", run(){throw Error("private")}});
     export const batch = task({
@@ -62,6 +69,21 @@ async function guest(t, input = {}) {
 
 test("the guest calls only the selected task export with the accepted JSON", async (t) => {
   assert.equal(await guest(t), '{"message":"Hello, Asha!"}');
+});
+
+test("the guest invokes only the assigned hook and returns no customer output", async (t) => {
+  const runId = "8c6f1704-6cad-44c2-a7c2-74d307c4c2cc";
+  assert.equal(await guest(t, { hook: "onFailure", runId }), "null");
+  assert.equal(await guest(t, { hook: "onCancel", runId }), "");
+  assert.equal(
+    await guest(t, {
+      id: "batch",
+      exportName: "batch",
+      hook: "onCancel",
+      runId,
+    }),
+    "",
+  );
 });
 
 test("a durable wait restarts the selected export with saved progress and the original input", async (t) => {

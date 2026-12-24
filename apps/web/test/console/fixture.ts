@@ -99,6 +99,7 @@ type ConsoleWorker = {
     | "taskCheckpoints"
     | "taskCancellation"
     | "taskCleanup"
+    | "taskHooks"
     | "taskSchedules"
     | "push"
     | "replacement"
@@ -143,6 +144,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskCheckpoints" ||
             suite === "taskCancellation" ||
             suite === "taskCleanup" ||
+            suite === "taskHooks" ||
             suite === "taskSchedules" ||
             suite === "push" ||
             suite === "replacement" ||
@@ -261,7 +263,7 @@ export const test = base.extend<object, ConsoleWorker>({
               storageBytes: 2000000000,
             });
           }
-          if (integrations === "execution") {
+          if (integrations === "execution" || suite === "taskHooks") {
             const free = review.profiles.find(
               (profile) => profile.workload === "task-attempt",
             )!;
@@ -382,6 +384,7 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "taskCheckpoints" ||
           suite === "taskCancellation" ||
           suite === "taskCleanup" ||
+          suite === "taskHooks" ||
           suite === "taskSchedules"
             ? cleanup.use(await taskRedis())
             : undefined;

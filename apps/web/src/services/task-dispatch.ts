@@ -49,8 +49,17 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
           )
         `);
           await tx.execute(sql`
+          UPDATE "TaskRuns" SET "hookState"='expired'
+          WHERE ("ownerId","runId") IN (
+            SELECT "ownerId","runId" FROM "TaskRuns"
+            WHERE "hookState"='queued' AND (deadline<=clock_timestamp() OR payload IS NULL)
+            ORDER BY deadline LIMIT 100 FOR UPDATE SKIP LOCKED
+          )
+        `);
+          await tx.execute(sql`
           DELETE FROM "TaskRunOutbox" o USING "TaskRuns" r
-          WHERE r."ownerId"=o."ownerId" AND r."runId"=o."runId" AND r.state<>'queued'
+          WHERE r."ownerId"=o."ownerId" AND r."runId"=o."runId"
+            AND r.state<>'queued' AND r."hookState" IS DISTINCT FROM 'queued'
         `);
           await tx.execute(sql`
           INSERT INTO "TaskRunOutbox" ("ownerId","runId","dueAt")
@@ -58,9 +67,10 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
             SELECT coalesce(a."retryAt", c."resumeAt") FROM "TaskAttempts" a
             LEFT JOIN "TaskCheckpoints" c USING ("ownerId","runId",number)
             WHERE a."ownerId"=r."ownerId" AND a."runId"=r."runId"
+              AND (a."hookNumber" IS NOT NULL) = (r."hookState" IS NOT NULL)
             ORDER BY a.number DESC LIMIT 1
           ),clock_timestamp()) FROM "TaskRuns" r
-          WHERE state='queued' AND deadline>clock_timestamp() AND NOT EXISTS (
+          WHERE (state='queued' OR "hookState"='queued') AND deadline>clock_timestamp() AND NOT EXISTS (
             SELECT 1 FROM "TaskRunOutbox" o WHERE o."ownerId"=r."ownerId" AND o."runId"=r."runId"
           )
           ORDER BY "acceptedAt" LIMIT 100 ON CONFLICT DO NOTHING
@@ -71,11 +81,12 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
           WHERE ("ownerId","runId") IN (
             SELECT o."ownerId",o."runId" FROM "TaskRunOutbox" o
             JOIN "TaskRuns" r USING ("ownerId","runId")
-            WHERE r.state='queued' AND r.deadline>clock_timestamp() AND o."dueAt" <= clock_timestamp()
+            WHERE (r.state='queued' OR r."hookState"='queued') AND r.deadline>clock_timestamp() AND o."dueAt" <= clock_timestamp()
               AND NOT EXISTS (
                 SELECT 1 FROM "TaskAttempts" a
                 LEFT JOIN "TaskCheckpoints" c USING ("ownerId","runId",number)
                 WHERE a."ownerId"=r."ownerId" AND a."runId"=r."runId"
+                  AND (a."hookNumber" IS NOT NULL) = (r."hookState" IS NOT NULL)
                   AND coalesce(a."retryAt", c."resumeAt") > clock_timestamp()
               )
             ORDER BY o."dueAt" LIMIT 100 FOR UPDATE OF o SKIP LOCKED

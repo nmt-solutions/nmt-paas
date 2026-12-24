@@ -247,6 +247,10 @@ export function authenticatedExecutionReport(
   }
 }
 
+export function isTaskWorkload(workload: string) {
+  return workload === "task-attempt" || workload === "customer-hook-attempt";
+}
+
 // Only an authenticated, exact-scope cleanup receipt can release a hold.
 // A timeout or denial tells us nothing about an earlier start.
 export const requestExecutionProof = Effect.fn("requestExecutionProof")(
@@ -262,7 +266,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
       (scope.postgres && payload)
     )
       return null;
-    const task = scope.workload === "task-attempt" && !!payload;
+    const task = isTaskWorkload(scope.workload) && !!payload;
     if (
       scope.taskGraceUntil !== undefined &&
       (!task ||
@@ -444,7 +448,7 @@ export const taskExchange = Effect.fn("taskExchange")(function* (
   );
   const invalid = new Error("Task channel unavailable");
   if (
-    scope.workload !== "task-attempt" ||
+    !isTaskWorkload(scope.workload) ||
     !scope.release?.image ||
     scope.release.port ||
     scope.release.slot ||

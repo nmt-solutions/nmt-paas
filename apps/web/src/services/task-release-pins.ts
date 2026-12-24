@@ -2,7 +2,7 @@ import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { retryPolicy, taskId } from "@nmt/jobs/contract";
+import { hook, retryPolicy, taskId } from "@nmt/jobs/contract";
 import type { database } from "@repo/database";
 import { and, eq, isNull } from "@repo/database/drizzle-orm";
 import {
@@ -147,6 +147,7 @@ async function lookup(tx: Tx, scope: RunTarget) {
     releaseId: pin.releaseId,
     version: release.version,
     origin: pin.origin,
+    hookHardware: pin.hookHardware,
     task: { ...task, hardware: pin.hardware },
     held: row.held,
   };
@@ -237,6 +238,24 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
       // back to an older implementation with the same name.
       const task = registration.tasks.find((item) => item.id === taskId);
       if (!task) throw new PinUnavailable({ reason: "task" });
+      const policies = [task.onFailure, task.onCancel];
+      const hookHardware = policies.some((policy) => policy !== undefined)
+        ? (service.hookHardware ?? task.hardware)
+        : null;
+      if (hookHardware) {
+        const sizes = hardwareChoices(terms, "job", evidence, true);
+        if (
+          !sizes.some((size) => isDeepStrictEqual(size, hookHardware)) ||
+          policies.some(
+            (policy) =>
+              policy !== undefined &&
+              (!Schema.is(hook)(policy) ||
+                (policy.retry?.maxAdditionalAttempts ?? 0) >=
+                  terms.maxHookAttempts),
+          )
+        )
+          throw new PinUnavailable({ reason: "size" });
+      }
       if (
         !choices.some((item) => isDeepStrictEqual(item, task.hardware)) ||
         task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
@@ -269,6 +288,7 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
           taskId,
           origin,
           hardware: task.hardware,
+          hookHardware,
         })
         .onConflictDoNothing()
         .returning({ id: pins.runId });

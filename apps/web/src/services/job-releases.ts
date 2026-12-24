@@ -13,7 +13,11 @@ import {
 } from "@repo/database/schema";
 import { jobSettingsScope } from "./job-settings";
 import { catalog } from "./platform-catalog";
-import { checkStatus, computeExhausted } from "./resource-starts";
+import {
+  checkStatus,
+  computeExhausted,
+  computeExhaustedFor,
+} from "./resource-starts";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
@@ -70,6 +74,12 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
   // The next outbox sweep may be delayed. Use one instant for both the
   // status and available actions, including during a worker outage.
   const beforeDeadline = sql`${runs.deadline} > statement_timestamp()`;
+  const hold = sql`case when exists (
+    select 1 from "ResourceStarts" build
+    where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
+      and build.release->'compatibilityHold' is not null
+    ) then 'compatibility'
+    when ${computeExhaustedFor(runs.ownerId)} then 'allowance' end`;
   return tx
     .select({
       id: runs.runId,
@@ -78,6 +88,44 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
       deadline: runs.deadline,
       scheduledFor: runs.scheduledFor,
       state: runs.state,
+      // A hook has a separate reservation. The task's signed receipt must
+      // never make an uncertain hook stop look complete.
+      hookState: sql<
+        | typeof runs.$inferSelect.hookState
+        | "starting"
+        | "finishing"
+        | "recovery"
+      >`
+        case when ${runs.hookState}='queued' and (not (${beforeDeadline}) or ${inputExpired}) then 'expired'
+        when ${runs.hookState}='running' then coalesce((
+          select case
+            when ${checkStatus.unavailable}
+              or ${starts.execution}->>'taskStopUnconfirmed'='true'
+              or (${starts.execution}->>'state'='unknown' and ${starts.execution}->>'pending'='false')
+              then 'recovery'
+            when ${starts.execution}->>'taskOutcome' is not null then 'finishing'
+            when ${starts.execution}->>'pending'='true' and ${starts.execution}->>'heartbeatAt' is null then 'starting'
+            when ${checkStatus.expiredCheck} then 'recovery'
+            else 'running' end
+          from ${starts} join "TaskAttempts" a using ("ownerId","requestId")
+          where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+            and a."hookNumber" is not null and a."finishedAt" is null
+            and ${starts.workload}='customer-hook-attempt'
+            and ${starts.projectId}=${runs.projectId} and ${starts.serviceId}=${runs.serviceId}
+            and ${starts.environmentId}=${runs.environmentId}
+        ), 'recovery')
+        else ${runs.hookState} end`,
+      hookHold: sql<"compatibility" | "allowance" | null>`case
+        when ${runs.hookState}='queued' and ${beforeDeadline} and not (${inputExpired}) then ${hold}
+        end`,
+      hookAttempts: sql<TimelineEntry[]>`coalesce((
+        select json_agg(json_build_object(
+          'number', a."hookNumber", 'startedAt', a."startedAt", 'finishedAt', a."finishedAt",
+          'outcome', a.outcome, 'decision', a.decision, 'retryAt', a."retryAt", 'resumeAt', null
+        ) order by a."hookNumber") from "TaskAttempts" a
+        where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+          and a."hookNumber" is not null
+      ), '[]'::json)`,
       // A guest waiting for its first assignment has no verifier either.
       // Only report revocation once a cleanup decision has committed.
       accessRevoked: sql<boolean>`${runs.state} = 'running'
@@ -93,12 +141,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
       retryLimit: runs.retryLimit,
       retryHold: sql<"compatibility" | "allowance" | null>`case
         when ${runs.state}='queued' and ${beforeDeadline} and ${attempts.decision} in ('retry','resume') then
-          case when exists (
-            select 1 from "ResourceStarts" build
-            where build."ownerId"=${runs.ownerId} and build."requestId"=${pins.releaseId}
-              and build.release->'compatibilityHold' is not null
-          ) then 'compatibility'
-          when ${computeExhausted} then 'allowance' end
+          ${hold}
         end`,
       // A run can wait 10,000 times. Bound the polling response and load
       // customer progress separately, only when the owner asks for it.
@@ -110,6 +153,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
         ) order by a.number) from "TaskAttempts" a
         left join "TaskCheckpoints" c using ("ownerId","runId",number)
         where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+          and a."hookNumber" is null
           and a.number > ${attempts.number} - 12
       ), '[]'::json)`,
       status: sql<
@@ -175,6 +219,7 @@ export function recentTaskRuns(tx: Tx, scope: Scope, before?: string) {
           sql`(
           select max(a.number) from "TaskAttempts" a
           where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
+            and a."hookNumber" is null
         )`,
         ),
       ),

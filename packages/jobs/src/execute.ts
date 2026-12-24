@@ -15,6 +15,8 @@ const assignment = Schema.fromJsonString(
     module: definition.fields.module,
     exportName: definition.fields.exportName,
     id: definition.fields.id,
+    hook: Schema.optionalKey(Schema.Literals(["onFailure", "onCancel"])),
+    runId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
     payload: Schema.Json,
     checkpoint: Schema.optionalKey(Schema.Json),
     maxCheckpointBytes: Schema.optionalKey(
@@ -42,6 +44,17 @@ const execute = Effect.fnUntraced(function* (input: string, output: string) {
       !Predicate.isFunction(value.run)
     ) {
       throw new Error("Task unavailable");
+    }
+    if (job.hook) {
+      const handler = value[job.hook];
+      if (
+        !job.runId ||
+        !Predicate.isObject(handler) ||
+        !Predicate.isFunction(handler.run)
+      )
+        throw new Error("Hook unavailable");
+      await handler.run(job.payload, { runId: job.runId });
+      return "null";
     }
     const outcome = await value.run(job.payload, {
       checkpoint: job.checkpoint,

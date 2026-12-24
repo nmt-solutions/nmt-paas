@@ -63,6 +63,38 @@ func TestPinnedTaskFencesAndMetersDisposableGuest(t *testing.T) {
 	}
 }
 
+func TestHookUsesTierTimeoutAndDisposableStorage(t *testing.T) {
+	for _, tier := range []struct{ archive, unpacked, seconds int64 }{
+		{1000000000, 2000000000, 30},
+		{4000000000, 8000000000, 60},
+		{8000000000, 20000000000, 300},
+	} {
+		cmd := sampleCheck()
+		cmd.IssuedAt = 1705276800000
+		cmd.LeaseIssuedAt = cmd.IssuedAt
+		cmd.LeaseExpiresAt = cmd.IssuedAt + 300000
+		cmd.ExpiresAt = cmd.IssuedAt + tier.seconds*1000
+		cmd.Workload = "customer-hook-attempt"
+		cmd.Release = sampleBuild().Release
+		cmd.Release.ArchiveLimit = tier.archive
+		cmd.Release.UnpackedLimit = tier.unpacked
+		cmd.Release.ID = "827aec51-b5bb-4189-8efa-65e26f128c41"
+		cmd.Release.Image = "sha256:" + strings.Repeat("a", 64)
+		if !cmd.valid(cmd.IssuedAt) || cmd.isService() || !cmd.metered() {
+			t.Fatal("expected a metered disposable hook")
+		}
+		cmd.ExpiresAt++
+		if cmd.valid(cmd.IssuedAt) {
+			t.Fatal("hook exceeded tier duration")
+		}
+		cmd.ExpiresAt--
+		cmd.Release.Port = 3000
+		if cmd.valid(cmd.IssuedAt) {
+			t.Fatal("hook opened a serving port")
+		}
+	}
+}
+
 func TestTaskOutputOnlyAcceptsOneBoundedRegularFile(t *testing.T) {
 	dir := t.TempDir()
 	if data, err := taskOutput(dir); err != nil || data != nil {

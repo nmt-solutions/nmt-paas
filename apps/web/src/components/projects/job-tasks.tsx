@@ -123,45 +123,93 @@ function AttemptHistory({ run }: { run: RecentRun }) {
       {saved && !run.expired && (
         <TaskData key={saved.number} id={run.id} checkpoint={saved.number} />
       )}
-      <details>
-        <summary className="cursor-pointer font-medium">
-          <span>Attempt history</span>
-          <span className="ml-1 text-muted-foreground">
-            {latest.number > run.attempts.length
-              ? `Last ${run.attempts.length} of ${latest.number}`
-              : latest.number}
-          </span>
-        </summary>
-        <ol className="mt-2 grid gap-2 border-l pl-3">
-          {run.attempts.map((attempt) => (
-            <li key={attempt.number} className="grid gap-0.5">
-              <span>
-                Attempt {attempt.number} ·{" "}
-                {attempt.decision === "cancelled"
-                  ? runLabels.cancelled
-                  : attempt.outcome === "interrupted"
-                    ? "Interrupted"
-                    : runLabels[attempt.outcome ?? run.status]}
-              </span>
-              <span className="text-muted-foreground">
-                Started <AttemptTime value={attempt.startedAt} />
-              </span>
-              {attempt.finishedAt && (
-                <span className="text-muted-foreground">
-                  Cleanup complete · Hardware released{" "}
-                  <AttemptTime value={attempt.finishedAt} />
-                </span>
-              )}
-              {attempt.retryAt && (
-                <span>
-                  Retry scheduled for <AttemptTime value={attempt.retryAt} />
-                </span>
-              )}
-            </li>
-          ))}
-        </ol>
-      </details>
+      <AttemptList
+        attempts={run.attempts}
+        status={run.status}
+        title="Attempt history"
+      />
     </>
+  );
+}
+
+function HookHistory({ run }: { run: RecentRun }) {
+  if (!run.hookState) return null;
+  const latest = run.hookAttempts.at(-1);
+  const title =
+    run.status === "cancelled" ? "Cancellation hook" : "Failure hook";
+  return (
+    <>
+      <span>
+        {title} · {runLabels[run.hookState]}
+      </span>
+      {run.hookHold === "compatibility" && (
+        <span>Compatibility review needed</span>
+      )}
+      {run.hookHold === "allowance" && <span>Compute allowance used up</span>}
+      {run.hookState === "queued" && !run.hookHold && latest?.retryAt && (
+        <span>
+          Eligible from <AttemptTime value={latest.retryAt} />
+        </span>
+      )}
+      <AttemptList
+        attempts={run.hookAttempts}
+        status={run.hookState}
+        title="Hook history"
+      />
+    </>
+  );
+}
+
+function AttemptList({
+  attempts,
+  status,
+  title,
+}: {
+  attempts: RecentRun["attempts"];
+  status: RecentRun["status"];
+  title: string;
+}) {
+  const latest = attempts.at(-1);
+  if (!latest) return null;
+  return (
+    <details>
+      <summary className="cursor-pointer font-medium">
+        <span>{title}</span>
+        <span className="ml-1 text-muted-foreground">
+          {latest.number > attempts.length
+            ? `Last ${attempts.length} of ${latest.number}`
+            : latest.number}
+        </span>
+      </summary>
+      <ol className="mt-2 grid gap-2 border-l pl-3">
+        {attempts.map((attempt) => (
+          <li key={attempt.number} className="grid gap-0.5">
+            <span>
+              Attempt {attempt.number} ·{" "}
+              {attempt.decision === "cancelled"
+                ? runLabels.cancelled
+                : attempt.outcome === "interrupted"
+                  ? "Interrupted"
+                  : runLabels[attempt.outcome ?? status]}
+            </span>
+            <span className="text-muted-foreground">
+              Started <AttemptTime value={attempt.startedAt} />
+            </span>
+            {attempt.finishedAt && (
+              <span className="text-muted-foreground">
+                Cleanup complete · Hardware released{" "}
+                <AttemptTime value={attempt.finishedAt} />
+              </span>
+            )}
+            {attempt.retryAt && (
+              <span>
+                Retry scheduled for <AttemptTime value={attempt.retryAt} />
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
 
@@ -374,6 +422,18 @@ export function JobTasks({
                 )}
               </span>
             </div>
+            {task.onFailure && (
+              <span className="text-xs text-muted-foreground">
+                Failure hook ·{" "}
+                {retryLabel(task.onFailure.retry?.maxAdditionalAttempts ?? 0)}
+              </span>
+            )}
+            {task.onCancel && (
+              <span className="text-xs text-muted-foreground">
+                Cancellation hook ·{" "}
+                {retryLabel(task.onCancel.retry?.maxAdditionalAttempts ?? 0)}
+              </span>
+            )}
             {target &&
             !revokeOnly &&
             (choices.length > 1 || selected === -1) ? (
@@ -472,6 +532,7 @@ export function JobTasks({
                   </span>
                 )}
                 <AttemptHistory run={run} />
+                <HookHistory run={run} />
                 {run.status === "succeeded" && !run.expired && (
                   <TaskData id={run.id} />
                 )}

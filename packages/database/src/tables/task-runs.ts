@@ -4,6 +4,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -13,7 +14,11 @@ import {
 } from "drizzle-orm/pg-core";
 import { UserAccounts } from "./account";
 import { Projects, ProjectServices } from "./project";
-import { ResourceStarts, TaskReleasePins } from "./resource-starts";
+import {
+  ResourceStarts,
+  TaskReleasePins,
+  type HookPolicy,
+} from "./resource-starts";
 
 // Keep a removed save request recognizable without retaining its task or input.
 export const RemovedScheduleRequests = pgTable(
@@ -87,6 +92,23 @@ export const TaskRuns = pgTable(
     payloadBytes: integer().notNull(),
     retryLimit: integer().notNull().default(0),
     waitLimit: integer().notNull().default(0),
+    // The accepted limits let cleanup record the next intent even when
+    // publication, hardware or the current plan cannot authorize a guest.
+    hooks: jsonb().$type<{
+      timeoutSeconds: number;
+      onFailure?: HookPolicy;
+      onCancel?: HookPolicy;
+    }>(),
+    hookState: text({
+      enum: [
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "interrupted",
+        "expired",
+      ],
+    }),
     state: text({ enum: ["queued", "running", "terminal"] })
       .notNull()
       .default("queued"),
@@ -156,6 +178,14 @@ export const TaskRuns = pgTable(
     ),
     check("task_retry_limit", sql`${run.retryLimit} between 0 and 10`),
     check("task_wait_limit", sql`${run.waitLimit} between 0 and 10000`),
+    check(
+      "terminal_task_hook",
+      sql`${run.hookState} is null or (
+      ${run.state} = 'terminal' and ${run.hooks} is not null
+      and ${run.hooks} ? (case when ${run.cancelRequestedAt} is null then 'onFailure' else 'onCancel' end)
+      and ${run.hookState} in ('queued','running','succeeded','failed','interrupted','expired')
+    )`,
+    ),
   ],
 );
 
@@ -167,6 +197,7 @@ export const TaskAttempts = pgTable(
     ownerId: text().notNull(),
     runId: uuid().notNull(),
     number: integer().notNull(),
+    hookNumber: integer(),
     requestId: uuid().notNull(),
     startedAt: timestamp({ withTimezone: true })
       .notNull()
@@ -203,7 +234,11 @@ export const TaskAttempts = pgTable(
     uniqueIndex("task_one_active_attempt")
       .on(attempt.ownerId, attempt.runId)
       .where(sql`${attempt.finishedAt} is null`),
-    check("task_attempt_number", sql`${attempt.number} between 1 and 10011`),
+    check(
+      "task_attempt_number",
+      sql`${attempt.number} between 1 and 10011 + coalesce(${attempt.hookNumber}, 0)
+      and ${attempt.hookNumber} between 1 and 3`,
+    ),
     check(
       "task_attempt_outcome",
       sql`

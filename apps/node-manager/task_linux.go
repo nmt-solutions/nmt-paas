@@ -55,7 +55,7 @@ func installedTaskChannel() gin.HandlerFunc {
 // request is signed separately so its credential never enters the VM journal.
 func exchangeTask(ctx context.Context, message taskMessage) ([]byte, error) {
 	cmd := message.Scope
-	if cmd.Workload != "task-attempt" || cmd.Release == nil || !cmd.valid(time.Now().UnixMilli()) ||
+	if !cmd.taskWorkload() || cmd.Release == nil || !cmd.valid(time.Now().UnixMilli()) ||
 		(cmd.Action != "start" && cmd.Action != "heartbeat" && cmd.Action != "renew") ||
 		(cmd.Action == "start") != (message.Assignment != "") {
 		return nil, errUnconfirmed

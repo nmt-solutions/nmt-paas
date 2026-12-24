@@ -24,12 +24,13 @@ const advice = {
   exportName:
     "Use a default export or a short name like sendMail. The task ID can still contain dashes.",
   handler: "Provide a run function.",
+  hook: "Give each hook a run function. Only retry safe hooks, up to twice.",
   resources: "Check the profile, scratch bytes and timeout in seconds.",
   retry:
     "Set retry.safe to true and provide an integer maxAdditionalAttempts from 0 to 10.",
   serialization: "Use JSON for task data.",
   options:
-    "Check task options. Use id, run, resources, retry and serialization.",
+    "Check task options. Use id, run, resources, retry, onFailure, onCancel and serialization.",
   import: "Check imports and dependencies. Export a task from @nmt/jobs.",
 };
 
@@ -98,6 +99,15 @@ export function registerTasks(
         `${module} · This plan allows up to ${terms.maxAdditionalRetryAttempts} retries for ${id}.`,
       );
     }
+    for (const hook of [task.onFailure, task.onCancel]) {
+      if (
+        hook?.retry &&
+        hook.retry.maxAdditionalAttempts >= terms.maxHookAttempts
+      )
+        invalid(
+          `${module} · This plan allows ${terms.maxHookAttempts} ${terms.maxHookAttempts === 1 ? "attempt" : "attempts"} per hook for ${id}.`,
+        );
+    }
     return {
       module,
       exportName,
@@ -106,6 +116,8 @@ export function registerTasks(
       hardware,
       timeoutSeconds,
       retries: task.retry ?? (0 as const),
+      ...(task.onFailure && { onFailure: task.onFailure }),
+      ...(task.onCancel && { onCancel: task.onCancel }),
     };
   });
   return {
