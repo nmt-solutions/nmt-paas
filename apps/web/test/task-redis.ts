@@ -18,23 +18,23 @@ export async function taskRedis() {
   };
   server.close();
   await once(server, "close");
-  const redis = spawn(
-    process.env.REDIS_SERVER_BIN || "redis-server",
-    [
-      "--bind",
-      connection.host,
-      "--port",
-      String(connection.port),
-      "--requirepass",
-      connection.password,
-      "--save",
-      "",
-      "--appendonly",
-      "no",
-    ],
-    { windowsHide: true, stdio: "ignore" },
-  );
+  // Read the disposable password from stdin so it never appears in process listings.
+  const redis = spawn("redis-server", ["-"], {
+    windowsHide: true,
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  await once(redis, "spawn");
   const exited = once(redis, "exit");
+  redis.stdin.end(
+    [
+      "bind " + connection.host,
+      "port " + connection.port,
+      "requirepass " + connection.password,
+      'save ""',
+      "appendonly no",
+      "",
+    ].join("\n"),
+  );
   const queue = new Queue("task-runs", { connection });
   queue.on("error", () => {});
   async function close() {

@@ -71,14 +71,27 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
     // Bound even the initial Redis handshake. Database expiry and recovery
     // must keep progressing during an outage. Late adds carry stale IDs.
     yield* Effect.tryPromise({
-      try: () =>
-        queue.addBulk(
+      try: async (signal) => {
+        await queue.addBulk(
           batch.map(({ id, runId }) => ({
             name: "dispatch",
             data: id,
             opts: { jobId: runId, removeOnComplete: true, removeOnFail: true },
           })),
-        ),
+        );
+        // BullMQ ignores a duplicate job ID, including its new data. Refresh
+        // a backlogged job in place so it keeps its position with a usable ID.
+        // A worker that already took the old ID still has to pass the DB claim.
+        signal.throwIfAborted();
+        await Promise.all(
+          batch.map(async ({ runId, id }) => {
+            const job = await queue.getJob(runId);
+            if (!job || job.data === id) return;
+            signal.throwIfAborted();
+            await job.updateData(id);
+          }),
+        );
+      },
       catch: () => new DefinitionUnavailable(),
     }).pipe(Effect.timeout("3 seconds"));
   },

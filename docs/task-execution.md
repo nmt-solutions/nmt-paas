@@ -19,8 +19,10 @@ it. PostgreSQL owns the run, pin, outbox and deadlines. The web server's
 Node.js instrumentation owns the scoped BullMQ worker. A sweep rebuilds
 missing intents, expires queued runs and replaces overdue notifications in
 batches of 100. Each notification is a random lookup ID valid for 30 seconds.
-BullMQ uses the run ID to limit duplicates during a backlog. Neither ID
-authorizes an attempt. The queue contains no input, code or credentials.
+BullMQ uses the run ID to limit duplicates during a backlog. A sweep
+refreshes the notification on an existing waiting job in place so it keeps
+its queue position. Neither ID authorizes an attempt. The queue contains
+no input, code or credentials.
 
 Under the project and account locks, dispatch checks the pinned publication,
 caller, hold, size, allowance, capacity and current notification. It commits
@@ -63,9 +65,10 @@ receipt and version pin intact.
 Use the development migration `20261224045821_task_execution` in a fresh
 loopback PostgreSQL database. The test runner applies the migration chain in
 a private schema. Set `AUTH_TEST_DATABASE_URL` to the disposable server.
-Provide a local Redis 7 executable on PATH or set `REDIS_SERVER_BIN` for
-the tests. They create password-protected loopback instances on random ports
-with persistence disabled. The console suite uses Chromium and PGlite.
+Provide `redis-server` (Redis 7) on PATH for the tests. They create
+password-protected loopback instances on random ports with persistence
+disabled. Each password goes through standard input. The console suite
+uses Chromium and PGlite.
 From the repository root with dependencies installed, run
 
 ```sh

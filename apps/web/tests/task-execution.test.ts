@@ -217,10 +217,18 @@ test("delayed notifications cannot claim, concurrent deliveries create one pinne
   }
   const stale = await dispatchId();
   const current = await dispatchId();
+  // A paused worker can leave a notification in Redis across multiple sweeps.
+  // On restart it must find one usable job without losing its queue position.
+  const waiting = await redis.queue.getWaiting();
+  const pending = waiting.filter((job) => job.id === run.id);
+  assert.deepEqual(
+    pending.map((job) => job.data),
+    [current],
+  );
   await Effect.runPromise(dispatchTask(stale));
   assert.equal(node.vms.size, 0);
   await Promise.all([
-    Effect.runPromise(dispatchTask(current)),
+    Effect.runPromise(dispatchTask(pending[0]!.data)),
     Effect.runPromise(dispatchTask(current)),
   ]);
   assert.equal(node.vms.size, 1);
