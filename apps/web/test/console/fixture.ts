@@ -95,6 +95,7 @@ type ConsoleWorker = {
     | "jobReleases"
     | "taskSubmission"
     | "taskExecution"
+    | "linkedApi"
     | "taskRetries"
     | "taskCheckpoints"
     | "taskCancellation"
@@ -140,6 +141,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
             suite === "taskExecution" ||
+            suite === "linkedApi" ||
             suite === "taskRetries" ||
             suite === "taskCheckpoints" ||
             suite === "taskCancellation" ||
@@ -227,6 +229,7 @@ export const test = base.extend<object, ConsoleWorker>({
             }
             if (
               suite === "replacement" ||
+              suite === "linkedApi" ||
               suite === "lifecycle" ||
               suite === "retirement"
             )
@@ -380,6 +383,7 @@ export const test = base.extend<object, ConsoleWorker>({
         const encryptionKey = randomBytes(32).toString("hex");
         const redis =
           suite === "taskExecution" ||
+          suite === "linkedApi" ||
           suite === "taskRetries" ||
           suite === "taskCheckpoints" ||
           suite === "taskCancellation" ||

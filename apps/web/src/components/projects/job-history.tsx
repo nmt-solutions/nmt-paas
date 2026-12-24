@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
+import type { ApiChange } from "@repo/database/schema";
+
+export function apiChangeLabel(change: ApiChange) {
+  const action = change.rollback ? "rolled back to" : "changed to";
+  return `${change.name} ${action} ${change.commit.slice(0, 8)}`;
+}
 
 export function JobHistory({
   target,
@@ -49,6 +55,12 @@ export function JobHistory({
                   <span>
                     Release ID <code>{item.releaseId}</code>
                   </span>
+                  {item.apiChange && (
+                    <span>
+                      {apiChangeLabel(item.apiChange)} · API release{" "}
+                      <code>{item.apiChange.releaseId}</code>
+                    </span>
+                  )}
                   <span>
                     {item.repository} · {item.branch}
                     {item.root && ` · ${item.root}`}

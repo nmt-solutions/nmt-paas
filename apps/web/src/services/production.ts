@@ -1,12 +1,13 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
+  ApiReviewEmailOutbox,
   ProjectServices,
   Projects,
   ResourceStarts as starts,
+  type ApiChange,
   type Execution,
 } from "@repo/database/schema";
 import { catalog } from "./platform-catalog";
@@ -91,12 +92,40 @@ async function setProduction(
 // Locking the project serializes routing with compatibility review. Renew
 // the hold even on a return to the very same version. An old acknowledgment
 // must not cover traffic that could have reached a different API.
-async function holdDependents(tx: Tx, api: Start) {
+async function holdDependents(
+  tx: Tx,
+  api: Start,
+  service: Service,
+  rollbackOf?: string,
+) {
   if (api.workload !== "backend" || !api.release) return;
-  const jobs = await tx
-    .select({ job: starts })
-    .from(starts)
-    .innerJoin(ProjectServices, eq(ProjectServices.id, starts.serviceId))
+  const change: ApiChange = {
+    serviceId: api.serviceId,
+    name: service.name,
+    releaseId: api.release.id,
+    commit: api.release.commit,
+    rollback: !!rollbackOf,
+  };
+  const hold = sql`${starts.release}->'compatibilityHold'`;
+  const declared = sql`${starts.release}->'apiDependencies'`;
+  const backend = sql`${api.serviceId}::text`;
+
+  // Keep unrelated dependency versions and the job publication reason. A
+  // JSON null is a declaration made before the first production version.
+  const dependencies = sql`coalesce(${declared}, '{}'::jsonb)
+    || coalesce(${hold}->'dependencies', '{}'::jsonb)
+    || jsonb_build_object(${backend}, ${api.release.id}::uuid)`;
+  const affected = await tx
+    .update(starts)
+    .set({
+      release: sql`jsonb_set(${starts.release}, '{compatibilityHold}',
+        coalesce(${hold}, '{}'::jsonb) || jsonb_build_object(
+          'id', gen_random_uuid(),
+          'apiChange', ${JSON.stringify(change)}::jsonb,
+          'dependencies', ${dependencies}
+        ))`,
+    })
+    .from(ProjectServices)
     .where(
       and(
         eq(starts.ownerId, api.ownerId),
@@ -104,36 +133,26 @@ async function holdDependents(tx: Tx, api: Start) {
         eq(starts.projectId, api.projectId),
         eq(starts.workload, "build"),
         eq(starts.state, "released"),
+        eq(ProjectServices.id, starts.serviceId),
         eq(ProjectServices.createdBy, api.ownerId),
         isNull(ProjectServices.retirement),
         eq(ProjectServices.projectId, api.projectId),
         eq(ProjectServices.kind, "job"),
-        sql`(${starts.release}->'compatibilityHold'->'dependencies'->>${api.serviceId}::text is not null
-         or ${starts.release}->'apiDependencies'->>${api.serviceId}::text is not null)`,
+        sql`(${declared}->${backend} is not null
+          or (${ProjectServices.jobApi} is null
+            and ${hold}->'dependencies'->${backend} is not null))`,
       ),
     )
-    .for("update");
-  for (const { job } of jobs) {
-    const version = job.release!;
-    const dependencies = {
-      ...version.apiDependencies,
-      ...version.compatibilityHold?.dependencies,
-      [api.serviceId]: api.release.id,
-    };
-    await tx
-      .update(starts)
-      .set({
-        release: {
-          ...version,
-          compatibilityHold: { id: randomUUID(), dependencies },
-        },
-      })
-      .where(
-        and(
-          eq(starts.ownerId, job.ownerId),
-          eq(starts.requestId, job.requestId),
-        ),
-      );
+    .returning({ id: starts.requestId });
+
+  if (affected.length) {
+    await tx.insert(ApiReviewEmailOutbox).values({
+      ownerId: api.ownerId,
+      requestId: rollbackOf ?? api.requestId,
+      transition: rollbackOf ? "rollback" : "cutover",
+      releaseId: api.release.id,
+      heldReleaseIds: affected.map((job) => job.id),
+    });
   }
 }
 
@@ -152,7 +171,7 @@ export async function rollback(
     run.production = "rolledBack";
     await setProduction(tx, item, run.production);
     await setProduction(tx, standby.item, "serving");
-    await holdDependents(tx, standby.item);
+    await holdDependents(tx, standby.item, service, item.requestId);
   } else {
     // The owner asked to restore a version, not to stop the only healthy guest.
     if (reason === "owner") throw new ReviewChanged();
@@ -196,6 +215,6 @@ export async function observeProduction(
     return;
   }
   if (previous) await setProduction(tx, previous.item, "standby");
-  if (!item.release?.resume) await holdDependents(tx, item);
+  if (!item.release?.resume) await holdDependents(tx, item, service);
   run.production = previous ? "verifying" : "serving";
 }

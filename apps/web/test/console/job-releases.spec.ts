@@ -44,7 +44,10 @@ test("Apply and branch updates keep immutable job versions through failed public
   const status = dialog.getByRole("status");
   const history = dialog.getByRole("list", { name: "Job releases" });
   const current = dialog.getByText(/^Current version /);
-  const consumer = dialog.getByRole("checkbox", { name: "Store API" });
+  const consumer = dialog.getByRole("checkbox", {
+    name: "Store API",
+    exact: true,
+  });
   const publish = button("Publish job image");
   host.releases.files = {
     "tasks/daily.ts":

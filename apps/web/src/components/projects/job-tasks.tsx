@@ -7,6 +7,7 @@ import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
 import { selectStyle, sizeLabel } from "./hardware-settings";
 import { SubmitTask } from "./submit-task";
+import { apiChangeLabel } from "./job-history";
 import { ScheduleList, ScheduleTime, type Schedules } from "./task-schedules";
 
 type Registration = NonNullable<
@@ -100,6 +101,7 @@ function HoldNotice({ run }: { run: RecentRun }) {
   return (
     <span className="text-muted-foreground">
       Compatibility review needed
+      {run.apiChange && ` · ${apiChangeLabel(run.apiChange)}`}
       {run.heldByVersion && ` · Version ${run.heldByVersion} was published`}
     </span>
   );

@@ -192,6 +192,14 @@ export type TaskRegistration = {
   }[];
 };
 
+export type ApiChange = {
+  serviceId: string;
+  name: string;
+  releaseId: string;
+  commit: string;
+  rollback: boolean;
+};
+
 export type SourceRelease = {
   resume?: {
     resize?: boolean;
@@ -207,10 +215,12 @@ export type SourceRelease = {
   supersededBy?: string;
   // Explicitly linked API versions on a published job. A force decision
   // belongs to the new request and never acknowledges an existing hold.
-  apiDependencies?: Record<string, string>;
+  // A declared API may still be awaiting its first production release.
+  apiDependencies?: Record<string, string | null>;
   compatibilityHold?: {
     id: string;
-    dependencies: Record<string, string>;
+    dependencies: Record<string, string | null>;
+    apiChange?: ApiChange;
     jobRelease?: { releaseId: string; version: number };
   };
   apply?: {
@@ -434,6 +444,33 @@ export const JobReviewEmailOutbox = pgTable(
     check(
       "job_review_older_releases",
       sql`cardinality(${email.heldReleaseIds}) > 0 and ${email.releaseId} <> all(${email.heldReleaseIds})`,
+    ),
+  ],
+);
+
+// A backend can return to the same release many times. The candidate's
+// runtime request identifies both the cutover and any matching rollback.
+export const ApiReviewEmailOutbox = pgTable(
+  "ApiReviewEmailOutbox",
+  {
+    ownerId: text().notNull(),
+    requestId: uuid().notNull(),
+    transition: text({ enum: ["cutover", "rollback"] }).notNull(),
+    releaseId: uuid().notNull(),
+    heldReleaseIds: uuid().array().notNull(),
+    createdAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (email) => [
+    primaryKey({ columns: [email.ownerId, email.requestId, email.transition] }),
+    foreignKey({
+      columns: [email.ownerId, email.requestId],
+      foreignColumns: [ResourceStarts.ownerId, ResourceStarts.requestId],
+    }).onDelete("cascade"),
+    check(
+      "api_review_transition",
+      sql`${email.transition} in ('cutover', 'rollback') and cardinality(${email.heldReleaseIds}) > 0`,
     ),
   ],
 );

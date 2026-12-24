@@ -187,7 +187,10 @@ test("an owner submits a task and can find the queued run after reload", async (
     ).toBe(401);
   });
   await test.step("only an authorized backend may trigger or replay with its credential", async () => {
-    const consumer = dialog.getByRole("checkbox", { name: "Store API" });
+    const consumer = dialog.getByRole("checkbox", {
+      name: "Store API",
+      exact: true,
+    });
     await consumer.click();
     await expect(consumer).toBeChecked();
     await expect(consumer).toBeEnabled();
