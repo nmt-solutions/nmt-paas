@@ -80,14 +80,16 @@ task's size or consumer access start no work. A failed build keeps the last
 successful definitions visible with their original source. Only the current
 verified selection can change settings.
 
+Verified publication and cleanup create an [immutable job release](job-releases.md).
 The trigger and execution examples below describe later stories. Registration
-does not create a runnable job release, accept runs or activate providers.
+does not accept runs or activate providers.
 
 ### Build and verification
 
-Apply the `20261224025442_job_settings` migration with the matching database
-package. The private source broker enumerates the selected archive before
-install or build commands can add files. Only the guest loads task modules.
+Apply the `20261224025442_job_settings` and `20261224033354_job_releases`
+migrations with the matching database package. The private source broker
+enumerates the selected archive before install or build commands can add files.
+Only the guest loads task modules.
 The final discovery step has no secret mounts. The broker checks the report
 in the measured final OCI layer against the original paths, catalog and
 hardware evidence before publication. The build record binds definitions to

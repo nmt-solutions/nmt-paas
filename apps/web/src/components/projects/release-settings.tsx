@@ -6,6 +6,7 @@ import { useTRPC } from "@/trpc/client";
 import type { ServiceHardware } from "@repo/database/schema";
 import { selectStyle, sizeLabel } from "./hardware-settings";
 import { JobTasks } from "./job-tasks";
+import { JobHistory } from "./job-history";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -263,6 +264,12 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.registration && (
+              <p className="-mt-2 text-muted-foreground">
+                Current version {data.registration.version} ·{" "}
+                <code>{data.registration.commit.slice(0, 8)}</code>
+              </p>
+            )}
             {data.lifecycle && (
               <div className="grid min-w-0 gap-2">
                 {!settled && stateSummary}
@@ -422,7 +429,16 @@ export function ReleaseSettings({
                 {data.repository} · {data.branch}
                 {data.port && ` · Port ${data.port}`}
               </span>
-              <code className="wrap-anywhere text-xs">{data.commit}</code>
+              {data.proposal.job && data.commit ? (
+                <details className="min-w-0 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">
+                    Selected commit <code>{data.commit.slice(0, 8)}</code>
+                  </summary>
+                  <code className="wrap-anywhere">{data.commit}</code>
+                </details>
+              ) : (
+                <code className="wrap-anywhere text-xs">{data.commit}</code>
+              )}
             </div>
             {!data.enabled ? (
               <p>Builds are unavailable while platform checks are pending.</p>
@@ -514,6 +530,9 @@ export function ReleaseSettings({
               <p role="alert">
                 Couldn’t confirm the request. Check the current status.
               </p>
+            )}
+            {data.proposal.job && data.provenance && (
+              <JobHistory target={target} />
             )}
             {data.registration && (
               <JobTasks

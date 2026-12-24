@@ -89,6 +89,7 @@ type ConsoleWorker = {
     | "release"
     | "apply"
     | "jobs"
+    | "jobReleases"
     | "push"
     | "replacement"
     | "lifecycle"
@@ -125,6 +126,7 @@ export const test = base.extend<object, ConsoleWorker>({
         ? "capacity"
         : suite === "apply" ||
             suite === "jobs" ||
+            suite === "jobReleases" ||
             suite === "push" ||
             suite === "replacement" ||
             suite === "lifecycle" ||
@@ -196,7 +198,7 @@ export const test = base.extend<object, ConsoleWorker>({
           }
           if (integrations === "release") {
             const free = review.profiles[0]!;
-            if (suite === "jobs") {
+            if (suite === "jobs" || suite === "jobReleases") {
               review.profiles.push({
                 ...free,
                 workload: "task-attempt",

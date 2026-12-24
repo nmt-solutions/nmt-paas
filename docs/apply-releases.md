@@ -29,7 +29,7 @@ from a commit. The selected action submits the release directly.
   CLI apply and [automatic releases](automatic-releases.md) use the
   [production replacement](production-replacement.md) checks.
 - **Publish job image** [discovers task definitions](jobs-task-setup.md) in
-  the isolated build. Review the last successful registration and its settings
+  the isolated build. Review the [current job version and history](job-releases.md)
   after verified publication and cleanup. This action never starts a task,
   changes the version of an existing run or resumes a held job.
 
@@ -77,7 +77,8 @@ to every new request. Exact committed retries return the existing operation.
 
 The existing build reservation's release JSON stores the decision, review and
 warnings. Its request UUID stays the release ID through publication and the
-separate service reservation. No migration or new platform setting is needed.
+separate service reservation. Jobs also require the
+[immutable release migration](job-releases.md#publishing-a-version).
 The compatibility workflow owns `compatibilityHold` on older job build
 records, with a hold ID and dependency versions keyed by API service ID.
 Apply reads that state. Production switches refresh affected holds. Job

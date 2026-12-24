@@ -9,8 +9,19 @@ import type { ProductionLookup } from "../../src/services/hosted-ingress";
 import type { Execution } from "@repo/database/schema";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import type { testNode } from "../../../../tests/preflight-fixture";
+import type {
+  PinRequest,
+  RunTarget,
+  PinnedTask,
+} from "../../src/services/task-release-pins";
+
+export type PinOperation =
+  | { action: "pin" | "rollback"; input: PinRequest }
+  | { action: "read"; input: RunTarget };
 
 type Reply = {
+  pin?: PinnedTask | null;
+  failure?: string;
   target?: {
     executionId: string;
     generation: number;
@@ -127,6 +138,11 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       return signature ? { signature } : null;
     },
     productionTarget,
+    async taskRelease(operation: PinOperation) {
+      const reply = await request({ operation });
+      if (reply.failure) throw new Error(reply.failure);
+      return reply.pin;
+    },
     async retainedData(guest: ExecutionCommand) {
       const file = resolve(
         directory,

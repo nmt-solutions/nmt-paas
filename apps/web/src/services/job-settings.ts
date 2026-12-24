@@ -6,7 +6,9 @@ import type { database } from "@repo/database";
 import { and, eq, inArray, isNull, ne } from "@repo/database/drizzle-orm";
 import {
   ProjectServices as services,
-  type SourceRelease,
+  type JobReleases,
+  type TaskOrigin,
+  type ServiceSource,
   type ServiceHardware,
 } from "@repo/database/schema";
 import { ProjectId, ProjectUnavailable } from "./project-definitions";
@@ -34,41 +36,14 @@ export const TaskSettingsChange = Schema.Union([
   }),
 ]);
 
-// Settings belong to a single production source. A new commit on that
-// branch can keep its consumers only after its own successful discovery.
-export async function jobRegistration(
-  tx: Tx,
+// Commit and build changes do not move consumer access to another source.
+export function jobSettingsScope(
   service: Service,
   environmentId: string,
-  installationId: number | null,
-  selection: string,
-  release: SourceRelease | null | undefined,
-  choices: ServiceHardware[],
+  installationId: number,
+  source: ServiceSource,
 ) {
-  const source = service.source;
-  const proof = release?.provenance;
-  if (service.kind !== "job" || !release || !proof?.registration) return;
-  const { repository, branch, registration } = proof;
-  const summary = {
-    ...registration,
-    repository,
-    branch,
-    commit: release.commit,
-  };
-  if (
-    !source ||
-    release.sourceDigest !== selection ||
-    release.installationId !== installationId ||
-    release.commit !== source.commit ||
-    release.repoId !== source.repoId ||
-    repository !== source.repository ||
-    branch !== source.resolvedBranch ||
-    registration.rootDirectory !== source.rootDirectory
-  ) {
-    return { ...summary, target: null, consumers: [], choices: [] };
-  }
-
-  const scope = createHash("sha256")
+  return createHash("sha256")
     .update(
       JSON.stringify([
         service.createdBy,
@@ -77,39 +52,70 @@ export async function jobRegistration(
         service.id,
         installationId,
         source.repoId,
-        repository,
-        branch,
+        source.repository,
+        source.resolvedBranch,
         source.branch,
         source.rootDirectory,
       ]),
     )
     .digest("hex");
+}
+
+export async function jobRegistration(
+  tx: Tx,
+  service: Service,
+  environmentId: string,
+  installationId: number | null,
+  selection: string,
+  release: typeof JobReleases.$inferSelect | undefined,
+  choices: ServiceHardware[],
+  origin?: TaskOrigin,
+) {
+  const source = service.source;
+  if (service.kind !== "job" || !release) return;
+  const {
+    repository,
+    branch,
+    registration,
+    commit,
+    settingsScope: scope,
+  } = release.implementation;
+  const summary = {
+    ...registration,
+    repository,
+    branch,
+    commit,
+    version: release.version,
+    releaseId: release.releaseId,
+    archive: release.implementation.archive,
+    image: release.implementation.image,
+  };
+  if (
+    !source ||
+    !installationId ||
+    jobSettingsScope(service, environmentId, installationId, source) !== scope
+  ) {
+    return { ...summary, target: null, consumers: [], choices: [] };
+  }
+
   const saved =
     service.jobSettings?.scope === scope ? service.jobSettings : null;
-  const target = {
-    projectId: service.projectId,
-    serviceId: service.id,
-    environmentId,
-    registrationId: release.id,
-    revision: saved?.revision ?? null,
-  };
+  // A failed push leaves the previous bindings visible. Only the exact
+  // reviewed selection can edit them.
+  const target =
+    release.implementation.sourceDigest === selection
+      ? {
+          projectId: service.projectId,
+          serviceId: service.id,
+          environmentId,
+          registrationId: release.releaseId,
+          revision: saved?.revision ?? null,
+        }
+      : null;
 
   // Only active server workloads can be consumers. Never infer callers
   // from private networking, shared source code or build credentials.
-  const members = await tx
-    .select({ id: services.id, name: services.name, kind: services.kind })
-    .from(services)
-    .where(
-      and(
-        eq(services.createdBy, service.createdBy),
-        eq(services.projectId, service.projectId),
-        ne(services.id, service.id),
-        isNull(services.retirement),
-        inArray(services.kind, ["backend", "job"]),
-      ),
-    )
-    .orderBy(services.name, services.id)
-    .for("share");
+  const members = await activeConsumers(tx, service, origin);
   const enabled = new Set(saved?.consumers);
   const consumers = members.map((member) => ({
     ...member,
@@ -123,6 +129,27 @@ export async function jobRegistration(
     hardware: overrides.get(task.id) ?? task.hardware,
   }));
   return { ...summary, tasks, target, consumers, scope, choices };
+}
+
+// Only the console needs a project-wide list. A submission locks just its
+// caller and a schedule occurrence has no calling workload.
+async function activeConsumers(tx: Tx, service: Service, origin?: TaskOrigin) {
+  if (origin?.kind === "schedule") return [];
+  return tx
+    .select({ id: services.id, name: services.name, kind: services.kind })
+    .from(services)
+    .where(
+      and(
+        eq(services.createdBy, service.createdBy),
+        eq(services.projectId, service.projectId),
+        ne(services.id, service.id),
+        isNull(services.retirement),
+        inArray(services.kind, ["backend", "job"]),
+        origin ? eq(services.id, origin.consumerId) : undefined,
+      ),
+    )
+    .orderBy(services.name, services.id)
+    .for("share");
 }
 
 export async function updateTaskSettings(

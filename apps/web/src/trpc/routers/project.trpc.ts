@@ -26,6 +26,8 @@ import {
 import {
   appStatuses,
   changeTaskSettings,
+  jobHistory,
+  JobHistoryTarget,
   ReleaseTarget,
   releasesEnabled,
   ReleaseRequest,
@@ -330,6 +332,17 @@ export const projectRouter = createTRPCRouter({
       { signal },
     ),
   ),
+
+  jobHistory: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(JobHistoryTarget, strict))
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        jobHistory(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
 
   changeTaskSettings: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(TaskSettingsChange, strict))

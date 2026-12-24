@@ -364,6 +364,69 @@ export const ResourceStarts = pgTable(
   ],
 );
 
+// Keep the executable identity separate from mutable build status, dependency
+// holds and the service's current consumer and hardware preferences.
+export type JobImplementation = {
+  repoId: number;
+  installationId: number;
+  repository: string;
+  branch: string;
+  commit: string;
+  sourceDigest: string;
+  archive: string;
+  image: string;
+  settingsScope: string;
+  registration: TaskRegistration;
+};
+
+export const JobReleases = pgTable(
+  "JobReleases",
+  {
+    ownerId: text().notNull(),
+    releaseId: uuid().notNull(),
+    serviceId: uuid()
+      .notNull()
+      .references(() => ProjectServices.id),
+    version: integer().notNull(),
+    implementation: jsonb().$type<JobImplementation>().notNull(),
+  },
+  (release) => [
+    primaryKey({ columns: [release.ownerId, release.releaseId] }),
+    foreignKey({
+      columns: [release.ownerId, release.releaseId],
+      foreignColumns: [ResourceStarts.ownerId, ResourceStarts.requestId],
+    }).onDelete("cascade"),
+    uniqueIndex("job_service_version").on(release.serviceId, release.version),
+    check("job_version_positive", sql`${release.version} > 0`),
+  ],
+);
+
+export type TaskOrigin =
+  | { kind: "submission"; consumerId: string }
+  | { kind: "schedule"; scheduleId: string };
+
+// A pin is part of the caller's transaction. It has no queue state or
+// execution authority. Retain referenced releases across later publications.
+export const TaskReleasePins = pgTable(
+  "TaskReleasePins",
+  {
+    ownerId: text().notNull(),
+    runId: uuid().notNull(),
+    releaseId: uuid().notNull(),
+    taskId: text().notNull(),
+    origin: jsonb().$type<TaskOrigin>().notNull(),
+    hardware: jsonb().$type<ServiceHardware>().notNull(),
+  },
+  (pin) => [
+    primaryKey({ columns: [pin.ownerId, pin.runId] }),
+    foreignKey({
+      columns: [pin.ownerId, pin.releaseId],
+      foreignColumns: [JobReleases.ownerId, JobReleases.releaseId],
+    }),
+    index("pins_by_job_release").on(pin.ownerId, pin.releaseId),
+  ],
+);
+
 // The target is an immutable execution request. The owner operation survives
 // subsequent node commands and a restart has only one successor.
 export const ServiceOperations = pgTable(
