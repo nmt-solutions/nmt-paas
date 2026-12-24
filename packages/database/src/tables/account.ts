@@ -6,6 +6,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -48,6 +49,81 @@ export const MonthlyComputeGrants = pgTable(
     check(
       "purchased_usage",
       sql`${grant.purchasedUsedMilliCuMs} between 0 and ${grant.usedMilliCuMs}`,
+    ),
+  ],
+);
+
+export type QuoteTerms = {
+  version: "inr-v1";
+  currency: "INR";
+  catalogVersion: string;
+  priceVersion: string;
+  grantVersion: string;
+  currentPlan: string;
+  includedMilliCuMs: number;
+  totalIncludedMilliCuMs: number;
+  usedMilliCuMs: number;
+  purchasedUsedMilliCuMs: number;
+  periodEnd: string;
+  periodSeconds: number;
+  remainingSeconds: number;
+  immediatePaise: number;
+  addedMilliCuMs: number;
+  purchase:
+    | {
+        kind: "plan";
+        plan: string;
+        computeProfiles: string[];
+        postgresSizes: number[];
+        buildProfile: string;
+        monthlyCuHours: number;
+        previousMonthlyPaise: number;
+        monthlyPaise: number;
+        consent: "new" | "replacement";
+        methods: string[];
+      }
+    | {
+        kind: "extension";
+        cuHours: number;
+        carryForwardMonths: number;
+        expiresAt: string;
+        maxActiveCu: number;
+        maximumUsableMilliCuMs: number;
+        consent: "one-time";
+      };
+};
+
+// Quotes are append-only. Sequence orders reviews even within one second.
+export const AccountQuotes = pgTable(
+  "AccountQuotes",
+  {
+    quoteId: uuid().primaryKey().defaultRandom(),
+    sequence: bigint({ mode: "bigint" }).generatedAlwaysAsIdentity(),
+    ownerId: text().notNull(),
+    monthStart: date().notNull(),
+    offerKey: text().notNull(),
+    issuedAt: timestamp({ withTimezone: true }).notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    providerPlanId: text(),
+    terms: jsonb().$type<QuoteTerms>().notNull(),
+  },
+  (quote) => [
+    foreignKey({
+      columns: [quote.ownerId, quote.monthStart],
+      foreignColumns: [
+        MonthlyComputeGrants.ownerId,
+        MonthlyComputeGrants.monthStart,
+      ],
+    }),
+    index("latest_account_quote").on(quote.ownerId, quote.sequence),
+    check(
+      "quote_period",
+      sql`
+      date_trunc('month', ${quote.issuedAt} at time zone 'UTC')::date = ${quote.monthStart}
+      and ${quote.expiresAt} = least(
+        ${quote.issuedAt} + interval '900 seconds',
+        (${quote.monthStart} + interval '1 month') at time zone 'UTC'
+      )`,
     ),
   ],
 );

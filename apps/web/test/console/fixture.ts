@@ -86,6 +86,7 @@ type ConsoleWorker = {
     | "postgresUpgradeRecovery"
     | "pending"
     | "identity"
+    | "quotes"
     | "import"
     | "hardware"
     | "secrets"
@@ -188,6 +189,13 @@ export const test = base.extend<object, ConsoleWorker>({
           await cp(file, join(dir, file), { recursive: true });
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
+        if (suite === "quotes") {
+          const { quotePrices } = await import("./quote-prices");
+          await writeFile(
+            join(dir, "src/config/billing.json"),
+            JSON.stringify(quotePrices),
+          );
+        }
         if (integrations !== "pending") {
           // Only the temporary copy can use the loopback identity provider.
           await writeFile(

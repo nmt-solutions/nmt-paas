@@ -32,7 +32,9 @@ const purchase = Schema.Struct({
   monthStart: Schema.String,
   cuHours: Schema.Literals(catalog.providers.billing.extensionPackCuHours),
 });
-const months = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const ExtensionMonths = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+);
 
 const upgrade = Schema.Struct({
   ownerId: Schema.NonEmptyString,
@@ -125,7 +127,8 @@ export const applyVerifiedComputePurchase = Effect.fn(
           monthStart,
           terms.monthlyCuHours,
         );
-        const carryForwardMonths = Schema.decodeUnknownSync(months)(policy);
+        const carryForwardMonths =
+          Schema.decodeUnknownSync(ExtensionMonths)(policy);
         const end = DateTime.add(DateTime.makeUnsafe(monthStart), {
           months: 1 + carryForwardMonths,
         });

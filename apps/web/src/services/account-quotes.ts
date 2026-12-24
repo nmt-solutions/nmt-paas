@@ -1,0 +1,432 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { database } from "@repo/database";
+import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
+import {
+  AccountQuotes as quotes,
+  MonthlyComputeGrants as grants,
+  UserAccounts as accounts,
+  type QuoteTerms,
+} from "@repo/database/schema";
+import settings from "../config/billing.json";
+import { CarryForwardMonths, ExtensionMonths } from "./compute-purchases";
+import {
+  extensionFunds,
+  includedRemaining,
+  ownerReservations,
+} from "./compute-reservations";
+import { billingPlan, catalog, planTerms } from "./platform-catalog";
+
+const billing = catalog.providers.billing;
+const units = catalog.units.oneCuHourInMilliCuMilliseconds;
+const paise = Schema.Int.check(Schema.isGreaterThan(0));
+const identifier = Schema.NonEmptyString.check(Schema.isTrimmed());
+const price = Schema.Struct({
+  monthlyPaise: paise,
+  providerPlanId: identifier,
+});
+const rateCard = Schema.Struct({
+  currency: Schema.Literal("INR"),
+  version: identifier,
+  plans: Schema.Struct({ Starter: price, Pro: price }),
+  extensionPaise: Schema.Struct({ "100": paise, "500": paise, "2000": paise }),
+  methods: Schema.Array(
+    Schema.Struct({
+      name: Schema.Literals(billing.enabledMethods),
+      maximumRenewalPaise: paise,
+    }),
+  ),
+}).check(
+  Schema.makeFilter(({ methods, plans }) => {
+    const uniqueMethods = new Set(methods.map((method) => method.name));
+    return (
+      uniqueMethods.size === methods.length &&
+      plans.Starter.providerPlanId !== plans.Pro.providerPlanId &&
+      plans.Starter.monthlyPaise < plans.Pro.monthlyPaise
+    );
+  }),
+);
+const decodeSettings = Schema.decodeUnknownOption(
+  Schema.Struct({
+    merchantApproved: Schema.Boolean,
+    rateCard: Schema.NullOr(rateCard),
+  }),
+  { onExcessProperty: "error" },
+);
+
+export const BillingSettings = Context.Reference<unknown>(
+  "web/BillingSettings",
+  {
+    defaultValue: () => settings,
+  },
+);
+
+export class QuoteUnavailable extends Schema.TaggedError<QuoteUnavailable>()(
+  "QuoteUnavailable",
+  {},
+) {}
+
+export class OfferChanged extends Schema.TaggedError<OfferChanged>()(
+  "OfferChanged",
+  {},
+) {}
+
+export const QuoteSelection = Schema.Struct({
+  offerKey: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+
+type Grant = typeof grants.$inferSelect;
+type Card = typeof rateCard.Type;
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+async function readAccount(tx: Transaction, ownerId: string) {
+  const [account] = await tx
+    .select()
+    .from(accounts)
+    .where(eq(accounts.ownerId, ownerId))
+    .for("update");
+  if (!account) {
+    throw new OfferChanged();
+  }
+
+  // Sample the PostgreSQL clock once after taking the owner lock. Unlike
+  // an Account read, a quote must never open a grant or change a plan.
+  const [clock] = await tx
+    .select({
+      at: sql<number>`floor(extract(epoch from clock_timestamp()))`.mapWith(
+        Number,
+      ),
+    })
+    .from(accounts)
+    .where(eq(accounts.ownerId, ownerId));
+  if (!clock) {
+    throw new QuoteUnavailable();
+  }
+  const now = DateTime.makeUnsafe(clock.at * 1000);
+  const start = DateTime.startOf(now, "month");
+  const monthStart = DateTime.formatIsoDateUtc(start);
+  const end = DateTime.add(start, { months: 1 });
+  const [grant] = await tx
+    .select()
+    .from(grants)
+    .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)));
+  return { grant, currentPlan: account.plan, start, end, now };
+}
+
+type Account = Awaited<ReturnType<typeof readAccount>> & { grant: Grant };
+
+function planOffers(card: Card, currentPlan: string) {
+  const current = planTerms(currentPlan);
+  if (currentPlan === "Pro") {
+    return [];
+  }
+  const previous = currentPlan === "Free" ? 0 : card.plans.Starter.monthlyPaise;
+  const offers = [];
+  for (const name of ["Starter", "Pro"] as const) {
+    const target = billingPlan(name);
+    const { monthlyPaise, providerPlanId } = card.plans[name];
+    const methods = card.methods
+      .filter((method) => monthlyPaise <= method.maximumRenewalPaise)
+      .map((method) => method.name);
+    if (
+      target.monthlyCuHours <= current.monthlyCuHours ||
+      monthlyPaise <= previous ||
+      monthlyPaise > billing.maximumAutomaticRenewalPaise ||
+      methods.length === 0
+    ) {
+      continue;
+    }
+    const purchase: QuoteTerms["purchase"] = {
+      kind: "plan",
+      plan: name,
+      monthlyCuHours: target.monthlyCuHours,
+      computeProfiles: target.computeProfiles,
+      postgresSizes: target.postgresSizes,
+      buildProfile: target.buildProfile,
+      previousMonthlyPaise: previous,
+      monthlyPaise,
+      consent: currentPlan === "Free" ? "new" : "replacement",
+      methods,
+    };
+    offers.push({ label: name + " plan", purchase, providerPlanId });
+  }
+  return offers;
+}
+
+function extensionOffers(card: Card, carryForwardMonths: number) {
+  if (!Schema.is(ExtensionMonths)(carryForwardMonths)) {
+    return [];
+  }
+  return billing.extensionPackCuHours.map((cuHours) => ({
+    label: cuHours.toLocaleString("en-GB") + " CU-hours",
+    purchase: {
+      kind: "extension" as const,
+      cuHours,
+      carryForwardMonths,
+      paise:
+        card.extensionPaise[String(cuHours) as keyof Card["extensionPaise"]],
+    },
+    providerPlanId: null,
+  }));
+}
+
+type Purchase =
+  | ReturnType<typeof planOffers>[number]["purchase"]
+  | ReturnType<typeof extensionOffers>[number]["purchase"];
+
+function availableOffers(
+  account: Awaited<ReturnType<typeof readAccount>>,
+  card: Card | null | undefined,
+  merchantApproved: boolean,
+  months: number,
+) {
+  const { grant, currentPlan } = account;
+  if (!grant || !card) {
+    return [];
+  }
+  const offers = [
+    ...planOffers(card, currentPlan),
+    ...extensionOffers(card, months),
+  ];
+  // The digest identifies a selection, never an authorization. Match it
+  // against today's eligible offers for the authenticated owner on every write.
+  const context = {
+    version: "inr-v1",
+    ownerId: grant.ownerId,
+    monthStart: grant.monthStart,
+    grantVersion: grant.catalogVersion,
+    included: grant.includedMilliCuMs,
+    currentPlan,
+    catalogVersion: catalog.catalogVersion,
+    merchantApproved,
+    card,
+  };
+  return offers.map((offer) => {
+    const key = createHash("sha256")
+      .update(JSON.stringify([context, offer.purchase]))
+      .digest("hex");
+    return { ...offer, offerKey: key };
+  });
+}
+
+async function extensionTerms(
+  tx: Transaction,
+  account: Account,
+  purchase: Extract<Purchase, { kind: "extension" }>,
+) {
+  const { grant, currentPlan, now, end } = account;
+  const { cuHours, carryForwardMonths } = purchase;
+  const plan = planTerms(currentPlan);
+  const expires = DateTime.add(end, { months: carryForwardMonths });
+  const holds = await ownerReservations(tx, grant.ownerId);
+  const funds = await extensionFunds(
+    tx,
+    grant.ownerId,
+    grant.monthStart,
+    holds,
+  );
+  const ahead = funds.filter(
+    (fund) => fund.expiresOn <= DateTime.formatIsoDateUtc(expires),
+  );
+
+  // Upper bound at the current plan's active CU cap. Each new month
+  // spends its own included grant first. Older packs with equal or
+  // earlier expiry precede this one only while they remain valid.
+  const addedMilliCuMs = cuHours * units;
+  let maximum = 0;
+  let cursor = now;
+  let boundary = end;
+  let included = includedRemaining(grant);
+  for (
+    let month = 0;
+    month <= carryForwardMonths && maximum < addedMilliCuMs;
+    month++
+  ) {
+    const seconds =
+      DateTime.toEpochSeconds(boundary) - DateTime.toEpochSeconds(cursor);
+    let capacity = Math.max(
+      0,
+      seconds * plan.maxActiveCu * 1_000_000 - included,
+    );
+    const day = DateTime.formatIsoDateUtc(cursor);
+    for (const fund of ahead) {
+      if (fund.expiresOn <= day) {
+        continue;
+      }
+      const spent = Math.min(fund.available, capacity);
+      capacity -= spent;
+      fund.available -= spent;
+    }
+    maximum += capacity;
+    included = plan.monthlyCuHours * units;
+    cursor = boundary;
+    boundary = DateTime.add(boundary, { months: 1 });
+  }
+  return {
+    immediatePaise: purchase.paise,
+    addedMilliCuMs,
+    purchase: {
+      kind: "extension" as const,
+      cuHours,
+      consent: "one-time" as const,
+      carryForwardMonths,
+      expiresAt: DateTime.formatIso(expires),
+      maxActiveCu: plan.maxActiveCu,
+      maximumUsableMilliCuMs: Math.min(addedMilliCuMs, maximum),
+    },
+  };
+}
+
+function planChange(
+  currentPlan: string,
+  purchase: Extract<Purchase, { kind: "plan" }>,
+  periodSeconds: number,
+  remainingSeconds: number,
+) {
+  const priceDifference = purchase.monthlyPaise - purchase.previousMonthlyPaise;
+  const increment =
+    purchase.monthlyCuHours - planTerms(currentPlan).monthlyCuHours;
+
+  // INR v1 rounds the exact difference once, half up to a paise. Compute
+  // rounds down to a whole ledger unit. The products exceed JS safe integers.
+  const seconds = BigInt(remainingSeconds);
+  const period = BigInt(periodSeconds);
+  const immediatePaise = Number(
+    (BigInt(priceDifference) * seconds + period / 2n) / period,
+  );
+  const addedMilliCuMs = Number((BigInt(increment * units) * seconds) / period);
+  return { immediatePaise, addedMilliCuMs, purchase };
+}
+
+async function quoteTerms(
+  tx: Transaction,
+  account: Account,
+  priceVersion: string,
+  purchase: Purchase,
+): Promise<QuoteTerms> {
+  const { currentPlan, grant, start, end, now } = account;
+  const periodSeconds =
+    DateTime.toEpochSeconds(end) - DateTime.toEpochSeconds(start);
+  const remainingSeconds =
+    DateTime.toEpochSeconds(end) - DateTime.toEpochSeconds(now);
+  const terms =
+    purchase.kind === "plan"
+      ? planChange(currentPlan, purchase, periodSeconds, remainingSeconds)
+      : await extensionTerms(tx, account, purchase);
+  return {
+    version: "inr-v1",
+    currency: "INR",
+    catalogVersion: catalog.catalogVersion,
+    grantVersion: grant.catalogVersion,
+    priceVersion,
+    currentPlan,
+    includedMilliCuMs: grant.includedMilliCuMs,
+    totalIncludedMilliCuMs:
+      grant.includedMilliCuMs +
+      (purchase.kind === "plan" ? terms.addedMilliCuMs : 0),
+    usedMilliCuMs: grant.usedMilliCuMs,
+    purchasedUsedMilliCuMs: grant.purchasedUsedMilliCuMs,
+    periodEnd: DateTime.formatIso(end),
+    periodSeconds,
+    remainingSeconds,
+    ...terms,
+  };
+}
+
+function checkoutReason(approved: boolean, priced: boolean) {
+  if (!approved && !priced) {
+    return "Upgrades are unavailable. Checkout needs merchant approval and INR prices.";
+  }
+  if (!approved) {
+    return "Checkout needs merchant approval.";
+  }
+  if (!priced) {
+    return "Checkout needs verified INR prices.";
+  }
+  return "Checkout is unavailable pending payment verification.";
+}
+
+export const accountQuotes = Effect.fn("accountQuotes")(function* (
+  ownerId: string,
+  selection?: typeof QuoteSelection.Type,
+) {
+  const config = Option.getOrUndefined(decodeSettings(yield* BillingSettings));
+  const card = config?.rateCard;
+  const merchantApproved = config?.merchantApproved === true;
+  const months = yield* CarryForwardMonths;
+  return yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const account = await readAccount(tx, ownerId);
+        const { grant, now, end } = account;
+        const offers = availableOffers(account, card, merchantApproved, months);
+
+        if (selection) {
+          const offer = offers.find(
+            (item) => item.offerKey === selection.offerKey,
+          );
+          if (!card || !grant || !offer) {
+            throw new OfferChanged();
+          }
+          const expires = Math.min(
+            DateTime.toEpochSeconds(now) + billing.purchaseQuoteTtlSeconds,
+            DateTime.toEpochSeconds(end),
+          );
+          await tx.insert(quotes).values({
+            ownerId,
+            monthStart: grant.monthStart,
+            offerKey: offer.offerKey,
+            issuedAt: DateTime.toDateUtc(now),
+            expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(expires * 1000)),
+            providerPlanId: offer.providerPlanId,
+            terms: await quoteTerms(
+              tx,
+              { ...account, grant },
+              card.version,
+              offer.purchase,
+            ),
+          });
+        }
+
+        const [latest] = await tx
+          .select()
+          .from(quotes)
+          .where(eq(quotes.ownerId, ownerId))
+          .orderBy(desc(quotes.sequence))
+          .limit(1);
+        const validForMs = latest
+          ? latest.expiresAt.getTime() - DateTime.toEpochMillis(now)
+          : 0;
+        const expired = !!latest && validForMs <= 0;
+        const stale =
+          !!latest &&
+          !expired &&
+          !offers.some((offer) => offer.offerKey === latest.offerKey);
+        return {
+          awaitingReset: !grant,
+          offers: offers.map(({ label, offerKey }) => ({ label, offerKey })),
+          checkoutReason: checkoutReason(merchantApproved, !!card),
+          expired,
+          stale,
+          quote:
+            latest && !expired && !stale
+              ? {
+                  offerKey: latest.offerKey,
+                  validForMs,
+                  id: latest.quoteId,
+                  issuedAt: latest.issuedAt.toISOString(),
+                  expiresAt: latest.expiresAt.toISOString(),
+                  ...latest.terms,
+                }
+              : null,
+        };
+      }),
+    catch: (error) =>
+      error instanceof OfferChanged ? error : new QuoteUnavailable(),
+  });
+});

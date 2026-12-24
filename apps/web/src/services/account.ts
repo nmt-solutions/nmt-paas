@@ -13,7 +13,7 @@ import {
   type ResourceStarts,
   UserAccounts as accounts,
 } from "@repo/database/schema";
-import { catalog, planNames, planTerms } from "./platform-catalog";
+import { billingPlan, catalog, planNames, planTerms } from "./platform-catalog";
 import {
   extensionFunds,
   includedRemaining,
@@ -413,10 +413,8 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     usedCuHours: grant.used / milliCuMsPerCuHour,
     exhausted: grant.exhausted,
     extensions: grant.extensions,
-    billingPlans: planNames.map((name) => ({
-      name,
-      monthlyCuHours: planTerms(name).monthlyCuHours,
-    })),
+    billingPlans: planNames.map(billingPlan),
+    extensionPacks: catalog.providers.billing.extensionPackCuHours,
     usage: grant.usage,
     balance: grant.balance,
     monthStart,

@@ -36,6 +36,20 @@ export function planTerms(name: string) {
   return plans[planName(name)];
 }
 
+// Entitlement alone never enables a profile in Hardware.
+export function billingPlan(name: (typeof planNames)[number]) {
+  const plan = planTerms(name);
+  return {
+    name,
+    monthlyCuHours: plan.monthlyCuHours,
+    computeProfiles: plan.computeProfiles,
+    postgresSizes: catalog.postgresqlCatalog.fixedCuSizes.filter(
+      (size) => size <= plan.postgresql.maxFixedCu,
+    ),
+    buildProfile: plan.buildProfile,
+  };
+}
+
 // Attempt one is the initial execution. Full jitter samples every millisecond
 // from zero through the capped exponential delay, inclusive.
 export function taskRetryTime(
