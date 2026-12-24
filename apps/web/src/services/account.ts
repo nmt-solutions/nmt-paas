@@ -3,8 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, eq, lte, sql } from "@repo/database/drizzle-orm";
 import {
+  ComputeExtensions as extensions,
   ExecutionUsage as usage,
   MonthlyComputeGrants as grants,
   Projects,
@@ -14,6 +15,8 @@ import {
 } from "@repo/database/schema";
 import { catalog, planNames, planTerms } from "./platform-catalog";
 import {
+  extensionFunds,
+  includedRemaining,
   issueMonth,
   ownerReservations,
   reservedCompute,
@@ -27,6 +30,18 @@ export class AccountUnavailable extends Schema.TaggedError<AccountUnavailable>()
   "AccountUnavailable",
   {},
 ) {}
+
+export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
+
+// Sample the same clock as the workers after waiting for the owner lock.
+export async function currentMonth(tx: Transaction, ownerId: string) {
+  const [clock] = await tx
+    .select({ month: utcMonth })
+    .from(accounts)
+    .where(eq(accounts.ownerId, ownerId));
+  if (!clock) throw new AccountUnavailable();
+  return clock.month;
+}
 
 export async function lockAccountPlan(tx: Transaction, ownerId: string) {
   await tx
@@ -44,6 +59,21 @@ export async function lockAccountPlan(tx: Transaction, ownerId: string) {
   }
   return { plan: account.plan, terms: planTerms(account.plan) };
 }
+
+// Keep both sides qualified in single-table Drizzle projections. The month
+// belongs to the grant being examined, including at a late schedule poll.
+const remainingExtensions = sql<number>`(
+    select coalesce(sum(e."grantedMilliCuMs" - e."spentMilliCuMs"), 0)
+    from ${extensions} e
+    where e."ownerId" = "MonthlyComputeGrants"."ownerId"
+      and e."monthStart" <= "MonthlyComputeGrants"."monthStart"
+      and e."expiresOn" > "MonthlyComputeGrants"."monthStart"
+  )`.mapWith(Number);
+
+export const grantExhausted = sql<boolean>`(
+  ${grants.usedMilliCuMs} - ${grants.purchasedUsedMilliCuMs} >= ${grants.includedMilliCuMs}
+  and ${remainingExtensions} = 0
+)`;
 
 // Call only after lockAccountPlan, including when opening a new UTC month.
 export async function lockGrant(
@@ -64,19 +94,59 @@ export async function lockGrant(
 
   // A separate statement sees the winner of a concurrent insert under
   // READ COMMITTED. Never update a grant just to return its usage.
-  const [grant] = await tx
-    .select({
-      included: grants.includedMilliCuMs,
-      used: grants.usedMilliCuMs,
-    })
+  const [balance] = await tx
+    .select({ grant: grants, purchased: remainingExtensions })
     .from(grants)
     .where(and(eq(grants.ownerId, ownerId), eq(grants.monthStart, monthStart)))
     .for("update");
 
-  if (!grant) {
+  if (!balance) {
     throw new AccountUnavailable();
   }
-  return grant;
+
+  const { grant, purchased } = balance;
+  const includedLeft = includedRemaining(grant);
+  const remaining = includedLeft + purchased;
+  if (!Number.isSafeInteger(remaining)) throw new AccountUnavailable();
+
+  return {
+    included: grant.includedMilliCuMs,
+    used: grant.usedMilliCuMs,
+    includedLeft,
+    purchased,
+    remaining,
+  };
+}
+
+async function spendExtensions(
+  tx: Transaction,
+  ownerId: string,
+  monthStart: string,
+  amount: number,
+) {
+  if (amount <= 0) return 0;
+
+  const holds = await ownerReservations(tx, ownerId);
+  const funds = await extensionFunds(tx, ownerId, monthStart, holds);
+  let spent = 0;
+  for (const fund of funds) {
+    const cost = Math.min(amount - spent, fund.available);
+    if (cost === 0) continue;
+
+    await tx
+      .update(extensions)
+      .set({ spentMilliCuMs: fund.spentMilliCuMs + cost })
+      .where(
+        and(
+          eq(extensions.ownerId, ownerId),
+          eq(extensions.purchaseId, fund.purchaseId),
+        ),
+      );
+
+    spent += cost;
+    if (spent === amount) break;
+  }
+  return spent;
 }
 
 // Admission bounds every guest to one UTC grant. A later cleanup receipt
@@ -94,9 +164,6 @@ export async function recordUsage(
     eq(grants.ownerId, ownerId),
     eq(grants.monthStart, monthStart),
   );
-  const balance = {
-    exhausted: sql<boolean>`${grants.usedMilliCuMs} >= ${grants.includedMilliCuMs}`,
-  };
   // Four decimal GB per CU means four million bytes per milli-CU.
   const milliCu = Math.max(
     hardware.cpuMillicores,
@@ -133,10 +200,26 @@ export async function recordUsage(
     throw new AccountUnavailable();
   }
   if (amount === 0) {
-    const [grant] = await tx.select(balance).from(grants).where(grantKey);
-    if (!grant) throw new AccountUnavailable();
-    return grant.exhausted;
+    const [balance] = await tx
+      .select({ exhausted: grantExhausted })
+      .from(grants)
+      .where(grantKey);
+    if (!balance) throw new AccountUnavailable();
+    return balance.exhausted;
   }
+
+  const [grant] = await tx.select().from(grants).where(grantKey).for("update");
+  if (!grant) throw new AccountUnavailable();
+
+  // Keep all signed usage, even when an adjustment has left less than
+  // the original authorization. Never charge a later month's purchase.
+  const purchased = await spendExtensions(
+    tx,
+    ownerId,
+    monthStart,
+    amount - includedRemaining(grant),
+  );
+
   if (prior) {
     await tx.update(usage).set({ runningMs }).where(key);
   } else {
@@ -153,9 +236,12 @@ export async function recordUsage(
   }
   const [updated] = await tx
     .update(grants)
-    .set({ usedMilliCuMs: sql`${grants.usedMilliCuMs} + ${amount}::bigint` })
+    .set({
+      usedMilliCuMs: sql`${grants.usedMilliCuMs} + ${amount}::bigint`,
+      purchasedUsedMilliCuMs: sql`${grants.purchasedUsedMilliCuMs} + ${purchased}::bigint`,
+    })
     .where(grantKey)
-    .returning(balance);
+    .returning({ exhausted: grantExhausted });
   if (!updated) throw new AccountUnavailable();
   return updated.exhausted;
 }
@@ -232,9 +318,10 @@ async function monthlyUsage(
   return { usedMilliCuMs, unattributedMilliCuMs, projects };
 }
 
-function currentGrant(ownerId: string, monthStart: string) {
+function currentGrant(ownerId: string) {
   return database.transaction(async (tx) => {
     const account = await lockAccountPlan(tx, ownerId);
+    const monthStart = await currentMonth(tx, ownerId);
     const grant = await lockGrant(
       tx,
       ownerId,
@@ -242,15 +329,47 @@ function currentGrant(ownerId: string, monthStart: string) {
       account.terms.monthlyCuHours,
     );
     const breakdown = await monthlyUsage(tx, ownerId, monthStart, grant.used);
+    const purchases = await tx
+      .select()
+      .from(extensions)
+      .where(
+        and(
+          eq(extensions.ownerId, ownerId),
+          lte(extensions.monthStart, monthStart),
+        ),
+      )
+      .orderBy(
+        extensions.expiresOn,
+        extensions.grantedAt,
+        extensions.purchaseId,
+      );
+    const history = purchases.map((row) => {
+      const expired = row.expiresOn <= monthStart;
+      return {
+        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(row.expiresOn)),
+        carryForwardMonths: row.carryForwardMonths,
+        grantedMilliCuMs: row.grantedMilliCuMs,
+        spentMilliCuMs: row.spentMilliCuMs,
+        remainingMilliCuMs: expired
+          ? 0
+          : row.grantedMilliCuMs - row.spentMilliCuMs,
+        expired,
+      };
+    });
     const holds = await ownerReservations(tx, ownerId);
-    const reservedMilliCuMs = reservedCompute(holds, monthStart);
-    const availableMilliCuMs = Math.max(
-      0,
-      grant.included - grant.used - reservedMilliCuMs,
+    const reservedMilliCuMs = await reservedCompute(
+      tx,
+      ownerId,
+      holds,
+      monthStart,
     );
+    const availableMilliCuMs = Math.max(0, grant.remaining - reservedMilliCuMs);
     return {
       ...account,
       ...grant,
+      monthStart,
+      exhausted: grant.remaining === 0,
+      extensions: history,
       usage: breakdown,
       balance: { reservedMilliCuMs, availableMilliCuMs },
     };
@@ -260,11 +379,8 @@ function currentGrant(ownerId: string, monthStart: string) {
 export const accountPlan = Effect.fn("accountPlan")(function* (
   ownerId: string,
 ) {
-  const now = yield* DateTime.now;
-  const start = DateTime.startOf(now, "month");
-  const monthStart = DateTime.formatIsoDateUtc(start);
   const grant = yield* Effect.tryPromise({
-    try: () => currentGrant(ownerId, monthStart),
+    try: () => currentGrant(ownerId),
     catch: () => new AccountUnavailable(),
   }).pipe(
     Effect.timeoutOrElse({
@@ -273,7 +389,8 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
     }),
   );
 
-  const { terms } = grant;
+  const { terms, monthStart } = grant;
+  const start = DateTime.makeUnsafe(monthStart);
   return {
     plan: grant.plan,
     limits: {
@@ -291,8 +408,11 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
       managementRequestsPerMinute: terms.managementRequestsPerMinute,
     },
     includedCuHours: grant.included / milliCuMsPerCuHour,
+    includedRemainingMilliCuMs: grant.includedLeft,
+    purchasedRemainingMilliCuMs: grant.purchased,
     usedCuHours: grant.used / milliCuMsPerCuHour,
-    exhausted: grant.used >= grant.included,
+    exhausted: grant.exhausted,
+    extensions: grant.extensions,
     billingPlans: planNames.map((name) => ({
       name,
       monthlyCuHours: planTerms(name).monthlyCuHours,

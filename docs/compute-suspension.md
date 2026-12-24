@@ -16,8 +16,9 @@
 
 ## When compute runs out
 
-The current UTC month's used compute must reach the account's included
-amount. A [reservation](compute-reservations.md) can leave nothing
+Suspension begins when the owner has spent the current UTC month's
+included allowance and all eligible [purchased compute](compute-extensions.md).
+A [reservation](compute-reservations.md) can leave nothing
 available while a workload still has time to run. That condition alone
 does not suspend the account.
 

@@ -55,6 +55,8 @@ both checks before issuing authority and on renewal.
   Only verified termination settles the final signed duration and releases
   the hardware. Replaying a receipt cannot charge that interval twice.
   An issued lease belongs to its original UTC grant even after rollover.
+  Any [purchased compute](compute-extensions.md) needed for that lease
+  stays reserved across the reset if the purchase remains valid.
   Unissued starts still need room in the grant they will draw from.
 
 ## Reproduce on loopback

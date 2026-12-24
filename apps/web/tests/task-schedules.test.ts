@@ -15,6 +15,13 @@ beforeEach(async () => {
 
 const tick = () => Effect.runPromise(sweepSchedules());
 
+const queued = async (ownerId: string) =>
+  (
+    await db.query('SELECT "runId" FROM "TaskRunOutbox" WHERE "ownerId"=$1', [
+      ownerId,
+    ])
+  ).rowCount;
+
 function schedule(
   job: Awaited<ReturnType<typeof published>>,
   intervalMinutes = 1,
@@ -272,6 +279,50 @@ test("suspension skips due work even across a worker outage and restoration insi
   assert.deepEqual(restored[0], first[0]);
 });
 
+test("an extension restores future schedules without replaying a missed minute or skipping a funded one", async () => {
+  const job = await published();
+  const { ownerId } = job;
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputePurchase, applyVerifiedComputeUpgrade } =
+    await import("../src/services/compute-purchases");
+  const { monthStart } = await Effect.runPromise(accountPlan(ownerId));
+  const buy = () =>
+    Effect.runPromise(
+      applyVerifiedComputePurchase({
+        ownerId,
+        monthStart,
+        purchaseId: randomUUID(),
+        cuHours: 100,
+      }),
+    );
+  await setMinute(240);
+  await Effect.runPromise(saveSchedule(ownerId, schedule(job)));
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  await setMinute(241, 30);
+  await buy();
+  await tick();
+  assert.equal(await queued(ownerId), 0);
+  await setMinute(242);
+  await tick();
+  assert.equal(await queued(ownerId), 1);
+  await setMinute(243, 30);
+  await buy();
+  // An upgrade during a funded minute must not simulate restoration.
+  await Effect.runPromise(
+    applyVerifiedComputeUpgrade({
+      ownerId,
+      monthStart,
+      plan: "Starter",
+      includedMilliCuMs: 3_960_000_000_000,
+    }),
+  );
+  await tick();
+  assert.equal(await queued(ownerId), 2);
+});
+
 test("a downgrade limits occurrences across projects until a slot opens on retirement", async () => {
   const first = await published();
   const { ownerId } = first;
@@ -387,12 +438,6 @@ test("a failing owner cannot block a different account's due work", async () => 
   } finally {
     await db.query('ALTER TABLE "TaskRunOutbox" DROP CONSTRAINT unavailable');
   }
-  const queued = async (ownerId: string) =>
-    (
-      await db.query('SELECT * FROM "TaskRunOutbox" WHERE "ownerId"=$1', [
-        ownerId,
-      ])
-    ).rowCount;
   assert.equal(await queued(healthy.ownerId), 1);
   await tick();
   assert.equal(await queued(interrupted.ownerId), 5);

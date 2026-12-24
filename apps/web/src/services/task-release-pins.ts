@@ -249,7 +249,7 @@ export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
         clock.month,
         terms.monthlyCuHours,
       );
-      if (grant.used >= grant.included) {
+      if (grant.remaining === 0) {
         const start = DateTime.makeUnsafe(clock.month);
         throw new PinUnavailable({
           reason: "allowance",

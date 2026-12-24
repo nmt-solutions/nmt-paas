@@ -14,7 +14,6 @@ import { after, test, type TestContext } from "node:test";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
@@ -36,11 +35,12 @@ assert.ok(
 Object.assign(process.env, {
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__no_dotenv__",
-  DEV_DATABASE_URL: connectionString,
+  // Let this disposable schema supply a controlled PostgreSQL clock.
+  DEV_DATABASE_URL: connectionString + ",pg_catalog",
   PROD_DATABASE_URL: "postgres://postgres@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.invalid",
 });
-const db = new Client({ connectionString });
+const db = new Client({ connectionString: process.env.DEV_DATABASE_URL });
 await db.connect();
 after(() => db.end());
 
@@ -128,6 +128,109 @@ async function fixture() {
     retry: () => run(retryWaitingStarts()),
   };
 }
+
+test("verified compute extensions retain their terms across configuration changes and duplicate delivery", async () => {
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputePurchase, CarryForwardMonths } =
+    await import("../src/services/compute-purchases");
+  const ownerId = randomUUID();
+  const read = () => Effect.runPromise(accountPlan(ownerId));
+  const { monthStart, resetsAt } = await read();
+  const purchase = {
+    ownerId,
+    monthStart,
+    purchaseId: randomUUID(),
+    cuHours: 100,
+  };
+  const apply = () => Effect.runPromise(applyVerifiedComputePurchase(purchase));
+  await Promise.all([apply(), apply()]);
+  const first = await read();
+  assert.equal(first.balance.availableMilliCuMs, 1_080_000_000_000);
+  assert.equal(first.extensions.length, 1);
+  assert.equal(first.extensions[0]?.expiresAt, resetsAt);
+  assert.equal(first.extensions[0]?.carryForwardMonths, 0);
+
+  const changed = (input: typeof purchase) =>
+    Effect.runPromise(
+      applyVerifiedComputePurchase(input).pipe(
+        Effect.provideService(CarryForwardMonths, 1),
+      ),
+    );
+  await changed(purchase);
+  assert.deepEqual(await read(), first);
+  await changed({ ...purchase, purchaseId: randomUUID(), cuHours: 500 });
+  const mixed = await read();
+  assert.equal(mixed.balance.availableMilliCuMs, 2_880_000_000_000);
+  assert.deepEqual(mixed.extensions[0], first.extensions[0]);
+  const end = new Date(resetsAt);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  assert.equal(mixed.extensions[1]?.expiresAt, end.toISOString());
+  assert.equal(mixed.extensions[1]?.carryForwardMonths, 1);
+
+  const other = randomUUID();
+  await assert.rejects(changed({ ...purchase, ownerId: other }));
+  await assert.rejects(changed({ ...purchase, cuHours: 500 }));
+  await assert.rejects(
+    changed({ ...purchase, purchaseId: randomUUID(), cuHours: 1 }),
+  );
+  await assert.rejects(
+    changed({
+      ...purchase,
+      purchaseId: randomUUID(),
+      monthStart: "2000-01-01",
+    }),
+  );
+  assert.deepEqual(
+    (await Effect.runPromise(accountPlan(other))).extensions,
+    [],
+  );
+  assert.deepEqual(await read(), mixed);
+});
+
+test("concurrent projects can reserve the last purchased minute only once", async () => {
+  const { service, refresh, run } = await fixture();
+  await refresh({ cpuMillicores: 12000 });
+  const ownerId = randomUUID();
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputePurchase } =
+    await import("../src/services/compute-purchases");
+  const read = () => run(accountPlan(ownerId));
+  const { monthStart } = await read();
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  await run(
+    applyVerifiedComputePurchase({
+      ownerId,
+      monthStart,
+      purchaseId: randomUUID(),
+      cuHours: 100,
+    }),
+  );
+  await db.query(
+    'UPDATE "ComputeExtensions" SET "spentMilliCuMs"="grantedMilliCuMs"-60000000 WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  const apps = [await service(ownerId), await service(ownerId)];
+  const results = await Promise.all(apps.map((app) => app.start()));
+  assert.deepEqual(results.map((row) => row.state).sort(), [
+    "reserved",
+    "waiting",
+  ]);
+  assert.equal(
+    results.find((row) => row.state === "waiting")?.reason,
+    "allowance",
+  );
+  const held = await read();
+  assert.equal(held.exhausted, false);
+  assert.deepEqual(held.balance, {
+    availableMilliCuMs: 0,
+    reservedMilliCuMs: 60_000_000,
+  });
+  await apps[results.findIndex((row) => row.state === "reserved")]!.cancel();
+  assert.equal((await read()).balance.availableMilliCuMs, 60_000_000);
+});
 
 test("concurrent projects reserve the last allowance once before either worker issues a start", async () => {
   const { service, retry, refresh, run } = await fixture();
@@ -1285,6 +1388,40 @@ test("competing recovery workers reopen one quota-stopped writer only after fund
   assert.deepEqual(writers(), [next]);
 });
 
+test("a verified extension restores one suspended writer without a dashboard visit", async (t) => {
+  const { owner, pg, scope, admitted, node } = await runningDatabase(t);
+  const { reconcileExecutions, restoreQuotaStops } =
+    await import("../src/services/bounded-executions");
+  const { applyVerifiedComputePurchase } =
+    await import("../src/services/compute-purchases");
+  const original = node.vms.get(scope.executionId)!;
+  const writers = () => [...node.vms.values()].filter((vm) => vm.postgres);
+  const { rows } = await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"=$1 RETURNING "monthStart"::text`,
+    [owner],
+  );
+  await admitted(reconcileExecutions("cleanupOnly"));
+  assert.equal((await pg.read())?.execution?.postgresStopReason, "quota");
+  assert.equal(writers().length, 0);
+
+  const input = {
+    ownerId: owner,
+    monthStart: rows[0].monthStart,
+    purchaseId: randomUUID(),
+    cuHours: 100,
+  };
+  const buy = () => admitted(applyVerifiedComputePurchase(input));
+  const recover = () => admitted(restoreQuotaStops());
+  await Promise.all([buy(), buy(), recover()]);
+  await Promise.all([recover(), recover()]);
+  assert.equal(writers().length, 1);
+  const [next] = writers();
+  assert.equal(next!.volumeId, original.volumeId);
+  assert.equal(next!.generation, original.generation + 1);
+  assert.equal((await pg.read())?.exhausted, false);
+});
+
 test("another owner's exhausted grant cannot stop an idle database or suppress its heartbeat", async (t) => {
   const { owner, pg, scope, admitted, node, image, transport } =
     await runningDatabase(t);
@@ -1387,18 +1524,174 @@ test("idle database heartbeats, concurrent replay and a recovered stop charge on
   assert.equal(usage.projects[0]?.usedMilliCuMs, 4_000_250);
 });
 
+test("signed usage spends included compute first, then the earliest expiry, even after a lost stop", async (t) => {
+  const { owner, pg, scope, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputePurchase, CarryForwardMonths } =
+    await import("../src/services/compute-purchases");
+  const read = () => admitted(accountPlan(owner));
+  const { monthStart } = await read();
+  const add = (months: number) =>
+    admitted(
+      applyVerifiedComputePurchase({
+        ownerId: owner,
+        monthStart,
+        purchaseId: randomUUID(),
+        cuHours: 100,
+      }).pipe(Effect.provideService(CarryForwardMonths, months)),
+    );
+  await add(1);
+  await add(0);
+  // The first 25,000 units fit included compute, then 50 in the shorter
+  // purchase and 200 in the other. The signed duration is 101 ms at 0.25 CU.
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-25000 WHERE "ownerId"=$1',
+    [owner],
+  );
+  await db.query(
+    'UPDATE "ComputeExtensions" SET "spentMilliCuMs"="grantedMilliCuMs"-50 WHERE "ownerId"=$1 AND "carryForwardMonths"=0',
+    [owner],
+  );
+  node.elapsed = () => 101;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  assert.equal((await pg.read())?.state, "recovery");
+  assert.equal((await read()).extensions[1]?.spentMilliCuMs, 0);
+  transport.send = (command) => node.execute(command);
+  const retry = () =>
+    admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  await Promise.allSettled([retry(), retry()]);
+  assert.equal((await pg.read())?.state, "released");
+  const paid = await read();
+  assert.equal(paid.usage.usedMilliCuMs, 720_000_000_250);
+  assert.deepEqual(
+    paid.extensions.map((row) => row.remainingMilliCuMs),
+    [0, 359_999_999_800],
+  );
+  assert.equal(paid.balance.availableMilliCuMs, 359_999_999_800);
+  assert.equal(paid.exhausted, false);
+
+  // A verified upgrade revises the included total. Earlier purchased
+  // usage stays spent and cannot reduce the new included amount twice.
+  const { applyVerifiedComputeUpgrade } =
+    await import("../src/services/compute-purchases");
+  const upgrade = () =>
+    admitted(
+      applyVerifiedComputeUpgrade({
+        ownerId: owner,
+        monthStart,
+        plan: "Starter",
+        includedMilliCuMs: 3_960_000_000_000,
+      }),
+    );
+  await Promise.all([upgrade(), upgrade()]);
+  const upgraded = await read();
+  assert.equal(upgraded.plan, "Starter");
+  assert.equal(upgraded.includedCuHours, 1100);
+  assert.deepEqual(upgraded.usage, paid.usage);
+  assert.deepEqual(upgraded.extensions, paid.extensions);
+  assert.equal(upgraded.includedRemainingMilliCuMs, 3_240_000_000_000);
+  assert.equal(upgraded.balance.availableMilliCuMs, 3_599_999_999_800);
+});
+
+async function atReset<A>(resetsAt: string, inspect: () => Promise<A>) {
+  await db.query(`CREATE FUNCTION clock_timestamp() RETURNS timestamptz
+    LANGUAGE sql VOLATILE AS $$ SELECT '${resetsAt}'::timestamptz $$`);
+  try {
+    return await inspect();
+  } finally {
+    await db.query("DROP FUNCTION clock_timestamp()");
+  }
+}
+
+test("a lost stop holds only the carry-forward portion through reset and settles once against the old month", async (t) => {
+  const {
+    owner,
+    pg,
+    scope,
+    admitted,
+    node,
+    transport,
+    checkExecution,
+    service,
+  } = await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputePurchase, CarryForwardMonths } =
+    await import("../src/services/compute-purchases");
+  const read = () => admitted(accountPlan(owner));
+  const { monthStart, resetsAt } = await read();
+  for (const months of [0, 1]) {
+    await admitted(
+      applyVerifiedComputePurchase({
+        ownerId: owner,
+        monthStart,
+        purchaseId: randomUUID(),
+        cuHours: 100,
+      }).pipe(Effect.provideService(CarryForwardMonths, months)),
+    );
+  }
+  const sibling = await service(owner);
+  // A 300 s lease at 0.25 CU still holds 75 million. The old included
+  // balance covers 10 million and the expiring extension covers 5 million.
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-10000000 WHERE "ownerId"=$1',
+    [owner],
+  );
+  await db.query(
+    'UPDATE "ComputeExtensions" SET "spentMilliCuMs"="grantedMilliCuMs"-case when "carryForwardMonths"=0 then 5000000 else 70000000 end WHERE "ownerId"=$1',
+    [owner],
+  );
+  node.elapsed = () => 80000;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  assert.equal((await pg.read())?.state, "recovery");
+  await atReset(resetsAt, async () => {
+    const next = await read();
+    assert.deepEqual(next.balance, {
+      availableMilliCuMs: 720_010_000_000,
+      reservedMilliCuMs: 60_000_000,
+    });
+    await db.query(
+      'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1 AND "monthStart"=$2',
+      [owner, next.monthStart],
+    );
+    await db.query(
+      'UPDATE "WorkloadNodes" SET "startedAt"=clock_timestamp(),"finishedAt"=clock_timestamp() WHERE id=(select "nodeId" from "ResourceStarts" where "requestId"=$1)',
+      [scope.requestId],
+    );
+    assert.equal((await sibling.start()).reason, "allowance");
+    transport.send = (command) => node.execute(command);
+    const retry = () =>
+      admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+    await Promise.allSettled([retry(), retry()]);
+    assert.equal((await pg.read())?.state, "released");
+  });
+  const old = await read();
+  assert.equal(old.usage.usedMilliCuMs, 720_010_000_000);
+  const after = await atReset(resetsAt, read);
+  assert.equal(after.usage.usedMilliCuMs, 720_000_000_000);
+  assert.equal(after.extensions[0]?.expired, true);
+  assert.equal(after.extensions[0]?.spentMilliCuMs, 360_000_000_000);
+  assert.deepEqual(after.balance, {
+    availableMilliCuMs: 65_000_000,
+    reservedMilliCuMs: 0,
+  });
+});
+
 test("late cleanup stays in the original grant after a UTC reset and loss of project access", async (t) => {
   const { owner, pg, scope, admitted, node, transport, checkExecution } =
     await runningDatabase(t);
   const { accountPlan } = await import("../src/services/account");
   const original = await admitted(accountPlan(owner));
   const nextMonth = () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse(original.resetsAt));
-        return yield* accountPlan(owner);
-      }).pipe(Effect.provide(TestClock.layer())),
-    );
+    atReset(original.resetsAt, () => admitted(accountPlan(owner)));
   node.elapsed = () => 101;
   transport.send = (command) => {
     node.execute(command);
