@@ -9,6 +9,7 @@ import {
   JobReleases as releases,
   ProjectServices as services,
   ResourceStarts as starts,
+  TaskRuns as runs,
   TaskReleasePins as pins,
 } from "@repo/database/schema";
 import { lockAccountPlan, lockGrant } from "./account";
@@ -92,6 +93,24 @@ export async function lockTaskService(tx: Tx, scope: Omit<RunTarget, "runId">) {
     .for("share");
   if (!service) throw new ProjectUnavailable();
   return { service, terms: account.terms };
+}
+
+// Run IDs identify an immutable acceptance. Recheck the current service
+// before displaying or acting on it, even if its source is no longer active.
+export async function lockRunService(tx: Tx, ownerId: string, runId: string) {
+  const [target] = await tx
+    .select({
+      ownerId: runs.ownerId,
+      projectId: runs.projectId,
+      environmentId: runs.environmentId,
+      serviceId: runs.serviceId,
+      runId: runs.runId,
+    })
+    .from(runs)
+    .where(and(eq(runs.ownerId, ownerId), eq(runs.runId, runId)));
+  if (!target) throw new ProjectUnavailable();
+  await lockTaskService(tx, target);
+  return target;
 }
 
 async function lookup(tx: Tx, scope: RunTarget) {

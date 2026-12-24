@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { serialize } from "@nmt/jobs";
 import { trigger } from "@nmt/jobs/contract";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   TaskRuns as runs,
   TaskRunOutbox as outbox,
@@ -372,6 +372,7 @@ export const submitChildTask = Effect.fn("submitChildTask")(function* (
               eq(runs.serviceId, parent.serviceId),
               eq(runs.runId, runId),
               eq(runs.state, "running"),
+              isNull(runs.cancelRequestedAt),
               sql`${runs.deadline} > clock_timestamp()`,
             ),
           )

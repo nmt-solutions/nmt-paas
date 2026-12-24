@@ -36,7 +36,7 @@ import {
   releaseStatus,
 } from "@/services/source-releases";
 import { TaskSettingsChange } from "@/services/job-settings";
-import { readTaskResult } from "@/services/task-result";
+import { olderTaskRuns, readTaskResult } from "@/services/task-result";
 import {
   DomainChange,
   DomainService,
@@ -368,6 +368,19 @@ export const projectRouter = createTRPCRouter({
     .query(({ ctx, input, signal }) =>
       Effect.runPromise(
         readTaskResult(ctx.userInfo.user.id, input.runId, input.number).pipe(
+          Effect.mapError(definitionError),
+        ),
+        { signal },
+      ),
+    ),
+
+  olderTaskRuns: authenticatedProcedure
+    .input(
+      Schema.toStandardSchemaV1(Schema.String.check(Schema.isUUID()), strict),
+    )
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        olderTaskRuns(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
         { signal },

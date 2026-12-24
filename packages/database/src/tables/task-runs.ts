@@ -90,6 +90,7 @@ export const TaskRuns = pgTable(
     state: text({ enum: ["queued", "running", "terminal"] })
       .notNull()
       .default("queued"),
+    cancelRequestedAt: timestamp({ withTimezone: true }),
     terminalAt: timestamp({ withTimezone: true }),
     retentionDays: integer().notNull(),
     acceptedAt: timestamp({ withTimezone: true })
@@ -146,6 +147,13 @@ export const TaskRuns = pgTable(
     )`,
     ),
     check("task_run_deadline", sql`${run.deadline} > ${run.acceptedAt}`),
+    check(
+      "task_cancel_request",
+      sql`${run.cancelRequestedAt} IS NULL OR (
+        ${run.state} <> 'queued' AND ${run.cancelRequestedAt} >= ${run.acceptedAt}
+        AND ${run.cancelRequestedAt} < ${run.deadline}
+      )`,
+    ),
     check("task_retry_limit", sql`${run.retryLimit} between 0 and 10`),
     check("task_wait_limit", sql`${run.waitLimit} between 0 and 10000`),
   ],
@@ -175,6 +183,7 @@ export const TaskAttempts = pgTable(
         "off",
         "exhausted",
         "deadline",
+        "cancelled",
         "retired",
       ],
     }),
@@ -203,8 +212,8 @@ export const TaskAttempts = pgTable(
         and (${attempt.decision} = 'retry') = (${attempt.retryAt} is not null)
         and ${attempt.retryAt} >= ${attempt.finishedAt}
         and ((${attempt.outcome} = 'succeeded' and ${attempt.decision} = 'succeeded')
-          or (${attempt.outcome} = 'checkpointed' and ${attempt.decision} in ('resume','deadline','retired'))
-          or (${attempt.outcome} in ('failed','interrupted') and ${attempt.decision} in ('retry','off','exhausted','deadline','retired'))))
+          or (${attempt.outcome} = 'checkpointed' and ${attempt.decision} in ('resume','deadline','cancelled','retired'))
+          or (${attempt.outcome} in ('failed','interrupted') and ${attempt.decision} in ('retry','off','exhausted','deadline','cancelled','retired'))))
     `,
     ),
   ],

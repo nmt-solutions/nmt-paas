@@ -293,6 +293,7 @@ export async function canContinueTask(
   if (
     !tasksEnabled ||
     !request.execution?.taskVerifier ||
+    request.execution.taskGraceUntil ||
     request.execution.taskOutcome
   )
     return false;
@@ -326,7 +327,10 @@ export async function canContinueTask(
 type Attempt = typeof attempts.$inferSelect;
 
 function decideNextAttempt(
-  run: Pick<typeof runs.$inferSelect, "deadline" | "retryLimit">,
+  run: Pick<
+    typeof runs.$inferSelect,
+    "deadline" | "retryLimit" | "cancelRequestedAt"
+  >,
   number: number,
   outcome: NonNullable<Attempt["outcome"]>,
   finishedAt: number,
@@ -334,13 +338,11 @@ function decideNextAttempt(
   retiring: boolean,
 ): Pick<Attempt, "decision" | "retryAt"> {
   if (outcome === "succeeded") return { decision: "succeeded", retryAt: null };
+  if (run.cancelRequestedAt) return { decision: "cancelled", retryAt: null };
+  if (finishedAt >= run.deadline.getTime())
+    return { decision: "deadline", retryAt: null };
   if (retiring) return { decision: "retired", retryAt: null };
-  if (outcome === "checkpointed") {
-    return {
-      decision: finishedAt >= run.deadline.getTime() ? "deadline" : "resume",
-      retryAt: null,
-    };
-  }
+  if (outcome === "checkpointed") return { decision: "resume", retryAt: null };
   if (!run.retryLimit) return { decision: "off", retryAt: null };
   if (number > Math.min(run.retryLimit, planLimit))
     return { decision: "exhausted", retryAt: null };
@@ -378,7 +380,11 @@ export async function finishTask(
     eq(runs.serviceId, request.serviceId),
   );
   const [run] = await tx
-    .select({ deadline: runs.deadline, retryLimit: runs.retryLimit })
+    .select({
+      deadline: runs.deadline,
+      retryLimit: runs.retryLimit,
+      cancelRequestedAt: runs.cancelRequestedAt,
+    })
     .from(runs)
     .where(key)
     .for("update");

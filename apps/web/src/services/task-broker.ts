@@ -9,7 +9,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
   TaskRuns as runs,
@@ -64,6 +64,7 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
         eq(runs.projectId, projectId),
         eq(runs.environmentId, environmentId),
         eq(runs.state, "running"),
+        isNull(runs.cancelRequestedAt),
       ),
     )
     .for("update");

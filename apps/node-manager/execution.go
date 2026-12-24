@@ -58,6 +58,7 @@ type executionCommand struct {
 	LeaseExpiresAt int64          `json:"leaseExpiresAt"`
 	IssuedAt       int64          `json:"issuedAt"`
 	ExpiresAt      int64          `json:"expiresAt"`
+	TaskGraceUntil int64          `json:"taskGraceUntil,omitempty"`
 	executionLimits
 }
 
@@ -93,6 +94,7 @@ type observation struct {
 }
 
 const serviceStopGrace = 30 * time.Second
+const taskCancellationGrace = 30 * time.Second
 const cleanupTimeout = 30 * time.Second
 
 func (cmd executionCommand) isService() bool {
@@ -103,21 +105,35 @@ func (cmd executionCommand) metered() bool {
 	return cmd.Postgres != nil || (cmd.Release != nil && cmd.Release.Image != "")
 }
 
-func (cmd executionCommand) stopGrace() time.Duration {
+func (cmd executionCommand) stopGraceAt(now int64) time.Duration {
+	if cmd.Workload == "task-attempt" {
+		// A delayed control message or a second cleanup attempt gets only
+		// the remaining grace. The original lease and run deadline still win.
+		end := min(cmd.ExpiresAt, cmd.LeaseExpiresAt)
+		if cmd.TaskGraceUntil != 0 {
+			end = min(end, cmd.TaskGraceUntil)
+		}
+		remaining := min(taskCancellationGrace.Milliseconds(), max(0, end-now))
+		return time.Duration(remaining) * time.Millisecond
+	}
 	if cmd.Postgres != nil {
 		return 60 * time.Second
 	}
 	return serviceStopGrace
 }
 
-func (cmd executionCommand) commandTimeout() time.Duration {
+func (cmd executionCommand) commandTimeoutAt(now int64) time.Duration {
 	if cmd.Action == "stop" && cmd.metered() {
-		return cmd.stopGrace() + cleanupTimeout
+		return cmd.stopGraceAt(now) + cleanupTimeout
 	}
 	return cleanupTimeout
 }
 
 func (cmd executionCommand) valid(now int64) bool {
+	if cmd.TaskGraceUntil != 0 && (cmd.Workload != "task-attempt" || cmd.Action != "stop" || !cmd.metered() ||
+		cmd.TaskGraceUntil < cmd.IssuedAt || cmd.TaskGraceUntil > min(cmd.ExpiresAt, cmd.LeaseExpiresAt)) {
+		return false
+	}
 	ids := map[string]bool{}
 	for _, id := range []string{cmd.OperationID, cmd.NodeID, cmd.ServiceID, cmd.EnvironmentID, cmd.RequestID, cmd.ExecutionID, cmd.VolumeID} {
 		if !uuid.MatchString(id) || ids[id] {
@@ -193,7 +209,7 @@ func executionHandler(
 			return
 		}
 		// A dropped management connection must not interrupt a local stop.
-		ctx, cancel := context.WithTimeout(context.Background(), cmd.commandTimeout())
+		ctx, cancel := context.WithTimeout(context.Background(), cmd.commandTimeoutAt(time.Now().UnixMilli()))
 		defer cancel()
 		result, err := execute(ctx, cmd)
 		if err != nil || (result.State == "running" && !result.PostgresQuota.covers(cmd)) {

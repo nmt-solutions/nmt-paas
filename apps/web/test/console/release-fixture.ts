@@ -147,6 +147,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     assigned,
     taskDependencyDown: false,
     loseTaskReply: false,
+    beforeTaskReply: undefined as (() => Promise<void>) | undefined,
+    beforeTaskStop: undefined as (() => Promise<void>) | undefined,
     async taskChannel({
       scope,
       bootId,
@@ -207,6 +209,11 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         );
         outputs.set(scope.executionId, await readFile(output));
         if (this.loseTaskReply) throw new Error("Assignment reply lost");
+        if (this.beforeTaskReply) {
+          const reply = outputs.get(scope.executionId);
+          await this.beforeTaskReply();
+          return reply;
+        }
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -252,6 +259,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       const release = scope.release!;
       const id = scope.executionId;
       if (scope.action === "stop") {
+        if (scope.workload === "task-attempt") await this.beforeTaskStop?.();
         outputs.delete(id);
         return node.execute(scope);
       }

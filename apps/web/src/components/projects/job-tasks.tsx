@@ -24,11 +24,13 @@ const runLabels = {
   waiting: "Waiting",
   checkpointed: "Checkpoint saved",
   finishing: "Finishing",
+  cancelled: "Cancelled",
+  cancelling: "Cancelling",
   succeeded: "Succeeded",
   failed: "Failed",
   interrupted: "Interrupted · Review before running again",
   expired: "Deadline passed",
-  recovery: "Checking stop · Hardware held",
+  recovery: "Recovery required · Hardware held",
 };
 
 function retryLabel(limit: number) {
@@ -40,16 +42,51 @@ function runLabel(run: RecentRun) {
   if (run.status === "waiting") return runLabels.waiting;
   if (run.status === "running" && run.attempts.at(-2)?.decision === "resume")
     return "Resumed";
-  if (
-    run.status === "expired" &&
-    run.attempts.at(-1)?.outcome === "checkpointed"
-  )
-    return runLabels.expired;
+  if (run.status === "expired") return runLabels.expired;
   if (run.retryHold) return "Retry paused";
   if (run.state === "queued" && run.attempts.length) return "Retry queued";
-  if (run.attempts.at(-1)?.decision === "deadline")
-    return "No time left for a retry";
   return runLabels[run.status];
+}
+
+function CancelRun({
+  runId,
+  refresh,
+}: {
+  runId: string;
+  refresh: () => Promise<unknown>;
+}) {
+  const cancel = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/jobs/runs", {
+        method: "DELETE",
+        signal: AbortSignal.timeout(15_000),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runId }),
+      });
+      if (!response.ok) throw new Error();
+    },
+    onSettled: async () => {
+      await refresh();
+    },
+  });
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        className="justify-self-start"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate()}
+      >
+        Cancel run
+      </Button>
+      {cancel.isError && (
+        <span role="alert">
+          Couldn’t confirm cancellation. Check access and retry.
+        </span>
+      )}
+    </>
+  );
 }
 
 function AttemptTime({ value }: { value: string }) {
@@ -59,7 +96,7 @@ function AttemptTime({ value }: { value: string }) {
 function AttemptHistory({ run }: { run: RecentRun }) {
   const latest = run.attempts.at(-1);
   if (!latest) return null;
-  const waiting = run.state === "queued" && latest.retryAt;
+  const waiting = run.status === "queued" && latest.retryAt;
   const saved = run.attempts
     .slice()
     .reverse()
@@ -100,9 +137,11 @@ function AttemptHistory({ run }: { run: RecentRun }) {
             <li key={attempt.number} className="grid gap-0.5">
               <span>
                 Attempt {attempt.number} ·{" "}
-                {attempt.outcome === "interrupted"
-                  ? "Interrupted"
-                  : runLabels[attempt.outcome ?? run.status]}
+                {attempt.decision === "cancelled"
+                  ? runLabels.cancelled
+                  : attempt.outcome === "interrupted"
+                    ? "Interrupted"
+                    : runLabels[attempt.outcome ?? run.status]}
               </span>
               <span className="text-muted-foreground">
                 Started <AttemptTime value={attempt.startedAt} />
@@ -268,7 +307,7 @@ function label(size: ServiceHardware) {
 export function JobTasks({
   registration,
   enabled,
-  recentRuns,
+  recentRuns: latestRuns,
   schedules,
   refresh,
 }: {
@@ -279,6 +318,17 @@ export function JobTasks({
   refresh: () => Promise<unknown>;
 }) {
   const trpc = useTRPC();
+  const [before, setBefore] = useState("");
+  const older = useQuery(
+    trpc.project.olderTaskRuns.queryOptions(before, {
+      enabled: !!before,
+      retry: false,
+      gcTime: 0,
+      refetchInterval: before ? 2000 : false,
+    }),
+  );
+  const recentRuns = before ? (older.isSuccess ? older.data : []) : latestRuns;
+  const last = recentRuns.at(-1);
   const change = useMutation(
     trpc.project.changeTaskSettings.mutationOptions({
       onSettled: async () => {
@@ -375,9 +425,27 @@ export function JobTasks({
       {schedules && schedules.items.length > 0 && (
         <ScheduleList schedules={schedules} refresh={refresh} />
       )}
-      {recentRuns.length > 0 && (
+      {(latestRuns.length > 0 || before) && (
         <div className="grid min-w-0 gap-2">
-          <h4 className="font-medium">Recent runs</h4>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-medium">
+              {before ? "Older runs" : "Recent runs"}
+            </h4>
+            {before && (
+              <Button size="sm" variant="ghost" onClick={() => setBefore("")}>
+                Latest runs
+              </Button>
+            )}
+          </div>
+          {before && !recentRuns.length && (
+            <span className="text-xs text-muted-foreground">
+              {older.isError
+                ? "Runs unavailable."
+                : older.isPending
+                  ? "Loading…"
+                  : "No older runs."}
+            </span>
+          )}
           <ol aria-label="Recent runs" className="grid min-w-0 gap-2 text-xs">
             {recentRuns.map((run) => (
               <li key={run.id} className="grid min-w-0 gap-1 break-words">
@@ -385,6 +453,12 @@ export function JobTasks({
                   {run.taskId} · {runLabel(run)} · Version {run.version}
                 </span>
                 <code className="break-all">{run.id}</code>
+                {run.canCancel && (
+                  <CancelRun
+                    runId={run.id}
+                    refresh={before ? older.refetch : refresh}
+                  />
+                )}
                 {run.scheduledFor && (
                   <span className="text-muted-foreground">
                     Scheduled for <ScheduleTime value={run.scheduledFor} />
@@ -418,6 +492,16 @@ export function JobTasks({
               </li>
             ))}
           </ol>
+          {last && recentRuns.length === 5 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="justify-self-start"
+              onClick={() => setBefore(last.id)}
+            >
+              Older runs
+            </Button>
+          )}
         </div>
       )}
       {(target || consumers.length > 0) && (
