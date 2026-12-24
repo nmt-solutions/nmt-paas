@@ -14,6 +14,7 @@ import type {
   PostgresArchive as ArchiveManifest,
   WalBatch,
 } from "@repo/database/schema";
+import artifacts from "../config/artifacts.json";
 import { catalog } from "./platform-catalog";
 import type { DatabaseScope } from "./postgres";
 
@@ -127,10 +128,17 @@ export function privateBackupStore(
     throw new Error("Invalid backup endpoint");
   if (
     !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) ||
+    bucket === artifacts.bucket ||
     !accessKeyId ||
     !secretAccessKey
   )
     throw new Error("Missing backup connection");
+  if (
+    Object.values(keys).some(
+      (root) => root.toLowerCase() === secretAccessKey.toLowerCase(),
+    )
+  )
+    throw new RecoveryKeyUnavailable();
   const client = new AwsClient({
     accessKeyId,
     secretAccessKey,

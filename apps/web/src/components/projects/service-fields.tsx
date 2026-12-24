@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
 import { HardwareSettings } from "./hardware-settings";
 import { stopReasons } from "./postgres-disks";
+import { ArtifactSettings } from "./artifact-settings";
 import { SecretSettings } from "./secret-settings";
 import { ConnectionSettings } from "./connection-settings";
 import { DomainSettings } from "./domain-settings";
@@ -214,6 +215,9 @@ export function ServiceRow({
         <ConnectionSettings projectId={projectId} service={service} />
       )}
       <SecretSettings projectId={projectId} service={service} />
+      {service.kind !== "database" && (
+        <ArtifactSettings projectId={projectId} service={service} />
+      )}
       {service.kind !== "database" && (
         <Button
           size="sm"

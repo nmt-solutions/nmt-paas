@@ -51,6 +51,12 @@ const storageCredentials = Config.all({
   endpoint: Config.String("POSTGRES_BACKUP_ENDPOINT"),
   accessKeyId: Config.Redacted("POSTGRES_BACKUP_ACCESS_KEY"),
   secret: Config.Redacted("POSTGRES_BACKUP_SECRET"),
+  artifactId: Config.Redacted("ARTIFACT_ACCESS_KEY").pipe(
+    Config.withDefault(Redacted.make("")),
+  ),
+  artifactSecret: Config.Redacted("ARTIFACT_SECRET").pipe(
+    Config.withDefault(Redacted.make("")),
+  ),
 });
 
 export async function storeFor(signal: AbortSignal) {
@@ -66,6 +72,12 @@ export async function storeFor(signal: AbortSignal) {
     { signal },
   );
   const secretAccessKey = Redacted.value(config.secret);
+  const artifactSecret = Redacted.value(config.artifactSecret);
+  if (
+    Redacted.value(config.accessKeyId) === Redacted.value(config.artifactId) ||
+    secretAccessKey === artifactSecret
+  )
+    throw new RecoveryKeyUnavailable();
   let keys: Record<string, string>;
   try {
     const recovery = await Effect.runPromise(
@@ -87,7 +99,7 @@ export async function storeFor(signal: AbortSignal) {
       [
         process.env.SERVICE_SECRET_KEY,
         process.env.ENV_ENCRYPTION_KEY,
-        secretAccessKey,
+        artifactSecret,
       ].some((root) => root && root.toLowerCase() === value.toLowerCase())
     )
       throw new RecoveryKeyUnavailable();

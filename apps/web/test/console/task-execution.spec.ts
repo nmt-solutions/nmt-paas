@@ -94,6 +94,7 @@ test("a job release lets running work finish and holds queued starts across rest
   await expect(queued).toContainText("greet · Paused · Version 1");
   await expect(queued).toContainText("Compatibility review needed");
   await expect(dialog).toContainText("Version 2 was published");
+  expect(consoleApp.artifacts!.objects.size).toBe(1);
   await page.goto("about:blank");
   const restarted = await consoleApp.restart();
   await page.goto(restarted + "/projects");
@@ -143,6 +144,7 @@ test("a job release lets running work finish and holds queued starts across rest
   await expect(
     queued.getByRole("region", { name: "Task result" }),
   ).toContainText("Hello, Asha!");
+  expect(consoleApp.artifacts!.objects.size).toBe(3);
   expect(host.releases.assigned.size).toBe(3);
   expect(host.workload.vms.size).toBe(0);
 });

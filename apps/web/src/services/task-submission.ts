@@ -115,6 +115,9 @@ export async function checkTaskStorage(
       + coalesce((SELECT sum(octet_length(payload)) FROM "TaskSchedules" WHERE "ownerId"=${ownerId}),0)
       + coalesce((SELECT sum(octet_length(result)) FROM "TaskResults" WHERE "ownerId"=${ownerId}),0)
       + coalesce((SELECT sum(octet_length(progress)) FROM "TaskCheckpoints" WHERE "ownerId"=${ownerId}),0)
+      + coalesce((SELECT sum(bytes) FROM "Artifacts" WHERE "ownerId"=${ownerId}
+          AND state NOT IN ('failed','removed')
+          AND (state <> 'reserved' OR "expiresAt" > clock_timestamp())),0)
       + ${bytes}::bigint <= ${limit}::bigint AS available
   `);
   if (!usage.rows[0]?.available)

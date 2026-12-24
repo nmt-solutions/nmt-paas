@@ -48,7 +48,14 @@ function acceptsRequest(request: NextRequest) {
   }
   if (!reading && path !== "/api/auth/logout") {
     const type = request.headers.get("content-type")?.split(";", 1)[0];
-    if (type?.trim().toLowerCase() !== "application/json") return false;
+    const upload =
+      request.method === "PUT" &&
+      /^\/api\/projects\/\d+\/services\/[0-9a-f-]{36}\/artifacts$/.test(path);
+    if (
+      type?.trim().toLowerCase() !==
+      (upload ? "application/octet-stream" : "application/json")
+    )
+      return false;
   }
   const site = request.headers.get("sec-fetch-site");
   // Only authenticated server callers may omit Origin on these routes.

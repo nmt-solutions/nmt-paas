@@ -21,6 +21,7 @@ import { domainRecords } from "./domain-records";
 import { ConsoleDatabase } from "./console-database";
 import { taskRedis } from "../task-redis";
 import { razorpayFixture } from "./razorpay";
+import { artifactBucket } from "./artifact-store";
 import { noticeMailbox } from "./notice-mail";
 
 async function seed(db: PGlite) {
@@ -52,6 +53,7 @@ async function seed(db: PGlite) {
 }
 
 export interface ConsoleFixture {
+  artifacts?: Awaited<ReturnType<typeof artifactBucket>>;
   payments?: Awaited<ReturnType<typeof razorpayFixture>>;
   mail?: Awaited<ReturnType<typeof noticeMailbox>>;
   webhookSecret: string;
@@ -89,6 +91,7 @@ type ConsoleWorker = {
     | "postgresUpgrade"
     | "postgresUpgradeRecovery"
     | "pending"
+    | "artifacts"
     | "identity"
     | "quotes"
     | "payments"
@@ -204,6 +207,20 @@ export const test = base.extend<object, ConsoleWorker>({
           await cp(file, join(dir, file), { recursive: true });
         }
         await cp("test/console/next.fixture.mjs", join(dir, "next.config.mjs"));
+        const artifacts =
+          suite === "artifacts" || suite === "taskExecution"
+            ? cleanup.use(await artifactBucket())
+            : undefined;
+        if (artifacts) {
+          await writeFile(
+            join(dir, "src/config/artifacts.json"),
+            JSON.stringify({
+              enabled: true,
+              passed: ["P10"],
+              bucket: artifacts.settings.bucket,
+            }),
+          );
+        }
         const mail =
           suite === "jobCompatibility" ? await noticeMailbox() : undefined;
         if (mail) {
@@ -510,6 +527,11 @@ export const test = base.extend<object, ConsoleWorker>({
             NODE_ENV: "development",
             ...payments?.env,
             ...mail?.env,
+            ...(artifacts && {
+              ARTIFACT_ENDPOINT: artifacts.settings.endpoint,
+              ARTIFACT_ACCESS_KEY: artifacts.settings.accessKeyId,
+              ARTIFACT_SECRET: artifacts.settings.secretAccessKey,
+            }),
             ...(redis && {
               REDIS_HOST: redis.connection.host,
               REDIS_PORT: String(redis.connection.port),
@@ -583,6 +605,7 @@ export const test = base.extend<object, ConsoleWorker>({
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
         await use({
+          artifacts,
           tasks: redis?.queue,
           async disconnectRun(runId) {
             const reply = once(child, "message");

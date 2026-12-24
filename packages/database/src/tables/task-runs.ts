@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { Artifacts } from "./artifacts";
 import { UserAccounts } from "./account";
 import { Projects, ProjectServices } from "./project";
 import {
@@ -318,7 +319,8 @@ export const TaskResults = pgTable(
     runId: uuid().notNull(),
     executionId: uuid().notNull(),
     generation: integer().notNull(),
-    result: text().notNull(),
+    result: text(),
+    artifactId: uuid().references(() => Artifacts.id),
   },
   (result) => [
     primaryKey({ columns: [result.ownerId, result.runId] }),
@@ -326,6 +328,10 @@ export const TaskResults = pgTable(
       columns: [result.ownerId, result.runId],
       foreignColumns: [TaskRuns.ownerId, TaskRuns.runId],
     }).onDelete("cascade"),
+    check(
+      "task_result_location",
+      sql`num_nonnulls(${result.result},${result.artifactId}) = 1`,
+    ),
     check(
       "task_result_size",
       sql`octet_length(${result.result}) between 1 and 16000000`,

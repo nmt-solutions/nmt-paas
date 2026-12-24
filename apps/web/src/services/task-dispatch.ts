@@ -5,7 +5,9 @@ import * as Fiber from "effect/Fiber";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { sql } from "@repo/database/drizzle-orm";
+import { Artifacts } from "@repo/database/schema";
+import { ArtifactStore, artifactsEnabled } from "./artifact-store";
+import { and, eq, sql } from "@repo/database/drizzle-orm";
 import { dispatchTask } from "./bounded-executions";
 import { DefinitionUnavailable } from "./project-definitions";
 import { tasksEnabled } from "./task-attempt";
@@ -25,7 +27,7 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
           WITH expired AS (
             SELECT r."ownerId",r."runId" FROM "TaskRuns" r
             LEFT JOIN "TaskResults" t USING ("ownerId","runId")
-            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t.result IS NOT NULL OR EXISTS (
+            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t."runId" IS NOT NULL OR EXISTS (
               SELECT 1 FROM "TaskCheckpoints" c
               WHERE c."ownerId"=r."ownerId" AND c."runId"=r."runId"
             ))
@@ -33,6 +35,10 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
             ORDER BY r."terminalAt" LIMIT 100 FOR UPDATE OF r SKIP LOCKED
           ), collected AS (
             DELETE FROM "TaskResults" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
+            RETURNING "artifactId","ownerId","runId"
+          ), retired AS (
+            UPDATE "Artifacts" a SET state='removing' FROM collected c
+            WHERE a.id=c."artifactId" AND a."ownerId"=c."ownerId" AND a."runId"=c."runId"
           ), progress AS (
             DELETE FROM "TaskCheckpoints" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
           )
@@ -126,6 +132,51 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
   },
 );
 
+// An expired receipt retires its own object in the same transaction.
+// Keep the bytes charged until storage confirms removal. Abandoned guest
+// writes cannot publish after their deadline or replace a pinned result.
+export const collectExpiredResults = Effect.fn("collectExpiredResults")(
+  function* () {
+    const store = yield* ArtifactStore;
+    yield* Effect.tryPromise({
+      try: async () => {
+        // Lock before invalidating an abandoned write. A concurrent final
+        // lease check may still be committing the result and its receipt.
+        const pending = await database
+          .update(Artifacts)
+          .set({ state: "removing" })
+          .where(
+            sql`${Artifacts.id} in (
+            select a.id from "Artifacts" a
+            where a."runId" is not null and (
+              a.state='removing' or
+              (a.state='uploading' and a."expiresAt" <= clock_timestamp())
+            ) and not exists (select 1 from "TaskResults" t where t."artifactId"=a.id)
+            order by random() limit 10 for update skip locked
+          )`,
+          )
+          .returning();
+        for (const file of pending) {
+          try {
+            await store.remove(file);
+            await database
+              .update(Artifacts)
+              .set({ state: "removed" })
+              .where(
+                and(eq(Artifacts.id, file.id), eq(Artifacts.state, file.state)),
+              );
+          } catch {
+            // Leave this exact manifest pending for the next sweep.
+            continue;
+          }
+        }
+      },
+      catch: () => new DefinitionUnavailable(),
+    });
+  },
+  Effect.provide(ArtifactStore.layer),
+);
+
 const redisConnection = Schema.Struct({
   REDIS_HOST: Schema.NonEmptyString,
   REDIS_PORT: Schema.NumberFromString.check(
@@ -147,6 +198,17 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
     port: config.REDIS_PORT,
     password: config.REDIS_PASSWORD,
   };
+  if (artifactsEnabled) {
+    yield* collectExpiredResults().pipe(
+      Effect.catch(() =>
+        Effect.sync(() =>
+          console.warn("Result cleanup unavailable. Retrying."),
+        ),
+      ),
+      Effect.repeat(Schedule.spaced("30 seconds")),
+      Effect.forkScoped,
+    );
+  }
   // A Redis outage must not stop PostgreSQL from advancing due schedules.
   yield* sweepSchedules().pipe(
     Effect.catch(() =>
