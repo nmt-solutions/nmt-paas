@@ -49,7 +49,7 @@ export const TaskSchedules = pgTable(
       .default(sql`clock_timestamp()`),
     nextAt: timestamp({ withTimezone: true }).notNull(),
     lastSkipped: text({
-      enum: ["missed", "allowance", "queue", "held", "task", "plan"],
+      enum: ["missed", "allowance", "queue", "objects", "held", "task", "plan"],
     }),
   },
   (schedule) => [

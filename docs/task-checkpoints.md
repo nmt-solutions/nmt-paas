@@ -63,6 +63,13 @@ current plan can further restrict both. The requested time must precede
 the original deadline. The default seven days include waits and holds.
 An invalid or oversized checkpoint cannot schedule a successor.
 
+Each account shares storage across projects. Retained images, schedule
+inputs, run inputs, checkpoints and results all count toward the limit.
+Jobs checks the available space before each new write. Repeating an
+accepted request uses no extra space. If a scheduled run would exceed
+the limit, the console shows **Storage limit reached**. The scheduler
+tries again at the next interval.
+
 The [private task channel](task-execution.md) carries the one-use credential
 and a body of `wait:<seconds>:<compact JSON>`. An ordinary JSON result cannot
 match this prefix. The broker authenticates the guest, checks current access,

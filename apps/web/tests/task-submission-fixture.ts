@@ -183,3 +183,24 @@ export async function published(
   };
   return { ownerId, target, input, settingsScope, releaseId };
 }
+
+// Start with one published 256-byte image on Free. Retain two distinct
+// images in other projects without allocating gigabytes of fixture data.
+export async function leaveTaskStorage(
+  ownerId: string,
+  availableBytes: number,
+) {
+  const reserved = 2_000_000_000 - 256 - availableBytes;
+  const first = Math.floor(reserved / 2);
+  for (const [digit, bytes] of [
+    ["c", first],
+    ["d", reserved - first],
+  ] as const) {
+    const sibling = await published(ownerId);
+    await db.query(
+      `UPDATE "ResourceStarts" SET release=jsonb_set(release, '{provenance,receipt}', $2::jsonb)
+      WHERE "requestId"=$1`,
+      [sibling.releaseId, { image: "sha256:" + digit.repeat(64), bytes }],
+    );
+  }
+}

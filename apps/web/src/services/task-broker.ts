@@ -28,6 +28,7 @@ import {
 } from "./task-attempt";
 import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
 import { guestProgress, saveCheckpoint } from "./task-checkpoints";
+import { checkTaskStorage } from "./task-submission";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type TaskGuest = {
@@ -140,6 +141,7 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
       terms.maxCheckpointBytes,
     ),
     maxResultBytes: Math.min(pin.maxResultBytes, terms.maxResultBytes),
+    maxArtifactAndTaskObjectBytes: terms.maxArtifactAndTaskObjectBytes,
   };
 }
 
@@ -211,6 +213,7 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           attempt,
           maxResultBytes,
           maxCheckpointBytes,
+          maxArtifactAndTaskObjectBytes,
         } = await authorize(tx, guest, evidence);
         const token = output.slice(0, 64);
         if (
@@ -234,11 +237,18 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
             maxCheckpointBytes,
           );
         } else if (result) {
+          const bytes = Buffer.byteLength(result);
           if (
-            Buffer.byteLength(result) > maxResultBytes ||
+            bytes > maxResultBytes ||
             serialize(JSON.parse(result), maxResultBytes) !== result
           )
             throw new ProjectUnavailable();
+          await checkTaskStorage(
+            tx,
+            run.ownerId,
+            bytes,
+            maxArtifactAndTaskObjectBytes,
+          );
           await tx.insert(TaskResults).values({
             ownerId: run.ownerId,
             runId: run.runId,

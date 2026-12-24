@@ -25,7 +25,11 @@ import {
   PinUnavailable,
   type RunTarget,
 } from "./task-release-pins";
-import { acceptOccurrence, SubmissionRejected } from "./task-submission";
+import {
+  acceptOccurrence,
+  checkTaskStorage,
+  SubmissionRejected,
+} from "./task-submission";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Target = Omit<RunTarget, "runId">;
@@ -184,6 +188,12 @@ export const saveSchedule = Effect.fn("saveSchedule")(function* (
         const active = await activeSchedules(tx, ownerId);
         if (active.length >= terms.maxSchedules)
           throw new ScheduleRejected({ reason: "schedules" });
+        await checkTaskStorage(
+          tx,
+          ownerId,
+          Buffer.byteLength(payload),
+          terms.maxArtifactAndTaskObjectBytes,
+        );
         const [saved] = await tx
           .insert(schedules)
           .values({
@@ -279,6 +289,7 @@ async function acceptDue(
     return null;
   } catch (cause) {
     if (cause instanceof SubmissionRejected) {
+      if (cause.reason === "objects") return "objects";
       return cause.reason === "payload" ? "task" : "queue";
     }
     if (cause instanceof PinUnavailable) {

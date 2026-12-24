@@ -13,6 +13,7 @@ const reasons = {
   held: "Compatibility review needed",
   task: "Check the task and source",
   queue: "Queue full",
+  objects: "Storage limit reached",
   plan: "Check your plan limits",
 };
 

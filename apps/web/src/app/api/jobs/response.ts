@@ -21,6 +21,7 @@ const failures = {
   count: [429, "Your task queue is full. Try again later."],
   fanout: [429, "This run has reached its child task limit."],
   bytes: [429, "Your queue has no room for this input. Try again later."],
+  objects: [429, "Storage limit reached. Free up space or upgrade your plan."],
   payload: [413, "Use JSON within the task’s input limit."],
   storage: [503, "Couldn’t confirm. Retry with the same key."],
   invalid: [400, "Check the task, JSON input and idempotency key."],

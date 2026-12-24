@@ -9,7 +9,7 @@ import {
   type TaskRuns,
 } from "@repo/database/schema";
 import { ProjectUnavailable } from "./project-definitions";
-import { checkQueue } from "./task-submission";
+import { checkQueue, checkTaskStorage } from "./task-submission";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Run = typeof TaskRuns.$inferSelect;
@@ -62,33 +62,6 @@ function decodeProgress(progress: string, limit: number) {
   return value;
 }
 
-// The caller holds the account lock. Count retained data across projects
-// until collection, including a published image only once per digest.
-async function checkCheckpointStorage(
-  tx: Tx,
-  ownerId: string,
-  bytes: number,
-  limit: number,
-) {
-  const usage = await tx.execute<{ available: boolean }>(sql`
-    WITH images AS (
-      SELECT max((release #>> '{provenance,receipt,bytes}')::bigint) AS bytes
-      FROM "ResourceStarts"
-      WHERE "ownerId"=${ownerId} AND workload='build'
-        AND release #>> '{provenance,outcome}'='published'
-      GROUP BY release #>> '{provenance,receipt,image}'
-    )
-    SELECT coalesce((SELECT sum(bytes) FROM images),0)
-      + coalesce((SELECT sum("payloadBytes") FROM "TaskRuns"
-          WHERE "ownerId"=${ownerId} AND payload IS NOT NULL),0)
-      + coalesce((SELECT sum(octet_length(payload)) FROM "TaskSchedules" WHERE "ownerId"=${ownerId}),0)
-      + coalesce((SELECT sum(octet_length(result)) FROM "TaskResults" WHERE "ownerId"=${ownerId}),0)
-      + coalesce((SELECT sum(octet_length(progress)) FROM "TaskCheckpoints" WHERE "ownerId"=${ownerId}),0)
-      + ${bytes}::bigint <= ${limit}::bigint AS available
-  `);
-  if (!usage.rows[0]?.available) throw new ProjectUnavailable();
-}
-
 export async function saveCheckpoint(
   tx: Tx,
   run: Run,
@@ -106,7 +79,7 @@ export async function saveCheckpoint(
   const previous = await latestCheckpoint(tx, run);
   if ((previous?.waits ?? 0) >= Math.min(run.waitLimit, terms.maxWaitsPerRun))
     throw new ProjectUnavailable();
-  await checkCheckpointStorage(
+  await checkTaskStorage(
     tx,
     run.ownerId,
     Buffer.byteLength(progress),

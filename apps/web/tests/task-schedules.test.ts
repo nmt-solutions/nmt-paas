@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import * as Effect from "effect/Effect";
-import { db, published } from "./task-submission-fixture";
+import { db, leaveTaskStorage, published } from "./task-submission-fixture";
 
+const { submitTask } = await import("../src/services/task-submission");
 const { saveSchedule, removeSchedule, sweepSchedules } =
   await import("../src/services/task-schedules");
 
@@ -71,6 +72,45 @@ test("two projects compete for the last Free schedule and only its owner can rel
       .rowCount,
     0,
   );
+});
+
+test("a schedule and a run share the last bytes of account storage across projects", async () => {
+  const job = await published();
+  const { ownerId } = job;
+  const sibling = await published(ownerId);
+  const payload = "é".repeat(6);
+  await leaveTaskStorage(ownerId, Buffer.byteLength(JSON.stringify(payload)));
+  const input = { ...schedule(job), payload };
+  const save = () => Effect.runPromise(saveSchedule(ownerId, input));
+  const submit = () =>
+    Effect.runPromise(submitTask(ownerId, { ...sibling.input, payload }));
+  const [saved, accepted] = await Promise.allSettled([save(), submit()]);
+  if (saved.status === "fulfilled") {
+    assert.equal(accepted.status, "rejected");
+    assert.equal(accepted.reason.reason, "objects");
+    assert.deepEqual(await save(), saved.value);
+    await assert.rejects(submit(), { reason: "objects" });
+  } else {
+    assert.equal(saved.reason.reason, "objects");
+    assert.equal(accepted.status, "fulfilled");
+    assert.deepEqual(await submit(), accepted.value);
+    await assert.rejects(save(), { reason: "objects" });
+  }
+  const expectedRuns = accepted.status === "fulfilled" ? 1 : 0;
+  const counts = await db.query(
+    `SELECT
+       (SELECT count(*)::int FROM "TaskRuns" WHERE "ownerId"=$1) AS runs,
+       (SELECT count(*)::int FROM "TaskReleasePins" WHERE "ownerId"=$1) AS pins,
+       (SELECT count(*)::int FROM "TaskRunOutbox" WHERE "ownerId"=$1) AS notifications,
+       (SELECT count(*)::int FROM "TaskSchedules" WHERE "ownerId"=$1) AS schedules`,
+    [ownerId],
+  );
+  assert.deepEqual(counts.rows[0], {
+    runs: expectedRuns,
+    pins: expectedRuns,
+    notifications: expectedRuns,
+    schedules: 1 - expectedRuns,
+  });
 });
 
 // Replace only the scheduler's database clock inside this disposable schema.
@@ -387,8 +427,39 @@ test("after an exhausted month the next future minute follows the UTC reset", as
   assert.deepEqual(await minutes(), [{ due: "01 00:01" }]);
 });
 
+test("a storage limit skips only the due occurrence and leaves no release pin", async () => {
+  const job = await published();
+  const { ownerId } = job;
+  await setMinute(500);
+  const { id } = await Effect.runPromise(saveSchedule(ownerId, schedule(job)));
+  await leaveTaskStorage(
+    ownerId,
+    Buffer.byteLength(JSON.stringify(job.input.payload)),
+  );
+  const status = async () => {
+    const result = await db.query(
+      `SELECT "lastSkipped",
+         (SELECT count(*)::int FROM "TaskReleasePins" WHERE "ownerId"=$1) AS pins
+       FROM "TaskSchedules" WHERE "ownerId"=$1 AND id=$2`,
+      [ownerId, id],
+    );
+    return result.rows[0];
+  };
+  await setMinute(501);
+  await tick();
+  assert.deepEqual(await status(), { lastSkipped: "objects", pins: 0 });
+  await db.query(
+    `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  await tick();
+  assert.deepEqual(await status(), { lastSkipped: "objects", pins: 0 });
+  await setMinute(502);
+  await tick();
+  assert.deepEqual(await status(), { lastSkipped: null, pins: 1 });
+});
+
 test("a full queue or compatibility hold skips the minute without leaving a pin", async () => {
-  const { submitTask } = await import("../src/services/task-submission");
   const job = await published();
   const { ownerId } = job;
   const sibling = await published(ownerId);

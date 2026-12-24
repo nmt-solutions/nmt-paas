@@ -58,7 +58,14 @@ function requestFingerprint(request: unknown) {
 export class SubmissionRejected extends Schema.TaggedError<SubmissionRejected>()(
   "SubmissionRejected",
   {
-    reason: Schema.Literals(["count", "bytes", "payload", "invalid", "fanout"]),
+    reason: Schema.Literals([
+      "count",
+      "bytes",
+      "objects",
+      "payload",
+      "invalid",
+      "fanout",
+    ]),
   },
 ) {}
 
@@ -113,6 +120,34 @@ export async function checkQueue(
   if (usage.bytes + payloadBytes > terms.maxQueuedPayloadBytes)
     throw new SubmissionRejected({ reason: "bytes" });
   return terms;
+}
+
+// The caller holds the account lock. Count retained data across projects
+// until collection, including a published image only once per digest.
+export async function checkTaskStorage(
+  tx: Tx,
+  ownerId: string,
+  bytes: number,
+  limit: number,
+) {
+  const usage = await tx.execute<{ available: boolean }>(sql`
+    WITH images AS (
+      SELECT max((release #>> '{provenance,receipt,bytes}')::bigint) AS bytes
+      FROM "ResourceStarts"
+      WHERE "ownerId"=${ownerId} AND workload='build'
+        AND release #>> '{provenance,outcome}'='published'
+      GROUP BY release #>> '{provenance,receipt,image}'
+    )
+    SELECT coalesce((SELECT sum(bytes) FROM images),0)
+      + coalesce((SELECT sum("payloadBytes") FROM "TaskRuns"
+          WHERE "ownerId"=${ownerId} AND payload IS NOT NULL),0)
+      + coalesce((SELECT sum(octet_length(payload)) FROM "TaskSchedules" WHERE "ownerId"=${ownerId}),0)
+      + coalesce((SELECT sum(octet_length(result)) FROM "TaskResults" WHERE "ownerId"=${ownerId}),0)
+      + coalesce((SELECT sum(octet_length(progress)) FROM "TaskCheckpoints" WHERE "ownerId"=${ownerId}),0)
+      + ${bytes}::bigint <= ${limit}::bigint AS available
+  `);
+  if (!usage.rows[0]?.available)
+    throw new SubmissionRejected({ reason: "objects" });
 }
 
 type Child = {
@@ -226,6 +261,12 @@ async function accept(
   const payloadBytes = Buffer.byteLength(payload);
   const terms = await checkQueue(tx, ownerId, payloadBytes);
   if (caller.kind === "child") await checkFanout(tx, ownerId, caller, terms);
+  await checkTaskStorage(
+    tx,
+    ownerId,
+    payloadBytes,
+    terms.maxArtifactAndTaskObjectBytes,
+  );
   const { defaultRunLifetimeSeconds } = catalog.executionDefaults;
   await tx.insert(runs).values({
     ...target,

@@ -16,7 +16,7 @@ import { testNode } from "../../../tests/preflight-fixture";
 import evidence from "../src/config/hardware-evidence.json";
 import { fixtureEvidence } from "../test/hardware-evidence";
 import { taskRedis } from "../test/task-redis";
-import { db, published } from "./task-submission-fixture";
+import { db, leaveTaskStorage, published } from "./task-submission-fixture";
 
 const { submitTask } = await import("../src/services/task-submission");
 const { publishTaskNotifications } =
@@ -691,21 +691,16 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   assert.deepEqual(node.tickets[1]!.checkpoint, { page: 2 });
   await assert.rejects(report(wait));
   await assert.rejects(report(wait, second));
-  // Two other retained images consume the owner's remaining object budget.
-  for (const digit of ["c", "d"]) {
-    const sibling = await published(ownerId);
-    await db.query(
-      `UPDATE "ResourceStarts" SET release=jsonb_set(release, '{provenance,receipt}', $2::jsonb)
-      WHERE "requestId"=$1`,
-      [
-        sibling.releaseId,
-        { image: "sha256:" + digit.repeat(64), bytes: 999999856 },
-      ],
-    );
-  }
+  // The original input and checkpoint use 25 of the remaining 32 bytes.
+  await leaveTaskStorage(ownerId, 32);
   await assert.rejects(
     Effect.runPromise(
       submitTaskResult(second, node.tickets[1]!.token + "\n" + wait),
+    ),
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      submitTaskResult(second, node.tickets[1]!.token + '\n"ééé"'),
     ),
   );
   await Effect.runPromise(
