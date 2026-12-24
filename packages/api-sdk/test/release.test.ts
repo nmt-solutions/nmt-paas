@@ -95,6 +95,7 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   const completed = {
     state: "stopped",
     cleaned: true,
+    runningMs: 12501,
     publication: published(),
   };
   let reply = node.attest(command, completed);
@@ -120,6 +121,13 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
     Effect.runPromise(requestExecutionProof(command, node.publicKey, key));
   assert.deepEqual((await read())?.observation, completed);
   assert.equal(await read(node.publicKey), null);
+  for (const runningMs of [undefined, -1, 1.2, 300001]) {
+    reply = node.attest(command, { ...completed, runningMs });
+    assert.equal(await read(), null);
+  }
+  const failed = { state: "failed", cleaned: true, runningMs: 8201 };
+  reply = node.attest(command, failed);
+  assert.deepEqual((await read())?.observation, failed);
   for (const publication of [
     published(1000000001),
     published(1000, 2000000001),
@@ -150,6 +158,7 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   };
   const ready = {
     state: "running",
+    runningMs: 25001,
     bootId: randomUUID(),
     credentialId: "9".repeat(64),
     stage: "ready",
@@ -159,6 +168,10 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
     Effect.runPromise(requestExecutionProof(runtime, node.publicKey, pin));
   reply = node.attest(runtime, ready);
   assert.deepEqual((await renew())?.observation, ready);
+  for (const runningMs of [undefined, -1, 0.1, 330001]) {
+    reply = node.attest(runtime, { ...ready, runningMs });
+    assert.equal(await renew(), null);
+  }
   reply = node.attest(
     { ...runtime, release: { ...runtime.release, port: 3000 } },
     ready,

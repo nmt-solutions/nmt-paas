@@ -16,6 +16,9 @@ test("resize replaces one private writer, retains SQL data and settles each gues
 }) => {
   page.setDefaultTimeout(15000);
   const refresh = await seed(db, host, 8000);
+  // Advance the synthetic compute clock at each confirmed stop. SQL
+  // readiness and idle timers continue on their independent clocks.
+  host.workload.elapsed = (scope, ms) => (scope.action === "stop" ? ms : 0);
   await db.exec(`
     SELECT setval(pg_get_serial_sequence('"Projects"', 'id'), 1000);
     INSERT INTO "UserAccounts" ("ownerId", plan) VALUES ('user_capacity','Starter')`);

@@ -14,6 +14,7 @@ import { after, test, type TestContext } from "node:test";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
@@ -1041,6 +1042,168 @@ async function runningDatabase(t: TestContext) {
   };
 }
 
+test("idle database heartbeats, concurrent replay and a recovered stop charge only new running time", async (t) => {
+  const { owner, pg, scope, admitted, node, image, transport, checkExecution } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const read = async () => (await admitted(accountPlan(owner))).usage;
+  const guest = node.vms.get(scope.executionId)!;
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=3600000001 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  const heartbeat = async (runningMs: number) => {
+    transport.send = (command) =>
+      node.attest(command, {
+        state: "running",
+        runningMs,
+        stage: "ready",
+        image,
+        bootId: guest.bootId,
+        credentialId: guest.credentialId,
+        postgresQuota: {
+          projectBytes: 1_001_390_080,
+          volumeBytes: 3_150_004_224,
+        },
+      });
+    await db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{heartbeatAt}',to_jsonb($2::bigint))
+       WHERE "requestId"=$1`,
+      [scope.requestId, Date.now() - 12000],
+    );
+    await Promise.all([
+      admitted(reconcileExecutions()),
+      admitted(reconcileExecutions()),
+    ]);
+  };
+  await heartbeat(8001);
+  assert.equal((await read()).usedMilliCuMs, 3_602_000_251);
+  await heartbeat(8001);
+  assert.equal((await read()).usedMilliCuMs, 3_602_000_251);
+  await heartbeat(12001);
+  assert.equal((await read()).usedMilliCuMs, 3_603_000_251);
+
+  node.elapsed = () => 16001;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  assert.equal((await pg.read())?.state, "recovery");
+  assert.equal((await read()).usedMilliCuMs, 3_603_000_251);
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  assert.equal((await pg.read())?.state, "released");
+  const usage = await read();
+  assert.equal(usage.usedMilliCuMs, 3_604_000_251);
+  assert.equal(usage.unattributedMilliCuMs, 3_600_000_001);
+  assert.equal(usage.projects[0]?.usedMilliCuMs, 4_000_250);
+});
+
+test("late cleanup stays in the original grant after a UTC reset and loss of project access", async (t) => {
+  const { owner, pg, scope, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const original = await admitted(accountPlan(owner));
+  const nextMonth = () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(original.resetsAt));
+        return yield* accountPlan(owner);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  node.elapsed = () => 101;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  const renewed = await nextMonth();
+  assert.notEqual(renewed.monthStart, original.monthStart);
+  assert.equal(renewed.usage.usedMilliCuMs, 0);
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  assert.equal((await pg.read())?.state, "released");
+  assert.deepEqual(await nextMonth(), renewed);
+  const nextOwner = randomUUID();
+  await db.query(
+    `UPDATE "Projects" SET "userId"=$1, name='Private rename' WHERE id=$2`,
+    [nextOwner, scope.projectId],
+  );
+  const history = (await admitted(accountPlan(owner))).usage;
+  assert.equal(history.usedMilliCuMs, 25250);
+  assert.equal(history.projects[0]?.name, null);
+  assert.equal(history.projects[0]?.resources[0]?.name, null);
+  assert.deepEqual((await admitted(accountPlan(nextOwner))).usage.projects, []);
+});
+
+test("a partial restore cannot charge a confirmed interval a second time", async (t) => {
+  const { owner, pg, scope, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  // Simulate restoring the detail table from before a 2 s heartbeat.
+  // Both the execution and the grant still include those two seconds.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{runningMs}','2000')
+     WHERE "requestId"=$1`,
+    [scope.requestId],
+  );
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=500000 WHERE "ownerId"=$1`,
+    [owner],
+  );
+  node.elapsed = () => 3000;
+  transport.send = (command) => node.execute(command);
+  await assert.rejects(
+    admitted(checkExecution(owner, { ...scope, action: "stop" })),
+    { _tag: "DefinitionUnavailable" },
+  );
+  assert.equal((await pg.read())?.state, "recovery");
+  assert.equal(
+    (await admitted(accountPlan(owner))).usage.usedMilliCuMs,
+    500000,
+  );
+});
+
+test("a signed stop cannot charge the wrong profile after a partial restore", async (t) => {
+  const { owner, pg, scope, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const original = await db.query(
+    'SELECT hardware FROM "ResourceStarts" WHERE "requestId"=$1',
+    [scope.requestId],
+  );
+  const restore = (hardware: object) =>
+    db.query('UPDATE "ResourceStarts" SET hardware=$2 WHERE "requestId"=$1', [
+      scope.requestId,
+      hardware,
+    ]);
+  node.elapsed = () => 2000;
+  transport.send = async (command) => {
+    const proof = node.execute(command);
+    await restore({
+      ...original.rows[0].hardware,
+      profileId: "pg-2",
+      cpuMillicores: 2000,
+      memoryBytes: 8000000000,
+      milliCu: 2000,
+    });
+    return proof;
+  };
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  assert.equal((await admitted(accountPlan(owner))).usage.usedMilliCuMs, 0);
+  assert.equal((await pg.read())?.state, "recovery");
+  await restore(original.rows[0].hardware);
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  assert.equal(
+    (await admitted(accountPlan(owner))).usage.usedMilliCuMs,
+    500000,
+  );
+});
+
 test("a denied restart preserves the quota stop and exact disk after allowance restoration", async (t) => {
   const { scope, owner, pg, admitted, node, transport, checkExecution } =
     await runningDatabase(t);
@@ -1537,6 +1700,7 @@ test("a database resize cannot confirm a lost start after the range maximum lose
   transport.send = (command) =>
     node.attest(command, {
       state: "running",
+      runningMs: node.runningMs(command),
       stage: "ready",
       image,
       bootId: guest.bootId,
@@ -1677,10 +1841,28 @@ test("a lost administrative database stop holds capacity until proof and an owne
   assert.equal(final.execution?.postgresStopReason, "administrative");
   const duration = node.durations.get(initial.executionId)!;
   assert.ok(duration > 0);
-  assert.equal(
-    (await run(accountPlan(owner))).usedCuHours,
-    (250 * duration) / 3_600_000_000,
-  );
+  const plan = await run(accountPlan(owner));
+  assert.equal(plan.usedCuHours, (250 * duration) / 3_600_000_000);
+  assert.deepEqual(plan.usage, {
+    usedMilliCuMs: 250 * duration,
+    unattributedMilliCuMs: 0,
+    projects: [
+      {
+        id: pg.target.projectId,
+        name: "Shop",
+        usedMilliCuMs: 250 * duration,
+        resources: [
+          {
+            serviceId: pg.target.serviceId,
+            name: "Inventory",
+            workload: "database",
+            usedMilliCuMs: 250 * duration,
+          },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual((await run(accountPlan(randomUUID()))).usage.projects, []);
 });
 
 test("service retirement returns unissued hardware and blocks delayed starts without reserving unused storage", async () => {

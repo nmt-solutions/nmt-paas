@@ -136,7 +136,8 @@ export async function authorizeTaskGuest(
     tx,
     request,
     evidence,
-    request.hardware.milliCu * (end - execution.issuedAt),
+    request.hardware.milliCu *
+      (end - execution.issuedAt - (execution.runningMs ?? 0)),
   );
   const guard = and(
     key,

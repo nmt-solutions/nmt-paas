@@ -32,8 +32,9 @@ The first sign-in or account read in a new UTC calendar month records that
 month's allowance with zero usage. Prior periods stay intact. Each Free
 grant records [catalog 2026-11-07.3](config/platform-defaults.v1.json) and
 720,000,000,000 milli-CU-milliseconds (200 CU-hours). Project and app
-creation have no grant or usage side effects. The tests supply recorded
-usage directly. Workload metering is separate.
+creation have no grant or usage side effects. See [Account compute
+usage](compute-usage.md) for signed runtime measurements, earlier usage
+and the current month's project and resource breakdown.
 
 ## Activation and verification
 

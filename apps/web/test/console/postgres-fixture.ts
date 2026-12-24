@@ -440,6 +440,7 @@ export async function postgresFixture(
       if (writer !== guest.executionId) return null;
       return node.attest(scope, {
         state: "running",
+        runningMs: node.runningMs(scope),
         bootId: guest.bootId,
         credentialId: guest.credentialId,
         image: pin.image,

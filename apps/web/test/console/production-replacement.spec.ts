@@ -17,6 +17,10 @@ test("an API replacement must become ready before production or compatibility ch
   test.setTimeout(210000);
   const { db, host, origin } = consoleApp;
   const refreshCapacity = await seed(db, host, 8000);
+  // Every backend, including a failed candidate, reports its own 12 s
+  // interval. A build is 3 s even if its publication is replayed.
+  host.workload.elapsed = (scope) =>
+    scope.workload === "build" ? 3000 : 12000;
   const api = randomUUID();
   const job = randomUUID();
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
@@ -321,4 +325,24 @@ test("an API replacement must become ready before production or compatibility ch
   expect(await mailbox()).toHaveLength(5);
   expect(await response()).toBe("Store at bbbbbbbb");
   expect(await review()).toBe(duringVerification);
+  await button("Stop service").click();
+  await expect(status).toHaveText("Service stopped");
+  const plan = await page.request.get(origin + "/api/trpc/account.plan");
+  const { usage } = (await plan.json()).result.data.json;
+  // Six builds, six overlapping runtimes and one fresh restart.
+  expect(usage.usedMilliCuMs).toBe(60_000_000);
+  expect(usage.projects[0].resources).toEqual([
+    {
+      serviceId: api,
+      name: "Ledger",
+      workload: "backend",
+      usedMilliCuMs: 42_000_000,
+    },
+    {
+      serviceId: api,
+      name: "Ledger",
+      workload: "build",
+      usedMilliCuMs: 18_000_000,
+    },
+  ]);
 });

@@ -29,7 +29,7 @@ import {
   requestExecutionProof,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { lockAccountPlan, recordAppUsage } from "./account";
+import { lockAccountPlan, recordUsage } from "./account";
 import { startDemand } from "./capacity-policy";
 import { admitQueuedPushes } from "./automatic-releases";
 import {
@@ -1613,7 +1613,9 @@ function budget(item: Start, leaseEnd?: number) {
       : run.expiresAt;
   const successor =
     (run.resizeHold?.milliCu ?? 0) * (run.postgres ? leaseMs : overlapMs);
-  return item.hardware.milliCu * (end - run.issuedAt) + successor;
+  // Confirmed runtime already reduced the grant, so hold only the balance.
+  const unchargedMs = end - run.issuedAt - (run.runningMs ?? 0);
+  return item.hardware.milliCu * unchargedMs + successor;
 }
 
 function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
@@ -1711,11 +1713,20 @@ const deliver = Effect.fn("deliverExecution")(function* (
       (run.bootId !== result.bootId ||
         run.credentialId !== result.credentialId);
     const expired = now >= Math.min(run.expiresAt, run.leaseExpiresAt);
+    // The node attested the pre-I/O command. A partial restore during
+    // delivery must not settle another size, release or UTC interval.
+    const sameScope = isDeepStrictEqual(
+      command,
+      executionCommand(request, run, node, command.action),
+    );
     if (
       !proof ||
       !result ||
+      !sameScope ||
       late ||
       differentGuest ||
+      (result.runningMs !== undefined &&
+        result.runningMs < (run.runningMs ?? 0)) ||
       (run.postgres &&
         result.state === "running" &&
         (result.stage !== "ready" || !run.postgresReady)) ||
@@ -1836,6 +1847,9 @@ const deliver = Effect.fn("deliverExecution")(function* (
         )
         .returning({ id: starts.requestId });
       if (!saved) throw new SizeUnavailable();
+      if (result.runningMs !== undefined) {
+        await recordUsage(tx, request, result.runningMs);
+      }
       if (run.taskGrant)
         return {
           guest: {
@@ -1874,21 +1888,11 @@ const deliver = Effect.fn("deliverExecution")(function* (
       })
       .where(key)
       .returning();
-    if (
-      released &&
-      result.runningMs !== undefined &&
-      (run.postgres || request.release?.image)
-    ) {
+    if (released && result.runningMs !== undefined) {
       if (run.taskGrant) {
         await finishTask(tx, released, account.terms, !!service.retirement);
       }
-      const exhausted = await recordAppUsage(
-        tx,
-        ownerId,
-        run.issuedAt,
-        request.hardware.milliCu,
-        result.runningMs,
-      );
+      const exhausted = await recordUsage(tx, request, result.runningMs);
       // Exhaustion may coincide with the last idle interval. Preserve the
       // independent stop even if the grant is replenished before reconnect.
       if (

@@ -3,10 +3,14 @@ import {
   bigint,
   check,
   date,
+  foreignKey,
+  index,
+  integer,
   pgTable,
   primaryKey,
   text,
   timestamp,
+  uuid,
 } from "drizzle-orm/pg-core";
 
 export const UserAccounts = pgTable(
@@ -39,5 +43,48 @@ export const MonthlyComputeGrants = pgTable(
     check("month_start", sql`extract(day from ${grant.monthStart}) = 1`),
     check("positive_grant", sql`${grant.includedMilliCuMs} > 0`),
     check("nonnegative_usage", sql`${grant.usedMilliCuMs} >= 0`),
+  ],
+);
+
+// A charge survives retirement and removal of the operational records.
+// Names and customer content never become part of the billing history.
+export const ExecutionUsage = pgTable(
+  "ExecutionUsage",
+  {
+    executionId: uuid().primaryKey(),
+    ownerId: text().notNull(),
+    monthStart: date().notNull(),
+    projectId: integer().notNull(),
+    serviceId: uuid().notNull(),
+    workload: text({
+      enum: [
+        "frontend",
+        "backend",
+        "database",
+        "build",
+        "task-attempt",
+        "customer-hook-attempt",
+      ],
+    }).notNull(),
+    milliCu: integer().notNull(),
+    runningMs: bigint({ mode: "number" }).notNull(),
+  },
+  (entry) => [
+    foreignKey({
+      columns: [entry.ownerId, entry.monthStart],
+      foreignColumns: [
+        MonthlyComputeGrants.ownerId,
+        MonthlyComputeGrants.monthStart,
+      ],
+    }),
+    index("monthly_usage").on(entry.ownerId, entry.monthStart),
+    check(
+      "positive_compute",
+      sql`${entry.milliCu} > 0 and ${entry.runningMs} > 0`,
+    ),
+    check(
+      "metered_workload",
+      sql`${entry.workload} in ('frontend','backend','database','build','task-attempt','customer-hook-attempt')`,
+    ),
   ],
 );

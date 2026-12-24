@@ -16,6 +16,8 @@ test("only an authorized connection wakes an idle writer on its retained volume"
 }) => {
   page.setDefaultTimeout(15000);
   const refresh = await seed(db, host, 8000);
+  // This journey advances the synthetic compute clock only at stop.
+  host.workload.elapsed = (scope, ms) => (scope.action === "stop" ? ms : 0);
   await db.exec(`
     SELECT setval(pg_get_serial_sequence('"Projects"', 'id'), 1000);
     INSERT INTO "UserAccounts" ("ownerId", plan) VALUES ('user_capacity','Starter')`);
