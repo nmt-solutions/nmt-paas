@@ -360,14 +360,16 @@ function StartControls({
         ) : held && execution ? (
           <>
             <p role="status">
-              {execution.resizing && execution.pending
+              {execution.resizing && execution.confirming
                 ? `Changing to ${execution.resizing / 1000} CU…`
                 : execution.state === "running"
                   ? database
                     ? "PostgreSQL 18.6 running"
                     : "VM running · Check only"
-                  : "Recovery required · Hardware held"}
-              {execution.resizing && !execution.pending && (
+                  : database && execution.confirming
+                    ? "Waiting for the database…"
+                    : "Recovery required · Hardware held"}
+              {execution.resizing && !execution.confirming && (
                 <span className="block text-xs text-muted-foreground">
                   {execution.replacing ? "Changing to" : "Awaiting stop before"}{" "}
                   {execution.resizing / 1000} CU
@@ -375,7 +377,8 @@ function StartControls({
               )}
             </p>
             <div className="flex gap-2">
-              {(!database || execution.state !== "running") && (
+              {(!database ||
+                (execution.state !== "running" && !execution.confirming)) && (
                 <Button
                   size="sm"
                   type="button"

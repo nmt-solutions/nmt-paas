@@ -68,6 +68,23 @@ const expiredWait = and(
   sql`${starts.deadline} <= clock_timestamp()`,
 );
 
+const statusTime =
+  sql<number>`floor(extract(epoch from clock_timestamp())*1000)::bigint`.mapWith(
+    Number,
+  );
+
+// A reload can observe the claim before the node replies. The console and
+// the coordinator must agree on when an unconfirmed command can be inspected.
+export function confirmationDeadline(run: NonNullable<Start["execution"]>) {
+  const limits = catalog.executionDefaults;
+  const grace = run.postgres
+    ? limits.databaseStopGraceSeconds
+    : limits.serviceStopGraceSeconds;
+  const seconds =
+    limits.hardKillConfirmationTimeoutSeconds + (run.serviceStop ? grace : 0);
+  return run.operationAt + seconds * 1000;
+}
+
 // Keep the last signed observation for reconciliation. Once the operator
 // withdraws a node, we can no longer inspect it or issue a stop to it.
 export const checkStatus = {
@@ -116,6 +133,7 @@ function status(
   checkState?: {
     expiredCheck: boolean;
     unavailable: boolean;
+    observedAt: number;
     retainedDatabase?: boolean;
     saved?: ServiceHardware | null;
   },
@@ -132,6 +150,10 @@ function status(
       (execution.postgresReplacing ? hardware.milliCu : undefined),
     replacing: !!execution.postgresReplacing,
     pending: execution.pending,
+    confirming:
+      !!execution.pending &&
+      !!checkState &&
+      checkState.observedAt < confirmationDeadline(execution),
     postgresStopReason: execution.postgresStopReason,
     restore: restoreStatus(execution, state === "released"),
     state: checkState?.unavailable
@@ -166,6 +188,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
       database
         .select({
           start: starts,
+          observedAt: statusTime,
           saved: ProjectServices.hardware,
           expired: sql<boolean>`${expiredWait}`,
           retainedDatabase: sql<boolean>`${starts.workload}='database' and exists(
@@ -518,7 +541,7 @@ const changeStart = Effect.fn("changeStart")(function* (
           eq(starts.requestId, input.requestId),
         );
         const [current] = await tx
-          .select({ start: starts, ...checkStatus })
+          .select({ start: starts, observedAt: statusTime, ...checkStatus })
           .from(starts)
           .where(key)
           .for("update");

@@ -824,6 +824,52 @@ async function leasedService(t: TestContext) {
   return { ...context, app, transport, execute };
 }
 
+test("database status offers inspection only after a pending start finishes or expires", async (t) => {
+  const { service, run, transport, refresh } = await leasedService(t);
+  const { checkExecution } = await import("../src/services/bounded-executions");
+  const { PostgresAdmission } =
+    await import("../src/services/postgres-admission");
+  await refresh({ cpuMillicores: 8000 });
+  const owner = randomUUID();
+  const pg = await service(owner, "database");
+  const act = (action: "start" | "inspect") =>
+    run(
+      checkExecution(owner, { ...pg.input, action }).pipe(
+        Effect.provideService(PostgresAdmission, {
+          image: "sha256:" + "8".repeat(64),
+        }),
+      ),
+    );
+  await pg.start();
+  const waiting = barrier();
+  const finish = barrier();
+  transport.send = async (command) => {
+    if (command.action === "start") {
+      waiting.resolve();
+      await finish.promise;
+    }
+    return null;
+  };
+  const pending = act("start");
+  try {
+    await Promise.race([waiting.promise, pending]);
+    assert.equal((await pg.read())?.execution?.confirming, true);
+    await assert.rejects(act("inspect"), { _tag: "ProjectUnavailable" });
+    // Simulate the coordinator disappearing before it recorded the result.
+    await db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{operationAt}', '0')
+       WHERE "requestId"=$1`,
+      [pg.input.requestId],
+    );
+    assert.equal((await pg.read())?.execution?.confirming, false);
+    await act("inspect");
+  } finally {
+    finish.resolve();
+    await pending;
+  }
+  assert.equal((await pg.read())?.execution?.confirming, false);
+});
+
 test("a database holds one admitted writer and cannot switch its retained disk after a lost reply", async (t) => {
   const { service, run, node, refresh } = await leasedService(t);
   await refresh({ cpuMillicores: 8000 });

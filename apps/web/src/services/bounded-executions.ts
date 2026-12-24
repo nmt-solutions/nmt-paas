@@ -65,6 +65,7 @@ import {
 import {
   assessCapacity,
   CancelRequest,
+  confirmationDeadline,
   reserve,
   utcMonth,
 } from "./resource-starts";
@@ -141,14 +142,6 @@ const renewalMs = limits.leaseRenewalSeconds * 1000;
 const confirmationMs = limits.hardKillConfirmationTimeoutSeconds * 1000;
 const databaseGraceMs = limits.databaseStopGraceSeconds * 1000;
 const serviceGraceMs = limits.serviceStopGraceSeconds * 1000;
-
-function confirmationDeadline(run: Execution) {
-  return (
-    run.operationAt +
-    confirmationMs +
-    (run.serviceStop ? (run.postgres ? databaseGraceMs : serviceGraceMs) : 0)
-  );
-}
 
 const nowMs =
   sql<number>`floor(extract(epoch from clock_timestamp())*1000)::bigint`.mapWith(
