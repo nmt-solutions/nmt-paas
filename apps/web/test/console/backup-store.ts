@@ -2,18 +2,10 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 
-// An independent verifier for the narrow SigV4 subset used by the broker.
-export async function backupBucket() {
-  const accessKeyId = randomBytes(16).toString("hex");
-  const secretAccessKey = randomBytes(32).toString("hex");
-  const objects = new Map<string, Buffer>();
-  const failure = {
-    put: 0,
-    get: 0,
-    delete: 0,
-    losePutReply: false,
-    loseDeleteReply: false,
-  };
+export function verifySignedRequest(
+  accessKeyId: string,
+  secretAccessKey: string,
+) {
   const sha = (data: Buffer | string) =>
     createHash("sha256").update(data).digest("hex");
   const mac = (key: Buffer | string, value: string) =>
@@ -23,12 +15,30 @@ export async function backupBucket() {
     const day = date.slice(0, 8);
     const digest = sha(body);
     const scope = day + "/auto/s3/aws4_request";
-    const headers = "host;x-amz-content-sha256;x-amz-date";
+    const url = new URL(req.url!, "http://127.0.0.1");
+    const query = Array.from(
+      url.searchParams,
+      ([key, value]) =>
+        encodeURIComponent(key) + "=" + encodeURIComponent(value),
+    )
+      .sort()
+      .join("&");
+    const md5 = req.headers["content-md5"];
+    if (md5 && md5 !== createHash("md5").update(body).digest("base64"))
+      return false;
+    const condition = req.headers["if-none-match"];
+    const headers =
+      (md5 ? "content-md5;" : "") +
+      "host;" +
+      (condition ? "if-none-match;" : "") +
+      "x-amz-content-sha256;x-amz-date";
     const request = [
       req.method,
-      req.url,
-      "",
+      url.pathname,
+      query,
+      ...(md5 ? ["content-md5:" + md5] : []),
       "host:" + req.headers.host,
+      ...(condition ? ["if-none-match:" + condition] : []),
       "x-amz-content-sha256:" + digest,
       "x-amz-date:" + date,
       "",
@@ -49,6 +59,22 @@ export async function backupBucket() {
         `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${headers}, Signature=${signature}`
     );
   }
+  return authorized;
+}
+
+// An independent verifier for the narrow SigV4 subset used by the broker.
+export async function backupBucket() {
+  const accessKeyId = randomBytes(16).toString("hex");
+  const secretAccessKey = randomBytes(32).toString("hex");
+  const objects = new Map<string, Buffer>();
+  const failure = {
+    put: 0,
+    get: 0,
+    delete: 0,
+    losePutReply: false,
+    loseDeleteReply: false,
+  };
+  const authorized = verifySignedRequest(accessKeyId, secretAccessKey);
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);

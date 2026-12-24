@@ -15,7 +15,11 @@ import {
   ResourceStarts as starts,
   TaskRuns as runs,
   TaskResults,
+  Artifacts,
 } from "@repo/database/schema";
+import { ArtifactStore, artifactsEnabled } from "./artifact-store";
+import { digest } from "./artifact-objects";
+import { uploadExpiry } from "./artifacts";
 import { lockAccountPlan } from "./account";
 import { verifyBudget } from "./bounded-executions";
 import { catalog } from "./platform-catalog";
@@ -212,6 +216,94 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
   });
 });
 
+async function authorizeOutput(
+  tx: Tx,
+  guest: TaskGuest,
+  evidence: unknown,
+  output: string,
+) {
+  const authority = await authorizeTaskGuest(tx, guest, evidence);
+  const { execution } = authority;
+  const token = output.slice(0, 64);
+  if (
+    !execution.taskVerifier ||
+    output[64] !== "\n" ||
+    !timingSafeEqual(
+      verifier(token),
+      Buffer.from(execution.taskVerifier, "hex"),
+    )
+  )
+    throw new ProjectUnavailable();
+
+  return authority;
+}
+
+// Keep the upload outside the execution transaction. The second authorization
+// fences cancellation, new leases, stale deliveries and billing changes.
+const stageResult = Effect.fn("stageResult")(function* (
+  guest: TaskGuest,
+  output: string,
+  evidence: unknown,
+) {
+  const store = yield* ArtifactStore;
+  return yield* Effect.tryPromise({
+    try: async () => {
+      const result = output.slice(65);
+      const data = Buffer.from(result);
+      const manifest = await database.transaction(async (tx) => {
+        const {
+          execution,
+          guard,
+          run,
+          attempt,
+          maxResultBytes,
+          maxArtifactAndTaskObjectBytes,
+        } = await authorizeOutput(tx, guest, evidence, output);
+        if (
+          attempt.hookNumber ||
+          data.length > maxResultBytes ||
+          serialize(JSON.parse(result), maxResultBytes) !== result
+        )
+          throw new ProjectUnavailable();
+        await checkTaskStorage(
+          tx,
+          run.ownerId,
+          data.length,
+          maxArtifactAndTaskObjectBytes,
+        );
+        const [active] = await tx
+          .select({ id: starts.requestId })
+          .from(starts)
+          .where(guard);
+        if (!active) throw new ProjectUnavailable();
+        const [file] = await tx
+          .insert(Artifacts)
+          .values({
+            ownerId: run.ownerId,
+            projectId: run.projectId,
+            environmentId: run.environmentId,
+            serviceId: run.serviceId,
+            runId: run.runId,
+            requestId: execution.executionId,
+            executionId: execution.executionId,
+            generation: execution.generation,
+            bytes: data.length,
+            sha256: digest(data),
+            state: "uploading",
+            name: "result.json",
+            expiresAt: uploadExpiry,
+          })
+          .returning();
+        if (!file) throw new ProjectUnavailable();
+        return file;
+      });
+      await store.publish(manifest, data);
+      return manifest;
+    },
+    catch: () => new ProjectUnavailable(),
+  });
+});
+
 // A wait prefix cannot collide with a JSON result. An empty body denotes
 // handler failure. Never retain guest diagnostics.
 export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
@@ -219,6 +311,17 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
   output: string,
 ) {
   const evidence = yield* RuntimeEvidence;
+  const value = output.slice(65);
+  const manifest =
+    artifactsEnabled &&
+    guest.command.workload === "task-attempt" &&
+    value &&
+    !value.startsWith("wait:")
+      ? yield* stageResult(guest, output, evidence).pipe(
+          Effect.provide(ArtifactStore.layer),
+          Effect.mapError(() => new ProjectUnavailable()),
+        )
+      : undefined;
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
@@ -230,17 +333,7 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           maxResultBytes,
           maxCheckpointBytes,
           maxArtifactAndTaskObjectBytes,
-        } = await authorizeTaskGuest(tx, guest, evidence);
-        const token = output.slice(0, 64);
-        if (
-          !execution.taskVerifier ||
-          output[64] !== "\n" ||
-          !timingSafeEqual(
-            verifier(token),
-            Buffer.from(execution.taskVerifier, "hex"),
-          )
-        )
-          throw new ProjectUnavailable();
+        } = await authorizeOutput(tx, guest, evidence, output);
         const result = output.slice(65);
         const waiting = result.startsWith("wait:");
         if (attempt.hookNumber) {
@@ -266,15 +359,34 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           await checkTaskStorage(
             tx,
             run.ownerId,
-            bytes,
+            manifest ? 0 : bytes,
             maxArtifactAndTaskObjectBytes,
           );
+          if (manifest) {
+            const [saved] = await tx
+              .update(Artifacts)
+              .set({ state: "ready" })
+              .where(
+                and(
+                  eq(Artifacts.id, manifest.id),
+                  eq(Artifacts.state, "uploading"),
+                  eq(Artifacts.ownerId, run.ownerId),
+                  eq(Artifacts.runId, run.runId),
+                  eq(Artifacts.executionId, execution.executionId),
+                  eq(Artifacts.generation, execution.generation),
+                  sql`${Artifacts.expiresAt}>clock_timestamp()`,
+                ),
+              )
+              .returning({ id: Artifacts.id });
+            if (!saved) throw new ProjectUnavailable();
+          }
           await tx.insert(TaskResults).values({
             ownerId: run.ownerId,
             runId: run.runId,
             executionId: execution.executionId,
             generation: execution.generation,
-            result,
+            result: manifest ? null : result,
+            artifactId: manifest?.id,
           });
         }
         const [saved] = await tx
