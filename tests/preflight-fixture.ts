@@ -36,6 +36,9 @@ export function testNode() {
   return {
     vms,
     durations,
+    startedAt(_scope: import("@repo/api-sdk/node-execution").ExecutionCommand) {
+      return Date.now();
+    },
     elapsed(
       _scope: import("@repo/api-sdk/node-execution").ExecutionCommand,
       ms: number,
@@ -69,7 +72,9 @@ export function testNode() {
       const guest = vms.get(id);
       if (scope.postgres || scope.release) {
         if (guest && !runningSince.has(id)) {
-          runningSince.set(id, Date.now());
+          // The guest clock can lag the issuer. Only time inside the signed
+          // interval can appear in a valid running-time observation.
+          runningSince.set(id, Math.max(scope.issuedAt, this.startedAt(scope)));
         } else if (!guest && !durations.has(id)) {
           durations.set(id, this.runningMs(scope));
         }

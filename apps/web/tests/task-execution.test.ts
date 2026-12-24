@@ -2114,6 +2114,8 @@ test("a retryable running task reserves its queue space until its last attempt",
 test("the same absolute deadline stops active work and fences delayed capacity, quota and compatibility releases", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
+  // PostgreSQL can report the next millisecond before the guest clock.
+  node.startedAt = (scope) => scope.issuedAt - 1;
   const { ownerId, input, releaseId } = await published();
   const { database } = await import("@repo/database");
   const { recentTaskRuns } = await import("../src/services/job-releases");
