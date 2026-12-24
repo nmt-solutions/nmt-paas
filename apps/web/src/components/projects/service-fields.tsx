@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
 import { HardwareSettings } from "./hardware-settings";
+import { stopReasons } from "./postgres-disks";
 import { SecretSettings } from "./secret-settings";
 import { ConnectionSettings } from "./connection-settings";
 import { DomainSettings } from "./domain-settings";
@@ -141,11 +142,10 @@ function DatabaseStatus({
     if (data.execution?.confirming) return "Waiting for the database…";
     return "Recovery required";
   }
-  if (
-    data?.execution?.state === "stopped" &&
-    data.execution.postgresStopReason === "idle"
-  )
-    return "Suspended after inactivity";
+  if (data?.execution?.postgresStopReason === "quota" && !data.exhausted)
+    return "Stopped after compute ran out";
+  if (data?.execution?.state === "stopped" && data.execution.postgresStopReason)
+    return stopReasons[data.execution.postgresStopReason];
   return "Not running";
 }
 

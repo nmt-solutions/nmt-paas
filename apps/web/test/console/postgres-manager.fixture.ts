@@ -5,10 +5,11 @@ import {
   readdir,
   stat,
   readFile,
+  rm,
 } from "node:fs/promises";
 import { createSecureContext } from "node:tls";
 import { createConnection, createServer } from "node:net";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
 import * as Effect from "effect/Effect";
@@ -62,6 +63,60 @@ let current: ReturnType<Attachment["current"]>;
 let ports: Record<string, number> | undefined;
 let endpoint = new AbortController();
 let endpointVolume: string | undefined;
+const detached = new Map<string, ExecutionCommand>();
+const receipts = new Map<
+  string,
+  { volumeId: string; grant: string; revision: string }
+>();
+
+async function reconcileDetached() {
+  if (!detached.size) return;
+  const {
+    processPostgresDeletion,
+  }: typeof import("../../src/services/postgres-retirement-broker") =
+    await import(services("postgres-retirement-broker"));
+  for (const writer of detached.values()) {
+    const root = resolve("volumes");
+    const path = resolve(root, writer.volumeId);
+    const checkDetached = () => {
+      if (
+        dirname(path) !== root ||
+        detached.get(writer.volumeId) !== writer ||
+        (current && endpointVolume === writer.volumeId)
+      )
+        throw new Error("Wrong detached fixture");
+    };
+    await Effect.runPromiseExit(
+      processPostgresDeletion({
+        writer,
+        async verify() {
+          checkDetached();
+          if (!(await stat(path)).isDirectory())
+            throw new Error("Missing fixture disk");
+        },
+        async remove(target) {
+          checkDetached();
+          if (
+            target.volumeId !== writer.volumeId ||
+            target.grant !== buildGrant(writer)
+          )
+            throw new Error("Wrong detached fixture");
+          const prior = receipts.get(target.volumeId);
+          if (prior) return prior;
+          await rm(path, { recursive: true });
+          receipts.set(target.volumeId, target);
+          return target;
+        },
+      }),
+    );
+  }
+}
+
+async function sweep() {
+  await reconcileDetached();
+  setTimeout(() => void sweep(), 500).unref();
+}
+void sweep();
 let recoverRows:
   | ((
       backupId: string | number,
@@ -260,6 +315,10 @@ process.on(
     id: string;
     sourceId: string;
   }) => {
+    if (action === "detached") {
+      detached.set(scope.volumeId, scope);
+      return;
+    }
     if (previous) {
       ports = await listenForClients(scope, data, ca, sourceId, previous);
       endpointVolume = scope.volumeId;
@@ -307,6 +366,7 @@ process.on(
       process.send!({ id, status });
       return;
     }
+    detached.delete(scope.volumeId);
     lifetime?.abort();
     lifetime = new AbortController();
     const { signal } = lifetime;

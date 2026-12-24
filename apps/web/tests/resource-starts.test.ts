@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import {
+  mkdtemp,
+  writeFile,
+  readFile,
+  lstat,
+  rm,
+  rename,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import { setTimeout as delay } from "node:timers/promises";
@@ -938,6 +948,23 @@ test("a database holds one admitted writer and cannot switch its retained disk a
      WHERE "requestId"=$1`,
     [pg.input.requestId, first.volumeId],
   );
+  // A matching disk ID is insufficient if the stored detach is unsigned.
+  const {
+    rows: [proof],
+  } = await db.query(
+    `SELECT execution->'cleanupReceipt' AS receipt FROM "ResourceStarts"
+     WHERE "requestId"=$1`,
+    [pg.input.requestId],
+  );
+  const proofFor = (receipt: object) =>
+    db.query(
+      `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{cleanupReceipt}',$2::jsonb)
+     WHERE "requestId"=$1`,
+      [pg.input.requestId, receipt],
+    );
+  await proofFor({ ...proof.receipt, signature: "z".repeat(86) });
+  await assert.rejects(act("start", next), { _tag: "SizeUnavailable" });
+  await proofFor(proof.receipt);
   await act("start", next);
   const second = (await pg.read())?.execution;
   assert.ok(second);
@@ -1013,6 +1040,155 @@ async function runningDatabase(t: TestContext) {
     resizePostgres,
   };
 }
+
+test("a denied restart preserves the quota stop and exact disk after allowance restoration", async (t) => {
+  const { scope, owner, pg, admitted, node, transport, checkExecution } =
+    await runningDatabase(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { accountPlan } = await import("../src/services/account");
+  const original = (await pg.read())!.execution!;
+  const siblings = [...node.vms.values()].filter((item) => !item.postgres);
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1',
+    [owner],
+  );
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await admitted(reconcileExecutions());
+  assert.equal((await pg.read())?.state, "recovery");
+  assert.equal((await admitted(accountPlan(owner))).usedCuHours, 200);
+  transport.send = (command) => node.execute(command);
+  await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+  const duration = node.durations.get(original.executionId)!;
+  assert.ok(duration > 0);
+  const used = (720_000_000_000 + 250 * duration) / 3_600_000_000;
+  assert.equal((await admitted(accountPlan(owner))).usedCuHours, used);
+  const restart = { ...pg.input, requestId: randomUUID() };
+  assert.equal(
+    (await admitted(requestStart(owner, restart))).reason,
+    "allowance",
+  );
+  await db.query(
+    'UPDATE "MonthlyComputeGrants" SET "includedMilliCuMs"="includedMilliCuMs"+3600000000 WHERE "ownerId"=$1',
+    [owner],
+  );
+  const stopped = await pg.read();
+  assert.equal(stopped?.execution?.postgresStopReason, "quota");
+  assert.equal(stopped?.execution?.volumeId, original.volumeId);
+  assert.equal(stopped?.exhausted, false);
+  assert.equal((await admitted(accountPlan(owner))).usedCuHours, used);
+  assert.deepEqual([...node.vms.values()], siblings);
+});
+
+test("only a settled retirement and exact signed detach authorize one owner deletion", async (t) => {
+  const { scope, owner, pg, admitted, node, service, transport } =
+    await runningDatabase(t);
+  const guest = node.vms.get(scope.executionId)!;
+  const { bootId, credentialId, ...writer } = guest;
+  assert.ok(bootId && credentialId);
+  const { retireService } = await import("../src/services/service-retirement");
+  const { postgresDisks, deletePostgresData } =
+    await import("../src/services/postgres-retention");
+  const target = { ...pg.target, environmentId: scope.environmentId };
+  const retire = () => admitted(retireService(owner, target));
+  const disks = () => admitted(postgresDisks(owner, target));
+  transport.send = () => null;
+  assert.equal((await retire()).pending, 1);
+  assert.deepEqual(await disks(), []);
+  transport.send = (command) => node.execute(command);
+  assert.equal((await retire()).pending, 0);
+  const [disk] = await disks();
+  assert.ok(disk?.revision);
+  const input = {
+    ...target,
+    revision: disk.revision,
+    volumeId: disk.volumeId,
+    confirm: "delete-disk-and-backups" as const,
+  };
+  const remove = (change = {}, user = owner) =>
+    admitted(deletePostgresData(user, { ...input, ...change }));
+  await assert.rejects(remove({}, randomUUID()));
+  await assert.rejects(remove({ volumeId: randomUUID() }));
+  await assert.rejects(remove({ environmentId: randomUUID() }));
+  await assert.rejects(remove({ revision: "0".repeat(64) }));
+  const {
+    rows: [saved],
+  } = await db.query(
+    'SELECT execution FROM "ResourceStarts" WHERE "requestId"=$1',
+    [scope.requestId],
+  );
+  const replace = (change: object) =>
+    db.query('UPDATE "ResourceStarts" SET execution=$1 WHERE "requestId"=$2', [
+      { ...saved.execution, ...change },
+      scope.requestId,
+    ]);
+  await replace({
+    cleanupReceipt: {
+      ...saved.execution.cleanupReceipt,
+      signature: "a".repeat(86),
+    },
+  });
+  assert.equal((await disks())[0]?.revision, undefined);
+  await assert.rejects(remove());
+  await replace({ retainedVolumeId: randomUUID() });
+  await assert.rejects(remove());
+  await replace({ postgresRestore: { state: "checking" } });
+  assert.equal((await disks())[0]?.revision, undefined);
+  await assert.rejects(remove());
+  await replace({});
+  await Promise.all([remove(), remove()]);
+  assert.equal((await disks())[0]?.state, "pending");
+  // Until the private broker confirms removal this still consumes 1 GB.
+  await service(owner, "database");
+  await assert.rejects(service(owner, "database"), { _tag: "StorageLimit" });
+
+  const { detachedPostgresFile, processPostgresDeletion } =
+    await import("../src/services/postgres-retirement-broker");
+  const root = await mkdtemp(join(tmpdir(), "nmt-retention-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, guest.volumeId + ".disk");
+  const other = join(root, "other.disk");
+  await writeFile(path, "owned");
+  await writeFile(other, "other");
+  const identity = await lstat(path, { bigint: true });
+  const volume = detachedPostgresFile(writer, root, identity);
+  await rename(path, path + ".saved");
+  await rename(other, path);
+  await assert.rejects(admitted(processPostgresDeletion(volume)));
+  assert.equal(await readFile(path, "utf8"), "other");
+  assert.equal((await disks())[0]?.state, "retry");
+  await rename(path, other);
+  await rename(path + ".saved", path);
+  await remove();
+  await admitted(
+    processPostgresDeletion({
+      ...volume,
+      writer: { ...writer, executionId: randomUUID() },
+    }),
+  );
+  assert.equal(await readFile(path, "utf8"), "owned");
+  await admitted(
+    processPostgresDeletion({
+      ...volume,
+      async remove(target) {
+        const receipt = await volume.remove(target);
+        return { ...receipt, revision: "a".repeat(64) };
+      },
+    }),
+  );
+  await assert.rejects(readFile(path), { code: "ENOENT" });
+  assert.equal((await disks())[0]?.state, "retry");
+  await assert.rejects(service(owner, "database"), { _tag: "StorageLimit" });
+  await remove();
+  const restarted = detachedPostgresFile(writer, root, identity);
+  await admitted(processPostgresDeletion(restarted));
+  assert.equal((await disks())[0]?.state, "deleted");
+  assert.equal(await readFile(other, "utf8"), "other");
+  await service(owner, "database");
+});
 
 test("database snapshots racing across two projects can claim only one Free slot", async (t) => {
   const { scope, owner, service, image, checkExecution, admitted } =

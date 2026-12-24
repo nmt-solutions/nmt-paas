@@ -181,6 +181,7 @@ export async function postgresFixture(
   const ports = { private: 0, external: 0, service: 0, unrelated: 0 };
   let cluster: string | undefined;
   const attached = new Set<string>();
+  const writers = new Map<string, ExecutionCommand>();
   let writer: string | undefined;
   let serviceId: string | undefined;
   let loseStart = false;
@@ -213,6 +214,10 @@ export async function postgresFixture(
   return {
     sourceId,
     bucket,
+    hasVolume(volumeId: string) {
+      const data = join(dir, "volumes", volumeId, "data");
+      return attached.has(data) && existsSync(join(data, "PG_VERSION"));
+    },
     async withdrawRecoveryKey() {
       const id = randomUUID();
       const reply = replyFor(id);
@@ -319,6 +324,7 @@ export async function postgresFixture(
         return null;
       if (scope.action === "start") {
         if (writer) return null;
+        writers.set(scope.volumeId, scope);
         toolDir = tools?.directory;
         const volume = join(dir, "volumes", scope.volumeId);
         const data = join(volume, "data");
@@ -417,7 +423,13 @@ export async function postgresFixture(
         attached.add(data);
         Object.assign(ports, reply.ports);
       }
-      if (scope.action === "stop" && writer === scope.executionId) await stop();
+      if (scope.action === "stop" && writer === scope.executionId) {
+        await stop();
+        manager.send({
+          action: "detached",
+          scope: writers.get(scope.volumeId),
+        });
+      }
       const receipt = node.execute(scope);
       if (scope.action === "start" && loseStart) {
         loseStart = false;

@@ -23,6 +23,7 @@ import {
   type ServiceHardware,
 } from "@repo/database/schema";
 import {
+  authenticatedExecutionReport,
   buildGrant,
   requestExecutionProof,
   type ExecutionCommand,
@@ -74,6 +75,7 @@ import {
 import {
   assessCapacity,
   CancelRequest,
+  computeExhausted,
   confirmationDeadline,
   reserve,
   utcMonth,
@@ -116,6 +118,7 @@ type Operation = Omit<Input, "action"> & {
   action: ExecutionCommand["action"];
   intent?: ReturnType<typeof releaseAction>;
   expectedSequence?: number;
+  quotaStop?: boolean;
   releaseId?: string;
   recovery?: Recovery & { operatorId: string };
   retirement?: boolean;
@@ -287,6 +290,89 @@ function executionIdentity(request: Start, run: Execution) {
     }
   }
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+}
+
+function executionCommand(
+  request: Start,
+  execution: Execution,
+  node: typeof nodes.$inferSelect,
+  action: ExecutionCommand["action"],
+): ExecutionCommand {
+  const { hardware, allocation, nodeId, ownerId, workload } = request;
+  if (!allocation || !nodeId || workload === "maintenance")
+    throw new ProjectUnavailable();
+  const terms = planTerms(request.plan);
+  const { operationId } = execution;
+  return {
+    operationId,
+    action,
+    ownerId,
+    projectId: request.projectId,
+    serviceId: request.serviceId,
+    environmentId: request.environmentId,
+    requestId: request.requestId,
+    workload,
+    nodeId,
+    operatorId: node.ownerId,
+    hostId: node.hostId,
+    bundleDigest: node.bundleDigest,
+    executionId: execution.executionId,
+    volumeId: execution.volumeId,
+    generation: execution.generation,
+    sequence: execution.sequence,
+    leaseIssuedAt: execution.leaseIssuedAt,
+    leaseExpiresAt: execution.leaseExpiresAt,
+    issuedAt: execution.issuedAt,
+    expiresAt: execution.expiresAt,
+    cpuMillicores: hardware.cpuMillicores,
+    memoryBytes: hardware.memoryBytes,
+    storageBytes: hardware.storageBytes,
+    hostCpuMillicores: allocation.cpuMillicores,
+    hostMemoryBytes: allocation.memoryBytes,
+    filesystemBytes: allocation.filesystemBytes,
+    maxPids: terms.maxPids,
+    maxOpenFiles: terms.maxOpenFiles,
+    logRate: terms.maxLogBytesPerSecondPerExecution,
+    logBytes: terms.maxLogBytesPerExecution,
+    ...(execution.postgres && { postgres: execution.postgres }),
+    ...(request.release ? { release: releasePayload(request.release) } : {}),
+  };
+}
+
+export function confirmedPostgresDetach(
+  row: Start,
+  node: typeof nodes.$inferSelect,
+) {
+  const run = row.execution;
+  if (
+    !run?.postgres ||
+    !run.postgresGrant ||
+    !run.cleanupReceipt ||
+    run.pending ||
+    run.resizeHold ||
+    !run.confirmedAt ||
+    run.runningMs === undefined ||
+    run.issuedIdentity !== executionIdentity(row, run) ||
+    row.state !== "released" ||
+    row.nodeId !== node.id ||
+    !node.enrolledAt ||
+    node.revokedAt
+  )
+    return false;
+  const report = authenticatedExecutionReport(
+    run.cleanupReceipt,
+    node.publicKey,
+  );
+  if (!report) return false;
+  const { scope, observation } = report;
+  return (
+    observation.state !== "running" &&
+    observation.state === run.state &&
+    observation.retainedVolumeId === run.volumeId &&
+    run.retainedVolumeId === run.volumeId &&
+    observation.runningMs === run.runningMs &&
+    isDeepStrictEqual(scope, executionCommand(row, run, node, scope.action))
+  );
 }
 
 async function authorize(
@@ -995,8 +1081,17 @@ async function claim(
         .limit(1);
       if (previous) {
         const run = previous.execution;
+        const [signer] = await tx
+          .select()
+          .from(nodes)
+          .where(eq(nodes.id, nodeId))
+          .for("update");
         if (
           !run?.postgres ||
+          !signer ||
+          !confirmedPostgresDetach(previous, signer) ||
+          run.postgresDeletion ||
+          run.postgresDataRemoved ||
           (input.replacing &&
             (run.executionId !== input.replacing ||
               run.postgresStopReason !== "resize" ||
@@ -1004,16 +1099,11 @@ async function claim(
               !isDeepStrictEqual(run.postgresResize?.hardware, hardware) ||
               !isDeepStrictEqual(service.hardware, previous.hardware))) ||
           (input.wake && run.executionId !== input.wake.executionId) ||
-          !run.cleanupReceipt ||
-          previous.state !== "released" ||
           previous.ownerId !== ownerId ||
           previous.projectId !== request.projectId ||
           previous.environmentId !== request.environmentId ||
-          previous.nodeId !== nodeId ||
           previous.hardware.storageBytes !== hardware.storageBytes ||
-          !admittedEngine(approval, run.postgres) ||
-          run.retainedVolumeId !== run.volumeId ||
-          run.issuedIdentity !== executionIdentity(previous, run)
+          !admittedEngine(approval, run.postgres)
         )
           throw new SizeUnavailable();
         if (
@@ -1045,7 +1135,9 @@ async function claim(
             !prior.postgres ||
             !admittedEngine(approval, prior.postgres) ||
             row.hardware.storageBytes !== hardware.storageBytes ||
-            prior.issuedIdentity !== executionIdentity(row, prior)
+            !confirmedPostgresDetach(row, signer) ||
+            prior.postgresDeletion ||
+            prior.postgresDataRemoved
           )
             throw new SizeUnavailable();
           retained = prior.volumeId;
@@ -1211,8 +1303,18 @@ async function claim(
         previous.sequence !== input.expectedSequence)
     )
       throw new ProjectUnavailable();
-    const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
+    const [clock] = await tx
+      .select({ now: nowMs, exhausted: computeExhausted })
+      .from(starts)
+      .where(key);
     if (!clock) throw new DefinitionUnavailable();
+    // The sweep can predate a new UTC grant or an extension. Recheck under
+    // the owner lock before issuing a stop for this exact sequence.
+    if (
+      input.quotaStop &&
+      (!previous.postgres || !clock.exhausted || previous.stopRequested)
+    )
+      throw new ProjectUnavailable();
     const now = clock.now;
     if (
       (request.release || previous.postgres) &&
@@ -1314,6 +1416,8 @@ async function claim(
           previous.postgresStopReason !== "restore"
         ) {
           execution.postgresStopReason = previous.postgresStopReason;
+        } else if (input.quotaStop) {
+          execution.postgresStopReason = "quota";
         } else if (input.expectedSequence !== undefined) {
           execution.postgresStopReason =
             previous.postgresStorage?.pressure === "suspended"
@@ -1392,40 +1496,7 @@ async function claim(
   if (!node?.enrolledAt) throw new ProjectUnavailable();
   if (input.recovery && node.ownerId !== input.recovery.operatorId)
     throw new ProjectUnavailable();
-  const command: ExecutionCommand = {
-    operationId,
-    action,
-    ownerId,
-    projectId: request.projectId,
-    serviceId: request.serviceId,
-    environmentId: request.environmentId,
-    requestId: request.requestId,
-    workload,
-    nodeId,
-    operatorId: node.ownerId,
-    hostId: node.hostId,
-    bundleDigest: node.bundleDigest,
-    executionId: execution.executionId,
-    volumeId: execution.volumeId,
-    generation: execution.generation,
-    sequence: execution.sequence,
-    leaseIssuedAt: execution.leaseIssuedAt,
-    leaseExpiresAt: execution.leaseExpiresAt,
-    issuedAt: execution.issuedAt,
-    expiresAt: execution.expiresAt,
-    cpuMillicores: hardware.cpuMillicores,
-    memoryBytes: hardware.memoryBytes,
-    storageBytes: hardware.storageBytes,
-    hostCpuMillicores: allocation.cpuMillicores,
-    hostMemoryBytes: allocation.memoryBytes,
-    filesystemBytes: allocation.filesystemBytes,
-    maxPids: terms.maxPids,
-    maxOpenFiles: terms.maxOpenFiles,
-    logRate: terms.maxLogBytesPerSecondPerExecution,
-    logBytes: terms.maxLogBytesPerExecution,
-    ...(execution.postgres && { postgres: execution.postgres }),
-    ...(request.release ? { release: releasePayload(request.release) } : {}),
-  };
+  const command = executionCommand(request, execution, node, action);
   if (action === "start") {
     execution.issuedIdentity = executionIdentity(request, execution);
     if (execution.postgres) execution.postgresGrant = buildGrant(command);
@@ -2218,10 +2289,13 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
       least((${starts.execution}->>'readyBy')::bigint,(${starts.execution}->>'issuedAt')::bigint + ${readinessMs}::bigint) <= ${nowMs}))`;
     const heartbeatAge = sql`${nowMs} - (${starts.execution}->>'heartbeatAt')::bigint`;
     const leaseAge = sql`${nowMs} - (${starts.execution}->>'leaseIssuedAt')::bigint`;
+    const quotaStop = sql<boolean>`${starts.workload}='database'
+      and ${starts.execution}->>'stopRequested' is distinct from 'true'
+      and ${computeExhausted}`;
     const due = yield* Effect.tryPromise({
       try: () =>
         database
-          .select({ start: starts, expired })
+          .select({ start: starts, expired, quotaStop })
           .from(starts)
           .innerJoin(nodes, eq(nodes.id, starts.nodeId))
           .where(
@@ -2230,7 +2304,7 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
               isNull(nodes.revokedAt),
               sql`${starts.execution}->>'generation' is not null
               and ${starts.execution}->>'automaticStopAt' is null
-              and (${expired} or (
+              and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'
                 and ${starts.execution}->>'pending'='false'
                 and ${heartbeatAge} between 0 and ${renewalMs - 1}::bigint
@@ -2242,11 +2316,12 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(
     });
     yield* Effect.forEach(
       due,
-      ({ start: item, expired }) =>
+      ({ start: item, expired, quotaStop }) =>
         execute(
           item.ownerId,
           {
-            action: expired ? "stop" : "heartbeat",
+            action: expired || quotaStop ? "stop" : "heartbeat",
+            quotaStop,
             expectedSequence: item.execution!.sequence,
             requestId: item.requestId,
             projectId: item.projectId,
