@@ -7,7 +7,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { database } from "@repo/database";
-import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
   TaskAttempts as attempts,
@@ -17,7 +17,8 @@ import {
 } from "@repo/database/schema";
 import settings from "../config/releases.json";
 import { lockAccountPlan } from "./account";
-import { taskRetryTime } from "./platform-catalog";
+import { inputExpired } from "./job-releases";
+import { type planTerms, taskRetryTime } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
 import { checkStatus, reserve } from "./resource-starts";
 import { requireIdle, SizeUnavailable } from "./service-hardware";
@@ -47,7 +48,7 @@ export const interruptTask = Effect.fn("interruptTask")(function* (
 ) {
   const pending = and(
     eq(starts.state, "recovery"),
-    eq(starts.workload, "task-attempt"),
+    sql`${starts.workload} in ('task-attempt','customer-hook-attempt')`,
     sql`${starts.execution}->>'taskGrant' is not null
       and ${starts.execution}->>'taskOutcome' is null`,
   );
@@ -159,9 +160,16 @@ export async function prepareTask(
   const [run] = await tx
     .select()
     .from(runs)
-    .where(and(taskKey(ownerId, runId), eq(runs.state, "queued")))
+    .where(
+      and(
+        taskKey(ownerId, runId),
+        or(eq(runs.state, "queued"), eq(runs.hookState, "queued")),
+      ),
+    )
     .for("update");
   if (!run) return;
+  const hook = run.hookState === "queued";
+  const workload = hook ? "customer-hook-attempt" : "task-attempt";
   const intent = and(
     eq(outbox.ownerId, ownerId),
     eq(outbox.runId, runId),
@@ -175,12 +183,15 @@ export async function prepareTask(
   const [previous] = await tx
     .select({
       number: attempts.number,
+      hookNumber: attempts.hookNumber,
+      outcome: attempts.outcome,
       decision: attempts.decision,
       reservation: starts,
       node: nodes,
-      ready: sql<boolean>`(${attempts.decision} = 'resume' or
+      ready: sql<boolean>`((${hook} and ${attempts.hookNumber} is null) or ${attempts.decision} = 'resume' or
           (${attempts.decision} = 'retry' and ${attempts.retryAt} <= clock_timestamp()))
-        and ${starts.state} = 'released' and ${starts.workload} = 'task-attempt'
+        and ${starts.state} = 'released' and ${starts.workload} =
+          case when ${attempts.hookNumber} is null then 'task-attempt' else 'customer-hook-attempt' end
         and ${starts.projectId} = ${projectId} and ${starts.environmentId} = ${environmentId}
         and ${starts.serviceId} = ${serviceId} and ${starts.release}->>'id' = ${pin.releaseId}
         and ${starts.execution}->>'taskOutcome' = ${attempts.outcome}`,
@@ -206,30 +217,64 @@ export async function prepareTask(
       !confirmedStop(previous.reservation, previous.node))
   )
     throw new SizeUnavailable();
-  const checkpoint = await latestCheckpoint(tx, run);
-  const waits = checkpoint?.waits ?? 0;
+  const hookNumber = hook ? (previous?.hookNumber ?? 0) + 1 : null;
+  const hardware = hook ? pin.hookHardware : pin.task.hardware;
   if (
-    previous?.decision === "resume" &&
-    (!checkpoint?.due ||
-      checkpoint.number !== previous.number ||
-      checkpoint.executionId !== previous.reservation.execution?.executionId ||
-      checkpoint.generation !== previous.reservation.execution.generation)
-  )
-    throw new SizeUnavailable();
-  if (
-    waits > Math.min(run.waitLimit, terms.maxWaitsPerRun) ||
-    (checkpoint &&
-      checkpoint.bytes >
-        Math.min(pin.maxCheckpointBytes, terms.maxCheckpointBytes)) ||
-    run.retryLimit !== retryLimit(pin.task.retries) ||
-    number - waits >
-      1 + Math.min(run.retryLimit, terms.maxAdditionalRetryAttempts) ||
+    !hardware ||
+    !run.payload ||
     pin.held ||
-    run.payloadBytes > terms.maxPayloadBytes ||
-    pin.task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
-    pin.maxResultBytes > terms.maxResultBytes
+    run.payloadBytes > terms.maxPayloadBytes
   )
     throw new SizeUnavailable();
+  let timeoutSeconds = pin.task.timeoutSeconds;
+  let deadline = run.deadline.getTime();
+  if (hookNumber) {
+    const key = run.cancelRequestedAt ? "onCancel" : "onFailure";
+    const policy = run.hooks?.[key];
+    if (
+      !run.terminalAt ||
+      !run.hooks ||
+      !policy ||
+      !isDeepStrictEqual(policy, pin.task[key]) ||
+      (!run.cancelRequestedAt &&
+        hookNumber === 1 &&
+        previous?.outcome !== "failed") ||
+      hookNumber >
+        Math.min(1 + retryLimit(policy.retry ?? 0), terms.maxHookAttempts)
+    )
+      throw new SizeUnavailable();
+    timeoutSeconds = Math.min(run.hooks.timeoutSeconds, terms.maxHookSeconds);
+    // A held hook cannot extend access to the input, even when physical
+    // collection is behind. Apply the earlier cutoff to the guest lease.
+    deadline = Math.min(
+      deadline,
+      run.terminalAt.getTime() + run.retentionDays * 86_400_000,
+    );
+  } else {
+    const checkpoint = await latestCheckpoint(tx, run);
+    const waits = checkpoint?.waits ?? 0;
+    if (
+      previous?.decision === "resume" &&
+      (!checkpoint?.due ||
+        checkpoint.number !== previous.number ||
+        checkpoint.executionId !==
+          previous.reservation.execution?.executionId ||
+        checkpoint.generation !== previous.reservation.execution.generation)
+    )
+      throw new SizeUnavailable();
+    if (
+      waits > Math.min(run.waitLimit, terms.maxWaitsPerRun) ||
+      (checkpoint &&
+        checkpoint.bytes >
+          Math.min(pin.maxCheckpointBytes, terms.maxCheckpointBytes)) ||
+      run.retryLimit !== retryLimit(pin.task.retries) ||
+      number - waits >
+        1 + Math.min(run.retryLimit, terms.maxAdditionalRetryAttempts) ||
+      pin.task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
+      pin.maxResultBytes > terms.maxResultBytes
+    )
+      throw new SizeUnavailable();
+  }
 
   const receipt = await requirePublishedBuild(tx, target, pin);
   if (
@@ -243,10 +288,10 @@ export async function prepareTask(
   await Effect.runPromise(
     pinTaskRelease(tx, { ...target, origin: pin.origin, taskId: pin.task.id }),
   );
-  await requireIdle(tx, serviceId, "task-attempt");
+  await requireIdle(tx, serviceId, workload);
   // Preserve the first request ID for existing runs. Each retry needs
   // independent command, cleanup, metering and reservation identities.
-  const requestId = previous ? randomUUID() : runId;
+  const requestId = previous || hook ? randomUUID() : runId;
   const [request] = await tx
     .insert(starts)
     .values({
@@ -256,8 +301,8 @@ export async function prepareTask(
       serviceId,
       requestId,
       plan,
-      workload: "task-attempt",
-      hardware: pin.task.hardware,
+      workload,
+      hardware,
       state: "waiting",
       reason: "host",
       deadline: run.deadline,
@@ -284,9 +329,10 @@ export async function prepareTask(
       serviceId,
       releaseId: pin.releaseId,
       action: "start" as const,
+      hook,
       task: {
-        timeoutMs: pin.task.timeoutSeconds * 1000,
-        deadline: run.deadline.getTime(),
+        timeoutMs: timeoutSeconds * 1000,
+        deadline,
       },
     },
     async commit() {
@@ -294,17 +340,20 @@ export async function prepareTask(
       if (!consumed) throw new ProjectUnavailable();
       const [saved] = await tx
         .update(runs)
-        .set({ state: "running" })
+        .set(hook ? { hookState: "running" } : { state: "running" })
         .where(
           and(
             taskKey(ownerId, runId),
-            eq(runs.state, "queued"),
+            hook ? eq(runs.hookState, "queued") : eq(runs.state, "queued"),
             sql`${runs.deadline} > clock_timestamp()`,
+            sql`not (${inputExpired})`,
           ),
         )
         .returning({ id: runs.runId });
       if (!saved) throw new ProjectUnavailable();
-      await tx.insert(attempts).values({ ownerId, runId, requestId, number });
+      await tx
+        .insert(attempts)
+        .values({ ownerId, runId, requestId, number, hookNumber });
     },
   };
 }
@@ -317,7 +366,11 @@ export async function activeTaskAttempt(
   requestId: string,
 ) {
   const [attempt] = await tx
-    .select({ runId: attempts.runId, number: attempts.number })
+    .select({
+      runId: attempts.runId,
+      number: attempts.number,
+      hookNumber: attempts.hookNumber,
+    })
     .from(attempts)
     .where(
       and(
@@ -404,7 +457,7 @@ function decideNextAttempt(
 export async function finishTask(
   tx: Tx,
   request: typeof starts.$inferSelect,
-  planLimit: number,
+  terms: ReturnType<typeof planTerms>,
   retiring: boolean,
 ) {
   const { ownerId, requestId, execution } = request;
@@ -416,10 +469,12 @@ export async function finishTask(
     !execution.taskOutcome
   )
     throw new ProjectUnavailable();
-  const { runId, number } = attempt;
+  const { runId, number, hookNumber } = attempt;
+  if (Boolean(hookNumber) !== (request.workload === "customer-hook-attempt"))
+    throw new ProjectUnavailable();
   const key = and(
     taskKey(ownerId, runId),
-    eq(runs.state, "running"),
+    hookNumber ? eq(runs.hookState, "running") : eq(runs.state, "running"),
     eq(runs.projectId, request.projectId),
     eq(runs.environmentId, request.environmentId),
     eq(runs.serviceId, request.serviceId),
@@ -428,6 +483,7 @@ export async function finishTask(
     .select({
       deadline: runs.deadline,
       retryLimit: runs.retryLimit,
+      hooks: runs.hooks,
       cancelRequestedAt: runs.cancelRequestedAt,
     })
     .from(runs)
@@ -435,7 +491,9 @@ export async function finishTask(
     .for("update");
   if (!run) throw new ProjectUnavailable();
   const { taskOutcome: outcome, confirmedAt } = execution;
-  const checkpoint = await latestCheckpoint(tx, { ownerId, runId });
+  const checkpoint = hookNumber
+    ? undefined
+    : await latestCheckpoint(tx, { ownerId, runId });
   if (
     outcome === "checkpointed" &&
     (checkpoint?.number !== number ||
@@ -445,12 +503,23 @@ export async function finishTask(
     throw new ProjectUnavailable();
   // Every restart has a fresh attempt identity, but voluntary waits never
   // advance the retry count or its exponential delay.
+  const hook = run.cancelRequestedAt
+    ? run.hooks?.onCancel
+    : run.hooks?.onFailure;
+  // A cancellation selects the hook. It must not cancel the hook itself.
   const decision = decideNextAttempt(
-    run,
-    number - (checkpoint?.waits ?? 0),
+    hookNumber
+      ? {
+          deadline: run.deadline,
+          retryLimit:
+            hook?.retry?.safe === true ? hook.retry.maxAdditionalAttempts : 0,
+          cancelRequestedAt: null,
+        }
+      : run,
+    hookNumber ?? number - (checkpoint?.waits ?? 0),
     outcome,
     confirmedAt,
-    planLimit,
+    hookNumber ? terms.maxHookAttempts - 1 : terms.maxAdditionalRetryAttempts,
     retiring,
   );
   const [closed] = await tx
@@ -468,12 +537,34 @@ export async function finishTask(
   const dueAt =
     decision.decision === "resume" ? checkpoint?.resumeAt : decision.retryAt;
   if (dueAt) {
-    await tx.update(runs).set({ state: "queued" }).where(key);
-    await tx.insert(outbox).values({ ownerId, runId, dueAt });
+    await tx
+      .update(runs)
+      .set(hookNumber ? { hookState: "queued" } : { state: "queued" })
+      .where(key);
+  } else if (hookNumber) {
+    if (outcome === "checkpointed") throw new ProjectUnavailable();
+    await tx.update(runs).set({ hookState: outcome }).where(key);
     return;
+  } else {
+    const queueHook =
+      !retiring && hook && (run.cancelRequestedAt || outcome === "failed");
+    await tx
+      .update(runs)
+      .set({
+        state: "terminal",
+        terminalAt: sql`clock_timestamp()`,
+        hookState: queueHook ? "queued" : null,
+      })
+      .where(key);
+    if (!queueHook) return;
   }
+  // A restored or concurrently reconstructed intent may still name the
+  // last attempt. Fence it in the same commit as the signed stop.
   await tx
-    .update(runs)
-    .set({ state: "terminal", terminalAt: sql`clock_timestamp()` })
-    .where(key);
+    .insert(outbox)
+    .values({ ownerId, runId, dueAt: dueAt ?? sql`clock_timestamp()` })
+    .onConflictDoUpdate({
+      target: [outbox.ownerId, outbox.runId],
+      set: { notificationId: null, dueAt: sql`excluded."dueAt"` },
+    });
 }

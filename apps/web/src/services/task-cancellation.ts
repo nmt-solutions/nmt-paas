@@ -113,17 +113,24 @@ export const cancelTask = Effect.fn("cancelTask")(function* (
         if (run.state === "terminal" || run.cancelRequestedAt)
           return { id: runId };
         if (run.state === "queued") {
-          await tx
+          const [cancelled] = await tx
             .update(runs)
             .set({
               state: "terminal",
               terminalAt: sql`statement_timestamp()`,
               cancelRequestedAt: sql`case when statement_timestamp() < ${runs.deadline} then statement_timestamp() end`,
+              hookState: sql`case when statement_timestamp() < ${runs.deadline}
+                and ${runs.hooks}->'onCancel' is not null then 'queued' end`,
             })
-            .where(key);
+            .where(key)
+            .returning({ hookState: runs.hookState });
+          // A queued retry or wait may already have a live notification.
+          // Withdraw it even when the cancellation queues a new hook.
           await tx
             .delete(outbox)
             .where(and(eq(outbox.ownerId, ownerId), eq(outbox.runId, runId)));
+          if (cancelled?.hookState === "queued")
+            await tx.insert(outbox).values({ ownerId, runId });
         } else {
           await cancelRunning(tx, target);
         }

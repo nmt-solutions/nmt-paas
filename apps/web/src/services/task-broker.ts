@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { serialize } from "@nmt/jobs";
 import {
   buildGrant,
+  isTaskWorkload,
   taskExchange,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
@@ -47,10 +48,12 @@ function verifier(token: string) {
 async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
   const { command, bootId, credentialId } = guest;
   const { ownerId, projectId, environmentId, serviceId, requestId } = command;
-  if (!tasksEnabled || command.workload !== "task-attempt" || !command.release)
+  if (!tasksEnabled || !isTaskWorkload(command.workload) || !command.release)
     throw new ProjectUnavailable();
   const attempt = await activeTaskAttempt(tx, ownerId, requestId);
-  if (!attempt) throw new ProjectUnavailable();
+  const hook = command.workload === "customer-hook-attempt";
+  if (!attempt || Boolean(attempt.hookNumber) !== hook)
+    throw new ProjectUnavailable();
   const { runId } = attempt;
   const target = { ownerId, projectId, environmentId, serviceId, runId };
   const pin = await Effect.runPromise(readTaskRelease(tx, target));
@@ -64,8 +67,9 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
         eq(runs.serviceId, serviceId),
         eq(runs.projectId, projectId),
         eq(runs.environmentId, environmentId),
-        eq(runs.state, "running"),
-        isNull(runs.cancelRequestedAt),
+        hook
+          ? eq(runs.hookState, "running")
+          : and(eq(runs.state, "running"), isNull(runs.cancelRequestedAt)),
       ),
     )
     .for("update");
@@ -77,7 +81,7 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
     eq(starts.environmentId, environmentId),
     eq(starts.projectId, projectId),
     eq(starts.state, "recovery"),
-    eq(starts.workload, "task-attempt"),
+    eq(starts.workload, command.workload),
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   const execution = request?.execution;
@@ -88,7 +92,10 @@ async function authorize(tx: Tx, guest: TaskGuest, evidence: unknown) {
     request.plan !== plan ||
     pin.releaseId !== command.release.id ||
     pin.image !== command.release.image ||
-    !isDeepStrictEqual(request.hardware, pin.task.hardware) ||
+    !isDeepStrictEqual(
+      request.hardware,
+      hook ? pin.hookHardware : pin.task.hardware,
+    ) ||
     !execution?.heartbeatAt ||
     execution.pending ||
     execution.stopRequested ||
@@ -169,7 +176,16 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
         )
           throw new ProjectUnavailable();
         await requirePublishedBuild(tx, run, pin);
-        const checkpoint = await guestProgress(tx, run, maxCheckpointBytes);
+        const context =
+          run.hookState === "running"
+            ? {
+                hook: run.cancelRequestedAt ? "onCancel" : "onFailure",
+                runId: run.runId,
+              }
+            : {
+                maxCheckpointBytes,
+                checkpoint: await guestProgress(tx, run, maxCheckpointBytes),
+              };
         const token = randomBytes(32).toString("hex");
         const [saved] = await tx
           .update(starts)
@@ -189,8 +205,7 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
           module,
           exportName,
           maxResultBytes,
-          maxCheckpointBytes,
-          checkpoint,
+          ...context,
           payload: JSON.parse(run.payload!) as unknown,
         };
       }),
@@ -229,7 +244,11 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           throw new ProjectUnavailable();
         const result = output.slice(65);
         const waiting = result.startsWith("wait:");
-        if (waiting) {
+        if (attempt.hookNumber) {
+          // Hooks may acknowledge completion or fail, never publish a task
+          // result or extend their attempt budget through a durable wait.
+          if (result && result !== "null") throw new ProjectUnavailable();
+        } else if (waiting) {
           await saveCheckpoint(
             tx,
             run,

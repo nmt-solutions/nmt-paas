@@ -12,6 +12,7 @@ import {
   isNull,
   ne,
   sql,
+  type SQLWrapper,
 } from "@repo/database/drizzle-orm";
 import {
   Projects,
@@ -289,12 +290,16 @@ async function outcome(
 
 export const utcMonth = sql<string>`date_trunc('month',clock_timestamp() at time zone 'UTC')::date::text`;
 
-export const computeExhausted = sql<boolean>`exists (
+export function computeExhaustedFor(ownerId: SQLWrapper) {
+  return sql<boolean>`exists (
   select 1 from ${grants}
-  where ${grants.ownerId}=${starts.ownerId}
+  where ${grants.ownerId}=${ownerId}
     and ${grants.monthStart}=(${utcMonth})::date
     and ${grants.usedMilliCuMs} >= ${grants.includedMilliCuMs}
 )`;
+}
+
+export const computeExhausted = computeExhaustedFor(starts.ownerId);
 
 export async function assessCapacity(
   tx: Transaction,

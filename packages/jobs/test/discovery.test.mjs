@@ -119,6 +119,25 @@ test("only an explicitly safe task can declare bounded additional attempts", asy
   }
 });
 
+test("discovery reports each hook's own retry policy without invoking it", async (t) => {
+  const report = await discover(t, {
+    "tasks/sync.ts": `import {task} from "@nmt/jobs";
+      export const sync = task({
+        id: "sync",
+        run() {},
+        onFailure: {
+          run() { process.exit(1) },
+          retry: {safe: true, maxAdditionalAttempts: 2}
+        },
+        onCancel: {run() { process.exit(1) }}
+      });`,
+  });
+  assert.deepEqual(report.tasks?.[0]?.onFailure, {
+    retry: { safe: true, maxAdditionalAttempts: 2 },
+  });
+  assert.deepEqual(report.tasks[0].onCancel, {});
+});
+
 test("invalid export names produce a module-specific registration error", async (t) => {
   const report = await discover(t, {
     "tasks/mailer.mjs": `import {task} from "@nmt/jobs";
@@ -132,6 +151,15 @@ test("the guest reports actionable definition errors without module diagnostics"
   for (const [code, definition] of [
     ["id", '{id: "bad id", run(){}}'],
     ["handler", '{id: "send", run: 3}'],
+    ["hook", '{id:"send", run(){}, onCancel:{}}'],
+    [
+      "hook",
+      '{id:"send", run(){}, onFailure:{run(){}, retry:{maxAdditionalAttempts:1}}}',
+    ],
+    [
+      "hook",
+      '{id:"send", run(){}, onCancel:{run(){}, retry:{safe:true,maxAdditionalAttempts:3}}}',
+    ],
     ["resources", '{id: "send", run(){}, resources: {scratchBytes:-1}}'],
     ["serialization", '{id: "send", run(){}, serialization: "yaml"}'],
     ["options", '{id: "send", run(){}, retries: 5}'],

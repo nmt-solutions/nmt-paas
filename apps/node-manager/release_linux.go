@@ -130,7 +130,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 	if cmd.isService() && reply.VolumeID != cmd.VolumeID {
 		return empty, errUnconfirmed
 	}
-	if cmd.Workload == "task-attempt" && (reply.Retained || reply.VolumeID != "") {
+	if cmd.taskWorkload() && (reply.Retained || reply.VolumeID != "") {
 		return empty, errUnconfirmed
 	}
 	if action == "absent" || action == "detach" {
@@ -163,7 +163,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		if reply.Network != "offline" || !reply.Rootless || !reply.ProcessSandbox || reply.BuildKit != "0.34.2" || reply.Image != "" {
 			return empty, errUnconfirmed
 		}
-	} else if cmd.Workload == "task-attempt" {
+	} else if cmd.taskWorkload() {
 		if reply.Image != image || reply.Network != "offline" {
 			return empty, errUnconfirmed
 		}
@@ -188,7 +188,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		if result.Stage != "solving" && result.Stage != "exporting" && result.Stage != "publishing" {
 			return empty, errUnconfirmed
 		}
-	} else if result.Stage != "ready" && (cmd.Workload == "task-attempt" || result.Stage != "starting") {
+	} else if result.Stage != "ready" && (cmd.taskWorkload() || result.Stage != "starting") {
 		return empty, errUnconfirmed
 	}
 	return reply, nil
@@ -216,7 +216,7 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 	volume := mounts[len(mounts)-1]
 	volume["destination"] = "/data"
 	process["args"] = []string{"/nmt/entry"}
-	if cmd.Workload == "task-attempt" {
+	if cmd.taskWorkload() {
 		// The private broker supplies one assignment after a signed running
 		// observation. Only scratch is writable. No app port or service data.
 		if err := os.Mkdir(fs+"/task", 0755); err != nil {

@@ -6,6 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import {
   definition,
+  hook,
   issue,
   report,
   resources,
@@ -48,10 +49,30 @@ const inspectModule = Effect.fnUntraced(function* (module: string) {
       Schema.UndefinedOr(retryPolicy),
       { onExcessProperty: "error" },
     )(value.retry).pipe(Effect.mapError(() => invalid("retry")));
+    const hooks: Pick<typeof definition.Type, "onFailure" | "onCancel"> = {};
+    for (const key of ["onFailure", "onCancel"] as const) {
+      if (!(key in value)) continue;
+      const handler = value[key];
+      if (!Predicate.isObject(handler)) return yield* invalid("hook");
+      const { run, ...options } = handler;
+      if (!Predicate.isFunction(run)) return yield* invalid("hook");
+      const policy = yield* Schema.decodeUnknownEffect(hook, {
+        onExcessProperty: "error",
+      })(options).pipe(Effect.mapError(() => invalid("hook")));
+      Object.assign(hooks, { [key]: policy });
+    }
     if (
       Object.keys(value).some(
         (key) =>
-          !["id", "run", "serialization", "resources", "retry"].includes(key),
+          ![
+            "id",
+            "run",
+            "serialization",
+            "resources",
+            "retry",
+            "onFailure",
+            "onCancel",
+          ].includes(key),
       )
     ) {
       return yield* invalid("options");
@@ -63,6 +84,7 @@ const inspectModule = Effect.fnUntraced(function* (module: string) {
       serialization: "json",
       ...(selected ? { resources: selected } : {}),
       ...(retry ? { retry } : {}),
+      ...hooks,
     });
   }
   return tasks;

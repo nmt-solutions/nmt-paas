@@ -66,6 +66,8 @@ and `timeoutSeconds`. The service's **Task** size supplies defaults. Without a
 saved choice, the verified Free profile is used when eligible. The plan sets
 the maximum attempt duration. To opt in to [safe retries](task-retries.md),
 add `retry: { safe: true, maxAdditionalAttempts: 2 }` to a repeatable task.
+Optional [failure and cancellation hooks](task-hooks.md) use `onFailure`
+and `onCancel`. Each has its own handler and retry policy.
 The only supported `serialization` is `"json"`.
 The SDK's `serialize(value, maxBytes)` checks a lossless JSON round trip and
 the encoded UTF-8 byte count. Registration validates the declared format and

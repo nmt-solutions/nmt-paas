@@ -127,6 +127,8 @@ async function machine(t: TestContext) {
     lastStop: null as ReturnType<ReturnType<typeof testNode>["execute"]>,
     tickets: [] as {
       token: string;
+      hook?: string;
+      runId?: string;
       payload: unknown;
       checkpoint?: unknown;
       maxCheckpointBytes: number;
@@ -140,6 +142,10 @@ async function machine(t: TestContext) {
     challenge: crypto.randomUUID(),
   };
   const review = fixtureEvidence();
+  review.profiles.push({
+    ...review.profiles.find((item) => item.workload === "task-attempt")!,
+    workload: "customer-hook-attempt",
+  });
   for (const profile of review.profiles)
     profile.measurements.hostId = scope.hostId;
   Object.assign(evidence, review);
@@ -415,8 +421,16 @@ test("a late startup receipt cannot assign a cancelled task to its guest", async
 async function startGuest(
   node: Awaited<ReturnType<typeof machine>>,
   redis: Awaited<ReturnType<typeof taskRedis>>,
+  hooks?: { onCancel: object },
 ) {
-  const { ownerId, input } = await published();
+  const { ownerId, input } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    0,
+    hooks,
+  );
   const { database } = await import("@repo/database");
   const { recentTaskRuns } = await import("../src/services/job-releases");
   const { dispatchTask } = await import("../src/services/bounded-executions");
@@ -972,6 +986,339 @@ test("confirmed failure schedules one durable retry, with fresh authority and on
   );
   assert.ok(Number(usage.rows[0].charged) > 0);
   assert.equal(usage.rows[0].charged, usage.rows[0].expected);
+});
+
+test("a terminal failure gives one bounded hook fresh authority and never recursively retries", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    0,
+    { onFailure: {} },
+  );
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const status = async () => {
+    const [current] = await database.transaction((tx) =>
+      recentTaskRuns(tx, { ownerId, ...input }),
+    );
+    assert.ok(current);
+    return current;
+  };
+  const notify = async () => {
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const job = await redis.queue.getJob(run.id);
+    await job?.remove();
+    return job?.data;
+  };
+  const dispatch = (id: string) => Effect.runPromise(dispatchTask(id));
+  const clean = () => Effect.runPromise(reconcileExecutions());
+  function guest() {
+    assert.equal(node.vms.size, 1);
+    const [vm] = node.vms.values();
+    assert.ok(vm);
+    const { bootId, credentialId, ...command } = vm;
+    return { bootId, credentialId, command };
+  }
+  const original = await notify();
+  await dispatch(original);
+  const first = guest();
+  const report = (
+    target: ReturnType<typeof guest>,
+    index: number,
+    result = "",
+  ) =>
+    Effect.runPromise(
+      submitTaskResult(target, node.tickets[index]!.token + "\n" + result),
+    );
+  await report(first, 0);
+  node.loseStop = true;
+  await clean();
+  assert.equal(await notify(), undefined);
+  // A restored pre-claim intent must neither block mandatory settlement
+  // nor authorize the hook under the old notification.
+  await db.query(
+    `INSERT INTO "TaskRunOutbox" ("ownerId","runId","notificationId","dueAt")
+    VALUES ($1,$2,$3,now()+interval '30 seconds')`,
+    [ownerId, run.id, original],
+  );
+  node.loseStop = false;
+  await Promise.all([clean(), clean()]);
+  assert.equal((await status()).status, "failed");
+  assert.equal((await status()).hookState, "queued");
+  await dispatch(original);
+  assert.equal(node.vms.size, 0);
+  await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [run.id]);
+  const next = await notify();
+  assert.ok(next);
+  await Promise.all([dispatch(original), dispatch(next), dispatch(next)]);
+  const hook = guest();
+  assert.equal(hook.command.workload, "customer-hook-attempt");
+  assert.equal(hook.command.release?.id, releaseId);
+  assert.equal(hook.command.expiresAt - hook.command.issuedAt, 30000);
+  assert.notEqual(hook.command.requestId, run.id);
+  assert.notEqual(hook.command.executionId, first.command.executionId);
+  assert.notEqual(hook.credentialId, first.credentialId);
+  assert.equal(node.tickets.length, 2);
+  assert.equal(node.tickets[1]?.hook, "onFailure");
+  assert.equal(node.tickets[1]?.runId, run.id);
+  await assert.rejects(report(first, 0));
+  await assert.rejects(report(hook, 0));
+  await assert.rejects(report(hook, 1, "wait:1:42"));
+  await assert.rejects(report(hook, 1, "42"));
+  await report(hook, 1);
+  await Promise.all([clean(), clean()]);
+  await dispatch(next);
+  assert.equal(await notify(), undefined);
+  assert.equal(node.vms.size, 0);
+  assert.equal((await status()).status, "failed");
+  assert.equal((await status()).hookState, "failed");
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, input))).state,
+    "terminal",
+  );
+  const usage = await db.query(
+    'SELECT "usedMilliCuMs" FROM "MonthlyComputeGrants" WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  assert.equal(
+    Number(usage.rows[0].usedMilliCuMs),
+    500 *
+      (node.durations.get(first.command.executionId)! +
+        node.durations.get(hook.command.executionId)!),
+  );
+});
+
+test("a safe Starter cancellation hook retries only after cleanup, for three attempts in total", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input, releaseId } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    0,
+    {
+      onCancel: { retry: { safe: true, maxAdditionalAttempts: 2 } },
+      onFailure: {},
+    },
+  );
+  await assert.rejects(Effect.runPromise(submitTask(ownerId, input)), {
+    reason: "size",
+  });
+  await db.query(
+    `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  const { database } = await import("@repo/database");
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { id: runId } = await Effect.runPromise(submitTask(ownerId, input));
+  const cancel = () => Effect.runPromise(cancelTask(ownerId, { runId }));
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const clean = () => Effect.runPromise(reconcileExecutions());
+  const status = async () => {
+    const [current] = await database.transaction((tx) =>
+      recentTaskRuns(tx, { ownerId, ...input }),
+    );
+    assert.ok(current);
+    return current;
+  };
+  await Promise.all([cancel(), cancel()]);
+  for (let number = 1; number <= 3; number++) {
+    await publish();
+    const job = await redis.queue.getJob(runId);
+    assert.ok(job);
+    const dispatch = () => Effect.runPromise(dispatchTask(job.data));
+    await job.remove();
+    node.loseAssignment = number === 1;
+    await Promise.all([dispatch(), dispatch()]);
+    assert.equal(node.vms.size, 1);
+    const [guest] = node.vms.values();
+    assert.ok(guest);
+    assert.equal(guest.release?.id, releaseId);
+    assert.equal(guest.workload, "customer-hook-attempt");
+    assert.equal(guest.expiresAt - guest.issuedAt, 60000);
+    assert.equal(node.tickets.length, number);
+    const ticket = node.tickets.at(-1)!;
+    assert.equal(ticket.hook, "onCancel");
+    assert.equal(ticket.checkpoint, undefined);
+    const { bootId, credentialId, ...command } = guest;
+    const fail = () =>
+      Effect.runPromise(
+        submitTaskResult(
+          { bootId, credentialId, command },
+          ticket.token + "\n",
+        ),
+      );
+    if (number === 1) {
+      await assert.rejects(fail());
+      node.loseStop = true;
+      await clean();
+      assert.equal((await status()).hookState, "recovery");
+      await publish();
+      assert.equal(await redis.queue.getJob(runId), undefined);
+      node.loseStop = false;
+    } else {
+      await fail();
+    }
+    await clean();
+    await assert.rejects(fail());
+    await cancel();
+    const saved = await status();
+    assert.equal(saved.status, "cancelled");
+    assert.deepEqual(saved.attempts, []);
+    assert.equal(saved.hookAttempts.length, number);
+    const latest = saved.hookAttempts.at(-1)!;
+    assert.equal(latest.number, number);
+    if (number < 3) {
+      assert.ok(latest.retryAt && latest.finishedAt);
+      const due = Date.parse(latest.retryAt);
+      assert.ok(due >= Date.parse(latest.finishedAt));
+      assert.ok(
+        due - Date.parse(latest.finishedAt) <= (number === 1 ? 5000 : 10000),
+      );
+      await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [runId]);
+      await dispatch();
+      assert.equal(node.vms.size, 0);
+      await delay(Math.max(0, due - Date.now()) + 10);
+    } else {
+      assert.equal(latest.decision, "exhausted");
+      assert.equal(saved.hookState, "failed");
+    }
+  }
+  await publish();
+  assert.equal(await redis.queue.getJob(runId), undefined);
+  assert.equal(node.vms.size, 0);
+});
+
+test("a running cancellation keeps the Free slot through hook cleanup across projects", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const task = await startGuest(node, redis, { onCancel: {} });
+  const { ownerId, requestId: runId } = task.command;
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { readTaskResult } = await import("../src/services/task-result");
+  const publish = () =>
+    Effect.runPromise(publishTaskNotifications(redis.queue));
+  const clean = () => Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(cancelTask(ownerId, { runId }));
+  await assert.rejects(task.report("42"));
+  await clean();
+  await publish();
+  const dispatch = async (id: string) => {
+    const job = await redis.queue.getJob(id);
+    assert.ok(job);
+    await Effect.runPromise(dispatchTask(job.data));
+  };
+  await dispatch(runId);
+  const [vm] = node.vms.values();
+  assert.ok(vm);
+  assert.equal(vm.workload, "customer-hook-attempt");
+  assert.equal((await task.status()).status, "cancelled");
+  const other = await published(ownerId);
+  const sibling = await Effect.runPromise(submitTask(ownerId, other.input));
+  await publish();
+  await dispatch(sibling.id);
+  assert.equal(node.tickets.length, 2);
+  const { bootId, credentialId, ...command } = vm;
+  await Effect.runPromise(
+    submitTaskResult(
+      { bootId, credentialId, command },
+      node.tickets[1]!.token + "\nnull",
+    ),
+  );
+  node.loseStop = true;
+  await clean();
+  await dispatch(sibling.id);
+  assert.equal(node.vms.size, 0);
+  assert.equal((await task.status()).hookState, "recovery");
+  node.loseStop = false;
+  await clean();
+  await dispatch(sibling.id);
+  assert.equal(node.tickets.length, 3);
+  assert.equal([...node.vms.values()][0]?.requestId, sibling.id);
+  const saved = await task.status();
+  assert.equal(saved.status, "cancelled");
+  assert.equal(saved.hookState, "succeeded");
+  assert.equal(saved.attempts.length, 1);
+  assert.equal(saved.hookAttempts.length, 1);
+  await assert.rejects(Effect.runPromise(readTaskResult(ownerId, runId)));
+  await Effect.runPromise(cancelTask(ownerId, { runId: sibling.id }));
+  await clean();
+  assert.equal(node.vms.size, 0);
+});
+
+test("a Pro task retry policy cannot replay an interrupted cancellation hook", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    { safe: true, maxAdditionalAttempts: 2 },
+    { onCancel: {} },
+  );
+  await db.query(`UPDATE "UserAccounts" SET plan='Pro' WHERE "ownerId"=$1`, [
+    ownerId,
+  ]);
+  await db.query(`UPDATE "ProjectServices" SET "hookHardware"=$2 WHERE id=$1`, [
+    input.serviceId,
+    {
+      catalogVersion: "2026-11-07.3",
+      profileId: "small-512",
+      cpuMillicores: 500,
+      memoryBytes: 512000000,
+      storageBytes: 1000000000,
+      milliCu: 500,
+    },
+  ]);
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { cancelTask } = await import("../src/services/task-cancellation");
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { id: runId } = await Effect.runPromise(submitTask(ownerId, input));
+  await db.query(
+    'UPDATE "ProjectServices" SET "hookHardware"=NULL WHERE id=$1',
+    [input.serviceId],
+  );
+  await Effect.runPromise(cancelTask(ownerId, { runId }));
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const job = await redis.queue.getJob(runId);
+  assert.ok(job);
+  node.loseAssignment = true;
+  await Effect.runPromise(dispatchTask(job.data));
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  assert.equal(guest.expiresAt - guest.issuedAt, 300000);
+  assert.equal(guest.memoryBytes, 512000000);
+  assert.equal(guest.storageBytes, 1000000000);
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(dispatchTask(job.data));
+  const [saved] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  assert.equal(saved?.status, "cancelled");
+  assert.equal(saved.hookState, "interrupted");
+  assert.equal(saved.hookAttempts[0]?.decision, "off");
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 0);
 });
 
 test("a signed stop releases a durable wait once and the pinned guest resumes after loss of the outbox", async (t) => {
@@ -1612,6 +1959,60 @@ test("a hold, exhausted allowance and busy Free slot keep accepted runs queued w
   assert.equal(node.tickets.length, 2);
   const [active] = node.vms.values();
   assert.equal(active?.requestId, second.id);
+});
+
+test("a delayed hook delivery cannot use expired input before physical collection", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published(
+    undefined,
+    256000,
+    undefined,
+    900,
+    0,
+    { onCancel: {} },
+  );
+  await db.query(
+    `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  const { id } = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask } = await import("../src/services/bounded-executions");
+  const { database } = await import("@repo/database");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const notification = crypto.randomUUID();
+  // A restored acceptance can have a later absolute deadline than the
+  // terminal data limit. Leave the payload in place until the sweep.
+  const runId = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO "TaskReleasePins" ("ownerId","runId","releaseId","taskId",origin,hardware,"hookHardware")
+    SELECT "ownerId",$1,"releaseId","taskId",origin,hardware,"hookHardware" FROM "TaskReleasePins" WHERE "runId"=$2`,
+    [runId, id],
+  );
+  await db.query(
+    `INSERT INTO "TaskRuns" ("ownerId","runId","projectId","environmentId","serviceId","keyHash",fingerprint,"rootRunId",depth,
+    payload,"payloadBytes","retentionDays","acceptedAt",deadline,"terminalAt","cancelRequestedAt",state,hooks,"hookState")
+    SELECT "ownerId",$1,"projectId","environmentId","serviceId",repeat('a',64),fingerprint,$1,0,payload,"payloadBytes",14,
+    now()-interval '16 days',now()+interval '1 day',now()-interval '15 days',now()-interval '15 days','terminal',hooks,'queued'
+    FROM "TaskRuns" WHERE "runId"=$2`,
+    [runId, id],
+  );
+  await db.query(
+    `INSERT INTO "TaskRunOutbox" ("ownerId","runId","notificationId","dueAt")
+    VALUES ($1,$2,$3,now()+interval '30 seconds')`,
+    [ownerId, runId, notification],
+  );
+  await Effect.runPromise(dispatchTask(notification));
+  assert.equal(node.tickets.length, 0);
+  assert.equal(node.vms.size, 0);
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const runs = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  const expired = runs.find((item) => item.id === runId);
+  assert.equal(expired?.expired, true);
+  assert.equal(expired.hookState, "expired");
+  assert.equal(expired.status, "cancelled");
 });
 
 test("expired terminal data is collected without losing the accepted key or code pin", async () => {

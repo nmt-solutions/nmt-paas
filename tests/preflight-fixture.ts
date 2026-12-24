@@ -80,7 +80,9 @@ export function testNode() {
             runningMs: durations.get(id),
             retainedVolumeId:
               scope.postgres ||
-              (scope.release?.image && scope.workload !== "task-attempt")
+              (scope.release?.image &&
+                scope.workload !== "task-attempt" &&
+                scope.workload !== "customer-hook-attempt")
                 ? scope.volumeId
                 : undefined,
           };

@@ -34,6 +34,17 @@ export const retryPolicy = Schema.Struct({
   ),
 });
 
+export const hook = Schema.Struct({
+  retry: Schema.optionalKey(
+    Schema.Struct({
+      safe: Schema.Literal(true),
+      maxAdditionalAttempts: Schema.Int.check(
+        Schema.isBetween({ minimum: 0, maximum: 2 }),
+      ),
+    }),
+  ),
+});
+
 const modulePath = Schema.String.check(
   Schema.isMaxLength(4096),
   Schema.makeFilter(taskModule),
@@ -47,6 +58,8 @@ export const definition = Schema.Struct({
   id: taskId,
   resources: Schema.optionalKey(resources),
   retry: Schema.optionalKey(retryPolicy),
+  onFailure: Schema.optionalKey(hook),
+  onCancel: Schema.optionalKey(hook),
   serialization: Schema.Literal("json"),
 });
 
@@ -56,6 +69,7 @@ export const issue = Schema.Literals([
   "handler",
   "resources",
   "retry",
+  "hook",
   "serialization",
   "options",
   "import",

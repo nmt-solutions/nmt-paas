@@ -170,6 +170,10 @@ export type Execution = {
   credentialId?: string;
 };
 
+export type HookPolicy = {
+  retry?: { safe: true; maxAdditionalAttempts: number };
+};
+
 export type TaskRegistration = {
   rootDirectory: string;
   maxPayloadBytes: number;
@@ -183,6 +187,8 @@ export type TaskRegistration = {
     serialization: "json";
     timeoutSeconds: number;
     retries: 0 | { safe: true; maxAdditionalAttempts: number };
+    onFailure?: HookPolicy;
+    onCancel?: HookPolicy;
   }[];
 };
 
@@ -422,6 +428,7 @@ export const TaskReleasePins = pgTable(
     taskId: text().notNull(),
     origin: jsonb().$type<TaskOrigin>().notNull(),
     hardware: jsonb().$type<ServiceHardware>().notNull(),
+    hookHardware: jsonb().$type<ServiceHardware>(),
   },
   (pin) => [
     primaryKey({ columns: [pin.ownerId, pin.runId] }),

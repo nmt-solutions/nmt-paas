@@ -25,6 +25,7 @@ import {
 import {
   authenticatedExecutionReport,
   buildGrant,
+  isTaskWorkload,
   requestExecutionProof,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
@@ -422,7 +423,7 @@ async function authorize(
   );
   const [request] = await tx.select().from(starts).where(key).for("update");
   if (!request) throw new ProjectUnavailable();
-  if (request.workload === "task-attempt") {
+  if (isTaskWorkload(request.workload)) {
     if (
       request.release &&
       !input.task &&
@@ -1240,7 +1241,7 @@ async function claim(
       };
     }
 
-    if (workload === "task-attempt" && request.release) {
+    if (isTaskWorkload(workload) && request.release) {
       if (!input.task || !tasksEnabled) throw new ProjectUnavailable();
     } else if (request.release) await validateRelease(tx, request, service);
     // The diagnostic still has a hard two-minute cap. Reserve the whole
@@ -1879,12 +1880,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
       (run.postgres || request.release?.image)
     ) {
       if (run.taskGrant) {
-        await finishTask(
-          tx,
-          released,
-          account.terms.maxAdditionalRetryAttempts,
-          !!service.retirement,
-        );
+        await finishTask(tx, released, account.terms, !!service.retirement);
       }
       const exhausted = await recordAppUsage(
         tx,
@@ -2404,7 +2400,7 @@ export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
           and(
             eq(starts.state, "reserved"),
             isNotNull(starts.release),
-            sql`${starts.workload} <> 'task-attempt'`,
+            sql`${starts.workload} not in ('task-attempt','customer-hook-attempt')`,
           ),
         ),
     catch: () => new DefinitionUnavailable(),
@@ -2497,7 +2493,10 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
             isNull(nodes.revokedAt),
             sql`${starts.execution}->>'generation' is not null`,
             scope === "taskCleanup"
-              ? and(eq(starts.workload, "task-attempt"), taskStop)
+              ? and(
+                  sql`${starts.workload} in ('task-attempt','customer-hook-attempt')`,
+                  taskStop,
+                )
               : sql`((${taskStop}) or (${starts.execution}->>'automaticStopAt' is null
               and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'

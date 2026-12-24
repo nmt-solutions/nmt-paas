@@ -42,6 +42,7 @@ export async function published(
   sibling?: { projectId: number; environmentId: string },
   timeoutSeconds = 900,
   retries: unknown = 0,
+  hooks?: { onFailure?: unknown; onCancel?: unknown },
 ) {
   const environmentId = sibling?.environmentId ?? randomUUID();
   const serviceId = randomUUID();
@@ -168,6 +169,7 @@ export async function published(
               serialization: "json",
               timeoutSeconds,
               retries,
+              ...hooks,
             },
           ],
         },

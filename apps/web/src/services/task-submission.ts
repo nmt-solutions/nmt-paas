@@ -95,9 +95,9 @@ export async function checkQueue(
         // A checkpoint can convert an existing retry reservation into a
         // wait. Exclude its own slot before charging it once below.
         returningRunId ? sql`${runs.runId} <> ${returningRunId}` : undefined,
-        sql`(${runs.state} = 'queued' or (
+        sql`(${runs.state} = 'queued' or ${runs.hookState} in ('queued','running') or (
           ${runs.state} = 'running' and (
-            ${runs.retryLimit} > (
+            ${runs.hooks} is not null or ${runs.retryLimit} > (
               select count(*) from "TaskAttempts" a
               where a."ownerId"=${runs.ownerId} and a."runId"=${runs.runId}
                 and a.decision='retry'
@@ -279,6 +279,13 @@ async function accept(
     payload,
     payloadBytes,
     retryLimit: retryLimit(pin.task.retries),
+    hooks: pin.hookHardware
+      ? {
+          timeoutSeconds: terms.maxHookSeconds,
+          onFailure: pin.task.onFailure,
+          onCancel: pin.task.onCancel,
+        }
+      : null,
     waitLimit: terms.maxWaitsPerRun,
     retentionDays: terms.terminalTaskDataRetentionDays,
     keyHash,

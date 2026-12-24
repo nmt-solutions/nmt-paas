@@ -97,8 +97,12 @@ const serviceStopGrace = 30 * time.Second
 const taskCancellationGrace = 30 * time.Second
 const cleanupTimeout = 30 * time.Second
 
+func (cmd executionCommand) taskWorkload() bool {
+	return cmd.Workload == "task-attempt" || cmd.Workload == "customer-hook-attempt"
+}
+
 func (cmd executionCommand) isService() bool {
-	return cmd.metered() && cmd.Workload != "task-attempt"
+	return cmd.metered() && !cmd.taskWorkload()
 }
 
 func (cmd executionCommand) metered() bool {
@@ -106,7 +110,7 @@ func (cmd executionCommand) metered() bool {
 }
 
 func (cmd executionCommand) stopGraceAt(now int64) time.Duration {
-	if cmd.Workload == "task-attempt" {
+	if cmd.taskWorkload() {
 		// A delayed control message or a second cleanup attempt gets only
 		// the remaining grace. The original lease and run deadline still win.
 		end := min(cmd.ExpiresAt, cmd.LeaseExpiresAt)
@@ -130,7 +134,7 @@ func (cmd executionCommand) commandTimeoutAt(now int64) time.Duration {
 }
 
 func (cmd executionCommand) valid(now int64) bool {
-	if cmd.TaskGraceUntil != 0 && (cmd.Workload != "task-attempt" || cmd.Action != "stop" || !cmd.metered() ||
+	if cmd.TaskGraceUntil != 0 && (!cmd.taskWorkload() || cmd.Action != "stop" || !cmd.metered() ||
 		cmd.TaskGraceUntil < cmd.IssuedAt || cmd.TaskGraceUntil > min(cmd.ExpiresAt, cmd.LeaseExpiresAt)) {
 		return false
 	}

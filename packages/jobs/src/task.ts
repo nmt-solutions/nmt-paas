@@ -1,4 +1,4 @@
-import type { resources, retryPolicy } from "./contract.js";
+import type { hook, resources, retryPolicy } from "./contract.js";
 
 export class TaskWait {
   constructor(
@@ -12,6 +12,10 @@ export type TaskContext<Progress = unknown> = {
   waitFor: (seconds: number, progress: Progress) => TaskWait;
 };
 
+type Hook<Input> = typeof hook.Type & {
+  run: (payload: Input, context: { runId: string }) => void | Promise<void>;
+};
+
 type Task<Input, Output, Progress> = {
   id: string;
   run: (
@@ -20,6 +24,8 @@ type Task<Input, Output, Progress> = {
   ) => Output | TaskWait | Promise<Output | TaskWait>;
   resources?: typeof resources.Type;
   retry?: typeof retryPolicy.Type;
+  onFailure?: Hook<Input>;
+  onCancel?: Hook<Input>;
   serialization?: "json";
 };
 

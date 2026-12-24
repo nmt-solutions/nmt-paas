@@ -55,6 +55,9 @@ test("sealed job metadata rejects paths outside tasks, caller grants and escaped
     { retry: { safe: false, maxAdditionalAttempts: 1 } },
     { retry: { safe: true, maxAdditionalAttempts: 11 } },
     { retry: { safe: true, maxAdditionalAttempts: 1, delay: 0 } },
+    { onCancel: { retry: { maxAdditionalAttempts: 1 } } },
+    { onFailure: { retry: { safe: true, maxAdditionalAttempts: 3 } } },
+    { onCancel: { onFailure: {} } },
     { serialization: "binary" },
   ]) {
     await assert.rejects(
