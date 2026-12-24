@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
 import type { AppRouter } from "@/trpc/routers/_app";
+import { Quotes } from "./quotes";
 
 const resetDate = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -171,6 +172,7 @@ function UsageBreakdown({ usage, balance }: Pick<Plan, "usage" | "balance">) {
 
 export default function AccountPage() {
   const trpc = useTRPC();
+  const [billingOpen, setBillingOpen] = useState(false);
   const { data, isPending, isError, refetch } = useQuery(
     trpc.account.plan.queryOptions(undefined, {
       staleTime: 0,
@@ -294,19 +296,39 @@ export default function AccountPage() {
           purchasedRemainingMilliCuMs={data.purchasedRemainingMilliCuMs}
         />
       )}
-      <details className="mt-3 text-sm">
+      <details
+        className="mt-3 text-sm"
+        onToggle={(event) => setBillingOpen(event.currentTarget.open)}
+      >
         <summary className="cursor-pointer font-medium text-primary">
           Billing
         </summary>
-        <ul className="mt-2 space-y-1">
-          {data.billingPlans.map(({ name, monthlyCuHours }) => (
-            <li key={name}>
-              {name} · {hours.format(monthlyCuHours)} CU-hours per month
-              {name === data.plan && " · Current plan"}
+        <ul className="mt-2 divide-y">
+          {data.billingPlans.map((plan) => (
+            <li key={plan.name} className="py-2">
+              {plan.name} · {hours.format(plan.monthlyCuHours)} CU-hours per
+              month
+              {plan.name === data.plan && " · Current plan"}
+              <details className="mt-1 text-muted-foreground">
+                <summary className="cursor-pointer text-primary">
+                  {plan.name} profiles
+                </summary>
+                <p>Apps, tasks and hooks · {plan.computeProfiles.join(", ")}</p>
+                <p>PostgreSQL (CU) · {plan.postgresSizes.join(", ")}</p>
+                <p>Builds · {plan.buildProfile}</p>
+                <p>Hardware must also pass runtime checks before use.</p>
+              </details>
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-muted-foreground">Upgrades are unavailable.</p>
+        <p className="border-t py-2">
+          One-time extensions ·{" "}
+          {new Intl.ListFormat("en-GB", { type: "disjunction" }).format(
+            data.extensionPacks.map((size) => hours.format(size)),
+          )}{" "}
+          CU-hours
+        </p>
+        {billingOpen && <Quotes />}
       </details>
       {(data.usage.usedMilliCuMs > 0 || data.balance.reservedMilliCuMs > 0) && (
         <UsageBreakdown usage={data.usage} balance={data.balance} />
