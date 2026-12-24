@@ -2,6 +2,21 @@
 
 ## Acceptance boundaries
 
+### Account overview and actions
+
+- Use the signed-in console in Chromium to follow Account into project
+  usage, hardware, queued starts and Billing. Verify owner isolation,
+  reload, UTC transitions, errors and recovery at desktop and phone widths.
+  This cannot establish concurrent database behavior.
+- Exercise the account and admission interfaces against disposable
+  PostgreSQL to compare capacity, allowance and denied requests under
+  concurrent ownership and reservation changes. This cannot verify layout.
+- Use signed loopback workload and payment fixtures to observe resource
+  effects, separate consent, interrupted operations and settlement. They
+  cannot verify the Linux workload host, merchant approval or P16.
+
+### Sign-in and monthly grants
+
 - The [console browser harness](console-status-and-logs.md) signs in through
   AuthKit, opens Account and checks the plan, shared usage and UTC reset on
   desktop and mobile. It revisits the account after project creation, reload
@@ -16,7 +31,7 @@
 
 ## Reading an account
 
-Open **Account** in the console to see the Free plan, usage across all
+Open **Account** in the console to see the current plan, usage across all
 projects and the next reset at midnight UTC. The `account.plan` query
 accepts no input. AuthKit supplies the WorkOS user ID. Email addresses,
 project IDs and admin permissions grant no additional account access.
@@ -37,6 +52,34 @@ grant records [catalog 2026-11-07.3](config/platform-defaults.v1.json) and
 creation have no grant or usage side effects. See [Account compute
 usage](compute-usage.md) for signed runtime measurements, earlier usage
 and the current month's project and resource breakdown.
+
+## Reading capacity and taking action
+
+**Shared limits** distinguishes reserved capacity from measured runtime.
+The active CU, concurrency and temporary storage figures use the same
+reservations as [admission](resource-starts.md), including uncertain stops.
+A replacement can use two allocations for one steady service. A late stop
+releases hardware when confirmed, even if its compute belongs to last month.
+Persistent storage includes stopped selections and retained disks.
+Artifact, backup and transfer figures are plan limits.
+
+**Waiting for capacity** shows the next ten live start deadlines across
+owned services. Open a project to check Hardware or Release. A waiting
+request holds no compute. The separate task queue counts reserved slots
+and input bytes, including work that can return to the queue. Open the job
+service in Projects to check a run or review a hold.
+
+**Hardware** lists the sizes verified for the current plan and workload.
+Plan profiles under **Billing** describe entitlements. They do not establish
+availability. If a size no longer fits, follow the project link and choose
+compatible hardware for the retained disk before explicitly restarting.
+See [plan changes](scheduled-plan-changes.md) and [quota recovery](compute-recovery.md).
+
+**Billing** shows the latest [quote](account-quotes.md), [payment](account-payments.md)
+and [renewal](account-renewal.md). Review a quote without authorizing a
+charge. Complete renewal separately after paying for the current period.
+If a reply is lost, check the saved status before submitting again.
+[Renewal grace](renewal-grace.md) has its own fixed UTC deadline.
 
 ## Activation and verification
 

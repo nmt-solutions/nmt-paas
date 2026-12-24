@@ -7,6 +7,52 @@ test.afterEach(({ consoleApp }) => {
   consoleApp.host.identity.id = "user_owner";
 });
 
+test("a suspended owner can review recovery and see a new UTC allowance without reloading", async ({
+  page,
+  consoleApp: { host, origin, db },
+}) => {
+  host.identity.id = "user_reset_overview";
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  try {
+    await db.exec(`
+      CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz
+        LANGUAGE sql VOLATILE AS $$ SELECT '2028-02-29T23:59:58Z'::timestamptz $$;
+      SET search_path = public, pg_catalog;
+    `);
+    await openConsole(page, origin);
+    await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+      WHERE "ownerId"='user_reset_overview'`);
+    await page.goto(origin + "/account");
+    await expect(page.getByText(/Usage quota exhausted/)).toBeVisible();
+    await expect(page.getByText(/Eligible services resume/)).toBeInViewport();
+    await page.getByRole("button", { name: "Review options" }).click();
+    await expect(page.getByRole("button", { name: "Checkout" })).toBeDisabled();
+    await expect(page.getByText(/Upgrades are unavailable/)).toBeVisible();
+    await expect(
+      page.getByText(/Unlimited projects, apps and job services/),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+    await db.exec(`
+      CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+        LANGUAGE sql VOLATILE AS $$ SELECT '2028-03-01T00:00:00Z'::timestamptz $$;
+    `);
+    await expect(page.getByText("200 CU-hours available")).toBeVisible({
+      timeout: 22000,
+    });
+    await expect(page.getByText(/Usage quota exhausted/)).toHaveCount(0);
+    await expect(page.getByText(/Resets 1 April 2028/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
+  } finally {
+    await db.exec(
+      "RESET search_path; DROP FUNCTION IF EXISTS public.clock_timestamp()",
+    );
+  }
+});
+
 test("the workspace keeps the project action and account navigation accessible on a phone", async ({
   page,
   consoleApp: { origin },
@@ -122,6 +168,14 @@ test("an owner sees one Free plan with a shared allowance and a UTC reset", asyn
   });
   await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
   await expect(page.getByText("Shared across all projects")).toBeVisible();
+  const usage = page.getByRole("region", { name: "Usage by project" });
+  await expect(usage).toContainText("No compute used this month");
+  await expect(
+    usage.getByRole("link", { name: "View projects" }),
+  ).toHaveAttribute("href", "/projects");
+  await expect(
+    page.getByText("No verified sizes on Free yet.", { exact: false }),
+  ).toBeVisible();
   const reset = page.locator("time");
   await expect(reset).toHaveText(/1 \w+ \d{4} at 00:00 UTC/);
   const nextMonth = new Date();

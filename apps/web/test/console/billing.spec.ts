@@ -15,6 +15,45 @@ test.afterEach(async ({ consoleApp: { db } }) => {
   );
 });
 
+test("Account keeps balances visible through a billing outage and a lost quote reply", async ({
+  page,
+  consoleApp: { host, origin },
+}) => {
+  host.identity.id = "user_billing_recovery";
+  await openConsole(page, origin);
+  await page.route("**/api/trpc/account.billing?*", (route) => route.abort(), {
+    times: 1,
+  });
+  await page.goto(origin + "/account");
+  await page.getByText("Billing", { exact: true }).click();
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  const alert = page
+    .getByRole("region", { name: "Free plan" })
+    .getByRole("alert");
+  await expect(alert).toContainText("Quotes are unavailable");
+  await page
+    .getByRole("button", { name: "Try again" })
+    .click({ timeout: 5000 });
+  await page.getByLabel("Quote for").selectOption({ label: "100 CU-hours" });
+  await page.route(
+    "**/api/trpc/account.createQuote?*",
+    async (route) => {
+      const saved = await route.fetch();
+      expect(saved.ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Review quote" }).click();
+  await expect(alert).toHaveText("Check the latest quote before trying again.");
+  await expect(
+    page.getByRole("region", { name: "100 CU-hour quote" }),
+  ).toContainText("₹150.00 once");
+  await page.reload();
+  await expect(page.getByText(/Quote · ₹150.00/)).toBeVisible();
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+});
+
 test("a leap February quote rounds a half paise up and preserves the account after reload", async ({
   page,
   consoleApp: { db, host, origin },

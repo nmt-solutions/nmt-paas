@@ -128,6 +128,7 @@ test("a Free owner pays only for February and reviews March renewal separately a
   await page.getByRole("button", { name: "Checkout" }).click();
   await expect(page.getByText("Awaiting payment")).toBeVisible();
   await page.reload();
+  await expect(page.getByText("Awaiting payment")).toBeInViewport();
   await billing.click();
   await expect(page.getByText("50 of 200 CU-hours used")).toBeVisible();
   const renewal = page.getByRole("region", { name: "Monthly renewal" });
@@ -139,6 +140,11 @@ test("a Free owner pays only for February and reviews March renewal separately a
   });
   expect(payments!.orders.at(-1)!.amount).toBe(50001);
   await page.reload();
+  await expect(page.getByText("Renewal is not set up.")).toBeInViewport();
+  await expect(page.getByText(/Paid until 1 March 2028/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Authorize renewal" }),
+  ).toHaveCount(0);
   await billing.click();
   await expect(page.getByText("50 of 1,100 CU-hours used")).toBeVisible();
   await expect(renewal).toContainText("Renewal is not set up.");
@@ -167,7 +173,9 @@ test("a Free owner pays only for February and reviews March renewal separately a
   await renewal.getByRole("button", { name: "Authorize renewal" }).click();
   await expect.poll(() => opened.length).toBe(1);
   await page.reload();
-  await billing.click();
+  await expect(page.getByText(/Authorization incomplete/)).toBeInViewport();
+  await billing.focus();
+  await page.keyboard.press("Enter");
   await expect(renewal).toContainText("Authorization incomplete");
   await expect(page.getByText("1,050 CU-hours available")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -178,6 +186,7 @@ test("a Free owner pays only for February and reviews March renewal separately a
   await expect(renewal).toContainText("Renewal authorized");
   expect(opened).toEqual([opened[0], opened[0]]);
   await page.reload();
+  await expect(page.getByText(/Renewal authorized/)).toBeInViewport();
   await billing.click();
   await expect(renewal).toContainText("Renewal authorized");
   await expect(page.getByText("50 of 1,100 CU-hours used")).toBeVisible();
@@ -523,6 +532,9 @@ test("schedule Starter, confirm a new renewal and cancel at the March boundary a
   await button("Schedule Starter").click();
   await expect(renewal).toContainText("Authorization needed");
   await page.reload();
+  await expect(
+    page.getByText("Starter renewal needs authorization."),
+  ).toBeVisible();
   await billing.click();
   await expect(renewal).toContainText("Pro until 1 March 2028 at 00:00:00 UTC");
   await expect(renewal).toContainText(
@@ -548,6 +560,7 @@ test("schedule Starter, confirm a new renewal and cancel at the March boundary a
     other.getByRole("region", { name: "Monthly renewal" }),
   ).toContainText("Renewal cancelled");
   await page.reload();
+  await expect(page.getByText(/Free from 1 March 2028/)).toBeVisible();
   await billing.click();
   await expect(renewal).toContainText("Renewal cancelled");
   await expect(page.getByText("4,050 CU-hours available")).toBeVisible();

@@ -1549,7 +1549,26 @@ test("concurrent hardware saves in different projects fit two Free volumes and p
   }
 
   assert.deepEqual(await effects(), initial);
-  assert.deepEqual(await caller.account.plan(), before);
+  // The console has no runtime evidence. All fourteen choices require
+  // verification, but only the two persistent disks consume capacity.
+  const { hardware, capacity, ...current } = await caller.account.plan();
+  assert.equal(hardware.unavailable.length, 14);
+  assert.ok(hardware.unavailable.every((item) => item.entitled));
+  assert.deepEqual(capacity, {
+    ...before.capacity,
+    persistentBytes: 2_000_000_000,
+  });
+  assert.deepEqual(current.usage, before.usage);
+  assert.deepEqual(current.balance, before.balance);
+  assert.equal(current.includedCuHours, before.includedCuHours);
+  assert.equal(current.resetsAt, before.resetsAt);
+
+  const { accountPlan } = await import("../src/services/account");
+  const verified = await Effect.runPromise(
+    accountPlan(ownerId).pipe(withEvidence),
+  );
+  assert.deepEqual(verified.hardware.unavailable, []);
+  assert.deepEqual(verified.capacity, capacity);
 });
 
 test("the persisted plan sets current limits without replacing a recorded grant", async () => {

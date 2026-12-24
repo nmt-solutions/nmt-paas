@@ -79,8 +79,9 @@ function totals(items: PhysicalReservation[]) {
   };
 }
 
-export function accountFits(held: Start[], request: Start) {
-  const terms = planTerms(request.plan);
+// Both admission and Account include committed and uncertain reservations.
+// Only signed runtime measurements contribute to billed CU-hours.
+export function accountAllocation(held: Start[]) {
   let active = 0;
   let steady = 0;
   let scratch = 0;
@@ -89,7 +90,7 @@ export function accountFits(held: Start[], request: Start) {
   let maintenance = 0;
   let overlaps = 0;
   const apps = new Map<string, number>();
-  for (const item of [...held, request]) {
+  for (const item of held) {
     if (item.workload === "maintenance") {
       maintenance++;
       continue;
@@ -124,6 +125,13 @@ export function accountFits(held: Start[], request: Start) {
         steady += milliCu;
     }
   }
+  return { active, steady, scratch, builds, attempts, maintenance, overlaps };
+}
+
+export function accountFits(held: Start[], request: Start) {
+  const terms = planTerms(request.plan);
+  const { active, steady, scratch, builds, attempts, maintenance, overlaps } =
+    accountAllocation([...held, request]);
   return (
     active <= terms.maxActiveCu * 1000 &&
     overlaps <= catalog.executionDefaults.maxReplacementOverlapPerOwner &&
