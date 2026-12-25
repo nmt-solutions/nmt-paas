@@ -1,4 +1,5 @@
 import { signingKey } from "../../../../tests/node-credentials.mjs";
+import { existingHostFixture } from "../../../../tests/existing-host-fixture";
 import { test as base, chromium, expect, type Page } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
@@ -54,6 +55,7 @@ async function seed(db: PGlite) {
 }
 
 export interface ConsoleFixture {
+  existingHosts: Awaited<ReturnType<typeof existingHostFixture>>[];
   registry?: Awaited<ReturnType<typeof ociServer>>;
   artifacts?: Awaited<ReturnType<typeof artifactBucket>>;
   payments?: Awaited<ReturnType<typeof razorpayFixture>>;
@@ -136,6 +138,8 @@ type ConsoleWorker = {
     | "bindings"
     | "domains"
     | "provisioning"
+    | "existingHosts"
+    | "hostFailure"
     | "capacity";
 };
 
@@ -147,8 +151,11 @@ export const test = base.extend<object, ConsoleWorker>({
       // Each journey needs an independent worker, owner and clock.
       const multipleNodes =
         journey === "placement" || journey === "nodeRecovery";
-      const suite =
-        journey === "nodeRecovery"
+      const bootstrap =
+        journey === "existingHosts" || journey === "hostFailure";
+      const suite = bootstrap
+        ? "provisioning"
+        : journey === "nodeRecovery"
           ? "postgres"
           : journey === "placement"
             ? "taskExecution"
@@ -302,7 +309,7 @@ export const test = base.extend<object, ConsoleWorker>({
         ) {
           const { fixtureEvidence } = await import("../hardware-evidence");
           const review = fixtureEvidence();
-          if (journey === "provisioning") {
+          if (suite === "provisioning") {
             const frontend = review.profiles[0]!;
             for (const digit of "23456") {
               const candidate = structuredClone(frontend);
@@ -481,6 +488,15 @@ export const test = base.extend<object, ConsoleWorker>({
         if (!address || typeof address === "string")
           throw new Error("No provider port");
         let connections: string | undefined;
+        const existingHosts: ConsoleFixture["existingHosts"] = [];
+        if (bootstrap) {
+          for (const digit of "12") {
+            const candidate = await existingHostFixture(digit.repeat(64));
+            cleanup.defer(candidate.close);
+            existingHosts.push(candidate);
+          }
+          connections = JSON.stringify(existingHosts.map((item) => item.route));
+        }
         if (multipleNodes) {
           host.spareListener.listen(0, "127.0.0.1");
           await once(host.spareListener, "listening");
@@ -619,6 +635,7 @@ export const test = base.extend<object, ConsoleWorker>({
               RELEASE_BROKER_SIGNING_KEY: host.releases.signingKey,
             }),
             WORKLOAD_NODE_CONNECTIONS: connections,
+            ...(bootstrap && { PROVISIONER_DATABASE_URL: databaseURL }),
             NODE_SIGNING_KEY:
               integrations === "kvm"
                 ? process.env.NODE_SIGNING_KEY
@@ -675,6 +692,7 @@ export const test = base.extend<object, ConsoleWorker>({
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
         await use({
+          existingHosts,
           artifacts,
           registry,
           tasks: redis?.queue,

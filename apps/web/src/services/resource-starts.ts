@@ -134,6 +134,7 @@ const ownerStatus = {
     select 1 from ${ProvisioningOperations}
     where ${eq(ProvisioningOperations.ownerId, starts.ownerId)}
       and ${eq(ProvisioningOperations.requestId, starts.requestId)}
+      and ${ProvisioningOperations.state} in ('pending', 'uncertain')
   )`,
   nodeStatus: sql<string | null>`(
     select case when ${nodes.revokedAt} is not null then 'Node revoked'
@@ -678,6 +679,78 @@ async function fitOnNode(
     .from(nodes)
     .where(and(eq(nodes.id, node.id), fresh));
   if (current) return allocation;
+}
+
+// Recompute the same shortfall as the allocator, under the same locks.
+// A plan can outlive an account limit, placement or hardware approval.
+export async function lockMachineDemand(
+  tx: Transaction,
+  operation: typeof ProvisioningOperations.$inferSelect,
+  evidence: unknown,
+) {
+  const { ownerId, requestId } = operation;
+  const key = and(eq(starts.ownerId, ownerId), eq(starts.requestId, requestId));
+  const [target] = await tx.select().from(starts).where(key);
+  if (!target) throw new DefinitionUnavailable();
+  const project = await lockProject(tx, ownerId, target.projectId);
+  const { plan, terms } = await lockAccountPlan(tx, ownerId);
+  const [service] = await tx
+    .select()
+    .from(ProjectServices)
+    .where(
+      and(
+        eq(ProjectServices.id, target.serviceId),
+        eq(ProjectServices.projectId, project.id),
+        eq(ProjectServices.createdBy, ownerId),
+        isNull(ProjectServices.retirement),
+      ),
+    )
+    .for("update");
+  const [request] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        key,
+        eq(starts.projectId, project.id),
+        eq(starts.serviceId, target.serviceId),
+        eq(starts.environmentId, project.environmentId),
+        eq(starts.state, "waiting"),
+        eq(starts.reason, "host"),
+        sql`${starts.deadline} > clock_timestamp()`,
+      ),
+    )
+    .for("update");
+  if (!service || !request) throw new DefinitionUnavailable();
+
+  const hook = request.workload === "customer-hook-attempt";
+  const eligible =
+    request.workload === "build"
+      ? platformHardware(terms, service.kind, "build", evidence)
+      : hardwareChoices(terms, service.kind, evidence, hook).find(
+          (choice) =>
+            workload(service.kind, hook) === request.workload &&
+            isDeepStrictEqual(choice, selectedHardware(service, request, hook)),
+        );
+  if (!isDeepStrictEqual(eligible, request.hardware))
+    throw new DefinitionUnavailable();
+  const result = await checkCapacity(tx, { ...request, plan }, evidence);
+  if (
+    typeof result === "string" ||
+    !result.shortfall ||
+    request.hardware.milliCu * initialWindowMs(request) > result.remaining ||
+    !result.shortfall.some(
+      (pin) =>
+        pin.hostId === operation.hostId &&
+        pin.bundleDigest === operation.bundleDigest,
+    )
+  )
+    throw new DefinitionUnavailable();
+
+  return sql`exists (
+    select 1 from ${starts}
+    where ${key} and ${starts.deadline} > clock_timestamp() and ${result.periodGuard}
+  )`;
 }
 
 export async function reserve(

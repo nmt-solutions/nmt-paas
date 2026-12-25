@@ -21,6 +21,7 @@ import { json } from "node:stream/consumers";
 import { signingKey } from "../../../tests/node-credentials.mjs";
 import { Client } from "pg";
 import { testNode } from "../../../tests/preflight-fixture";
+import { existingHostFixture } from "../../../tests/existing-host-fixture";
 import { fixtureEvidence } from "../test/hardware-evidence";
 
 const connectionString = process.env.AUTH_TEST_DATABASE_URL;
@@ -165,6 +166,7 @@ async function provisioningFixture(costPaise = 1250) {
   return {
     ...setup,
     candidates,
+    operatorId,
     edit,
     save: (input: typeof edit) => setup.run(savePool(operatorId, input)),
     policy: async () => (await setup.run(listPools(operatorId)))[0]!,
@@ -194,6 +196,208 @@ async function provisioningFixture(costPaise = 1250) {
     },
   };
 }
+
+async function plannedHost(t: TestContext) {
+  const pool = await provisioningFixture();
+  const owner = await pool.service(randomUUID());
+  await pool.save({ ...pool.edit, maxNodes: 1, budgetPaise: 1250 });
+  await owner.start();
+  const [plan] = await pool.plans();
+  assert.ok(plan);
+  const host = await existingHostFixture(plan.hostId);
+  t.after(host.close);
+  host.approval.poolId = pool.edit.id;
+  host.approval.ownerId = pool.operatorId;
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    WORKLOAD_NODE_CONNECTIONS: JSON.stringify([host.route]),
+    PROVISIONER_DATABASE_URL: previous.DEV_DATABASE_URL,
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const { manageExistingHost } = await import("../src/services/existing-host");
+  const { listNodes } = await import("../src/services/node-enrollment");
+  const input = {
+    id: plan.id,
+    revision: 1,
+    attempt: 0,
+    action: "add" as const,
+  };
+  const submit = (
+    selection: Parameters<typeof manageExistingHost>[1] = input,
+  ) => pool.run(manageExistingHost(pool.operatorId, selection));
+  await db.query(
+    `INSERT INTO "ExistingHosts" ("hostId","poolId","bundleDigest","nodeId",name,"publicKey",endpoint,template)
+    VALUES ($1,$2,$3,$4,'Elm',$5,$6,'existing-linux-v1')`,
+    [
+      plan.hostId,
+      pool.edit.id,
+      plan.bundleDigest,
+      host.approval.nodeId,
+      host.node.publicKey,
+      host.route.baseUrl,
+    ],
+  );
+  return {
+    pool,
+    owner,
+    host,
+    plan,
+    submit,
+    input,
+    nodes: () => pool.run(listNodes(pool.operatorId)),
+  };
+}
+
+test("existing host inventory accepts only literal loopback manager tunnels", async () => {
+  const pool = await provisioningFixture(0);
+  for (const endpoint of [
+    "https://example.invalid/api/v1",
+    "http://127.0.0.1:8080/api/v1/other",
+    "http://127.0.0.1:65536/api/v1",
+    "http://127.0.0.1:8080/api/v1?target=other",
+  ]) {
+    await assert.rejects(
+      db.query(
+        `INSERT INTO "ExistingHosts" ("hostId","poolId","bundleDigest","nodeId",name,"publicKey",endpoint,template)
+       VALUES ($1,$2,repeat('3',64),gen_random_uuid(),'Oak',$3,$4,'existing-linux-v1')`,
+        [
+          pool.candidates[0],
+          pool.edit.id,
+          randomBytes(32).toString("hex"),
+          endpoint,
+        ],
+      ),
+      /host_endpoint/,
+    );
+  }
+});
+
+test("existing host provisioning cannot fall back to console database authority", async (t) => {
+  const { owner, host, submit, pool } = await plannedHost(t);
+  delete process.env.PROVISIONER_DATABASE_URL;
+  await assert.rejects(submit());
+  assert.equal(host.operation, undefined);
+  assert.equal((await pool.policy()).pending, 1);
+  await owner.cancel();
+});
+
+test("existing host contenders keep one paid hold through a lost preparation reply and authenticated enrollment", async (t) => {
+  const { pool, host, plan, submit, input, owner, nodes } =
+    await plannedHost(t);
+  host.losePrepare = true;
+  const attempts = await Promise.allSettled([submit(), submit(), submit()]);
+  assert.equal(
+    attempts.filter((item) => item.status === "fulfilled").length,
+    1,
+  );
+  assert.equal(host.operation, plan.id);
+  assert.deepEqual(await nodes(), []);
+  assert.equal((await pool.policy()).uncertain, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  pool.restart([{ ...plan, state: "uncertain" }]);
+  await assert.rejects(submit());
+  await submit({ ...input, attempt: 1, action: "reconcile" });
+  assert.equal(host.duplicate, false);
+  assert.equal((await nodes()).length, 1);
+  assert.equal((await nodes())[0]?.status, "Preflight passed");
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal((await pool.policy()).uncertain, 0);
+  await pool.retry();
+  assert.equal((await owner.read())?.state, "reserved");
+  await owner.cancel();
+});
+
+test("existing host ownership and the accepted operation cannot be redirected or withdrawn", async (t) => {
+  const { host, plan, pool, submit, owner } = await plannedHost(t);
+  await assert.rejects(
+    db.query(
+      `UPDATE "ExistingHosts" SET "nodeId"=gen_random_uuid() WHERE "hostId"=$1`,
+      [plan.hostId],
+    ),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query(
+      `INSERT INTO "WorkloadNodes" ("hostId","ownerId",name,"publicKey","bundleDigest")
+      VALUES ($1,'foreign','Other',$2,$3)`,
+      [plan.hostId, host.node.publicKey, plan.bundleDigest],
+    ),
+    /reserved/,
+  );
+  host.losePrepare = true;
+  await submit();
+  await assert.rejects(
+    db.query(
+      `UPDATE "ProvisioningOperations" SET state='pending' WHERE id=$1`,
+      [plan.id],
+    ),
+    /immutable/,
+  );
+  await owner.cancel();
+  await pool.save({ ...pool.edit, revision: 1, enabled: false });
+  assert.equal((await pool.policy()).heldNodes, 1);
+});
+
+test("existing host approval withdrawn during preparation fences the reply but permits scoped cleanup", async (t) => {
+  const { host, pool, submit, input, nodes, owner } = await plannedHost(t);
+  let resume!: () => void;
+  host.pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const adding = submit();
+  try {
+    for (let i = 0; i < 100 && !host.operation; i++) await delay(20);
+    assert.ok(host.operation);
+    await owner.cancel();
+    await pool.save({ ...pool.edit, revision: 1, enabled: false });
+  } finally {
+    resume();
+  }
+  await assert.rejects(adding);
+  assert.deepEqual(await nodes(), []);
+  const current = { ...input, revision: 2, attempt: 1 };
+  await assert.rejects(submit({ ...current, action: "reconcile" }));
+  await submit({ ...current, action: "cleanup" });
+  assert.equal(host.cleaned, true);
+  const summary = await pool.policy();
+  assert.equal(summary.existingHosts[0]?.state, "cleaned");
+  assert.equal(summary.heldPaise, 1250);
+  assert.equal(summary.heldNodes, 1);
+});
+
+test("existing host approval cannot outlive evidence, funding, the private route or demand", async (t) => {
+  const { pool, host, owner, submit, input, nodes } = await plannedHost(t);
+  const profile = pool.evidence.profiles.find(
+    (item) => item.measurements.hostId === host.approval.hostId,
+  )!;
+  profile.status = "UNTESTED";
+  await assert.rejects(submit());
+  profile.status = "VALIDATED";
+
+  process.env.WORKLOAD_NODE_CONNECTIONS = JSON.stringify([
+    { ...host.route, baseUrl: "http://127.0.0.1:1/api/v1" },
+  ]);
+  await assert.rejects(submit());
+  process.env.WORKLOAD_NODE_CONNECTIONS = JSON.stringify([host.route]);
+  await pool.save({ ...pool.edit, revision: 1 });
+  await assert.rejects(submit());
+  const updated = { ...input, revision: 2 };
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-1 WHERE "ownerId"=$1`,
+    [owner.ownerId],
+  );
+  await assert.rejects(submit(updated));
+  assert.equal((await pool.policy()).pending, 1);
+  await owner.cancel();
+  await assert.rejects(submit(updated));
+  assert.equal(host.operation, undefined);
+  assert.deepEqual(await nodes(), []);
+  assert.equal((await pool.policy()).heldNodes, 0);
+});
 
 test("provisioning holds at most four independent machines across workers and replays", async () => {
   const pool = await provisioningFixture();

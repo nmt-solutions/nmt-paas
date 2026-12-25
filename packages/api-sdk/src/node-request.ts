@@ -33,6 +33,7 @@ const readRoutes = Schema.decodeUnknownOption(
         publicKey: receiptPin,
         baseUrl: Schema.NonEmptyString,
         signingKey: Schema.NonEmptyString,
+        provisionerKey: Schema.optional(Schema.NonEmptyString),
       }),
     ),
   ),
@@ -79,10 +80,47 @@ function workloadRoutes() {
       throw invalid;
     keys.add(management);
     keys.add(route.publicKey);
+    if (route.provisionerKey) {
+      const provisioner = publicIdentity(route.provisionerKey);
+      if (keys.has(provisioner)) throw invalid;
+      keys.add(provisioner);
+    }
     addresses.add(url.host);
   }
   if (broker && keys.has(publicIdentity(broker))) throw invalid;
   return routes;
+}
+
+// Bootstrap always requires an explicit directory entry. Never fall back
+// to the general management connection, even on a single-node installation.
+export function bootstrapConnection(publicKey: string, endpoint: string) {
+  const route = workloadRoutes()?.find((item) => item.publicKey === publicKey);
+  if (
+    !route?.provisionerKey ||
+    route.baseUrl !== endpoint ||
+    !endpoint.endsWith("/api/v1")
+  )
+    throw new Error("Private bootstrap connection unavailable");
+  return { endpoint, signingKey: route.provisionerKey };
+}
+
+export async function bootstrapPost(
+  input: unknown,
+  publicKey: string,
+  endpoint: string,
+  signal: AbortSignal,
+) {
+  const route = bootstrapConnection(publicKey, endpoint);
+  return postOptions(
+    await signedRequest(
+      endpoint,
+      route.signingKey,
+      "/node/bootstrap",
+      input,
+      signal,
+      publicKey,
+    ),
+  );
 }
 
 export async function workloadPost(
@@ -90,6 +128,7 @@ export async function workloadPost(
   input: unknown,
   publicKey: string,
   signal: AbortSignal,
+  approvedEndpoint?: string,
 ) {
   if (!Schema.is(receiptPin)(publicKey))
     throw new Error("Invalid node identity");
@@ -97,7 +136,12 @@ export async function workloadPost(
   const connection = routes
     ? routes.find((item) => item.publicKey === publicKey)
     : singleConnection();
-  if (!connection) throw new Error("Private node connection unavailable");
+  if (
+    !connection ||
+    (approvedEndpoint !== undefined &&
+      (!routes || connection.baseUrl !== approvedEndpoint))
+  )
+    throw new Error("Private node connection unavailable");
   return postOptions(
     await signedRequest(
       connection.baseUrl,

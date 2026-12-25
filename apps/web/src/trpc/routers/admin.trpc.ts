@@ -13,6 +13,7 @@ import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
 import { RegistryCleaner } from "@/services/registry-cleaner";
 import { listPools, savePool, PoolEdit } from "@/services/provisioning";
+import { HostSelection, manageExistingHost } from "@/services/existing-host";
 import {
   imageCleanup,
   removeImage,
@@ -49,6 +50,26 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  manageExistingHost: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(HostSelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        manageExistingHost(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "Reload and check host approval.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
   savePool: adminProcedure
     .input(
       Schema.toStandardSchemaV1(PoolEdit, {

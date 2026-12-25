@@ -28,7 +28,7 @@ func proveWorkloadPeer(c *gin.Context, challenge string) bool {
 	nonce := request.Header.Get("NMT-Nonce")
 	path := request.URL.RequestURI()
 	switch path {
-	case "/api/v1/node/preflight", "/api/v1/node/executions", "/api/v1/node/tasks":
+	case "/api/v1/node/bootstrap", "/api/v1/node/preflight", "/api/v1/node/executions", "/api/v1/node/tasks":
 	default:
 		return false
 	}
@@ -95,7 +95,19 @@ func requireAPIAuth(encoded string) gin.HandlerFunc {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		sig, err := base64.RawURLEncoding.DecodeString(match[2])
 		message := fmt.Sprintf("nmt-v1\n%s\n%s\n%s\n%s", match[1], r.Method, r.URL.RequestURI(), body)
-		if err != nil || !ed25519.Verify(key, []byte(message), sig) {
+		signer := key
+		if r.URL.Path == "/api/v1/node/bootstrap" {
+			// A management grant cannot authorize provisioning or cleanup.
+			encoded := os.Getenv("NODE_PROVISIONER_VERIFICATION_KEY")
+			der, decodeErr := base64.StdEncoding.Strict().DecodeString(encoded)
+			raw, parseErr := x509.ParsePKIXPublicKey(der)
+			provisioner, ok := raw.(ed25519.PublicKey)
+			if decodeErr != nil || parseErr != nil || !ok || provisioner.Equal(key) {
+				return false
+			}
+			signer = provisioner
+		}
+		if err != nil || !ed25519.Verify(signer, []byte(message), sig) {
 			return false
 		}
 		mu.Lock()

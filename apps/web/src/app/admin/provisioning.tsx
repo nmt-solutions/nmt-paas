@@ -1,11 +1,13 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@/trpc/routers/_app";
 import { VerifyIdentity } from "@/components/auth/verify-identity";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTRPC } from "@/trpc/client";
 
 type Pool = inferRouterOutputs<AppRouter>["admin"]["provisioningPools"][number];
@@ -27,6 +29,115 @@ function planningStatus(pool: Pool) {
   if (pool.heldPaise + pool.costPaise > pool.budgetPaise)
     return "Budget too low for another machine.";
   if (!pool.available) return "No eligible machines.";
+}
+
+type Host = Pool["existingHosts"][number];
+
+function hostStatus(host: Host) {
+  if (host.revoked) return "Revoked";
+  if (host.draining) return "Drain requested";
+  if (host.state === "cleaned")
+    return "Identity removed · Slot held for review";
+  if (host.state === "enrolled") return "Enrolled";
+  if (host.checking)
+    return host.cleanupRequested ? "Cleaning up…" : "Checking host…";
+  if (host.cleanupRequested) return "Cleanup unconfirmed";
+  if (host.preflightFailed) return "Preflight failed · No capacity added";
+  if (host.state === "uncertain") return "Outcome unknown";
+  return host.eligible ? "Ready to add" : "Unavailable";
+}
+
+function ExistingHost({ pool, host }: { pool: Pool; host: Host }) {
+  const trpc = useTRPC();
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState<number>();
+  const operation = useMutation({
+    ...trpc.admin.manageExistingHost.mutationOptions(),
+    onSettled: async () => {
+      setConfirm(undefined);
+      await Promise.all([
+        client.invalidateQueries(trpc.admin.provisioningPools.queryFilter()),
+        client.invalidateQueries(trpc.admin.nodes.queryFilter()),
+      ]);
+    },
+  });
+  const selection = operation.variables;
+  const submit = (action: "add" | "reconcile" | "cleanup") =>
+    operation.mutate({
+      id: host.id,
+      revision: pool.revision,
+      attempt: host.attempt,
+      action,
+    });
+  const canEnroll =
+    host.eligible &&
+    pool.enabled &&
+    (pool.costPaise === 0 || pool.costApproved);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status">
+          {host.name} · {hostStatus(host)}
+        </p>
+        {!host.checking && (
+          <div className="flex flex-wrap gap-2">
+            {host.state === "pending" && canEnroll && (
+              <Button
+                size="sm"
+                disabled={operation.isPending}
+                onClick={() => submit("add")}
+              >
+                Add {host.name}
+              </Button>
+            )}
+            {host.state === "uncertain" && (
+              <>
+                {canEnroll && !host.cleanupRequested && (
+                  <Button
+                    size="sm"
+                    disabled={operation.isPending}
+                    onClick={() => submit("reconcile")}
+                  >
+                    Check outcome
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={operation.isPending}
+                  onClick={() => {
+                    if (host.cleanupRequested) submit("cleanup");
+                    else setConfirm(host.attempt);
+                  }}
+                >
+                  {host.cleanupRequested ? "Check cleanup" : "Clean up"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      {selection && operation.error?.data?.code === "PRECONDITION_REQUIRED" ? (
+        <VerifyIdentity
+          onCancel={operation.reset}
+          onVerified={() => operation.mutate(selection)}
+        />
+      ) : (
+        operation.isError && <p role="alert">Reload and check host approval.</p>
+      )}
+      <ConfirmDialog
+        open={confirm === host.attempt && host.state === "uncertain"}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(undefined);
+        }}
+        title={`Clean up ${host.name}?`}
+        description="Remove the temporary identity and block enrollment. The slot and any cost stay held for review."
+        confirmLabel="Remove identity"
+        pending={operation.isPending}
+        onConfirm={() => submit("cleanup")}
+      />
+    </div>
+  );
 }
 
 function PoolSettings({ pool }: { pool: Pool }) {
@@ -60,6 +171,9 @@ function PoolSettings({ pool }: { pool: Pool }) {
         {pool.uncertain > 0 && <p>{pool.uncertain} awaiting confirmation</p>}
         <p>{planningStatus(pool)}</p>
       </div>
+      {pool.existingHosts.map((host) => (
+        <ExistingHost key={host.id} host={host} pool={pool} />
+      ))}
       <form
         className="space-y-3"
         onSubmit={(event) => {
@@ -160,7 +274,8 @@ export function Provisioning() {
       ) : (
         <>
           <p className="text-muted-foreground">
-            Planning only. No machines will start and no money will be spent.
+            Add approved hosts to meet waiting requests. Each host needs a
+            separate check.
           </p>
           {pools.data.map((pool) => (
             <PoolSettings key={pool.id + pool.revision} pool={pool} />
