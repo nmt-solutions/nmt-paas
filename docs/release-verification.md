@@ -1,5 +1,11 @@
 # Story 73 release verification
 
+**Local results on 25 December 2026** — 62 Chromium journeys and 230
+supporting cases passed across bounded runs. Public admission remains
+closed. Intermittent failures in checkpoint resumption and point-in-time
+restore remain unexplained. Hardware, provider and independent review
+gates [remain open](#outstanding-release-evidence).
+
 ## Approved boundaries
 
 These are the [Testing Decisions in #28](https://github.com/nmt-solutions/nmt-paas/issues/28)
@@ -34,7 +40,11 @@ Run the following from the repository root with a populated npm cache.
 npm ci --offline --ignore-scripts --no-audit --no-fund
 npm run build --workspace @nmt/jobs --workspace @repo/api-sdk --workspace @repo/database --workspace @repo/redis --workspace @repo/queues --workspace api --workspace worker
 npm run test:release --workspace web -- --list --reporter=list
-npm run test:release --workspace web
+$batches = 'workers','billing','owners','releases','usage','holds','services','recovery','retirement'
+foreach ($batch in $batches) {
+  npm run test:release --workspace web -- --project=$batch
+  if ($LASTEXITCODE) { throw "Incomplete release batch $batch" }
+}
 ```
 
 For a single batch use `npm run test:release --workspace web -- --project=services`,
@@ -89,29 +99,74 @@ node tests/run-auth-workflows.mjs tests/job-compatibility.test.ts
 node tests/run-auth-workflows.mjs tests/linked-api.test.ts
 node tests/run-auth-workflows.mjs tests/payments.test.ts
 node tests/run-auth-workflows.mjs tests/task-execution.test.ts
+node tests/run-auth-workflows.mjs "--test-name-pattern=^(verified compute extensions|concurrent projects|one owner racing tasks|a replay cannot|a verified extension|another owner.*exhausted|a lost stop holds|late cleanup stays|an incomplete restored lease|a denied restart preserves)" tests/resource-starts.test.ts
 Pop-Location
+
+# Use the queue suite's existing producer selector in this terminal only.
+$env:QUEUE_TEST_PRODUCERS = "Express"
+node --test tests/queue-compatibility.test.mjs
+Remove-Item Env:QUEUE_TEST_PRODUCERS
 ```
 
 The concurrent publication and delivery cases use separate transactions
 and workers. They cover races that an ordered browser replay cannot prove.
+The resource-start filter selects 11 cases including contenders for the
+last purchased minute, cross-owner isolation and late cleanup after reset.
+Use a fresh terminal for the Express-only run.
 Keep the [other supporting checks and Go gaps](server-workflows.md#missing-execution)
 in scope for final acceptance.
 
 ## Evidence and limits
 
 The prepared checkout and `integrate/issue-28-platform` both started at
-`af1b58526ef4b94d5f0185d2fb0bd6ad3b5f4aa5`. The
+`af1b58526ef4b94d5f0185d2fb0bd6ad3b5f4aa5`. This run used the Story 73
+tests at `29774c9ba7b2e8cc05f7aa2c2ceaee4169cc0580`. The
 [previous inventory](server-workflows.md#local-verification-for-119) records
 166 console, 16 PostgreSQL and 672 supporting cases across runs for #119.
 It includes Express-only queue results and the initial history timeout,
 registry fixture setup failure and writer-accounting failures. Those are
 prior results. Do not add their totals to this run.
 
-This local run used Windows x64, Node 26.12.0, npm 11.20.0,
+The 25 December 2026 run used Windows x64, Node 26.12.0, npm 11.20.0,
 Playwright 1.66.1, installed Chrome 159.0.8154.113, PostgreSQL 18.6,
 Redis 8.10.3 and OpenSSL 3.5.7. The pinned Linux task runtime remains a
 separate check. The disposable PostgreSQL server and backup clients used
 the pinned packages and hashes linked above.
+
+### Executed locally
+
+All nine browser batches above passed with one worker and zero automatic
+retries. The final passing batch transcripts span 15:29–16:20 UTC.
+No selected browser or supporting test was skipped or cancelled.
+The 16 combinations kept eight database volumes and 16 app disks.
+Each selected database returned the committed order `73` before shutdown.
+Each stopped app returned HTTP 503. The queued report result survived
+reload in all eight combinations with Jobs.
+
+For the pending approval, a different owner received HTTP 404. After
+force apply, the stale approval received 409 and the console required
+fresh review. For the leap-month purchase, two Account reads and a
+signed event raced the held payment response. A replay and reload showed
+**Payment under review**. The ledger kept February's 200 used CU-hours
+and exactly one March grant with zero used and no extension.
+
+| Supporting suite                                        |       Passed |
+| ------------------------------------------------------- | -----------: |
+| Node SDK and runtime logs                               |        9 + 6 |
+| Job compatibility and linked API                        |        5 + 2 |
+| Payments, task execution and selected resource starts   | 49 + 37 + 11 |
+| Dispatch, authentication and retirement, run separately | 11 + 59 + 21 |
+| Queue compatibility with Express only                   |           20 |
+| Total                                                   |          230 |
+
+This run did not repeat the rest of the #119 inventory. Only the named
+resource-start cases ran. In particular, the queue results exclude Go
+and transitions between producers.
+
+The listing reported 62 cases in 18 files. Compare completed cases with
+that inventory before counting a pass. A repeated run never adds a new
+case. Scoped Prettier, root `npm run lint` and `npm run check-types`
+passed after narrowing the reporter's CLI project names to strings.
 
 ### Initial failures and corrections
 
@@ -125,14 +180,31 @@ the pinned packages and hashes linked above.
   Keep all volumes and the 25% rule. The revised simulated node has 200 GB
   total and 180 GB available, so 37.5 GB remains in that share after the
   30 GB platform reserve. The complete matrix needs about 31 GB including
-  database reserves and filesystem overhead. These are fixture inputs only.
+  database reserves and filesystem overhead. The original batch had 15
+  passes and one failure. The full rerun passed all 16 cases with the
+  revised fixture inputs.
 - The payment race initially failed to observe an outstanding capture read.
   The loopback provider now holds that response while Account opens March.
 - Killing a second worker at assignment left the original notification
   queued. The fixture now awaits the surviving worker's completion event
   before killing the replica, then replays the same notification. The first
   run with concurrent delivery preserved a single assignment but timed out
-  after 45 seconds waiting for **Resumed** following review.
+  after 45 seconds waiting for **Resumed** following review. Both worker
+  cases passed together twice at the original deadline. The
+  resumed task produced 42 rows using the first release and the saved
+  page. The reason for the first timeout remains unknown.
+- Both PostgreSQL recovery journeys passed before the implementation
+  commit. When repeated on that revision, the point-in-time case saw
+  **Restore failed. Check backup access and try again.** with the source
+  still shown as running. It waited 30 seconds for **Waiting for the
+  database to stop** at `restore-time.spec.ts:99`. Two isolated repeats
+  and the original pair passed with temporary stage and timing probes
+  in the disposable copy. Grants matched and the storage readings at the
+  second handoff were 329–581 ms old in those successful repeats. That
+  cannot establish the failed attempt's cause. After removing the probes,
+  the original two-case command passed at the original deadlines. Both
+  this failure and the earlier checkpoint timeout need investigation if
+  they recur. Do not treat reruns as proof of reliability.
 - Ordinary Playwright discovery accepted a name filter selecting a single
   visitor test. The release reporter rejected
   `npm run test:release --workspace web -- --project=owners --list --grep visitors`
