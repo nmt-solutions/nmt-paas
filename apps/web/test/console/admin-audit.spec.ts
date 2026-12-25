@@ -70,6 +70,35 @@ test("admin filters private access after reload and another administrator cannot
     ).toContainText("No matching events");
     await page.reload();
     await expect(history).toContainText("Secret checked");
+
+    // Delay only the health summary. The node and recovery checks stay live.
+    const health = page.getByRole("region", { name: "Operational health" });
+    await expect(health).toContainText("No current incidents");
+    let resume!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    await page.route(
+      "**/api/trpc/admin.health?*",
+      async (route) => {
+        await stalled;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await expect(health).toContainText("Some checks are unavailable", {
+        timeout: 20_000,
+      });
+      await expect(health).not.toContainText("No current incidents");
+      const retry = health.getByRole("button", { name: "Check again" });
+      await expect(retry).toBeEnabled();
+      await retry.click();
+      await expect(health).toContainText("No current incidents");
+    } finally {
+      resume();
+    }
+    await expect(health).toContainText("No current incidents");
   } finally {
     host.identity.id = "user_owner";
     host.permissions.clear();

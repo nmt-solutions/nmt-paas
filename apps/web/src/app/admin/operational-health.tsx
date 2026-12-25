@@ -82,6 +82,8 @@ export function OperationalHealth({ nodes }: { nodes: NodeInventory }) {
     trpc.admin.health.queryOptions(undefined, {
       retry: false,
       refetchInterval: 5000,
+      staleTime: 10_000,
+      refetchOnMount: "always",
     }),
   );
   // Use the operator's recovery decision, including assignment changes and
@@ -95,17 +97,20 @@ export function OperationalHealth({ nodes }: { nodes: NodeInventory }) {
       refetchOnMount: "always",
     }),
   );
-  if (
-    health.error?.data?.code === "FORBIDDEN" ||
-    recovery.error?.data?.code === "FORBIDDEN" ||
-    nodes.error?.data?.code === "FORBIDDEN"
-  )
+  const checks = [health, recovery, nodes];
+  if (checks.some((check) => check.error?.data?.code === "FORBIDDEN")) {
     return null;
+  }
+
+  // A stalled poll must not keep the all-clear visible or block a fresh read.
+  const stale = checks.some((check) => check.isSuccess && check.isStale);
+  const refreshing = checks.some((check) => check.isFetching);
+  const summary = health.isSuccess && !health.isStale ? health.data : undefined;
   const incidents =
     recovery.isSuccess && !recovery.isStale ? recovery.data : undefined;
   const inventory = nodes.isSuccess && !nodes.isStale ? nodes.data : undefined;
   const signals = {
-    ...(health.isSuccess && health.data),
+    ...summary,
     runtime: incidents?.find((incident) => !incident.confirmedAt)?.executionId,
     quarantine: inventory?.find((node) => node.quarantined)?.id,
     preflight: inventory?.find(
@@ -134,9 +139,7 @@ export function OperationalHealth({ nodes }: { nodes: NodeInventory }) {
           <Button
             variant="outline"
             size="sm"
-            disabled={
-              health.isFetching || recovery.isFetching || nodes.isFetching
-            }
+            disabled={refreshing && !stale}
             onClick={() => {
               void health.refetch();
               void recovery.refetch();
@@ -146,22 +149,18 @@ export function OperationalHealth({ nodes }: { nodes: NodeInventory }) {
             Check again
           </Button>
         </div>
-        {health.data?.recoveryTime && (
+        {summary?.recoveryTime && (
           <div className="space-y-1 border-t pt-3">
             <h3 className="font-semibold">Management database restored</h3>
             <p className="text-muted-foreground">
-              {health.data.recoveryTime.toLocaleString()}
+              {summary.recoveryTime.toLocaleString()}
               {" \u00b7 "}Review held work and check nodes before resuming.
             </p>
           </div>
         )}
-        {health.isError ||
-        nodes.isError ||
-        (nodes.isSuccess && nodes.isStale) ||
-        recovery.isError ||
-        (recovery.isSuccess && recovery.isStale) ? (
+        {stale || checks.some((check) => check.isError) ? (
           <p role="alert">Some checks are unavailable. Check again.</p>
-        ) : health.isPending || recovery.isPending || nodes.isPending ? (
+        ) : checks.some((check) => check.isPending) ? (
           <p>Checking operations…</p>
         ) : active.length === 0 ? (
           <p className="text-muted-foreground">

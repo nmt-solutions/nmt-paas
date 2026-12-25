@@ -350,3 +350,19 @@ remain outstanding.
 
 Scoped Prettier and root `npm run lint` and `npm run check-types` passed.
 Both root checks ran the web workspace and reused seven cached results.
+
+### Integration follow-up
+
+After merging at `183a0adc6ece5ae52c5ee788b0168ee12ab13c14`, a separate
+stall in the health summary left **No current incidents** visible for
+20 seconds while the node and recovery checks kept updating. Expiring
+the summary first exposed a second failure. **Check again** stayed
+disabled until the stalled request completed.
+
+Reproduce the check from `apps/web` with
+`npx --no-install playwright test test/console/admin-audit.spec.ts --workers=1`.
+The test holds one summary request open. It checks that Admin withdraws
+the all-clear, allows a manual refresh and shows a fresh result before
+the held request returns. All six cases in the custody project passed
+with this check. It extends the existing audit journey and does not add
+to the 15-case count.

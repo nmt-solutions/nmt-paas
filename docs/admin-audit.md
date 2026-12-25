@@ -19,6 +19,10 @@
 Sign in with the administrator permission and MFA. **Operational health**
 shows outstanding incidents in your account or assigned infrastructure.
 Each area shows one reference at a time. Refresh after handling an incident.
+If the summary, node list or recovery check goes 10 seconds without an
+update, Admin withholds the all-clear. Use **Check again** to request
+fresh results even while a previous refresh is stuck.
+
 **Audit history** lists ten events per page. Filter by event type and by
 the last 24 hours, 7 days, 30 days or 365 days. Both choices survive reload.
 **Event details** gives the production project and stable record or resource
