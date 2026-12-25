@@ -14,6 +14,7 @@ type executionApproval struct {
 	PostgresSource *postgresEngine   `json:"postgresSource,omitempty"`
 	PostgresImage  string            `json:"postgresImage,omitempty"`
 	Broker         string            `json:"releaseBrokerDigest,omitempty"`
+	Provisioner    string            `json:"provisionerDigest,omitempty"`
 	Bundle         string            `json:"bundleDigest"`
 	Probe          string            `json:"probeDigest"`
 	CTR            string            `json:"ctrDigest"`
