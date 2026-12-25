@@ -119,6 +119,11 @@ test("denies foreign and unapproved operations and confirms cleanup after failed
   await expect(pool).toContainText("Preflight failed");
   await page.reload();
   await expect(pool).toContainText("No capacity added");
+  const health = page.getByRole("region", { name: "Operational health" });
+  await expect(health).toContainText("Provisioning needs review");
+  await expect(health).toContainText(ids[0]!);
+  await expect(health).not.toContainText(ids[1]!);
+  await health.getByRole("link", { name: "Review machines" }).click();
   await expect(
     page.getByRole("region", { name: "Workload nodes" }),
   ).toContainText("No approved nodes");
@@ -133,6 +138,7 @@ test("denies foreign and unapproved operations and confirms cleanup after failed
   await expect(pool).toContainText("Identity removed");
   await page.reload();
   await expect(pool).toContainText("Slot held for review");
+  await expect(health).toContainText("Machine slot held");
   await expect(pool.getByRole("button", { name: "Add Oak" })).toHaveCount(0);
   expect(candidate.cleaned).toBe(true);
   expect(candidate.operation).toBe(ids[0]);

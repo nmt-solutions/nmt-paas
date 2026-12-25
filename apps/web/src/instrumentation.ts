@@ -6,6 +6,8 @@ export async function register() {
     const { startDeploymentDispatchRecovery } =
       await import("./services/deployment-dispatch");
     startDeploymentDispatchRecovery();
+    const { startAuditCleanup } = await import("./services/security-audit");
+    startAuditCleanup();
     const { default: activation } = await import("./config/activation.json");
     const { startCapacityRecovery } =
       await import("./services/capacity-recovery");

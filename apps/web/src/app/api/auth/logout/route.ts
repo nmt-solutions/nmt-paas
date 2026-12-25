@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
 import { verificationCookie } from "@/services/admin-verification";
+import { auditIdentity } from "@/services/security-audit";
 import {
   consoleSession,
   cookieOptions,
@@ -18,6 +19,17 @@ export async function POST() {
         workos().userManagement.revokeSession({ sessionId: session.sessionId }),
       ).pipe(Effect.isSuccess),
     ));
+  // Never keep a local session alive because recording the remote result failed.
+  if (session) {
+    await Effect.runPromise(
+      auditIdentity(
+        session.user.id,
+        revoked ? "Session revoked" : "Revocation unconfirmed",
+      ).pipe(
+        Effect.catch(() => Effect.logWarning("Session audit unavailable.")),
+      ),
+    );
+  }
   const response = revoked
     ? NextResponse.redirect(
         new URL("/", process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI),

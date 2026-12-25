@@ -13,6 +13,7 @@ test.setTimeout(120_000);
 
 test("the owner CLI shows the same warnings and preserves the operation on retry", async ({
   page,
+  browser,
   consoleApp: { db, host, origin },
 }) => {
   host.identity.id = "user_command";
@@ -144,7 +145,22 @@ test("the owner CLI shows the same warnings and preserves the operation on retry
   await expect(dialog.getByRole("status")).toHaveText("Not running");
   await expect(dialog).toContainText("1 job release on hold");
   await expect(dialog.getByText("Provenance")).toHaveCount(0);
-  await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=605`);
+  host.permissions.add("admin");
+  const inspector = await browser.newPage();
+  try {
+    await openConsole(inspector, origin);
+    await inspector.goto(origin + "/admin?audit=release");
+    const history = inspector.getByRole("region", { name: "Audit history" });
+    await expect(history.getByText("Force apply requested")).toHaveCount(1);
+    await expect(history).toContainText("Release requested");
+    await expect(history).not.toContainText(commit);
+    await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=605`);
+    await inspector.reload();
+    await expect(history).toContainText("No matching events");
+  } finally {
+    await inspector.close();
+    host.permissions.clear();
+  }
   expect((await submit()).code).toBe(1);
 });
 

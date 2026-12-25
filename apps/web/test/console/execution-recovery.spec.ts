@@ -54,6 +54,11 @@ test("a partition alerts the operator and a lost stop keeps the next service wai
   try {
     await openConsole(operator, origin);
     await operator.goto(origin + "/admin");
+    const health = operator.getByRole("region", { name: "Operational health" });
+    await expect(health).toContainText("Runtime needs recovery");
+    await health.getByText("Incident reference").click();
+    await expect(health).toContainText(vm!.executionId);
+    await health.getByRole("link", { name: "Review execution" }).click();
     const incidents = operator.getByRole("region", {
       name: "Execution recovery",
     });
@@ -80,6 +85,7 @@ test("a partition alerts the operator and a lost stop keeps the next service wai
     await expect.poll(() => host.workload.vms.size).toBe(0);
     await operator.reload();
     await expect(incidents.getByRole("alert")).toContainText("Hardware held");
+    await expect(health).toContainText("Runtime needs recovery");
     await page.reload();
     await hardware("Help").click();
     await expect(status).toContainText("Waiting for capacity");
@@ -87,6 +93,13 @@ test("a partition alerts the operator and a lost stop keeps the next service wai
     await expect(incidents).toContainText("Stop confirmed");
     await operator.reload();
     await expect(incidents).toContainText("Hardware released");
+    await expect(health).toContainText("No current incidents");
+    const history = operator.getByRole("region", { name: "Audit history" });
+    await history.getByLabel("Event type").selectOption("command");
+    await expect(history).toContainText("Recovery stop requested");
+    await expect(history).toContainText("Recovery stop confirmed");
+    await expect(history).not.toContainText("user_capacity");
+    await expect(history).not.toContainText(vm!.credentialId);
     await expect(stop).toHaveCount(0);
     await expect(status).toContainText("Hardware reserved", {
       timeout: 15_000,

@@ -123,6 +123,19 @@ test("parallel capture checks restore an exhausted balance once on the original 
   assert.equal(balance.extensions.length, 1);
   assert.equal(balance.extensions[0]?.expiresAt, "2028-04-01T00:00:00.000Z");
   await assert.rejects(item.begin());
+  const { auditHistory } = await import("../src/services/security-audit");
+  const history = await run(auditHistory(item.owner, { category: "billing" }));
+  assert.deepEqual(
+    history.items.map((item) => [item.action, item.actor]),
+    [
+      ["Payment granted", "Billing worker"],
+      ["Payment pending", "Billing worker"],
+      ["Checkout requested", "Owner"],
+    ],
+  );
+  const output = JSON.stringify(history);
+  assert.equal(output.includes(orders[0]!.id), false);
+  assert.equal(output.includes(paymentSettings.checkout.merchantId), false);
 });
 
 test("two competing plan captures buy one prorated upgrade without a future renewal", async () => {

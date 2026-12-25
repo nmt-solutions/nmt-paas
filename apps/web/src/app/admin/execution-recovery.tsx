@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
 import { VerifyIdentity } from "@/components/auth/verify-identity";
 import { Button } from "@/components/ui/button";
@@ -77,31 +77,23 @@ function RecoveryRow({ incident }: { incident: Incident }) {
   );
 }
 
-export function ExecutionRecovery() {
-  const trpc = useTRPC();
-  const incidents = useQuery(
-    trpc.admin.executionIncidents.queryOptions(undefined, {
-      retry: false,
-      refetchInterval: 2500,
-      refetchIntervalInBackground: true,
-      staleTime: 10_000,
-      refetchOnMount: "always",
-    }),
-  );
-  if (incidents.isPending || incidents.error?.data?.code === "FORBIDDEN")
-    return null;
-  if (incidents.isSuccess && !incidents.data.length && !incidents.isStale)
-    return null;
+export function ExecutionRecovery({
+  incidents,
+}: {
+  incidents: Incident[] | undefined;
+}) {
+  if (incidents?.length === 0) return null;
   return (
     <section
       aria-label="Execution recovery"
+      id="execution-recovery"
       className="glass-panel space-y-4 p-5 sm:p-6"
     >
       <h2 className="text-xl font-semibold">Execution recovery</h2>
-      {incidents.isError || incidents.isStale ? (
+      {!incidents ? (
         <p role="alert">Recovery status unavailable. Reload to check again.</p>
       ) : (
-        incidents.data?.map((item) => (
+        incidents.map((item) => (
           <RecoveryRow key={item.executionId} incident={item} />
         ))
       )}

@@ -1867,6 +1867,20 @@ test("concurrent requests issue and rotate a service credential only once per ge
   assert.ok(current.status === 200 && current.credential);
   assert.equal(current.credential.id, replacement);
   assert.equal(current.credential.revokedAt, null);
+
+  const admin = owner(ownerId, ["admin"]).admin;
+  const history = await admin.audit({ category: "identity" });
+  assert.deepEqual(
+    history.items.map((item) => item.action),
+    ["Client credential rotated", "Client credential issued"],
+  );
+  assert.equal(JSON.stringify(history).includes(replacement), false);
+  await fixtures.query('UPDATE "Projects" SET "userId"=$1 WHERE id=$2', [
+    "other",
+    scope.projectId,
+  ]);
+  assert.deepEqual((await admin.audit({})).items, []);
+  assert.deepEqual((await owner("other", ["admin"]).admin.audit({})).items, []);
 });
 
 test("foreign callback state cannot modify another owner's connection", async () => {
@@ -2170,6 +2184,21 @@ test("provisioning policy needs the verified pool operator and a current revisio
   assert.equal(saved?.enabled, true);
   assert.equal(saved?.costPaise, 1250);
   assert.equal(saved?.budgetPaise, 5000);
+
+  const filter = { category: "policy" } as const;
+  await assert.rejects(owner("pool-owner").admin.audit(filter), {
+    code: "FORBIDDEN",
+  });
+  const history = await operator().audit(filter);
+  assert.deepEqual(
+    history.items.map(({ actor, action, resourceId }) => ({
+      actor,
+      action,
+      resourceId,
+    })),
+    [{ actor: "Operator", action: "Provisioning enabled", resourceId: id }],
+  );
+  assert.deepEqual((await other.audit(filter)).items, []);
 });
 
 test("worker retirement requires a recently verified administrator and refuses browser-supplied evidence", async () => {
@@ -2416,6 +2445,19 @@ test("revocation fences a delayed preflight and removes capacity before its repl
   const revoked = await read();
   assert.equal(revoked.status, "Revoked");
   assert.equal(revoked.capacity, null);
+  const history = await operator().audit({ category: "identity" });
+  assert.deepEqual(
+    history.items.map((item) => [item.action, item.actor]),
+    [
+      ["Node identity revoked", "Operator"],
+      ["Node enrolled", "Operator"],
+    ],
+  );
+  assert.equal(JSON.stringify(history).includes(node.publicKey), false);
+  assert.deepEqual(
+    (await owner("foreign-node", ["admin"]).admin.audit({})).items,
+    [],
+  );
   for (const action of ["enroll", "check"] as const) {
     await assert.rejects(
       operator().manageNode({ id, revision: revoked.revision, action }),
@@ -2579,6 +2621,14 @@ test("a failed receipt write leaves one unknown operation across concurrent call
   assert.equal(runtime.last.state, "unknown");
   assert.equal(runtime.last.finishedAt, null);
   assert.equal(runtime.last.revision, 1);
+  const commands = async () =>
+    (await operator().audit({ category: "command" })).items;
+  const pending = await commands();
+  assert.deepEqual(
+    pending.map((item) => item.action),
+    ["Runtime inspection requested"],
+  );
+  assert.equal(JSON.stringify(pending).includes(runtimeId), false);
   await fixtures.query(
     'ALTER TABLE "NodeOperations" DROP CONSTRAINT fail_receipt',
   );
@@ -2593,10 +2643,205 @@ test("a failed receipt write leaves one unknown operation across concurrent call
   assert.ok(rechecked?.last?.finishedAt);
   // An unrelated response from this fixture is never a runtime receipt.
   assert.equal(rechecked.last.state, "unknown");
+  assert.deepEqual(
+    (await commands()).map((item) => item.action),
+    [
+      "Runtime result unconfirmed",
+      "Runtime inspection requested",
+      "Runtime inspection requested",
+    ],
+  );
   await fixtures.query('UPDATE "Apps" SET "desiredGeneration"=1 WHERE id=490');
   assert.deepEqual(await operator().runtimes(), []);
   await assert.rejects(
     operator().operate({ ...input, previous: rechecked.last.id }),
     { code: "PRECONDITION_FAILED" },
   );
+});
+
+test("audit pages recheck scope, bound identical timestamps and expire after 365 days", async () => {
+  const auditor = owner("audit-reader", ["admin"]).admin;
+  const other = owner("audit-neighbor", ["admin"]).admin;
+  await fixtures.query(`
+    INSERT INTO "SecurityAudit" ("principalId", category, actor, action, "createdAt")
+      SELECT 'audit-reader','identity','Owner','Signed in',statement_timestamp()-interval '8760 hours' FROM generate_series(1,251);
+    INSERT INTO "SecurityAudit" ("principalId", category, actor, action, "createdAt")
+      SELECT 'audit-reader','identity','Owner','Session revoked',statement_timestamp()-interval '8759 hours' FROM generate_series(1,11);
+    INSERT INTO "SecurityAudit" ("principalId", category, actor, action)
+      SELECT 'audit-neighbor','identity','Owner','Signed in' FROM generate_series(1,20);
+  `);
+  const first = await auditor.audit({});
+  assert.deepEqual((await auditor.audit({ days: 30 })).items, []);
+  assert.equal((await other.audit({ days: 1 })).items.length, 10);
+  await assert.rejects(auditor.audit({ days: 999 as 30 }), {
+    code: "BAD_REQUEST",
+  });
+  assert.equal(first.items.length, 10);
+  assert.equal(first.older, true);
+  const before = first.items.at(-1)!.id;
+  const second = await auditor.audit({ before });
+  assert.equal(second.older, false);
+  assert.equal(second.items.length, 1);
+  assert.equal(second.items[0]?.action, "Session revoked");
+  assert.ok(!first.items.some((item) => item.id === second.items[0]?.id));
+  assert.deepEqual(await other.audit({ before }), { items: [], older: false });
+  assert.deepEqual(await auditor.audit({ before, category: "policy" }), {
+    items: [],
+    older: false,
+  });
+  await assert.rejects(
+    auditor.audit({ ...{ ownerId: "audit-neighbor" }, category: "identity" }),
+    { code: "BAD_REQUEST" },
+  );
+  await assert.rejects(auditor.audit({ before: "invalid" }), {
+    code: "BAD_REQUEST",
+  });
+  await assert.rejects(
+    fixtures.query('DELETE FROM "SecurityAudit" WHERE id=$1', [before]),
+  );
+  await assert.rejects(
+    fixtures.query('UPDATE "SecurityAudit" SET actor=actor WHERE id=$1', [
+      before,
+    ]),
+  );
+  const { pruneSecurityAudit } = await import("../src/services/security-audit");
+  const counts = await Promise.all([
+    Effect.runPromise(pruneSecurityAudit()),
+    Effect.runPromise(pruneSecurityAudit()),
+  ]);
+  assert.ok(counts.every((count) => count <= 250));
+  assert.equal(counts[0]! + counts[1]!, 251);
+  assert.equal(await Effect.runPromise(pruneSecurityAudit()), 0);
+  assert.deepEqual(await auditor.audit({ before }), second);
+});
+
+test("snapshot audit follows the transaction, including a worker failure and a replay", async () => {
+  const { database } = await import("@repo/database");
+  const { requestBackup } = await import("../src/services/postgres-backups");
+  await fixtures.query(
+    `INSERT INTO "UserAccounts" ("ownerId",plan) VALUES ('snapshot-audit','Free')`,
+  );
+  const {
+    rows: [source],
+  } = await fixtures.query<import("../src/services/postgres-backups").Source>(`
+    WITH project AS (
+      INSERT INTO "Projects" (name,"userId","createdBy")
+      VALUES ('Snapshot','snapshot-audit','snapshot-audit') RETURNING *
+    ), service AS (
+      INSERT INTO "ProjectServices" ("projectId",kind,name,"createdBy")
+      SELECT id,'database','Private data',"userId" FROM project RETURNING id
+    )
+    INSERT INTO "ResourceStarts" ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan)
+    SELECT p."userId",gen_random_uuid(),p.id,p."productionEnvironmentId",s.id,'database','{}','released',now(),'Free'
+    FROM project p, service s
+    RETURNING "ownerId","requestId","projectId","environmentId","serviceId",gen_random_uuid() as "executionId",gen_random_uuid() as "volumeId"
+  `);
+  assert.ok(source);
+  const admin = owner(source.ownerId, ["admin"]).admin;
+  const input = {
+    action: "snapshot",
+    submissionId: crypto.randomUUID(),
+  } as const;
+  const submit = () =>
+    database.transaction((tx) => requestBackup(tx, source, "Free", input));
+  await assert.rejects(
+    database.transaction(async (tx) => {
+      await requestBackup(tx, source, "Free", input);
+      throw new Error("Interrupted commit");
+    }),
+    /Interrupted commit/,
+  );
+  assert.deepEqual((await admin.audit({})).items, []);
+  const claim = await submit();
+  assert.equal((await submit()).id, claim.id);
+  await fixtures.query(
+    `UPDATE "PostgresBackups" SET state='failed',failure='archive' WHERE id=$1`,
+    [claim.id],
+  );
+  const events = await admin.audit({ category: "backup" });
+  assert.deepEqual(
+    events.items.map(({ actor, action }) => [actor, action]),
+    [
+      ["Backup worker", "Backup failed"],
+      ["Owner", "Snapshot requested"],
+    ],
+  );
+  assert.equal(JSON.stringify(events).includes(source.volumeId), false);
+  assert.equal((await admin.health()).backup, claim.id);
+  assert.equal(
+    (await owner("foreign-auditor", ["admin"]).admin.health()).backup,
+    null,
+  );
+  await fixtures.query(
+    `UPDATE "ProjectServices" SET "createdBy"='foreign-auditor' WHERE id=$1`,
+    [source.serviceId],
+  );
+  assert.equal((await admin.health()).backup, null);
+  assert.deepEqual((await admin.audit({ category: "backup" })).items, []);
+});
+
+test("health follows current allowance and undelivered notices without exposing another account", async () => {
+  const id = "notice-health";
+  const viewer = owner(id, ["admin"]);
+  const foreign = owner("audit-no-notices", ["admin"]);
+  await assert.rejects(owner(id).admin.health(), { code: "FORBIDDEN" });
+  await viewer.account.plan();
+  await fixtures.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs" WHERE "ownerId"=$1`,
+    [id],
+  );
+  const failed = await fixtures.query(
+    `UPDATE "OwnerNotices" SET status='failed',"dueAt"=null WHERE "ownerId"=$1 RETURNING id`,
+    [id],
+  );
+  assert.equal(failed.rowCount, 1);
+  const degraded = await viewer.admin.health();
+  assert.equal(degraded.quota, true);
+  assert.equal(degraded.notification, failed.rows[0].id);
+  assert.equal((await foreign.admin.health()).quota, false);
+  assert.equal((await foreign.admin.health()).notification, null);
+  await fixtures.query(
+    `INSERT INTO "ComputeExtensions" ("purchaseId","ownerId","monthStart","catalogVersion","carryForwardMonths","expiresOn","grantedMilliCuMs")
+    SELECT gen_random_uuid(),"ownerId","monthStart","catalogVersion",0,"monthStart"+interval '1 month',3600000000
+    FROM "MonthlyComputeGrants" WHERE "ownerId"=$1`,
+    [id],
+  );
+  assert.equal((await viewer.admin.health()).quota, false);
+  assert.equal((await viewer.admin.health()).notification, failed.rows[0].id);
+});
+
+test("the audit store refuses free-form diagnostics and a failed receipt blocks policy changes", async () => {
+  const id = crypto.randomUUID();
+  const admin = owner("strict-audit", ["admin"], true).admin;
+  await assert.rejects(
+    fixtures.query(`INSERT INTO "SecurityAudit" ("principalId", category, actor, action)
+    VALUES ('strict-audit','policy','Operator','Unrestricted customer text')`),
+  );
+  await fixtures.query(
+    `INSERT INTO "ProvisioningPools" (id, "operatorId", name, "costPaise")
+    VALUES ($1, 'strict-audit', 'Review', 0)`,
+    [id],
+  );
+  await fixtures.query(
+    `ALTER TABLE "SecurityAudit" ADD CONSTRAINT interrupt_policy CHECK ("principalId"<>'strict-audit') NOT VALID`,
+  );
+  try {
+    await assert.rejects(
+      admin.savePool({
+        id,
+        revision: 0,
+        enabled: true,
+        maxNodes: 2,
+        budgetPaise: 0,
+        costApproved: false,
+      }),
+      { code: "PRECONDITION_FAILED" },
+    );
+  } finally {
+    await fixtures.query(
+      `ALTER TABLE "SecurityAudit" DROP CONSTRAINT interrupt_policy`,
+    );
+  }
+  assert.equal((await admin.provisioningPools())[0]?.revision, 0);
+  assert.deepEqual((await admin.audit({})).items, []);
 });

@@ -11,6 +11,8 @@ import {
 import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
+import { AuditSearch, auditHistory } from "@/services/security-audit";
+import { operationalHealth } from "@/services/operational-health";
 import { hasVerification } from "@/services/admin-verification";
 import { RegistryCleaner } from "@/services/registry-cleaner";
 import { listPools, savePool, PoolEdit } from "@/services/provisioning";
@@ -55,6 +57,18 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  health: adminProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(operationalHealth(ctx.userInfo.user.id), { signal }),
+  ),
+  audit: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(AuditSearch, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .query(({ ctx, input, signal }) =>
+      Effect.runPromise(auditHistory(ctx.userInfo.user.id, input), { signal }),
+    ),
   retireWorker: adminProcedure
     .input(
       Schema.toStandardSchemaV1(RetirementSelection, {

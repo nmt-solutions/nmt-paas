@@ -5,6 +5,7 @@ import {
   PostgresBackups as backups,
   PostgresHistory as history,
   PostgresWal as wal,
+  SecurityAudit,
 } from "@repo/database/schema";
 import settings from "../config/postgres-backups.json";
 import type { DatabaseScope } from "./postgres";
@@ -54,6 +55,16 @@ export async function configureHistory(
   } else {
     await tx.insert(history).values({ ...volumeScope(source), ...change });
   }
+  await tx.insert(SecurityAudit).values({
+    principalId: source.ownerId,
+    projectId: source.projectId,
+    environmentId: source.environmentId,
+    serviceId: source.serviceId,
+    actor: "Owner",
+    category: "policy",
+    action: "Recovery window updated",
+    revision: change.version,
+  });
   return change;
 }
 
@@ -387,6 +398,16 @@ export async function requestBackup(
       .update(backups)
       .set({ state: "checking" })
       .where(and(owned, eq(backups.id, point.id)));
+    await tx.insert(SecurityAudit).values({
+      principalId: source.ownerId,
+      projectId: source.projectId,
+      environmentId: source.environmentId,
+      serviceId: source.serviceId,
+      subjectId: point.id,
+      category: "backup",
+      actor: "Owner",
+      action: "Backup check requested",
+    });
     return { id: point.id };
   }
   const prior = await backupSubmission(tx, source.ownerId, input.submissionId);
