@@ -438,7 +438,12 @@ async function checkCapacity(
       ),
     );
   if (!clock) throw new DefinitionUnavailable();
-  const terms = planTerms(request.plan);
+  // Recheck aggregate headroom against the locked current plan. Keep the
+  // original physical allocation (including cache and image bytes) pinned.
+  const accountPlan = request.execution
+    ? (await lockAccountPlan(tx, request.ownerId)).plan
+    : request.plan;
+  const terms = planTerms(accountPlan);
   const grant = await lockGrant(
     tx,
     request.ownerId,
@@ -456,7 +461,8 @@ async function checkCapacity(
     resize && resize.milliCu > request.hardware.milliCu
       ? { ...request, hardware: resize }
       : request;
-  if (!accountFits(heldByOwner, largest)) return "account" as const;
+  if (!accountFits(heldByOwner, { ...largest, plan: accountPlan }))
+    return "account" as const;
   // Only new disks require additional usable capacity. A downgrade must
   // not prevent renewing a sibling's lease or remounting its retained data.
   const newAllocation =

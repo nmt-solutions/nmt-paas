@@ -572,6 +572,50 @@ async function startGuest(
   };
 }
 
+test("a funded upgrade renews an active task without repeating its assignment or changing its deadline", async (t) => {
+  const node = await machine(t);
+  const task = await startGuest(node, undefined);
+  const { ownerId } = task.job;
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputeUpgrade } =
+    await import("../src/services/compute-purchases");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const before = await Effect.runPromise(accountPlan(ownerId));
+  await Effect.runPromise(
+    applyVerifiedComputeUpgrade({
+      ownerId,
+      monthStart: before.monthStart,
+      plan: "Starter",
+      includedMilliCuMs: 1100 * 3600000000,
+    }),
+  );
+  await Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  assert.equal((await task.status()).status, "running");
+
+  // Reach renewal with recent liveness. The broker returns the result on
+  // that lease, using the only ticket issued at the start of this attempt.
+  const sweep = () => Effect.runPromise(reconcileExecutions());
+  await delay(16000);
+  await sweep();
+  await delay(14100);
+  node.output = "42";
+  await Promise.all([sweep(), sweep()]);
+  await assert.rejects(task.report("99"));
+  await sweep();
+  await task.dispatch();
+  const done = await task.status();
+  assert.equal(done.status, "succeeded");
+  assert.equal(done.attempts.length, 1);
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 0);
+  const stopped = JSON.parse(node.lastStop!.report).scope;
+  assert.equal(stopped.executionId, task.command.executionId);
+  assert.equal(stopped.expiresAt, task.command.expiresAt);
+  assert.ok(stopped.leaseExpiresAt >= task.command.leaseExpiresAt + 30000);
+  assert.equal(stopped.logBytes, task.command.logBytes);
+});
+
 test("exhaustion fences active tasks and holds only declared safe retries after cleanup", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);

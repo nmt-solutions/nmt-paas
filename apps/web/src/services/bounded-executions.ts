@@ -77,6 +77,7 @@ import {
   type SizeChoice,
 } from "./postgres-sizing";
 import { catalog, planTerms, postgresIdlePolicy } from "./platform-catalog";
+import { coversIssuedPlan } from "./plan-terms";
 import {
   observeProduction,
   overlapMs,
@@ -1051,6 +1052,8 @@ function stoppingForReset(request: Start, input: Operation, now: number) {
 
 function incompatibleSize(request: Start, plan: string) {
   if (plan === request.plan) return false;
+  if (request.execution?.taskGrant)
+    return !coversIssuedPlan(plan, request.plan);
   const terms = planTerms(plan);
   if (request.workload === "database") {
     const range = request.execution?.postgresRange;
@@ -1473,7 +1476,8 @@ async function claim(
     } else if (
       action === "heartbeat" &&
       previous.taskGrant &&
-      (account.plan !== request.plan || !(await canContinueTask(tx, request)))
+      (!coversIssuedPlan(account.plan, request.plan) ||
+        !(await canContinueTask(tx, request)))
     ) {
       action = "stop";
     }
@@ -1623,7 +1627,7 @@ async function claim(
       execution.state = "running";
       if (renew) {
         if (
-          account.plan !== request.plan ||
+          !coversIssuedPlan(account.plan, request.plan) ||
           (previous.postgres && !admittedEngine(approval, previous.postgres)) ||
           (request.release && !releasesEnabled)
         )
@@ -1864,7 +1868,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
             node,
           );
           if (
-            account.plan !== request.plan ||
+            !coversIssuedPlan(account.plan, request.plan) ||
             !admittedEngine(approval, run.postgres) ||
             !sizes.length
           )
@@ -1910,7 +1914,8 @@ const deliver = Effect.fn("deliverExecution")(function* (
       }
       if (observed.production === "checking" && result.stage === "ready") {
         try {
-          if (request.plan !== account.plan) throw new SizeUnavailable();
+          if (!coversIssuedPlan(account.plan, request.plan))
+            throw new SizeUnavailable();
           await validateRelease(tx, request, service);
           guard = await verifyBudget(tx, request, evidence);
         } catch (cause) {
@@ -2859,7 +2864,7 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
       and (${starts.execution}->>'taskGraceUntil' is not null
         or ${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
         or ${heartbeatAge} >= ${renewalMs}::bigint or ${!tasksEnabled}
-        or not exists(select 1 from "UserAccounts" where "UserAccounts"."ownerId"=${starts.ownerId} and ${effectivePlan}=${starts.plan}))`;
+        or ${currentPlan} is null)`;
   const drainStop = sql<boolean>`${nodes.drainingAt} is not null
     and ${starts.execution}->>'stopRequested' is distinct from 'true'`;
   const due = yield* Effect.tryPromise({

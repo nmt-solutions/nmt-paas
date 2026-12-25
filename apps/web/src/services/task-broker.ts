@@ -26,6 +26,7 @@ import { lockAccountPlan } from "./account";
 import { verifyBudget } from "./bounded-executions";
 import { matchesAssignment } from "./execution-identity";
 import { catalog } from "./platform-catalog";
+import { coversIssuedPlan } from "./plan-terms";
 import { ProjectUnavailable } from "./project-definitions";
 import { RuntimeEvidence } from "./service-hardware";
 import {
@@ -104,7 +105,7 @@ export async function authorizeTaskGuest(
     !pin ||
     !run?.payload ||
     !request ||
-    request.plan !== plan ||
+    !coversIssuedPlan(plan, request.plan) ||
     pin.releaseId !== command.release.id ||
     pin.image !== command.release.image ||
     !isDeepStrictEqual(
@@ -157,8 +158,8 @@ export async function authorizeTaskGuest(
     pin,
     run,
     attempt,
-    logRate: terms.maxLogBytesPerSecondPerExecution,
-    logBytes: terms.maxLogBytesPerExecution,
+    logRate: command.logRate,
+    logBytes: command.logBytes,
     maxCheckpointBytes: Math.min(
       pin.maxCheckpointBytes,
       terms.maxCheckpointBytes,

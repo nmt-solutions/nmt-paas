@@ -20,6 +20,7 @@ import { lockProject } from "../project-definitions";
 import { matchesAssignment, releasePayload } from "../execution-identity";
 import { validateRelease } from "../source-releases";
 import { buildInputs } from "../scoped-secrets";
+import { coversIssuedPlan } from "../plan-terms";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type Provenance = NonNullable<SourceRelease["provenance"]>;
@@ -141,7 +142,8 @@ export async function currentBuild(
           .from(UserAccounts)
           .where(eq(UserAccounts.ownerId, target.ownerId))
           .for("share");
-        if (account?.plan !== row.plan) throw denied();
+        if (!account || !coversIssuedPlan(account.plan, row.plan))
+          throw denied();
       }
       const actual = await buildInputs(tx, target);
       if (!isDeepStrictEqual(actual, release.buildInputs)) throw denied();

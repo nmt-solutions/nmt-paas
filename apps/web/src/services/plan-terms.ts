@@ -26,6 +26,14 @@ export const minimumScheduleMinutes = Math.ceil(
 export const planNames = ["Free", "Starter", "Pro"] as const;
 const planName = Schema.decodeUnknownSync(Schema.Literals(planNames));
 
+// The pinned catalog orders tiers by increasing entitlement. An in-flight
+// operation keeps its original, narrower limits even after an upgrade.
+export function coversIssuedPlan(current: string, issued: string) {
+  return (
+    planNames.indexOf(planName(current)) >= planNames.indexOf(planName(issued))
+  );
+}
+
 export function planTerms(name: string) {
   const plans = {
     Free: catalog.plans.free,
