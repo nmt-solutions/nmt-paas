@@ -33,7 +33,7 @@ const batches = {
   "console-restore": { "console/control-recovery": 1 },
   "writer-restore": { "postgres/control-recovery": 1 },
   onboarding: { "postgres/first-customer": 1 },
-  account: { "console/account": 9, "console/account-quotes": 1 },
+  account: { "console/account": 10, "console/account-quotes": 1 },
   versions: { "console/job-releases": 1 },
   "existing-capacity": {
     "console/existing-host": 1,

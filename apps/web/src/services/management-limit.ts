@@ -5,6 +5,7 @@ import { database, type Transaction } from "@repo/database";
 import { effectivePlan } from "@repo/database/access-layer/effective-plan";
 import { eq, sql } from "@repo/database/drizzle-orm";
 import { UserAccounts } from "@repo/database/schema";
+import { currentMonth, lockGrant } from "./account";
 import { planTerms } from "./plan-terms";
 
 const timestamps = Schema.decodeUnknownSync(Schema.Array(Schema.Int));
@@ -13,11 +14,18 @@ const timestamps = Schema.decodeUnknownSync(Schema.Array(Schema.Int));
 // and replicas serialize on the same account, regardless of project.
 export async function reserveManagement(tx: Transaction, ownerId: string) {
   const owner = eq(UserAccounts.ownerId, ownerId);
-  // Sign-in can succeed before the account bootstrap finishes.
-  await tx
+  // A session can survive a failed first grant. If this request creates
+  // the account, its initial allowance must commit or roll back with it.
+  const [created] = await tx
     .insert(UserAccounts)
     .values({ ownerId, plan: "Free" })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ ownerId: UserAccounts.ownerId });
+  if (created) {
+    const month = await currentMonth(tx, ownerId);
+    await lockGrant(tx, ownerId, month, planTerms("Free").monthlyCuHours);
+  }
+
   const [account] = await tx
     .select({ window: UserAccounts.managementWindow })
     .from(UserAccounts)

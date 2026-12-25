@@ -144,9 +144,51 @@ and read nine through the same backend execution. The Jobs form returned
 synthetic application traffic. An automatic customer backend trigger and
 real workload hosting remain unverified.
 
-The targeted Chromium runs used one worker. Root lint and type commands
-both failed starting Turbo with `spawn UNKNOWN`. The equivalent workspace
-scripts passed with `--workspaces --if-present`. Windows Application Control
-still limits Go execution. Independent assessment under #121 and host
-onboarding under #122 remain outstanding. P14 stays deferred and P18 stays
-quarantined.
+In the implementation worktree both root checks failed starting Turbo
+with `spawn UNKNOWN`. The individual workspace scripts passed. On the
+integration branch both root commands passed without cached results.
+
+## Integration follow-up on 26 December 2026
+
+The full Account checks exposed an interaction between sign-in and the new
+request limit. When the initial compute grant failed, the next authenticated
+read could persist an empty Free account. The limiter now commits the first
+grant and account together if it wins account creation. The failed-grant
+test checked rollback and a successful retry through **Try again**.
+
+An Account run excluding the new limit check still passed with ten cases.
+The release configuration now requires ten cases from `console/account`
+and one from `console/account-quotes`. Discovery lists 92 tests in 33
+files. Filtering out the management window now reports a missing case.
+
+Use the [local runner setup](release-verification.md#run-the-local-journeys).
+Run these batches separately with one worker and the required reporter.
+
+```powershell
+npm run test:release --workspace web -- --project=account
+npm run test:release --workspace web -- --project=usage
+npm run test:release --workspace web -- --project=onboarding
+npm run test:release --workspace web -- --project=workers
+npm run test:release --workspace web -- --project=recovery
+npm run test:runtime-logs --workspace web
+node --test apps/web/tests/release-runner.test.mjs
+npm run lint -- --force --concurrency=2
+npm run check-types -- --force --concurrency=2
+```
+
+All 19 Chromium cases passed in these batches without retries. The checkpoint
+and point-in-time restore checks passed with their original timeouts. The
+earlier intermittent failures in those two checks remain unexplained.
+
+The 137 supporting checks
+include 60 authorization, 14 image cleanup and broker, 19 secret custody,
+15 task submission, nine resource start, seven task execution, nine runtime
+log, three private API and one release reporter case. The first six groups
+used fresh schemas on disposable loopback PostgreSQL. These counts overlap
+earlier runs.
+
+Go vet passed for Windows and Linux amd64. The Linux tests compiled.
+Windows Application Control still limits execution. The reviewed Linux
+provisioner and private transport are missing. Real attachments, verified
+guest secret delivery, backups and the independent #121 and approved-host
+#122 checks remain outstanding. P14 stays deferred and P18 stays quarantined.
