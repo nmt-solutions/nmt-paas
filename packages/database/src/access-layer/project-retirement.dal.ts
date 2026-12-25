@@ -60,11 +60,9 @@ export function deactivateOwnedProject(projectId: number, userId: string) {
 }
 
 export function deactivateProject(projectId: number, userId: string) {
-  return withLifecycleSession((connection) =>
+  return withLifecycleSession((connection, lock) =>
     Effect.gen(function* () {
-      yield* lifecycleQuery(() =>
-        connection.query("SELECT pg_advisory_lock(2222, $1)", [projectId]),
-      );
+      yield* lock("project", projectId);
       const { rows: lockedApps } = yield* lifecycleQuery(() =>
         connection.query<{ id: number }>(
           `SELECT a.id FROM "Apps" a JOIN "Projects" p ON p.id = a."projectId"
@@ -74,9 +72,7 @@ export function deactivateProject(projectId: number, userId: string) {
         ),
       );
       for (const app of lockedApps) {
-        yield* lifecycleQuery(() =>
-          connection.query("SELECT pg_advisory_lock(2121, $1)", [app.id]),
-        );
+        yield* lock("app", app.id);
       }
 
       return yield* Effect.tryPromise({

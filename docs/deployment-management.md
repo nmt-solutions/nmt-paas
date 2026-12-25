@@ -22,6 +22,19 @@
 | App, project and service retirement           | Visibility commits before any host call. A fenced dedicated PostgreSQL session serializes app work, or takes the project lock and ascending child locks for the visibility commit. Each child then runs independently. Pending outcomes survive cancellation. Service retirement keeps the original execution and cleanup identities through lost replies.                                        |
 | Compatible Express API                        | Signed POST and stream handlers stop on response close. Runtime inspection and removal use immutable IDs. The process owns the BullMQ producer, drains in-flight requests on shutdown and closes its Redis connection. The Go protocol, activation and hardware gates are unchanged.                                                                                                              |
 
+## Cancelling a lock wait
+
+PostgreSQL can keep waiting on a busy app after the browser disconnects. A
+project retirement can also hold locks on earlier apps during that wait.
+The lifecycle session uses a second verified connection on interruption to
+cancel its own advisory wait before closing. It matches the database, role,
+process ID and exact session start time. Normal operations still wait in
+PostgreSQL's lock queue. No extra administrator credentials are required.
+
+The dispatch suite holds one app busy through cancellation. It checks that
+the cancelled request leaves no queued deployment and that a sibling app
+can redeploy before the busy app becomes available.
+
 ## Surviving adapters
 
 The app metadata query also returns `logsExpired` using the database statement

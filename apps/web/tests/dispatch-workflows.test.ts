@@ -955,6 +955,120 @@ test(
   },
 );
 
+async function waitForAppWaiters(appId: number, count: number) {
+  await until(
+    async () => {
+      const locks = await fixtures.query(
+        "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 2121 AND objid = $1 AND NOT granted",
+        [appId],
+      );
+      return locks.rows.length === count;
+    },
+    `Expected ${count} requests waiting for app ${appId}`,
+    2_000,
+  );
+}
+
+test(
+  "cancelling a redeploy waiting for the app releases its database wait without a new generation",
+  { timeout: 15_000 },
+  async () => {
+    const userId = "waiting-redeploy-owner";
+    const caller = await owner(userId);
+    hostMode = "available";
+    const first = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const { appId } = first;
+    const controller = new AbortController();
+    const submitting = appRouter.createCaller(
+      { userInfo: userInfos.get(userId)! },
+      { signal: controller.signal },
+    );
+    const submissionId = randomUUID();
+    const before = hostRequests;
+    // Hold the same turn as an in-flight runtime operation. A disconnected
+    // caller must leave the wait queue even while that operation is busy.
+    await fixtures.query("SELECT pg_advisory_lock(2121, $1)", [appId]);
+    const cancelled = assert.rejects(
+      submitting.app.redeploy({ appId, submissionId }),
+    );
+    try {
+      await waitForAppWaiters(appId, 1);
+      controller.abort();
+      await cancelled;
+      await waitForAppWaiters(appId, 0);
+    } finally {
+      controller.abort();
+      await fixtures.query("SELECT pg_advisory_unlock(2121, $1)", [appId]);
+      await cancelled;
+    }
+
+    assert.equal(await caller.deployment.submission({ submissionId }), null);
+    assert.equal(hostRequests, before);
+    const retry = await caller.app.redeploy({ appId, submissionId });
+    assert.equal(retry.generation, first.generation + 1);
+    assert.equal(retry.dispatchState, "dispatched");
+  },
+);
+
+test(
+  "cancelling project retirement while waiting for one app lets its sibling redeploy",
+  { timeout: 15_000 },
+  async () => {
+    const userId = "cancel-project-owner";
+    const caller = await owner(userId);
+    hostMode = "available";
+    const first = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const second = await caller.deployment.deploy({
+      ...input,
+      repoId: 12347,
+      repo: "backend",
+      submissionId: randomUUID(),
+    });
+    await fixtures.query(`UPDATE "Apps" SET "projectId" = $1 WHERE id = $2`, [
+      first.projectId,
+      second.appId,
+    ]);
+
+    const controller = new AbortController();
+    const retiring = appRouter.createCaller(
+      { userInfo: userInfos.get(userId)! },
+      { signal: controller.signal },
+    );
+    await fixtures.query("SELECT pg_advisory_lock(2121, $1)", [second.appId]);
+    const cancelled = assert.rejects(
+      retiring.project.deleteProject({ projectId: first.projectId }),
+    );
+    let sibling: ReturnType<typeof caller.app.redeploy> | undefined;
+    try {
+      await waitForAppWaiters(second.appId, 1);
+      sibling = caller.app.redeploy({
+        appId: first.appId,
+        submissionId: randomUUID(),
+      });
+      await waitForAppWaiters(first.appId, 1);
+      controller.abort();
+      await cancelled;
+      await waitForAppWaiters(second.appId, 0);
+      await waitForAppWaiters(first.appId, 0);
+      assert.equal((await sibling).dispatchState, "dispatched");
+      const active = await caller.app.get({ appId: second.appId });
+      assert.equal(active.resourceStatus, "active");
+    } finally {
+      controller.abort();
+      await fixtures.query("SELECT pg_advisory_unlock(2121, $1)", [
+        second.appId,
+      ]);
+      await Promise.allSettled([cancelled, sibling]);
+    }
+  },
+);
+
 test(
   "cancelling redeploy during handoff closes the request and preserves its generation for retry",
   { timeout: 25000 },
