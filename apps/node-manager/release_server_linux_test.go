@@ -64,6 +64,12 @@ func TestBrokerRequiresLiveJournalAndPinnedProvisioner(t *testing.T) {
 	if exchange("prepare") != nil {
 		t.Fatal("reviewed build not prepared")
 	}
+	if _, err := os.Stat(filepath.Join(base, cmd.ExecutionID+".handoff")); err != nil {
+		t.Fatal("missing durable handoff")
+	}
+	if exchange("prepare") == nil {
+		t.Fatal("replayed handoff")
+	}
 	if err := os.WriteFile(filepath.Join(base, cmd.ExecutionID+".done"), []byte("stopped"), 0600); err != nil {
 		t.Fatal(err)
 	}

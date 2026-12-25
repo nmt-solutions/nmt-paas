@@ -7,12 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"golang.org/x/sys/unix"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func guestConsumer(cmd executionCommand) string {
@@ -92,6 +93,14 @@ func brokerExchange(conn *net.UnixConn, manager, provisioner releaseBroker, base
 	var request brokerRequest
 	if err != nil || !strictJSON(bytes.NewReader(line), &request) || !brokerAuthority(base, request, approved) {
 		return
+	}
+	// Persist before sending any request that can deliver inputs. After a
+	// lost reply the manager may observe or detach, never repeat preparation.
+	if request.Action == "prepare" {
+		claim := filepath.Join(base, request.Scope.ExecutionID+".handoff")
+		if durableFile(claim, []byte(request.Scope.OperationID)) != nil {
+			return
+		}
 	}
 	reply, err := provisioner.call(ctx, request.Action, request.Scope)
 	if err != nil || !brokerAuthority(base, request, approved) {
