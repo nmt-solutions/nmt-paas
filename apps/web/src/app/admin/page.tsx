@@ -1,6 +1,7 @@
 import { DisposableTargets } from "./disposable-targets";
 import { TestRuntimes } from "./test-runtimes";
 import { WorkloadNodes } from "./workload-nodes";
+import { Provisioning } from "./provisioning";
 import { ExecutionRecovery } from "./execution-recovery";
 import { ImageCleanup } from "./image-cleanup";
 
@@ -10,6 +11,7 @@ export default function AdminPage() {
       <ExecutionRecovery />
       <ImageCleanup />
       <WorkloadNodes />
+      <Provisioning />
       <TestRuntimes />
       <DisposableTargets />
     </div>

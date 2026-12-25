@@ -135,6 +135,7 @@ type ConsoleWorker = {
     | "retirement"
     | "bindings"
     | "domains"
+    | "provisioning"
     | "capacity";
 };
 
@@ -172,7 +173,8 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "postgresRestoreFailure" ||
         suite === "postgresRestoreTime" ||
         upgrade;
-      const integrations = postgresSuite
+      const capacitySuite = postgresSuite || suite === "provisioning";
+      const integrations = capacitySuite
         ? "capacity"
         : suite === "images" ||
             suite === "apply" ||
@@ -300,6 +302,14 @@ export const test = base.extend<object, ConsoleWorker>({
         ) {
           const { fixtureEvidence } = await import("../hardware-evidence");
           const review = fixtureEvidence();
+          if (journey === "provisioning") {
+            const frontend = review.profiles[0]!;
+            for (const digit of "23456") {
+              const candidate = structuredClone(frontend);
+              candidate.measurements.hostId = digit.repeat(64);
+              review.profiles.push(candidate);
+            }
+          }
           if (suite === "postgresResize") {
             const minimum = review.profiles.find(
               (p) => p.profileId === "pg-0.25",

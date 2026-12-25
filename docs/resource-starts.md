@@ -36,6 +36,10 @@ execution, deployment, task submission, lease or usage charge in this step.
   restart. The open dialog refreshes every 2.5 seconds. After 900 seconds a
   waiting request expires. A locked, expired request is skipped until the
   next pass so other owners can proceed. Request a fresh start to try again.
+- **Additional capacity requested** means an eligible host wait has a
+  [machine plan](provisioning-policy.md). The original deadline still
+  applies. No new hardware is available until it independently passes
+  enrollment, preflight and placement checks.
 - Exhausted owners can inspect **View allowance**. A lost size entitlement
   requires a new eligible selection. If measurements are withdrawn while a
   start waits, the request is rejected. Restoring evidence requires a new

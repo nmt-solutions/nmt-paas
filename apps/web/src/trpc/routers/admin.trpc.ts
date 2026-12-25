@@ -12,6 +12,7 @@ import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
 import { RegistryCleaner } from "@/services/registry-cleaner";
+import { listPools, savePool, PoolEdit } from "@/services/provisioning";
 import {
   imageCleanup,
   removeImage,
@@ -48,6 +49,29 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  savePool: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(PoolEdit, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        savePool(ctx.userInfo.user.id, input).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "Reload and check the pool limits.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
+  provisioningPools: adminProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(listPools(ctx.userInfo.user.id), { signal }),
+  ),
   removeImage: adminProcedure
     .input(
       Schema.toStandardSchemaV1(CleanupSelection, {

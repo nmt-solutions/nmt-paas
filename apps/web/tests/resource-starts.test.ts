@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   mkdtemp,
@@ -125,6 +126,246 @@ async function fixture() {
     retry: () => run(retryWaitingStarts()),
   };
 }
+
+async function provisioningFixture(costPaise = 1250) {
+  const setup = await fixture();
+  // None of these independently measured hosts has enrolled yet.
+  const id = randomUUID();
+  const operatorId = randomUUID();
+  const candidates = Array.from({ length: 6 }, () =>
+    randomBytes(32).toString("hex"),
+  );
+  await db.query(
+    `INSERT INTO "ProvisioningPools" (id, "operatorId",name,"costPaise")
+     VALUES ($1,$2,'North',$3)`,
+    [id, operatorId, costPaise],
+  );
+  const profile = setup.evidence.profiles[0]!;
+  setup.evidence.profiles = [];
+  for (const hostId of candidates) {
+    const copy = structuredClone(profile);
+    copy.measurements.hostId = hostId;
+    setup.evidence.profiles.push(copy);
+    await db.query(
+      `INSERT INTO "PoolMachines" ("poolId","hostId","bundleDigest",quarantined)
+       VALUES ($1,$2,repeat('3',64),false)`,
+      [id, hostId],
+    );
+  }
+  const { savePool, listPools, provisioningHandoff } =
+    await import("../src/services/provisioning");
+  const edit = {
+    id,
+    revision: 0,
+    enabled: true,
+    maxNodes: 4,
+    budgetPaise: 5000,
+    costApproved: true,
+  };
+  return {
+    ...setup,
+    candidates,
+    edit,
+    save: (input: typeof edit) => setup.run(savePool(operatorId, input)),
+    policy: async () => (await setup.run(listPools(operatorId)))[0]!,
+    plans: () => setup.run(provisioningHandoff(operatorId, id)),
+    restart: (expected: unknown) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "./tests/server-only.mjs",
+          "--import",
+          "tsx",
+          "tests/fixtures/replay-provisioning.mjs",
+        ],
+        {
+          input: JSON.stringify({
+            operatorId,
+            poolId: id,
+            evidence: setup.evidence,
+            expected,
+          }),
+          timeout: 45000,
+          windowsHide: true,
+        },
+      );
+      assert.equal(result.status, 0, result.stderr.toString());
+    },
+  };
+}
+
+test("provisioning holds at most four independent machines across workers and replays", async () => {
+  const pool = await provisioningFixture();
+  const owners = [];
+  for (let index = 0; index < 6; index++) {
+    owners.push(await pool.service(randomUUID()));
+  }
+  const first = owners[0]!;
+  assert.equal((await first.start()).state, "waiting");
+  assert.deepEqual(await pool.plans(), []);
+  await pool.save(pool.edit);
+  await Promise.all([
+    pool.retry(),
+    pool.retry(),
+    ...owners.map((item) => item.start()),
+  ]);
+  const planned = await pool.plans();
+  assert.equal(planned.length, 4);
+  assert.equal(new Set(planned.map((item) => item.hostId)).size, 4);
+  for (const item of planned) {
+    assert.ok(pool.candidates.includes(item.hostId));
+    assert.equal(item.costPaise, 1250);
+    assert.equal(item.revision, 1);
+    assert.equal(item.state, "pending");
+  }
+  await Promise.all([
+    pool.retry(),
+    pool.retry(),
+    ...owners.map((item) => item.start()),
+  ]);
+  assert.deepEqual(await pool.plans(), planned);
+  assert.equal((await pool.policy()).heldPaise, 5000);
+  for (const item of owners) {
+    assert.equal((await item.read())?.state, "waiting");
+    await item.cancel();
+  }
+});
+
+test("provisioning keeps uncertain costs across cancellation, policy changes and restart", async () => {
+  const pool = await provisioningFixture();
+  const one = await pool.service(randomUUID());
+  const two = await pool.service(randomUUID());
+  const three = await pool.service(randomUUID());
+  await pool.save({ ...pool.edit, costApproved: false });
+  await one.start();
+  assert.deepEqual(await pool.plans(), []);
+  await pool.save({ ...pool.edit, revision: 1, budgetPaise: 0 });
+  await pool.retry();
+  assert.deepEqual(await pool.plans(), []);
+  const policy = { ...pool.edit, budgetPaise: 2499 };
+  await pool.save({ ...policy, revision: 2 });
+  await pool.retry();
+  const [plan] = await pool.plans();
+  assert.ok(plan);
+  // Simulate a future adapter losing a reply after taking authority.
+  await db.query(
+    `UPDATE "ProvisioningOperations" SET state='uncertain' WHERE id=$1`,
+    [plan.id],
+  );
+  await one.cancel();
+  await pool.save({ ...policy, revision: 3, enabled: false });
+  await assert.rejects(
+    pool.save({ ...policy, revision: 4, budgetPaise: 1249 }),
+  );
+  await pool.save({ ...policy, revision: 4 });
+  await Promise.all([two.start(), three.start()]);
+  assert.deepEqual(await pool.plans(), [{ ...plan, state: "uncertain" }]);
+  assert.equal((await pool.policy()).uncertain, 1);
+  await pool.save({ ...policy, revision: 5, budgetPaise: 2500 });
+  await Promise.all([pool.retry(), pool.retry()]);
+  const held = await pool.plans();
+  assert.equal(held.length, 2);
+  pool.restart(held);
+  assert.deepEqual(await pool.plans(), held);
+  await assert.rejects(pool.save({ ...pool.edit, revision: 6, maxNodes: 1 }));
+  await two.cancel();
+  await three.cancel();
+  assert.deepEqual(await pool.plans(), [{ ...plan, state: "uncertain" }]);
+});
+
+test("provisioning stops offering a quarantined machine and expires the original demand", async () => {
+  const pool = await provisioningFixture(0);
+  await pool.save({ ...pool.edit, budgetPaise: 0, costApproved: false });
+  const owner = await pool.service(randomUUID());
+  const request = await owner.start();
+  assert.equal(request.state, "waiting");
+  const [planned] = await pool.plans();
+  assert.ok(planned);
+  await db.query(
+    `UPDATE "PoolMachines" SET quarantined=true WHERE "poolId"=$1`,
+    [pool.edit.id],
+  );
+  assert.deepEqual(await pool.plans(), []);
+  await pool.retry();
+  assert.equal((await pool.policy()).heldNodes, 0);
+  assert.equal((await owner.read())?.capacityPlanned, false);
+  await db.query(
+    `UPDATE "PoolMachines" SET quarantined=false WHERE "poolId"=$1`,
+    [pool.edit.id],
+  );
+  await pool.retry();
+  assert.equal((await pool.plans()).length, 1);
+  assert.deepEqual((await owner.read())?.deadline, request.deadline);
+  await db.query(
+    `UPDATE "ResourceStarts" SET deadline=now()-interval '1 second' WHERE "requestId"=$1`,
+    [owner.input.requestId],
+  );
+  assert.deepEqual(await pool.plans(), []);
+  await pool.retry();
+  assert.equal((await pool.policy()).heldNodes, 0);
+  assert.equal((await owner.read())?.state, "expired");
+});
+
+test("provisioning rechecks the exact machine evidence and funded window before serving a retry", async () => {
+  const pool = await provisioningFixture();
+  const owner = await pool.service(randomUUID());
+  await pool.save(pool.edit);
+  const start = await owner.start();
+  assert.equal(start.capacityPlanned, true);
+  assert.deepEqual(await owner.read(), start);
+  assert.deepEqual(await owner.start(), start);
+  const [original] = await pool.plans();
+  assert.ok(original);
+  for (const profile of pool.evidence.profiles) {
+    if (profile.measurements.hostId === original.hostId)
+      profile.measurements.bundleDigest = "b".repeat(64);
+  }
+  await pool.retry();
+  const replacement = await pool.plans();
+  assert.equal(replacement.length, 1);
+  assert.notEqual(replacement[0]?.hostId, original.hostId);
+  await db.query(
+    `UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"-1 WHERE "ownerId"=$1`,
+    [owner.ownerId],
+  );
+  await pool.retry();
+  assert.equal((await owner.read())?.reason, "allowance");
+  assert.deepEqual(await pool.plans(), []);
+  await owner.cancel();
+});
+
+test("provisioning pins operator and price and counts an existing node before planning", async () => {
+  const pool = await provisioningFixture();
+  await db.query(
+    `INSERT INTO "PoolMachines" ("poolId","hostId","bundleDigest",quarantined)
+     VALUES ($1,$2,repeat('3',64),false)`,
+    [pool.edit.id, pool.scope.hostId],
+  );
+  await pool.save({ ...pool.edit, maxNodes: 1 });
+  const owner = await pool.service(randomUUID());
+  assert.equal((await owner.start()).state, "waiting");
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.deepEqual(await pool.plans(), []);
+  await assert.rejects(
+    db.query(`UPDATE "ProvisioningPools" SET "costPaise"=1260 WHERE id=$1`, [
+      pool.edit.id,
+    ]),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query(
+      `UPDATE "ProvisioningPools" SET "operatorId"='other' WHERE id=$1`,
+      [pool.edit.id],
+    ),
+    /immutable/,
+  );
+  await pool.save({ ...pool.edit, maxNodes: 2, revision: 1 });
+  await pool.retry();
+  assert.equal((await pool.plans()).length, 1);
+  assert.equal((await pool.policy()).heldNodes, 2);
+  await owner.cancel();
+});
 
 test("verified compute extensions retain their terms across configuration changes and duplicate delivery", async () => {
   const { accountPlan } = await import("../src/services/account");
@@ -1605,6 +1846,14 @@ test("a retained PostgreSQL disk waits for its own host even with a fresh spare"
   await admitted(checkExecution(owner, { ...scope, action: "stop" }));
   const spare = await fixture();
   evidence.profiles.push(...spare.evidence.profiles);
+  const pool = await provisioningFixture(0);
+  const databaseProfile = evidence.profiles.find(
+    (item) => item.profileId === "pg-0.25",
+  )!;
+  const candidate = structuredClone(databaseProfile);
+  candidate.measurements.hostId = pool.candidates[0]!;
+  evidence.profiles.push(candidate);
+  await pool.save(pool.edit);
   await db.query(
     `UPDATE "WorkloadNodes" SET "startedAt"=now()-interval '3 minutes',
      "finishedAt"=now()-interval '3 minutes' WHERE id=$1`,
@@ -1614,6 +1863,7 @@ test("a retained PostgreSQL disk waits for its own host even with a fresh spare"
   const result = await admitted(requestStart(owner, restart));
   assert.equal(result.reason, "host");
   assert.equal(result.state, "waiting");
+  assert.deepEqual(await pool.plans(), []);
 });
 
 test("an owner can keep a quota-stopped database off without starting another writer", async (t) => {
