@@ -17,6 +17,7 @@ import {
   FrontendConfiguration as config,
   ProjectServices,
   SecretAccessEvents,
+  SecurityAudit,
   ServiceSecrets as secrets,
   ServiceSecretVersions as versions,
 } from "@repo/database/schema";
@@ -288,13 +289,27 @@ function withService<A>(
   });
 }
 
+const accessActions = {
+  list: "Secrets listed",
+  create: "Secret created",
+  update: "Secret updated",
+  verify: "Secret checked",
+  build: "Build secret accessed",
+  bind: "Secret access changed",
+  rotate: "Secret key rotated",
+  revoke: "Secret revoked",
+  recover: "Secret recovered",
+};
+
 async function audit(
   tx: Transaction,
   scope: Scope,
   action: typeof SecretAccessEvents.$inferInsert.action,
   secret?: Secret,
+  actor: "Owner" | "Build worker" | "Database broker" = "Owner",
 ) {
-  const { ownerId, ...target } = scope;
+  const { ownerId, projectId, serviceId, environmentId } = scope;
+  const target = { projectId, serviceId, environmentId };
   const [event] = await tx
     .insert(SecretAccessEvents)
     .values({
@@ -308,6 +323,18 @@ async function audit(
     })
     .returning({ id: SecretAccessEvents.id });
   if (!event) throw new SecretError({ status: 503 });
+  // Both receipts commit before the one-use handoff. Project only the
+  // immutable identity and version, never the secret or consumer settings.
+  await tx.insert(SecurityAudit).values({
+    ...target,
+    id: event.id,
+    principalId: ownerId,
+    actor,
+    category: "secret",
+    action: accessActions[action],
+    subjectId: secret?.id,
+    revision: secret?.version,
+  });
   return event.id;
 }
 
@@ -520,6 +547,7 @@ export async function postgresPassword(
   root: Roots,
   custody: SecretCustody["Service"],
   initialize = false,
+  actor: "Owner" | "Database broker" = "Database broker",
 ) {
   const name = `@postgres/${volumeId}/${role}`;
   const [row] = await tx
@@ -561,7 +589,7 @@ export async function postgresPassword(
         keyVersion: 1,
         ciphertext,
       });
-      const event = await audit(tx, scope, "create", secret);
+      const event = await audit(tx, scope, "create", secret, actor);
       await custody.save(secret, event, ciphertext);
       return material;
     } catch (error) {
@@ -576,7 +604,7 @@ export async function postgresPassword(
     keyVersion: row.version.keyVersion,
   };
   await custody.requireCurrent(secret, row.version.ciphertext);
-  await audit(tx, scope, "verify", secret);
+  await audit(tx, scope, "verify", secret, actor);
   return recover(secret, root, row.version.ciphertext);
 }
 
@@ -1047,7 +1075,7 @@ export const withBuildInputs = Effect.fnUntraced(function* <A>(
             if (secret.consumer !== "build" || !Schema.is(name)(secret.name))
               throw new SecretError({ status: 409 });
             if (initial) {
-              await audit(tx, current, "build", secret);
+              await audit(tx, current, "build", secret, "Build worker");
             } else {
               material.set(secret.name, recover(secret, root, ciphertext));
               // Independent custody can advance before the application

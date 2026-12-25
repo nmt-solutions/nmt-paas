@@ -17,6 +17,7 @@ import {
   Projects,
   ProjectServices,
   ResourceStarts as starts,
+  SecurityAudit,
   ServiceOperations as operations,
   WorkloadNodes as nodes,
   type Execution,
@@ -744,6 +745,23 @@ async function acceptServiceCommand(
     generation,
     action,
     resizeHardware,
+  });
+
+  const commandLabels = {
+    start: "Service start requested",
+    stop: "Service stop requested",
+    restart: "Service restart requested",
+    resize: "Service resize requested",
+  };
+  await tx.insert(SecurityAudit).values({
+    principalId: ownerId,
+    projectId: request.projectId,
+    environmentId,
+    serviceId,
+    revision: version + 1,
+    category: "command",
+    actor: "Owner",
+    action: commandLabels[action],
   });
 
   // Withdraw only the successor. Leave the exact pending stop and its
@@ -1634,6 +1652,17 @@ async function claim(
     .where(and(key, guard))
     .returning();
   if (!claimed) throw new SizeUnavailable();
+  if (input.recovery) {
+    await tx.insert(SecurityAudit).values({
+      principalId: input.recovery.operatorId,
+      nodeId: node.id,
+      subjectId: execution.executionId,
+      revision: execution.sequence,
+      category: "command",
+      actor: "Operator",
+      action: "Recovery stop requested",
+    });
+  }
   if (input.wake)
     await input.wake.authorize(tx, {
       ...command,
@@ -1932,6 +1961,21 @@ const deliver = Effect.fn("deliverExecution")(function* (
       })
       .where(key)
       .returning();
+    if (
+      released &&
+      run.recoveryOperator &&
+      node.ownerId === run.recoveryOperator
+    ) {
+      await tx.insert(SecurityAudit).values({
+        principalId: node.ownerId,
+        nodeId: node.id,
+        subjectId: run.executionId,
+        revision: run.sequence,
+        category: "command",
+        actor: "Runtime controller",
+        action: "Recovery stop confirmed",
+      });
+    }
     if (released && result.runningMs !== undefined) {
       if (run.taskGrant) {
         await finishTask(tx, released, account.terms, !!service.retirement);

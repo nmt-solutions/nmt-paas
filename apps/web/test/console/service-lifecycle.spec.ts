@@ -16,11 +16,13 @@ test("an owner can stop and start the same production version with its data inta
 }) => {
   test.setTimeout(150000);
   const refreshCapacity = await seed(db, host, 8000);
+  host.permissions.add("admin");
   await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
     VALUES ('user_capacity','user_capacity',456,'completed')`);
   await db.exec(`INSERT INTO "ProjectServices" ("projectId",name,kind,"createdBy")
     VALUES (501,'Ledger','backend','user_capacity')`);
   await openConsole(page, origin);
+  host.permissions.clear();
   await page.goto(origin + "/projects");
   const dialog = page.getByRole("dialog");
   const button = (name: string) =>
@@ -100,6 +102,14 @@ test("an owner can stop and start the same production version with its data inta
   expect(await submit(stopInput)).toBe(200);
   expect(await submit({ ...stopInput, projectId: 2 })).toBe(404);
   expect(await submit({ ...stopInput, volumeId: randomUUID() })).toBe(400);
+  await page.goto(origin + "/admin?audit=command");
+  const history = page.getByRole("region", { name: "Audit history" });
+  await expect(history.getByText("Service stop requested")).toHaveCount(1);
+  await expect(history).not.toContainText("Service restart requested");
+  await history.getByLabel("Event type").selectOption("secret");
+  await expect(history).toContainText("Build worker");
+  await expect(history).not.toContainText("INSTALL_TOKEN");
+  await page.goto(origin + "/projects");
   await page.reload();
   await button("Release Store").click();
   await expect(status).toHaveText("Service stopped");

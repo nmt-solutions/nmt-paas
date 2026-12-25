@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
+import { auditIdentity } from "@/services/security-audit";
 import {
   consoleSession,
   cookieOptions,
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
   const verification = Effect.gen(function* () {
     const input = yield* identityRequest(() => request.json());
     const proof = yield* verifyAdministrator(session, input);
+    yield* auditIdentity(session.user.id, "Administrator verified");
     const response = new NextResponse(null, { status: 204 });
     response.cookies.set(verificationCookie, proof, {
       ...cookieOptions,
@@ -39,7 +41,10 @@ export async function POST(request: Request) {
               { status: 412 },
             );
           }
-          if (error._tag === "SignInFailed") {
+          if (
+            error._tag === "SignInFailed" ||
+            error._tag === "AuditUnavailable"
+          ) {
             return new NextResponse("Verification unavailable. Try again.", {
               status: 503,
             });

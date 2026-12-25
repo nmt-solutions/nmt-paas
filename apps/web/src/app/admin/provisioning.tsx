@@ -405,6 +405,7 @@ export function Provisioning() {
   return (
     <section
       aria-label="Machine provisioning"
+      id="machine-provisioning"
       className="glass-panel space-y-4 p-5 text-sm sm:p-6"
     >
       <h2 className="text-xl font-semibold">Machine provisioning</h2>

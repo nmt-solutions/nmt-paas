@@ -245,6 +245,7 @@ const password = Effect.fnUntraced(function* (
             root,
             custody,
             !!grant && run.postgres?.initialize,
+            grant ? "Database broker" : "Owner",
           );
         }),
       catch: denied,

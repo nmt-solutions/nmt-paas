@@ -1,6 +1,7 @@
 export * from "./enums";
 
 export * from "./tables/account";
+export * from "./tables/security-audit";
 export * from "./tables/artifacts";
 export * from "./tables/owner-notices";
 export * from "./tables/github";

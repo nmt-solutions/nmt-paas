@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
+import { auditIdentity } from "@/services/security-audit";
 import {
   authenticate,
   cookieOptions,
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest) {
     );
     if (!sealedSession) return yield* new SignInFailed();
     const { user } = yield* authenticate(sealedSession);
+    yield* auditIdentity(user.id, "Signed in");
     // Retry persistence in Account without replaying the authorization code.
     const destination = yield* accountPlan(user.id).pipe(
       Effect.match({ onSuccess: () => "/", onFailure: () => "/account" }),

@@ -8,6 +8,7 @@ import {
   Apps,
   Deployments,
   Projects,
+  SecurityAudit,
   NodeOperations as operations,
 } from "@repo/database/schema";
 import { operateRuntime } from "@repo/api-sdk/node-operation";
@@ -113,31 +114,68 @@ const applyOperation = Effect.fn("applyOperation")(function* (
     (action === "stop" && last?.state !== "running")
   )
     return yield* new InitializationUnavailable();
-  const [intent] = yield* persist(() =>
-    database
-      .insert(operations)
-      .values({
-        targetId: scope.targetId,
-        runtimeId: scope.runtimeId,
-        operatorId: ownerId,
-        revision: (last?.revision ?? 0) + 1,
-        action,
-      })
-      .onConflictDoNothing()
-      .returning(),
+  const audit = {
+    principalId: ownerId,
+    category: "command",
+    targetId: scope.targetId,
+    appId: lockedAppId,
+    revision: (last?.revision ?? 0) + 1,
+  };
+  const requestLabels = {
+    inspect: "Runtime inspection requested",
+    start: "Runtime start requested",
+    stop: "Runtime stop requested",
+  };
+  const intent = yield* persist(() =>
+    database.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(operations)
+        .values({
+          targetId: scope.targetId,
+          runtimeId: scope.runtimeId,
+          operatorId: ownerId,
+          revision: audit.revision,
+          action,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!created) throw new InitializationUnavailable();
+      await tx.insert(SecurityAudit).values({
+        ...audit,
+        subjectId: created.id,
+        actor: "Operator",
+        action: requestLabels[action],
+      });
+      return created;
+    }),
   );
-  if (!intent) return yield* new InitializationUnavailable();
   const state = yield* operateRuntime({
     ...scope,
     ownerId,
     action,
     operationId: intent.id,
   });
+  const receipts = {
+    unknown: "Runtime result unconfirmed",
+    denied: "Runtime command denied",
+    running: "Runtime running",
+    stopped: "Runtime stopped",
+  };
   yield* persist(() =>
-    database
-      .update(operations)
-      .set({ state, finishedAt: sql`now()` })
-      .where(eq(operations.id, intent.id)),
+    database.transaction(async (tx) => {
+      const [recorded] = await tx
+        .update(operations)
+        .set({ state, finishedAt: sql`now()` })
+        .where(eq(operations.id, intent.id))
+        .returning({ id: operations.id });
+      if (!recorded) throw new InitializationUnavailable();
+      await tx.insert(SecurityAudit).values({
+        ...audit,
+        subjectId: intent.id,
+        actor: "Runtime controller",
+        action: receipts[state],
+      });
+    }),
   );
 });
 
