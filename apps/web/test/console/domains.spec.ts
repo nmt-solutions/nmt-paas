@@ -136,6 +136,8 @@ test("a production backend can correct a failed TXT check and revoke the binding
   await account.setViewportSize({ width: 375, height: 812 });
   await account.goto(origin + "/account");
   const limits = account.getByRole("region", { name: "Shared limits" });
+  await expect(limits).toContainText("5 GB of 5 GB outbound per month");
+  await limits.getByRole("button", { name: "Show bytes" }).click();
   await expect(limits).toContainText(
     "5,000,000,000 bytes of 5 GB outbound per month",
   );

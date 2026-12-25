@@ -1694,7 +1694,7 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   const ticket = node.tickets[0]!;
   const report = (body: string, scope = first) =>
     Effect.runPromise(submitTaskResult(scope, ticket.token + "\n" + body));
-  const wait = 'log:128:0:wait:1:{"page":2}';
+  const wait = 'log:128:0:wait:5:{"page":2}';
   const { inspectTaskRun } = await import("../src/services/task-result");
   const log = async () =>
     (await Effect.runPromise(inspectTaskRun(ownerId, run.id))).log.map(
@@ -1738,13 +1738,24 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   await reconcile();
   const waiting = await status();
   assert.equal(waiting.status, "waiting");
+  assert.equal(waiting.attempts[0]?.decision, "resume");
+  const resumeAt = waiting.attempts[0]?.resumeAt;
+  assert.ok(resumeAt);
+  assert.equal(node.vms.size, 0);
+
+  // Check early delivery before the separate log and checkpoint reads.
+  // The wait starts when the guest saves progress, before stop confirmation.
+  await redis.queue.obliterate({ force: true });
+  await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [run.id]);
+  await publish();
+  assert.ok(!(await redis.queue.getJob(run.id)));
+
   assert.ok(
     !(await log()).some(
       (message) =>
         message.startsWith("Attempt 1") || message.includes("128 bytes"),
     ),
   );
-  assert.equal(waiting.attempts[0]?.decision, "resume");
   assert.equal(await readCheckpoint(), '{"page":2}');
   await assert.rejects(readCheckpoint("foreign-owner"));
   await assert.rejects(readCheckpoint(ownerId, 2));
@@ -1759,12 +1770,7 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
     ),
     /immutable/,
   );
-  assert.equal(node.vms.size, 0);
-  await redis.queue.obliterate({ force: true });
-  await db.query('DELETE FROM "TaskRunOutbox" WHERE "runId"=$1', [run.id]);
-  await publish();
-  assert.ok(!(await redis.queue.getJob(run.id)));
-  await delay(1050);
+  await delay(Math.max(0, Date.parse(resumeAt) - Date.now()) + 25);
   await publish();
   const next = (await redis.queue.getJob(run.id))!.data;
   assert.notEqual(next, original);

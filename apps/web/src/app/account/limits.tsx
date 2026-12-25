@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { useState } from "react";
 import { Cpu, HardDrive, ListOrdered, Network, Timer } from "lucide-react";
 import type { inferRouterOutputs } from "@trpc/server";
+import { Button } from "@/components/ui/button";
 import { capacity, sizeLabel } from "@/lib/hardware";
 import type { AppRouter } from "@/trpc/routers/_app";
 
@@ -183,6 +185,22 @@ function bytes(amount: number) {
   return `${amount.toLocaleString("en-GB")} ${amount === 1 ? "byte" : "bytes"}`;
 }
 
+const units = [
+  { size: 1_000_000_000, label: "GB" },
+  { size: 1_000_000, label: "MB" },
+  { size: 1_000, label: "KB" },
+];
+
+function usage(amount: number, limit: number, exact: boolean) {
+  const unit = units.find(({ size }) => amount >= size);
+  if (exact || !unit) return bytes(amount);
+
+  const rounded = Math.round((amount / unit.size) * 100) / 100;
+  // Keep a nearly full allowance distinguishable from an exhausted one.
+  if (amount !== limit && rounded === limit / unit.size) return bytes(amount);
+  return `${rounded} ${unit.label}`;
+}
+
 function Limit({ amount, label }: { amount?: string | number; label: string }) {
   return (
     <li className="tabular-nums">
@@ -206,14 +224,27 @@ export function SharedLimits({
   limits: Plan["limits"];
   allocation: Plan["capacity"];
 }) {
+  const [exact, setExact] = useState(false);
+
   return (
     <section
       className="glass-panel min-w-0 p-5 text-sm sm:p-6"
       aria-labelledby="shared-limits"
     >
-      <h3 id="shared-limits" className="text-lg font-semibold">
-        Shared limits
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h3 id="shared-limits" className="text-lg font-semibold">
+          Shared limits
+        </h3>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="px-0"
+          onClick={() => setExact(!exact)}
+        >
+          {exact ? "Show summary" : "Show bytes"}
+        </Button>
+      </div>
       <p className="mt-1 text-muted-foreground">
         Unlimited projects, apps and job services. No creation fees or extra
         compute per project.
@@ -279,19 +310,35 @@ export function SharedLimits({
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
             <Limit
-              amount={capacity(allocation.persistentBytes)}
+              amount={
+                exact
+                  ? bytes(allocation.persistentBytes)
+                  : capacity(allocation.persistentBytes)
+              }
               label={`${capacity(limits.maxPersistentDataBytes)} persistent data`}
             />
             <Limit
-              amount={capacity(allocation.scratchBytes)}
+              amount={
+                exact
+                  ? bytes(allocation.scratchBytes)
+                  : capacity(allocation.scratchBytes)
+              }
               label={`${capacity(limits.maxActiveScratchBytes)} temporary storage`}
             />
             <Limit
-              amount={bytes(allocation.objectBytes)}
+              amount={usage(
+                allocation.objectBytes,
+                limits.maxArtifactAndTaskObjectBytes,
+                exact,
+              )}
               label={`${capacity(limits.maxArtifactAndTaskObjectBytes)} artifacts and task data`}
             />
             <Limit
-              amount={bytes(allocation.backupBytes)}
+              amount={usage(
+                allocation.backupBytes,
+                limits.maxBackupObjectBytes,
+                exact,
+              )}
               label={`${capacity(limits.maxBackupObjectBytes)} backups`}
             />
           </ul>
@@ -313,7 +360,11 @@ export function SharedLimits({
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
             <Limit
-              amount={bytes(allocation.outboundBytes)}
+              amount={usage(
+                allocation.outboundBytes,
+                limits.monthlyPublicEgressBytes,
+                exact,
+              )}
               label={`${capacity(limits.monthlyPublicEgressBytes)} outbound per month`}
             />
             <Limit
@@ -332,11 +383,11 @@ export function SharedLimits({
               label={`${limits.maxQueuedRuns.toLocaleString("en-GB")} slots`}
             />
             <Limit
-              amount={
-                allocation.queueBytes < 1_000_000
-                  ? `${allocation.queueBytes.toLocaleString("en-GB")} bytes`
-                  : capacity(allocation.queueBytes)
-              }
+              amount={usage(
+                allocation.queueBytes,
+                limits.maxQueuedPayloadBytes,
+                exact,
+              )}
               label={`${capacity(limits.maxQueuedPayloadBytes)} input`}
             />
           </ul>

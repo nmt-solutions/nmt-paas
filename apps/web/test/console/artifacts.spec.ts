@@ -56,6 +56,9 @@ test("an owner uploads the full 8 MiB and downloads the same bytes after reload"
   );
   await page.goto(origin + "/account");
   const limits = page.getByRole("region", { name: "Shared limits" });
+  await expect(limits).toContainText("8.39 MB of 2 GB artifacts and task data");
+  await expect(limits).toContainText("8.39 MB of 5 GB outbound per month");
+  await limits.getByRole("button", { name: "Show bytes" }).click();
   await expect(limits).toContainText(
     "8,388,608 bytes of 2 GB artifacts and task data",
   );
@@ -63,6 +66,8 @@ test("an owner uploads the full 8 MiB and downloads the same bytes after reload"
   await expect(limits).toContainText(
     "8,388,608 bytes of 5 GB outbound per month",
   );
+  await limits.getByRole("button", { name: "Show summary" }).click();
+  await expect(limits).toContainText("8.39 MB of 5 GB outbound per month");
   host.identity.id = "user_owner";
 });
 
@@ -297,6 +302,9 @@ test("full object storage preserves reads and a full transfer month preserves wr
   expect(await readFile(await (await waiting).path(), "utf8")).toBe("€");
   await page.goto(origin + "/account");
   const limits = page.getByRole("region", { name: "Shared limits" });
+  await expect(limits).toContainText("2 GB of 2 GB artifacts and task data");
+  await expect(limits).toContainText("8 GB of 8 GB backups");
+  await limits.getByRole("button", { name: "Show bytes" }).click();
   await expect(limits).toContainText(
     "2,000,000,000 bytes of 2 GB artifacts and task data",
   );
@@ -327,6 +335,8 @@ test("full object storage preserves reads and a full transfer month preserves wr
   await expect(limits).toContainText("6 bytes of 2 GB artifacts and task data");
   await expect(limits).toContainText("0 bytes of 8 GB backups");
   await expect(limits).not.toContainText("Backup storage is full");
+  await expect(limits).toContainText("5 GB of 5 GB outbound per month");
+  await limits.getByRole("button", { name: "Show bytes" }).click();
   await expect(limits).toContainText(
     "5,000,000,000 bytes of 5 GB outbound per month",
   );
