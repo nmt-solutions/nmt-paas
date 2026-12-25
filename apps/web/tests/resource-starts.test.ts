@@ -311,6 +311,48 @@ test("existing host contenders keep one paid hold through a lost preparation rep
   await owner.cancel();
 });
 
+test("existing host recovery takes over an expired claim without enrolling twice", async (t) => {
+  const { host, pool, plan, submit, input, nodes, owner } =
+    await plannedHost(t);
+  const retry = { ...input, attempt: 1, action: "reconcile" as const };
+  let resume!: () => void;
+  host.pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+
+  // The host has prepared its identity but the first worker has no reply.
+  const adding = submit();
+  try {
+    for (let i = 0; i < 250 && !host.operation; i++) {
+      await delay(20);
+    }
+    assert.equal(host.operation, plan.id);
+    await assert.rejects(submit(retry));
+    assert.deepEqual(await nodes(), []);
+
+    await db.query(
+      `UPDATE "ProvisioningOperations"
+       SET "checkingAt" = clock_timestamp() - interval '61 seconds'
+       WHERE id = $1`,
+      [plan.id],
+    );
+    await submit(retry);
+    assert.equal((await nodes()).length, 1);
+  } finally {
+    resume();
+  }
+
+  await assert.rejects(adding);
+  await assert.rejects(submit(retry));
+  assert.equal(host.duplicate, false);
+  assert.equal((await nodes()).length, 1);
+  const policy = await pool.policy();
+  assert.equal(policy.existingHosts[0]?.state, "enrolled");
+  assert.equal(policy.heldNodes, 1);
+  assert.equal(policy.heldPaise, 1250);
+  await owner.cancel();
+});
+
 test("existing host ownership and the accepted operation cannot be redirected or withdrawn", async (t) => {
   const { host, plan, pool, submit, owner } = await plannedHost(t);
   await assert.rejects(
