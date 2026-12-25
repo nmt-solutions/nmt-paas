@@ -70,6 +70,39 @@ test("task CLI keeps input on stdin, prints only the receipt and hides arbitrary
   assert.match(retry.stderr, /same key/i);
 });
 
+test("task CLI refuses a submission envelope on cancel without contacting the console", async (t) => {
+  let requests = 0;
+  const connection = await consoleStub(t, (_request, response) => {
+    requests++;
+    response.writeHead(400).end();
+  });
+  const submission = {
+    projectId: 19,
+    serviceId: randomUUID(),
+    environmentId: randomUUID(),
+    taskId: "sync",
+    idempotencyKey: randomUUID(),
+    payload: { note: randomUUID() },
+  };
+
+  // A launcher can accidentally reuse stdin from the previous invocation.
+  const result = await command("tasks", ["cancel", randomUUID()], {
+    ...connection,
+    submission,
+  });
+  assert.equal(result.code, 1);
+  assert.equal(requests, 0);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /standard input/i);
+  for (const value of [
+    connection.session,
+    submission.idempotencyKey,
+    submission.payload.note,
+  ]) {
+    assert.equal(result.stderr.includes(value), false);
+  }
+});
+
 test("task CLI distinguishes an unconfirmed stop from cancellation and refuses redirects", async (t) => {
   const run = {
     id: randomUUID(),
