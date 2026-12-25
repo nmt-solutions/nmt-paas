@@ -340,6 +340,45 @@ test("MAAS credentials alone cannot authorize a controller and only the reviewed
   await owner.cancel();
 });
 
+test("MAAS rechecks disk identity after bootstrap before publishing capacity", async (t) => {
+  const { host, machine, nodes, owner, plan, pool, provision, state, status } =
+    await plannedMaas(t);
+  await provision(0);
+  assert.equal(state.deployment, plan.id);
+  state.status = "Deployed";
+
+  // Change the inventory report while the manager's signed reply is in flight.
+  let resume!: () => void;
+  host.pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const enrollment = provision(1);
+  try {
+    for (let i = 0; i < 250 && !host.operation; i++) {
+      await delay(20);
+    }
+    assert.equal(host.operation, plan.id);
+    state.serial = randomUUID();
+  } finally {
+    resume();
+  }
+  await enrollment;
+
+  assert.equal((await status()).maasBlocked, true);
+  assert.deepEqual(await nodes(), []);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal((await owner.read())?.state, "waiting");
+
+  state.serial = machine.diskSerial;
+  await provision(2);
+  assert.equal((await status()).state, "enrolled");
+  assert.equal((await nodes()).length, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal(state.duplicate, false);
+  assert.equal(host.duplicate, false);
+  await owner.cancel();
+});
+
 test("MAAS retries a lost command only after matching inventory and independent proof the exact command was rejected", async (t) => {
   const { state, provision, plan, owner, host, pool } = await plannedMaas(t);
   state.reject = true;
