@@ -520,6 +520,53 @@ test("worker retirement preserves price and capacity across restart, contention,
   await next.cancel();
 });
 
+test("a Ready worker stays held after a lost release until the disk and original receipt agree", async (t) => {
+  const { input, submit, state, disk, pool, progress, owner } =
+    await enrolledWorker(t);
+  await submit(input);
+  state.fenced = true;
+  await submit({ ...input, action: "check", nodeRevision: 2 });
+  disk.fill(0);
+  state.loseRelease = true;
+  await submit({ ...input, action: "release", nodeRevision: 3, attempt: 1 });
+  assert.equal(state.status, "Ready");
+  const { releaseCommand, scanId, releasedRetirement } = state;
+  assert.ok(releaseCommand);
+  assert.equal(releasedRetirement, (await progress())?.id);
+
+  const reconcile = (attempt: number) =>
+    submit({ ...input, action: "reconcile", nodeRevision: 3, attempt });
+  const stillHeld = async () => {
+    assert.equal((await progress())?.stage, "releasing");
+    assert.equal((await pool.policy()).heldNodes, 1);
+    assert.equal((await pool.policy()).heldPaise, 1250);
+    assert.equal(state.duplicate, false);
+  };
+
+  // Reproduce the failed P18 observation on the in-memory disk only.
+  disk.write("disposable-canary");
+  await reconcile(2);
+  assert.equal((await progress())?.problem, "disk");
+  await stillHeld();
+  disk.fill(0);
+  state.scanId = randomUUID();
+  await reconcile(3);
+  await stillHeld();
+  state.scanId = scanId;
+  state.releasedRetirement = randomUUID();
+  await reconcile(4);
+  await stillHeld();
+
+  state.releasedRetirement = releasedRetirement;
+  await reconcile(5);
+  assert.equal((await progress())?.stage, "released");
+  assert.equal((await pool.policy()).heldNodes, 0);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal(state.releaseCommand, releaseCommand);
+  assert.equal(state.duplicate, false);
+  await owner.cancel();
+});
+
 test("worker retirement rejects delayed authority, stale proofs and a disk switched during the independent scan", async (t) => {
   const {
     input,
