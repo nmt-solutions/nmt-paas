@@ -105,10 +105,18 @@ test("a partitioned writer stays pinned through drain and a revoked spare cannot
     expect(guest?.workload).toBe("frontend");
     expect(host.workload.vms.size).toBe(1);
     await spare.getByRole("button", { name: "Revoke" }).click();
+    await expect(operator.getByRole("dialog")).toContainText(
+      "Running work may continue",
+    );
     await operator.getByRole("button", { name: "Revoke node" }).click();
     await expect(spare).toContainText("Revoked");
     await operator.reload();
     await expect(recovery).toContainText("Node revoked");
+    await expect(recovery).toContainText("Verify the stop outside the console");
+    await expect(recovery).not.toContainText("until the node confirms");
+    expect(
+      await operator.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
     await expect(
       recovery.getByRole("button", { name: "Stop and verify" }),
     ).toHaveCount(1);

@@ -47,7 +47,7 @@ function RecoveryRow({ incident }: { incident: Incident }) {
         )}
       </div>
       {!confirmedAt && !incident.recoverable && (
-        <p>Keep this node isolated. Independent recovery is required.</p>
+        <p>Keep this node isolated. Verify the stop outside the console.</p>
       )}
       <details className="text-muted-foreground">
         <summary className="cursor-pointer text-primary">
@@ -92,7 +92,6 @@ export function ExecutionRecovery() {
     return null;
   if (incidents.isSuccess && !incidents.data.length && !incidents.isStale)
     return null;
-  const needsRecovery = incidents.data?.some((item) => !item.confirmedAt);
   return (
     <section
       aria-label="Execution recovery"
@@ -102,17 +101,9 @@ export function ExecutionRecovery() {
       {incidents.isError || incidents.isStale ? (
         <p role="alert">Recovery status unavailable. Reload to check again.</p>
       ) : (
-        <>
-          {needsRecovery && (
-            <p className="text-sm text-muted-foreground">
-              Recovery required. Hardware stays reserved until the node confirms
-              cleanup.
-            </p>
-          )}
-          {incidents.data?.map((item) => (
-            <RecoveryRow key={item.executionId} incident={item} />
-          ))}
-        </>
+        incidents.data?.map((item) => (
+          <RecoveryRow key={item.executionId} incident={item} />
+        ))
       )}
     </section>
   );

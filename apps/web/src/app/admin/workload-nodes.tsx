@@ -134,8 +134,8 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
         title={confirm === "drain" ? `Drain ${name}?` : `Revoke ${name}?`}
         description={
           confirm === "drain"
-            ? "Block new work and stop current workloads. Data stays on this node. Hardware stays reserved until each stop is confirmed."
-            : "Permanently block this node and its receipts. Running work may continue. Unconfirmed reservations will stay held."
+            ? "Block new work and request a stop for each workload. Data stays on this node. Hardware stays reserved until each stop is confirmed."
+            : "Permanently revoke this node’s access. Running work may continue, and its hardware will stay reserved."
         }
         confirmLabel={confirm === "drain" ? "Drain node" : "Revoke node"}
         pending={operation.isPending}
