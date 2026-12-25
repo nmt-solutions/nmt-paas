@@ -80,11 +80,12 @@ Object.assign(process.env, {
 });
 const { appRouter } = await import("../src/trpc/routers/_app");
 let branchHead = "a".repeat(40);
-let beforeCommitResponse: (() => Promise<void>) | undefined;
+let beforeCommitResponse: ((signal?: AbortSignal) => Promise<void>) | undefined;
 let repositoryUnavailable = false;
 let repositoryName = "fixture-repo";
 let branchUnavailable = false;
-mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+
+async function githubFetch(input: string | URL | Request, init?: RequestInit) {
   const url = new URL(input instanceof Request ? input.url : input.toString());
   assert.equal(
     url.hostname,
@@ -134,7 +135,9 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
     `/repos/fixture-owner/${repositoryName}/commits/release/candidate`
   ) {
     await observeTransactions("GitHub commit");
-    await beforeCommitResponse?.();
+    await beforeCommitResponse?.(
+      init?.signal ?? (input instanceof Request ? input.signal : undefined),
+    );
     if (branchUnavailable)
       return json({ message: "fixture-secret missing branch" }, 404);
     return json({ sha: branchHead });
@@ -142,7 +145,10 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   if (url.pathname === "/repos/fixture-owner/fixture-repo/commits/main")
     return json({ sha: "b".repeat(40) });
   throw new Error(`Unexpected GitHub fixture request: ${url.pathname}`);
-});
+}
+
+mock.method(globalThis, "fetch", githubFetch);
+
 after(async () => {
   mock.restoreAll();
   await fixtures.end();
@@ -156,6 +162,10 @@ async function owner(userId: string) {
     `INSERT INTO "GithubAppInstallations" ("userId", "createdBy", "installationId", state) VALUES ($1, $1, 456, 'completed')`,
     [userId],
   );
+  return ownerSession(userId);
+}
+
+function ownerSession(userId: string, signal?: AbortSignal) {
   const userInfo: UserInfo = {
     user: {
       object: "user",
@@ -176,7 +186,7 @@ async function owner(userId: string) {
     accessToken: "fixture-authkit-token",
     permissions: [],
   };
-  return appRouter.createCaller({ userInfo });
+  return appRouter.createCaller({ userInfo }, { signal });
 }
 const importInput = {
   repoId: 12345,
@@ -301,6 +311,45 @@ test("an invalid GitHub head cannot create a project or consume the submission",
     branchHead = original;
   }
   assert.equal((await caller.deployment.deploy(input)).outcome, "accepted");
+});
+
+test("disconnecting during commit lookup cancels the provider request and leaves the import retryable", async () => {
+  const userId = "disconnected-import";
+  const ownerAfterReconnect = await owner(userId);
+  const request = new AbortController();
+  const original = ownerSession(userId, request.signal);
+  const submissionId = crypto.randomUUID();
+  const input = { ...importInput, submissionId };
+  let providerRequest: AbortSignal | undefined;
+
+  // Simulate a client leaving while the provider still has a valid reply.
+  beforeCommitResponse = async (signal) => {
+    providerRequest = signal;
+    request.abort();
+  };
+  try {
+    await assert.rejects(original.deployment.deploy(input));
+    assert.equal(providerRequest?.aborted, true);
+  } finally {
+    beforeCommitResponse = undefined;
+  }
+
+  assert.deepEqual(await ownerAfterReconnect.project.list(), []);
+  assert.equal(
+    await ownerAfterReconnect.deployment.submission({ submissionId }),
+    null,
+  );
+  assert.equal(
+    queued.some((job) => job.userId === userId),
+    false,
+  );
+
+  const accepted = await ownerAfterReconnect.deployment.deploy(input);
+  assert.equal(accepted.outcome, "accepted");
+  assert.deepEqual(
+    queued.filter((job) => job.userId === userId),
+    [{ deploymentId: accepted.deploymentId, userId }],
+  );
 });
 
 test("changing the owner's installation during an import leaves no project or queue entry", async () => {
