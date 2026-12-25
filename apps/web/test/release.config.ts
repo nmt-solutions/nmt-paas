@@ -19,6 +19,19 @@ const batches = {
   workers: { "console/task-checkpoints": 1, "console/task-cleanup": 1 },
   recovery: { "postgres/restore-interrupted": 1, "postgres/restore-time": 1 },
   retirement: { "console/service-retirement": 1, "postgres/deletion": 1 },
+  maintenance: {
+    "console/node-maintenance": 1,
+    "console/node-enrollment": 1,
+    "console/provisioning-policy": 3,
+  },
+  incidents: {
+    "console/execution-recovery": 1,
+    "postgres/node-recovery": 1,
+  },
+  custody: { "console/admin-audit": 1, "console/scoped-secrets": 5 },
+  // Each restore restarts management on a new physical PostgreSQL copy.
+  "console-restore": { "console/control-recovery": 1 },
+  "writer-restore": { "postgres/control-recovery": 1 },
 };
 
 export default defineConfig({

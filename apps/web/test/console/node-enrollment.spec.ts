@@ -67,6 +67,9 @@ test("Admin enrolls only the operator's approved host and reloads verified capac
     });
     await expect(nodes).not.toContainText("vCPU");
     await expect(nodes).not.toContainText("Preflight passed");
+    const health = page.getByRole("region", { name: "Operational health" });
+    await expect(health).toContainText("Some checks are unavailable");
+    await expect(health).not.toContainText("No current incidents");
   } finally {
     resume();
   }

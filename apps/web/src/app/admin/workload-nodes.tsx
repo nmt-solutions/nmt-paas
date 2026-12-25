@@ -32,11 +32,14 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
   const { id, name, revision, capacity } = node;
   const pending = selection?.action === "revoke" ? "Revoking…" : "Updating…";
   const unavailable =
-    stale && !node.revoked && (node.checking || node.enrolled);
+    stale &&
+    !node.revoked &&
+    (node.checking || node.enrolled || node.quarantined);
   const status = unavailable ? "Node status is unavailable." : node.status;
 
   return (
     <div
+      id={`node-${id}`}
       role="group"
       aria-label={name}
       className="space-y-3 border-t pt-4 text-sm [overflow-wrap:anywhere]"
@@ -71,6 +74,7 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
               Node details
             </summary>
             <p>{id}</p>
+            {!unavailable && <p>Revision {revision}</p>}
             {node.checkedAt && (
               <p>Last check · {node.checkedAt.toLocaleString()}</p>
             )}
@@ -152,22 +156,22 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
   );
 }
 
-export function WorkloadNodes() {
+export function useWorkloadNodes() {
   const trpc = useTRPC();
-  const nodes = useQuery(
+  return useQuery(
     trpc.admin.nodes.queryOptions(undefined, {
       retry: false,
       // A paused or stalled poll must not keep advertising cached headroom.
       staleTime: 4 * refreshInterval,
       refetchOnMount: "always",
-      refetchInterval: (query) =>
-        query.state.data?.some(
-          (node) => !node.revoked && (node.checking || node.enrolled),
-        )
-          ? refreshInterval
-          : false,
+      refetchInterval: refreshInterval,
     }),
   );
+}
+
+export type NodeInventory = ReturnType<typeof useWorkloadNodes>;
+
+export function WorkloadNodes({ nodes }: { nodes: NodeInventory }) {
   if (nodes.error?.data?.code === "FORBIDDEN" || nodes.isPending) return null;
   return (
     <section
