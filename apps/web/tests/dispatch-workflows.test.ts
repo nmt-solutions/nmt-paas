@@ -40,7 +40,7 @@ const apiPort = await freePort();
 const connection = {
   host: "127.0.0.1",
   port: redisPort,
-  password: "dispatch-redis-fixture",
+  password: randomUUID(),
   maxRetriesPerRequest: null,
 };
 const queue = new Queue("deployment-queue", { connection });
@@ -52,17 +52,21 @@ function launch(
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd = directory,
+  input?: string,
 ) {
   const child = spawn(command, args, {
     env,
     cwd,
     windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    stdio: [input ? "pipe" : "ignore", "pipe", "pipe", "ipc"],
   });
   children.push(child);
   child.on("error", (error) => {
     output += error.message;
   });
+  if (input) {
+    child.stdin?.end(input);
+  }
   child.stdout?.on("data", (chunk) => {
     output = (output + chunk).slice(-8000);
   });
@@ -183,24 +187,27 @@ Object.assign(process.env, {
   NEXT_RUNTIME: "nodejs",
 });
 const root = new URL("../../../", import.meta.url);
-const redis = launch(
-  process.env.REDIS_SERVER_BIN || "redis-server",
-  [
-    "--bind",
-    "127.0.0.1",
-    "--port",
-    String(redisPort),
-    "--requirepass",
-    connection.password,
-    "--save",
-    "",
-    "--appendonly",
-    "no",
-    "--dir",
-    ".",
-  ],
-  process.env,
-);
+
+function startRedis() {
+  // Redis accepts its configuration on stdin. Keep the disposable password
+  // out of process listings on both the initial start and the recovery run.
+  return launch(
+    process.env.REDIS_SERVER_BIN || "redis-server",
+    ["-"],
+    process.env,
+    directory,
+    [
+      "bind 127.0.0.1",
+      "port " + redisPort,
+      "requirepass " + connection.password,
+      'save ""',
+      "appendonly no",
+      "",
+    ].join("\n"),
+  );
+}
+
+const redis = startRedis();
 const redisProcesses = new Set([redis]);
 await until(
   () => queue.client.then((client) => client.info()).catch(() => false),
@@ -231,10 +238,11 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   assert.equal(url.hostname, "api.github.com");
   let data: unknown;
   if (url.pathname === "/apps/fixture-app")
-    data = { id: 123, slug: "fixture-app" };
+    data = { id: 123, name: "Fixture", slug: "fixture-app" };
   else if (url.pathname === "/app/installations/456")
     data = {
       id: 456,
+      app_id: 123,
       account: { id: 99, login: "fixture-owner" },
       suspended_by: null,
     };
@@ -623,24 +631,7 @@ test(
     const submissionId = randomUUID();
     const result = await caller.deployment.deploy({ ...input, submissionId });
     assert.equal(result.outcome, "uncertain");
-    const resumedRedis = launch(
-      process.env.REDIS_SERVER_BIN || "redis-server",
-      [
-        "--bind",
-        "127.0.0.1",
-        "--port",
-        String(redisPort),
-        "--requirepass",
-        connection.password,
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--dir",
-        ".",
-      ],
-      process.env,
-    );
+    const resumedRedis = startRedis();
     redisProcesses.add(resumedRedis);
     await until(
       () => queue.client.then((client) => client.info()).catch(() => false),

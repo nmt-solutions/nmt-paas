@@ -1,4 +1,3 @@
-import { getUserProjects } from "@repo/database/access-layer/project.dal";
 import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -78,7 +77,7 @@ import {
   StorageLimit,
 } from "@/services/service-hardware";
 import {
-  saveDefinitions,
+  ProjectDefinitions,
   CreationLimit,
   AddServices,
   NewProject,
@@ -218,7 +217,12 @@ function save(
   signal?: AbortSignal,
 ) {
   return Effect.runPromise(
-    saveDefinitions(userId, input).pipe(Effect.mapError(definitionError)),
+    Effect.flatMap(ProjectDefinitions, (store) =>
+      store.save(userId, input),
+    ).pipe(
+      Effect.provide(ProjectDefinitions.layer),
+      Effect.mapError(definitionError),
+    ),
     { signal },
   );
 }
@@ -571,8 +575,20 @@ export const projectRouter = createTRPCRouter({
       ),
     ),
 
-  list: authenticatedProcedure.query(({ ctx }) =>
-    getUserProjects(ctx.userInfo.user.id),
+  list: authenticatedProcedure.query(({ ctx, signal }) =>
+    Effect.runPromise(
+      ProjectDefinitions.use((store) => store.list(ctx.userInfo.user.id)).pipe(
+        Effect.provide(ProjectDefinitions.layer),
+        Effect.mapError(
+          () =>
+            new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Unable to load projects.",
+            }),
+        ),
+      ),
+      { signal },
+    ),
   ),
 
   retired: authenticatedProcedure.query(({ ctx }) =>

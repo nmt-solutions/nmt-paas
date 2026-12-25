@@ -4,6 +4,8 @@ import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
 import { WorkOS } from "@workos-inc/node";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -33,10 +35,31 @@ export class MfaRequired extends Schema.TaggedError<MfaRequired>()(
 
 const tokenClaims = Schema.Struct({
   sub: Schema.NonEmptyString,
+  sid: Schema.NonEmptyString,
   iat: Schema.Int,
   exp: Schema.Int,
   permissions: Schema.optional(Schema.Array(Schema.String)),
   amr: Schema.optional(Schema.Array(Schema.String)),
+});
+
+export const loginState = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_-]{43}$/),
+);
+const authorization = Schema.Struct({
+  url: Schema.NonEmptyString,
+  state: loginState,
+  codeVerifier: Schema.NonEmptyString,
+});
+const providerSession = Schema.Struct({
+  id: Schema.NonEmptyString,
+  userId: Schema.NonEmptyString,
+  status: Schema.Literal("active"),
+  endedAt: Schema.Null,
+  impersonator: Schema.optional(Schema.Null),
+  expiresAt: Schema.DateTimeUtcFromString,
+});
+const controlBinding = Schema.Struct({
+  epoch: Schema.NullOr(Schema.String.check(Schema.isUUID())),
 });
 
 let client: WorkOS | undefined;
@@ -62,34 +85,138 @@ export function identityRequest<A>(request: () => Promise<A>) {
   );
 }
 
-// Even a still-active provider session and an unchanged sealing secret
-// cannot authorize a browser, CLI or step-up proof from a prior restore.
-export async function cookiePassword(purpose: "session" | "verification") {
+// Read through the fenced management pool on every seal and unseal. Only an
+// explicitly unenrolled local database can use the original cookie password.
+export const cookiePassword = Effect.fnUntraced(function* (
+  purpose: "session" | "verification",
+) {
   const root = process.env.WORKOS_COOKIE_PASSWORD;
-  if (!root) throw new SignInFailed();
-  const {
-    rows: [binding],
-  } = await database.execute<{ epoch: string | null }>(
-    sql`select epoch from "ControlPlane"`,
+  if (!root) {
+    return yield* new SignInFailed();
+  }
+  const { rows } = yield* identityRequest(() =>
+    database.execute(sql`select epoch from "ControlPlane" where singleton`),
   );
-  if (!binding) throw new SignInFailed();
-  if (!binding.epoch) return root;
+  const { epoch } = yield* Schema.decodeUnknownEffect(controlBinding)(
+    rows[0],
+  ).pipe(Effect.mapError(() => new SignInFailed()));
+  if (epoch === null) {
+    return root;
+  }
   return createHmac("sha256", root)
-    .update("nmt/" + purpose + "/" + binding.epoch)
+    .update("nmt/" + purpose + "/" + epoch)
     .digest("hex");
+});
+
+function provider(signal: AbortSignal) {
+  // The SDK has its own timeout. Also cancel in-flight HTTP when the request
+  // scope closes, including a timeout while reading the response body.
+  let scoped: WorkOS | undefined;
+  function sdk() {
+    scoped ??= new WorkOS({
+      ...settings.workosConnection,
+      apiKey: process.env.WORKOS_API_KEY,
+      clientId: process.env.WORKOS_CLIENT_ID,
+      timeout: 5000,
+      fetchFn: (input, init) =>
+        fetch(input, {
+          ...init,
+          signal: init?.signal
+            ? AbortSignal.any([signal, init.signal])
+            : signal,
+        }),
+    });
+    return scoped;
+  }
+
+  return {
+    login: identityRequest(() =>
+      sdk().userManagement.getAuthorizationUrlWithPKCE({
+        provider: "authkit",
+        redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!,
+      }),
+    ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(authorization)),
+      Effect.mapError(() => new SignInFailed()),
+    ),
+    exchange: Effect.fnUntraced(function* (code: string, codeVerifier: string) {
+      const password = yield* cookiePassword("session");
+      const result = yield* identityRequest(() =>
+        sdk().userManagement.authenticateWithCode({
+          code,
+          codeVerifier,
+          session: { sealSession: true, cookiePassword: password },
+        }),
+      );
+      if (!Schema.is(Schema.NonEmptyString)(result.sealedSession)) {
+        return yield* new SignInFailed();
+      }
+      return result.sealedSession;
+    }),
+    // Reuse the SDK's signing-key cache, never a verified user or seal.
+    unseal: (sessionData: string, password: string) =>
+      identityRequest(() =>
+        workos()
+          .userManagement.loadSealedSession({
+            sessionData,
+            cookiePassword: password,
+          })
+          .authenticate(),
+      ),
+    session: (userId: string, sessionId: string) =>
+      identityRequest(async () => {
+        const sessions = await sdk().userManagement.listSessions(userId, {
+          limit: 100,
+        });
+        return sessions.data.find((item) => item.id === sessionId);
+      }),
+    revoke: (sessionId: string) =>
+      identityRequest(() => sdk().userManagement.revokeSession({ sessionId })),
+    authenticator: (userId: string) =>
+      identityRequest(async () => {
+        const factors = await sdk().multiFactorAuth.listUserAuthFactors({
+          userId,
+        });
+        return factors.data.find(
+          (item) => item.userId === userId && item.type === "totp",
+        );
+      }),
+    challenge: (authenticationFactorId: string) =>
+      identityRequest<unknown>(() =>
+        sdk().multiFactorAuth.challengeFactor({ authenticationFactorId }),
+      ),
+    verify: (authenticationChallengeId: string, code: string) =>
+      identityRequest<unknown>(() =>
+        sdk().multiFactorAuth.verifyChallenge({
+          authenticationChallengeId,
+          code,
+        }),
+      ),
+  };
+}
+
+export class ConsoleIdentity extends Context.Service<
+  ConsoleIdentity,
+  ReturnType<typeof provider>
+>()("web/services/ConsoleIdentity") {
+  static readonly layer = Layer.effect(
+    ConsoleIdentity,
+    Effect.gen(function* () {
+      const controller = yield* Effect.acquireRelease(
+        Effect.sync(() => new AbortController()),
+        (controller) => Effect.sync(() => controller.abort()),
+      );
+      return provider(controller.signal);
+    }),
+  );
 }
 
 export const authenticate = Effect.fn("authenticate")(function* (
   sessionData: string,
-): Effect.fn.Return<UserInfo, SignInFailed | MfaRequired> {
-  const result = yield* identityRequest(async () =>
-    workos()
-      .userManagement.loadSealedSession({
-        sessionData,
-        cookiePassword: await cookiePassword("session"),
-      })
-      .authenticate(),
-  );
+): Effect.fn.Return<UserInfo, SignInFailed | MfaRequired, ConsoleIdentity> {
+  const identity = yield* ConsoleIdentity;
+  const password = yield* cookiePassword("session");
+  const result = yield* identity.unseal(sessionData, password);
   if (
     !result.authenticated ||
     !result.sessionId ||
@@ -98,49 +225,44 @@ export const authenticate = Effect.fn("authenticate")(function* (
   ) {
     return yield* new SignInFailed();
   }
-  yield* checkSession(result);
+  yield* verifySession(result);
   return result;
 });
 
-export const checkSession = Effect.fn("checkSession")(function* (
-  identity: UserInfo,
-) {
+const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
   // Only inspect claims after the WorkOS SDK has verified the JWT signature.
   const claims = yield* Effect.try({
     try: () =>
       Schema.decodeUnknownSync(tokenClaims)(decodeJwt(identity.accessToken)),
     catch: () => new SignInFailed(),
   });
-  if (claims.sub !== identity.user.id) return yield* new SignInFailed();
-  if (claims.permissions?.includes("admin") && !claims.amr?.includes("mfa")) {
+  if (claims.sub !== identity.user.id || claims.sid !== identity.sessionId) {
+    return yield* new SignInFailed();
+  }
+
+  const admin = claims.permissions?.includes("admin") ?? false;
+  if (admin !== (identity.permissions?.includes("admin") ?? false)) {
+    return yield* new SignInFailed();
+  }
+  if (admin && !claims.amr?.includes("mfa")) {
     return yield* new MfaRequired();
   }
 
   // A signed access token can outlive a provider revocation. Check the exact
   // session on every request, including the callback before creating an account.
-  const session = yield* identityRequest(async () => {
-    const sessions = await workos().userManagement.listSessions(
-      identity.user.id,
-      { limit: 100 },
-    );
-    return sessions.data.find((item) => item.id === identity.sessionId);
-  });
-  if (
-    !session ||
-    session.userId !== identity.user.id ||
-    session.status !== "active" ||
-    session.endedAt !== null ||
-    session.impersonator
-  ) {
+  const provider = yield* ConsoleIdentity;
+  const current = yield* provider.session(identity.user.id, identity.sessionId);
+  const session = yield* Schema.decodeUnknownEffect(providerSession)(
+    current,
+  ).pipe(Effect.mapError(() => new SignInFailed()));
+  if (session.userId !== identity.user.id || session.id !== claims.sid) {
     return yield* new SignInFailed();
   }
-  const expiresAt = yield* Schema.decodeUnknownEffect(
-    Schema.DateTimeUtcFromString,
-  )(session.expiresAt).pipe(Effect.mapError(() => new SignInFailed()));
+
   const now = yield* DateTime.now;
   const seconds = DateTime.toEpochMillis(now) / 1000;
   if (
-    !DateTime.isGreaterThan(expiresAt, now) ||
+    !DateTime.isGreaterThan(session.expiresAt, now) ||
     claims.iat > seconds ||
     seconds >= Math.min(claims.exp, claims.iat + sessionLifetime)
   ) {
@@ -148,10 +270,25 @@ export const checkSession = Effect.fn("checkSession")(function* (
   }
 });
 
-export const consoleSession = cache(async () => {
-  const data = (await cookies()).get(sessionCookie)?.value;
-  if (!data) return null;
-  return Effect.runPromise(
-    authenticate(data).pipe(Effect.catch(() => Effect.succeed(null))),
+export const readConsoleSession = Effect.gen(function* () {
+  const data = (yield* Effect.promise(() => cookies())).get(
+    sessionCookie,
+  )?.value;
+  if (!data) {
+    return null;
+  }
+  return yield* authenticate(data).pipe(
+    Effect.catch(() => Effect.succeed(null)),
   );
 });
+
+// Compatibility boundaries for server components and existing live streams.
+export const consoleSession = cache(() =>
+  Effect.runPromise(
+    readConsoleSession.pipe(Effect.provide(ConsoleIdentity.layer)),
+  ),
+);
+
+export function checkSession(identity: UserInfo) {
+  return verifySession(identity).pipe(Effect.provide(ConsoleIdentity.layer));
+}

@@ -1,57 +1,25 @@
-import z from "zod";
+import * as Schema from "effect/Schema";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
-import {
-  getGithubRepoAndFrameworkPreset,
-  getGithubRepositories,
-} from "@/services/github";
-import { TRPCError } from "@trpc/server";
+import { getGithubRepositories, inspectRepository } from "@/services/github";
+import { runGithub } from "../github";
+
+const provider = Schema.Struct({ gitProvider: Schema.Literal("github") });
+const selection = Schema.Struct({
+  ...provider.fields,
+  repoId: Schema.NonEmptyString,
+  repo: Schema.NonEmptyString,
+  branch: Schema.NonEmptyString,
+});
 
 export const gitRouter = createTRPCRouter({
   getRepositories: authenticatedProcedure
-    .input(
-      z.object({
-        gitProvider: z.enum(["github"]),
-      }),
-    )
-    .query(async ({ ctx, input }) => {
-      const userId = ctx.userInfo.user.id;
-      const { gitProvider } = input;
-
-      if (gitProvider === "github") {
-        return getGithubRepositories(userId);
-      }
-
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Git provider not supported.",
-      });
-    }),
+    .input(Schema.toStandardSchemaV1(provider))
+    .query(({ ctx, signal }) =>
+      runGithub(getGithubRepositories(ctx.userInfo.user.id), signal),
+    ),
   getRepository: authenticatedProcedure
-    .input(
-      z.object({
-        gitProvider: z.enum(["github"]),
-        repoId: z.string().nonempty({ error: "Repository Id is required." }),
-        repo: z.string().nonempty({ error: "Repository Name is required." }),
-        branch: z.string().nonempty({ error: "Branch is required." }),
-      }),
-    )
-    .query(async ({ ctx, input }) => {
-      const userId = ctx.userInfo.user.id;
-      const { gitProvider, repo, branch } = input;
-
-      if (gitProvider === "github") {
-        const repoAndPreset = await getGithubRepoAndFrameworkPreset({
-          userId,
-          repo,
-          branch,
-        });
-
-        return repoAndPreset;
-      }
-
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Git provider not supported.",
-      });
-    }),
+    .input(Schema.toStandardSchemaV1(selection))
+    .query(({ ctx, input, signal }) =>
+      runGithub(inspectRepository(ctx.userInfo.user.id, input), signal),
+    ),
 });

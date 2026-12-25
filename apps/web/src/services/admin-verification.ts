@@ -6,7 +6,11 @@ import * as Schema from "effect/Schema";
 import { sealData, unsealData } from "iron-session";
 import { cookies } from "next/headers";
 import settings from "@/config/session.json";
-import { cookiePassword, identityRequest, workos } from "./console-session";
+import {
+  ConsoleIdentity,
+  cookiePassword,
+  identityRequest,
+} from "./console-session";
 
 export const verificationCookie = "__Host-nmt-verification";
 export const verificationSeconds = settings.verificationSeconds;
@@ -19,6 +23,16 @@ const proof = Schema.Struct({
 
 const verificationInput = Schema.Struct({
   code: Schema.String.check(Schema.isPattern(/^\d{6}$/)),
+});
+
+const challengeRecord = Schema.Struct({
+  id: Schema.NonEmptyString,
+  authenticationFactorId: Schema.NonEmptyString,
+});
+
+const verifiedChallenge = Schema.Struct({
+  valid: Schema.Literal(true),
+  challenge: challengeRecord,
 });
 
 class AuthenticatorRequired extends Schema.TaggedError<AuthenticatorRequired>()(
@@ -37,30 +51,22 @@ export const verifyAdministrator = Effect.fn("verifyAdministrator")(function* (
 ) {
   const { code } = yield* Schema.decodeUnknownEffect(verificationInput)(input);
   const userId = session.user.id;
-  const factors = yield* identityRequest(() =>
-    workos().multiFactorAuth.listUserAuthFactors({ userId }),
-  );
-  const factor = factors.data.find(
-    (item) => item.userId === userId && item.type === "totp",
-  );
-  if (!factor?.id) return yield* new AuthenticatorRequired();
+  const identity = yield* ConsoleIdentity;
+  const factor = yield* identity.authenticator(userId);
+  if (!Schema.is(Schema.NonEmptyString)(factor?.id)) {
+    return yield* new AuthenticatorRequired();
+  }
 
-  const challenge = yield* identityRequest(() =>
-    workos().multiFactorAuth.challengeFactor({
-      authenticationFactorId: factor.id,
-    }),
-  );
-  if (!challenge.id || challenge.authenticationFactorId !== factor.id) {
+  const challenge = yield* identity.challenge(factor.id);
+  if (
+    !Schema.is(challengeRecord)(challenge) ||
+    challenge.authenticationFactorId !== factor.id
+  ) {
     return yield* new InvalidCode();
   }
-  const result = yield* identityRequest(() =>
-    workos().multiFactorAuth.verifyChallenge({
-      authenticationChallengeId: challenge.id,
-      code,
-    }),
-  );
+  const result = yield* identity.verify(challenge.id, code);
   if (
-    result.valid !== true ||
+    !Schema.is(verifiedChallenge)(result) ||
     result.challenge.id !== challenge.id ||
     result.challenge.authenticationFactorId !== factor.id
   ) {
@@ -71,11 +77,12 @@ export const verifyAdministrator = Effect.fn("verifyAdministrator")(function* (
   const expiresAt = DateTime.toEpochMillis(
     DateTime.add(now, { seconds: verificationSeconds }),
   );
-  return yield* identityRequest(async () =>
+  const password = yield* cookiePassword("verification");
+  return yield* identityRequest(() =>
     sealData(
       { userId, sessionId: session.sessionId, expiresAt },
       {
-        password: await cookiePassword("verification"),
+        password,
         ttl: verificationSeconds,
       },
     ),
@@ -87,10 +94,13 @@ export const hasVerification = Effect.fn("hasVerification")(
     const cookie = (yield* Effect.promise(() => cookies())).get(
       verificationCookie,
     );
-    if (!cookie) return false;
-    const data = yield* identityRequest(async () =>
+    if (!cookie) {
+      return false;
+    }
+    const password = yield* cookiePassword("verification");
+    const data = yield* identityRequest(() =>
       unsealData(cookie.value, {
-        password: await cookiePassword("verification"),
+        password,
       }),
     );
     const now = yield* DateTime.now;

@@ -168,6 +168,7 @@ export async function providers() {
   const permissions = new Set<string>();
   const identity = {
     id: "user_owner",
+    duplicateLoginCode: false,
     mfa: true,
     unavailable: false,
     hasAuthenticator: true,
@@ -246,6 +247,9 @@ export async function providers() {
       codes.set(code, { userId: identity.id, challenge });
       callback.searchParams.set("state", state);
       callback.searchParams.set("code", code);
+      if (identity.duplicateLoginCode) {
+        callback.searchParams.append("code", "another-code");
+      }
       response.writeHead(302, { Location: callback.href }).end();
       return;
     }

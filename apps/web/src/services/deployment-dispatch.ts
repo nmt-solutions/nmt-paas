@@ -13,6 +13,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
 import { collectExpiredDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
+import type { GithubError } from "./github";
 import cpApiClient from "./cp-api-client";
 import env from "@/env/vars";
 
@@ -30,44 +31,96 @@ export function deploymentSubmission(
   };
 }
 
-export async function existingSubmission(submission: Submission) {
-  const existing = await getDeploymentSubmission(
+export class SubmissionError extends Data.TaggedError("SubmissionError")<{
+  readonly code:
+    | "BAD_REQUEST"
+    | "BAD_GATEWAY"
+    | "NOT_FOUND"
+    | "CONFLICT"
+    | "TOO_MANY_REQUESTS"
+    | "INTERNAL_SERVER_ERROR";
+  readonly message: string;
+}> {}
+
+// Only the tRPC entry points and the Promise adapters translate public failures.
+export function deploymentError(error: SubmissionError | GithubError) {
+  return new TRPCError({ code: error.code, message: error.message });
+}
+
+export function loadSubmission(userId: string, submissionId: string) {
+  return Effect.tryPromise({
+    try: () => getDeploymentSubmission(userId, submissionId),
+    catch: () =>
+      new SubmissionError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Unable to load the saved deployment. Try again.",
+      }),
+  });
+}
+
+export const matchSubmission = Effect.fn("matchSubmission")(function* (
+  submission: Submission,
+) {
+  const existing = yield* loadSubmission(
     submission.userId,
     submission.submissionId,
   );
-  if (existing && existing.dispatch.requestHash !== submission.requestHash)
-    throw admissionError(new SubmissionConflict());
+  if (existing && existing.dispatch.requestHash !== submission.requestHash) {
+    return yield* admissionError(new SubmissionConflict());
+  }
   return existing;
+});
+
+export function existingSubmission(submission: Submission) {
+  return Effect.runPromise(
+    matchSubmission(submission).pipe(Effect.mapError(deploymentError)),
+  );
 }
 
 export function admissionError(
   error: unknown,
   message = "Unable to save deployment. Retry using the same submission identity.",
 ) {
-  if (error instanceof AdmissionDenied)
-    return new TRPCError({ code: "NOT_FOUND", message: error.message });
+  if (error instanceof AdmissionDenied) {
+    return new SubmissionError({ code: "NOT_FOUND", message: error.message });
+  }
   return error instanceof SubmissionConflict
-    ? new TRPCError({ code: "CONFLICT", message: error.message })
-    : new TRPCError({ code: "INTERNAL_SERVER_ERROR", message });
+    ? new SubmissionError({ code: "CONFLICT", message: error.message })
+    : new SubmissionError({ code: "INTERNAL_SERVER_ERROR", message });
 }
 
-export async function dispatchSubmission(submission: Submission) {
-  const accepted = await getDeploymentSubmission(
-    submission.userId,
-    submission.submissionId,
+const requireSubmission = Effect.fnUntraced(function* (submission: Submission) {
+  const accepted = yield* matchSubmission(submission);
+  if (!accepted) {
+    return yield* new SubmissionError({
+      code: "NOT_FOUND",
+      message: "Submission not found",
+    });
+  }
+  return accepted;
+});
+
+export const handOffSubmission = Effect.fn("handOffSubmission")(function* (
+  submission: Submission,
+) {
+  const accepted = yield* requireSubmission(submission);
+  // Let the existing dispatcher finish and release its lifecycle lock even
+  // on disconnect. A lost acknowledgement is resolved by the durable lease.
+  yield* Effect.tryPromise({
+    try: () => recoverPendingDispatches(accepted.deployment.id),
+    catch: () => new DispatchUnavailable(),
+  }).pipe(
+    Effect.uninterruptible,
+    Effect.catchTag("DispatchUnavailable", () => Effect.void),
   );
-  if (!accepted)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Submission not found" });
-  await recoverPendingDispatches(accepted.deployment.id).catch(() => undefined);
-  // Confirmation persistence can fail after enqueue. Read only durable state;
-  // the lease will expire and the existing producer identity deduplicates retry.
-  const current = await getDeploymentSubmission(
-    submission.userId,
-    submission.submissionId,
+  return submissionResult(yield* requireSubmission(submission));
+});
+
+// Compatibility boundary for app.redeploy.
+export function dispatchSubmission(submission: Submission) {
+  return Effect.runPromise(
+    handOffSubmission(submission).pipe(Effect.mapError(deploymentError)),
   );
-  if (!current)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Submission not found" });
-  return submissionResult(current);
 }
 
 const outcomes = {

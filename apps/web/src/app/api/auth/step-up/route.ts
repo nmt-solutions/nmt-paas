@@ -2,7 +2,8 @@ import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
 import { auditIdentity } from "@/services/security-audit";
 import {
-  consoleSession,
+  ConsoleIdentity,
+  readConsoleSession,
   cookieOptions,
   identityRequest,
 } from "@/services/console-session";
@@ -12,13 +13,15 @@ import {
   verifyAdministrator,
 } from "@/services/admin-verification";
 
-export async function POST(request: Request) {
-  const session = await consoleSession();
-  if (!session) return new NextResponse("Log in again.", { status: 401 });
-  if (!session.permissions?.includes("admin")) {
-    return new NextResponse("Operator access required.", { status: 403 });
-  }
+export function POST(request: Request) {
   const verification = Effect.gen(function* () {
+    const session = yield* readConsoleSession;
+    if (!session) {
+      return new NextResponse("Log in again.", { status: 401 });
+    }
+    if (!session.permissions?.includes("admin")) {
+      return new NextResponse("Operator access required.", { status: 403 });
+    }
     const input = yield* identityRequest(() => request.json());
     const proof = yield* verifyAdministrator(session, input);
     yield* auditIdentity(session.user.id, "Administrator verified");
@@ -32,6 +35,7 @@ export async function POST(request: Request) {
   });
   return Effect.runPromise(
     verification.pipe(
+      Effect.provide(ConsoleIdentity.layer),
       Effect.match({
         onSuccess: (response) => response,
         onFailure: (error) => {
@@ -55,5 +59,6 @@ export async function POST(request: Request) {
         },
       }),
     ),
+    { signal: request.signal },
   );
 }

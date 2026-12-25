@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { database } from "..";
 import { Apps, DeploymentDispatches, Deployments, Projects } from "../schema";
 import { activeDeploymentScope, lockOwnedApp } from "./app-eligibility";
+import { lockUserInstallation } from "./github.dal";
 import { withAppLifecycleLock } from "./app-retirement.dal";
 
 export type Submission = {
@@ -129,6 +130,7 @@ export async function recordDeploymentDispatch(
 export async function admitDeployment(
   params: typeof Deployments.$inferInsert,
   submission: Submission,
+  installationId?: number,
 ) {
   // Wait outside the pool and transaction. Execution may still be retiring
   // the previous runtime, and needs its own database writes to finish.
@@ -155,6 +157,9 @@ export async function admitDeployment(
         throw new AdmissionDenied();
       }
       if (existing) return existing.deployment;
+      if (installationId !== undefined) {
+        await lockUserInstallation(tx, submission.userId, installationId);
+      }
       const [target] = await tx
         .update(Apps)
         .set({ desiredGeneration: sql`${Apps.desiredGeneration} + 1` })
