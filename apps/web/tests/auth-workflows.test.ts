@@ -2715,6 +2715,51 @@ test("audit pages recheck scope, bound identical timestamps and expire after 365
   assert.deepEqual(await auditor.audit({ before }), second);
 });
 
+test("audit cleanup skips locked secret receipts and retains both copies inside the window", async () => {
+  const { pruneSecurityAudit } = await import("../src/services/security-audit");
+  const prune = () =>
+    Effect.runPromise(pruneSecurityAudit().pipe(Effect.timeout("10 seconds")));
+  const account = "audit-maintenance";
+
+  await fixtures.query(
+    `WITH receipts AS (
+      INSERT INTO "SecretAccessEvents" ("actorId","projectId","serviceId","environmentId",action,"createdAt")
+      SELECT $1,1,gen_random_uuid(),gen_random_uuid(),'list',
+        statement_timestamp() - CASE WHEN i <= 252 THEN interval '366 days' ELSE interval '364 days' END
+      FROM generate_series(1,253) AS rows(i)
+      RETURNING id,"actorId","createdAt"
+    )
+    INSERT INTO "SecurityAudit" (id,"principalId",category,actor,action,"createdAt")
+    SELECT id,"actorId",'secret','Owner','Secrets listed',"createdAt" FROM receipts`,
+    [account],
+  );
+
+  // A different connection holds the oldest pair while maintenance drains the rest.
+  await fixtures.query("BEGIN");
+  try {
+    const locked = await fixtures.query(
+      `SELECT a.id FROM "SecurityAudit" a JOIN "SecretAccessEvents" e USING (id)
+       WHERE a."principalId"=$1 ORDER BY a."createdAt",a.id LIMIT 1 FOR UPDATE OF a,e`,
+      [account],
+    );
+    assert.equal(locked.rowCount, 1);
+    assert.equal(await prune(), 500);
+    assert.equal(await prune(), 2);
+    assert.equal(await prune(), 0);
+  } finally {
+    await fixtures.query("ROLLBACK");
+  }
+
+  assert.equal(await prune(), 2);
+  const kept = await fixtures.query(
+    `SELECT a.id FROM "SecurityAudit" a JOIN "SecretAccessEvents" e USING (id)
+     WHERE a."principalId"=$1 AND e."actorId"=$1
+       AND a."createdAt">statement_timestamp()-interval '365 days'`,
+    [account],
+  );
+  assert.equal(kept.rowCount, 1);
+});
+
 test("snapshot audit follows the transaction, including a worker failure and a replay", async () => {
   const { database } = await import("@repo/database");
   const { requestBackup } = await import("../src/services/postgres-backups");
