@@ -32,6 +32,13 @@ const batches = {
   // Each restore restarts management on a new physical PostgreSQL copy.
   "console-restore": { "console/control-recovery": 1 },
   "writer-restore": { "postgres/control-recovery": 1 },
+  onboarding: { "postgres/first-customer": 1 },
+  account: { "console/account": 9, "console/account-quotes": 1 },
+  versions: { "console/job-releases": 1 },
+  "existing-capacity": {
+    "console/existing-host": 1,
+    "console/existing-host-failure": 1,
+  },
 };
 
 export default defineConfig({

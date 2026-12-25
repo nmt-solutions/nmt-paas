@@ -37,8 +37,12 @@ test("Apply and branch updates keep immutable job versions through failed public
   const dialog = page.getByRole("dialog");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  const reopen = async () => {
+  const reopen = async (version: number) => {
     await page.reload();
+    const reports = page.getByRole("group", { name: "Reports", exact: true });
+    await expect(
+      reports.getByText(`Version ${version}`, { exact: true }),
+    ).toBeVisible();
     await button("Release Reports").click();
   };
   const status = dialog.getByRole("status");
@@ -67,7 +71,7 @@ test("Apply and branch updates keep immutable job versions through failed public
   await consumer.click();
   await expect(consumer).toBeChecked();
   await expect(consumer).toBeEnabled();
-  await reopen();
+  await reopen(1);
   await expect(consumer).toBeChecked();
   await expect(publish).toBeDisabled();
   await expect(history).toBeHidden();
@@ -134,7 +138,7 @@ test("Apply and branch updates keep immutable job versions through failed public
   host.releases.failPublication = true;
   await update("b");
   await expect(status).toHaveText("Publication failed", { timeout: 25000 });
-  await reopen();
+  await reopen(1);
   await expect(status).toHaveText("Publication failed");
   await expect(current).toHaveText("Current version 1 · aaaaaaaa");
   await expect(consumer).toBeChecked();
@@ -149,7 +153,7 @@ test("Apply and branch updates keep immutable job versions through failed public
     await consumer.click();
     await expect(consumer).not.toBeChecked();
     await expect(consumer).toBeDisabled();
-    await reopen();
+    await reopen(1);
     await expect(consumer).not.toBeChecked();
     await expect(consumer).toBeDisabled();
     const { registration } = await releaseStatus();
@@ -192,7 +196,7 @@ test("Apply and branch updates keep immutable job versions through failed public
   });
   const secondImage = host.releases.digest;
   expect(secondImage).not.toBe(firstImage);
-  await reopen();
+  await reopen(2);
   await expect(consumer).not.toBeChecked();
   await consumer.click();
   await expect(consumer).toBeChecked();
@@ -374,7 +378,7 @@ test("Apply and branch updates keep immutable job versions through failed public
     await expect(current).toHaveText("Current version 3 · dddddddd", {
       timeout: 35000,
     });
-    await reopen();
+    await reopen(3);
     await expect(dialog).toContainText("1 job release on hold");
     await dialog.getByText("Release history", { exact: true }).click();
     await expect(rows.first()).toContainText("Version 3 · dddddddd");
@@ -429,7 +433,7 @@ test("Apply and branch updates keep immutable job versions through failed public
     );
     host.releases.holdBuild = false;
     await expect(status).toHaveText("Release not applied", { timeout: 25000 });
-    await reopen();
+    await reopen(3);
     await expect(current).toHaveText("Current version 3 · dddddddd");
     await dialog.getByText("Push history").click();
     await expect(dialog.getByRole("listitem").first()).toContainText(

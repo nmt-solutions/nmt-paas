@@ -11,6 +11,7 @@ import {
   eq,
   isNull,
   isNotNull,
+  or,
   sql,
 } from "@repo/database/drizzle-orm";
 import {
@@ -500,8 +501,8 @@ type AppStatus = {
   serving?: { commit: string; port: number };
 };
 
-// Read all owned apps in one query without polling every release review. A build
-// or candidate must never conceal an existing production guest.
+// A failed or pending build must not hide a serving app or replace the
+// published Job version. Read both in one query instead of polling each review.
 export const appStatuses = Effect.fn("appStatuses")(function* (
   ownerId: string,
 ) {
@@ -517,12 +518,14 @@ export const appStatuses = Effect.fn("appStatuses")(function* (
           },
           commit: sql<string>`${starts.release}->>'commit'`,
           port: sql<number>`(${starts.release}->>'port')::int`,
+          jobVersion: JobReleases.version,
           ...checkStatus,
           pending: pendingCommand,
         })
         .from(starts)
         .innerJoin(Projects, eq(Projects.id, starts.projectId))
         .innerJoin(services, eq(services.id, starts.serviceId))
+        .leftJoin(JobReleases, and(eq(starts.workload, "build"), releaseBuild))
         .where(
           and(
             eq(starts.ownerId, ownerId),
@@ -533,11 +536,15 @@ export const appStatuses = Effect.fn("appStatuses")(function* (
             eq(services.projectId, Projects.id),
             isNull(services.retirement),
             isNotNull(starts.release),
-            sql`${starts.workload} in ('frontend','backend') and ${starts.workload} = ${services.kind}::text`,
+            or(
+              sql`${starts.workload} in ('frontend','backend') and ${starts.workload} = ${services.kind}::text`,
+              and(eq(services.kind, "job"), isNotNull(JobReleases.version)),
+            ),
           ),
         )
         .orderBy(
           starts.serviceId,
+          desc(JobReleases.version),
           activeFirst,
           desc(
             sql`coalesce(${starts.execution}->>'production' in ('serving','verifying'), false)`,
@@ -548,6 +555,11 @@ export const appStatuses = Effect.fn("appStatuses")(function* (
   });
   const statuses: Record<string, AppStatus> = {};
   for (const row of rows) {
+    if (row.jobVersion !== null) {
+      statuses[row.serviceId] = { state: `Version ${row.jobVersion}` };
+      continue;
+    }
+
     const state = appState(row);
     statuses[row.serviceId] =
       state === "Serving"

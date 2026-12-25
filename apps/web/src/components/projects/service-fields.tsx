@@ -18,7 +18,7 @@ import type { AppRouter } from "@/trpc/routers/_app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
-import { HardwareSettings } from "./hardware-settings";
+import { HardwareSettings, reservationStatus } from "./hardware-settings";
 import { stopReasons } from "./postgres-disks";
 import { ArtifactSettings } from "./artifact-settings";
 import { SecretSettings } from "./secret-settings";
@@ -126,7 +126,7 @@ function DatabaseStatus({
   serviceId: string;
 }) {
   const trpc = useTRPC();
-  const { data } = useQuery(
+  const { data, isError, isLoading } = useQuery(
     trpc.project.startStatus.queryOptions(
       { projectId, serviceId, hook: false },
       {
@@ -137,6 +137,10 @@ function DatabaseStatus({
       },
     ),
   );
+  if (isLoading) return "Checking…";
+  if (isError) return "Status unavailable";
+  if (data?.state === "waiting" || data?.state === "reserved")
+    return reservationStatus(data);
   if (data?.state === "recovery") {
     if (data.execution?.state === "running")
       return `PostgreSQL ${data.execution.postgres} running`;
@@ -169,8 +173,7 @@ export function ServiceRow({
   const [editing, setEditing] = useState(false);
   const option = options.find(({ kind }) => kind === service.kind);
   if (!option) return null;
-  const status =
-    service.source && service.kind !== "job" ? appStatus : undefined;
+  const status = service.source ? appStatus : undefined;
 
   return (
     <div

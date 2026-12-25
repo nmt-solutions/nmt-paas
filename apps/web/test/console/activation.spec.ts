@@ -66,10 +66,29 @@ test("sign-in and protected routes stay unavailable with credentials until hoste
     "/api/auth/login",
     "/api/auth/callback",
     "/account",
+    "/projects/new",
+    "/admin",
     "/api/trpc/account.plan",
   ]) {
     const response = await page.request.get(origin + path, { maxRedirects: 0 });
     expect(response.status()).toBe(503);
+  }
+
+  for (const path of [
+    "/api/trpc/project.create",
+    "/api/trpc/project.requestStart",
+    "/api/trpc/project.requestRelease",
+    "/api/jobs/trigger",
+    "/api/payments/checkout",
+  ]) {
+    const response = await page.request.post(origin + path, {
+      headers: { Origin: origin },
+      data: {},
+      maxRedirects: 0,
+    });
+    expect(response.status()).toBe(503);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.text()).toBe("Sign-in is unavailable.");
   }
   expect((await db.query('SELECT * FROM "UserAccounts"')).rows).toEqual([]);
 });

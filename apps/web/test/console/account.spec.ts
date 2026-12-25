@@ -107,6 +107,26 @@ test("a Free grant does not open public workload admission", async ({
   consoleApp: { origin },
 }) => {
   await openConsole(page, origin);
+  const reservation = await page.request.post(
+    origin + "/api/trpc/project.requestStart",
+    {
+      headers: { Origin: origin },
+      data: {
+        json: {
+          projectId: 1,
+          serviceId: crypto.randomUUID(),
+          requestId: crypto.randomUUID(),
+          catalogVersion: "2026-11-07.3",
+          profileId: "free-256",
+          storageBytes: 256_000_000,
+        },
+      },
+    },
+  );
+  expect(reservation.status()).toBe(403);
+  expect(await reservation.text()).toContain(
+    "Public workload admission is closed.",
+  );
   const check = await page.request.post(
     origin + "/api/trpc/project.checkExecution",
     {
