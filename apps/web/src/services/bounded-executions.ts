@@ -1020,6 +1020,35 @@ function revokeTaskAccess(run: Execution) {
   } as const;
 }
 
+// The month-end shutdown preserves intent. An earlier lease expiry, failed
+// promotion, idle suspension or manual stop does not authorize a successor.
+function stoppingForReset(request: Start, input: Operation, now: number) {
+  const run = request.execution;
+  if (
+    !run ||
+    input.expectedSequence === undefined ||
+    input.action !== "stop" ||
+    run.stopRequested ||
+    run.guestChanged ||
+    run.recoveryOperator ||
+    run.expiresAt > run.leaseExpiresAt
+  )
+    return false;
+
+  if (run.postgres)
+    return (
+      !run.postgresStopReason &&
+      run.postgresReady &&
+      now >= run.expiresAt - limits.databaseStopGraceSeconds * 1000
+    );
+
+  return (
+    !!request.release?.slot &&
+    run.production === "serving" &&
+    now >= run.expiresAt - limits.serviceStopGraceSeconds * 1000
+  );
+}
+
 function incompatibleSize(request: Start, plan: string) {
   if (plan === request.plan) return false;
   const terms = planTerms(plan);
@@ -1448,9 +1477,10 @@ async function claim(
     ) {
       action = "stop";
     }
+    const resumeOnFunding = quotaStop || stoppingForReset(request, input, now);
     execution = {
       ...previous,
-      ...(quotaStop && { quotaStop: true }),
+      ...(resumeOnFunding && { quotaStop: true }),
       ...(action === "stop" && revokeTaskAccess(previous)),
       ...(resize && { resizeHold: resize.hold }),
       sequence: previous.sequence + 1,
@@ -1534,7 +1564,7 @@ async function claim(
           previous.postgresStopReason !== "restore"
         ) {
           execution.postgresStopReason = previous.postgresStopReason;
-        } else if (quotaStop) {
+        } else if (resumeOnFunding) {
           execution.postgresStopReason = "quota";
         } else if (input.expectedSequence !== undefined) {
           execution.postgresStopReason =
@@ -2432,6 +2462,9 @@ const allowanceReturned = sql`exists (
       at time zone 'UTC')::date
     and (g."monthStart" < (${utcMonth})::date or
       (g."monthStart" = (${utcMonth})::date and
+        (${starts.execution}->>'expiresAt')::bigint > ${nowMs} +
+          case when ${starts.workload}='database' then ${limits.databaseStopGraceSeconds * 1000}::bigint
+          else ${limits.serviceStopGraceSeconds * 1000}::bigint end and
         g."restoredAt" >= to_timestamp((${starts.execution}->>'issuedAt')::double precision/1000)))
 ) and not ${computeExhausted}`;
 

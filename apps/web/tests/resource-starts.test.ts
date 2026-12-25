@@ -73,7 +73,7 @@ async function fixture() {
     scope.challenge = randomUUID();
     await db.query(
       `UPDATE "WorkloadNodes" SET challenge=$2,receipt=$3, action='check',
-      revision=revision+1,"startedAt"=now(),"finishedAt"=now() WHERE id=$1`,
+      revision=revision+1,"startedAt"=clock_timestamp(),"finishedAt"=clock_timestamp() WHERE id=$1`,
       [scope.nodeId, scope.challenge, node.sign(scope)],
     );
   }
@@ -2620,6 +2620,57 @@ test("a writer stop delivered after revocation cannot return its capacity even a
       admitted(requestStart(owner, { ...pg.input, requestId: randomUUID() })),
     );
   });
+});
+
+test("the signed monthly cutoff restores a funded writer only after detach in the next UTC grant", async (t) => {
+  const { accountPlan } = await import("../src/services/account");
+  const { reconcileExecutions, restoreQuotaStops } =
+    await import("../src/services/bounded-executions");
+  const midnight = Date.UTC(2028, 1, 1);
+  const at = <A>(seconds: number, inspect: () => Promise<A>) =>
+    atReset(new Date(midnight + seconds * 1000).toISOString(), inspect);
+  const { owner, scope, pg, node, admitted, transport, checkExecution } =
+    await at(-160, () => runningDatabase(t));
+  const original = node.vms.get(scope.executionId)!;
+  assert.equal(original.expiresAt, midnight - 1);
+  const restore = () => admitted(restoreQuotaStops());
+  const read = () => admitted(accountPlan(owner));
+  const writers = () => [...node.vms.values()].filter((vm) => vm.postgres);
+
+  node.elapsed = () => 41000;
+  transport.send = (command) => {
+    node.execute(command);
+    return null;
+  };
+  await at(-59, async () => {
+    await admitted(reconcileExecutions());
+    assert.equal(writers().length, 0);
+    await restore();
+    assert.equal((await pg.read())?.state, "recovery");
+  });
+
+  await at(1, async () => {
+    await db.query(
+      'UPDATE "WorkloadNodes" SET "startedAt"=clock_timestamp(),"finishedAt"=clock_timestamp() WHERE id=$1',
+      [original.nodeId],
+    );
+    await restore();
+    assert.equal(writers().length, 0);
+    transport.send = (command) => node.execute(command);
+    await admitted(checkExecution(owner, { ...scope, action: "inspect" }));
+    assert.equal((await pg.read())?.state, "released");
+    await Promise.all([restore(), restore()]);
+    assert.equal(writers().length, 1);
+    const [next] = writers();
+    assert.equal(next!.generation, original.generation + 1);
+    assert.equal(next!.volumeId, original.volumeId);
+    assert.equal(next!.postgres!.initialize, false);
+    assert.equal(next!.expiresAt, Date.UTC(2028, 2, 1) - 1);
+    const current = await read();
+    assert.equal(current.usage.usedMilliCuMs, 0);
+    assert.equal(current.balance.reservedMilliCuMs, 75000000);
+  });
+  assert.equal((await at(-1, read)).usage.usedMilliCuMs, 10250000);
 });
 
 test("cleanup workers fence a paid writer at expiry even with admission closed and preserve its original usage", async (t) => {
