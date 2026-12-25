@@ -204,7 +204,8 @@ test("provisioning holds at most four independent machines across workers and re
   const first = owners[0]!;
   assert.equal((await first.start()).state, "waiting");
   assert.deepEqual(await pool.plans(), []);
-  await pool.save(pool.edit);
+  // The budget could cover all six machines. Only the node limit binds.
+  await pool.save({ ...pool.edit, budgetPaise: 7500 });
   await Promise.all([
     pool.retry(),
     pool.retry(),
@@ -229,6 +230,39 @@ test("provisioning holds at most four independent machines across workers and re
   for (const item of owners) {
     assert.equal((await item.read())?.state, "waiting");
     await item.cancel();
+  }
+});
+
+test("competing owners stay within the pool budget after cancellation and retries", async () => {
+  const pool = await provisioningFixture(1250);
+  const owners = [];
+  for (let index = 0; index < 3; index++) {
+    owners.push(await pool.service(randomUUID()));
+  }
+
+  // Four slots are available, but the second machine is one paise over budget.
+  await pool.save({ ...pool.edit, budgetPaise: 2499 });
+  const requests = await Promise.all(owners.map((owner) => owner.start()));
+  const winners = owners.filter((_, index) => requests[index]?.capacityPlanned);
+  assert.equal(winners.length, 1);
+  const [original] = await pool.plans();
+  assert.ok(original);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+
+  await winners[0]!.cancel();
+  assert.equal((await pool.policy()).heldPaise, 0);
+  await Promise.all([pool.retry(), pool.retry()]);
+  const replacement = await pool.plans();
+  assert.equal(replacement.length, 1);
+  assert.notEqual(replacement[0]?.id, original.id);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+
+  await pool.save({ ...pool.edit, revision: 1, budgetPaise: 2500 });
+  await Promise.all([pool.retry(), pool.retry()]);
+  assert.equal((await pool.plans()).length, 2);
+  assert.equal((await pool.policy()).heldPaise, 2500);
+  for (const owner of owners) {
+    if (owner !== winners[0]) await owner.cancel();
   }
 });
 
