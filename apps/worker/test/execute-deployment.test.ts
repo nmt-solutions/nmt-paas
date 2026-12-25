@@ -1,3 +1,5 @@
+import { failure, step } from "../src/deployment/operations.js";
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
@@ -661,9 +663,8 @@ test("a runtime survives unavailable post-start persistence and a fresh executor
   // Simulate worker restart and restored persistence, with repository access gone.
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneSource: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
   })({ userId, deploymentId });
 
   assert.equal((await storage.getDeployment(deploymentId))?.status, "success");
@@ -805,9 +806,11 @@ test(
     await fixture.database.createDeployment(45);
     const dependencies = {
       ...fixture.dependencies,
-      getCloneSource: async (owner: string, repoId: number) => {
+      getCloneSource: (owner: string, repoId: number) => {
         if (owner === "failing-owner")
-          throw new Error("fixture repository unavailable");
+          return Effect.fail(
+            failure(new Error("fixture repository unavailable")),
+          );
         return fixture.dependencies.getCloneSource(owner, repoId);
       },
     };
@@ -856,9 +859,8 @@ test("repeated successful delivery adopts the running runtime and a created owne
   });
   const execute = createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneSource: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
   });
   await Promise.all([
     execute({ userId, deploymentId }),
@@ -917,9 +919,8 @@ test("a delivery resumes its committed image when the worker stopped before runt
     registerLegacyDiagnostics: async () => {
       registerDiagnosticSecrets("merge-16-image-secret=$HOME\nsecond=line");
     },
-    getCloneSource: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
   })({ userId, deploymentId });
   assert.equal(
     (await fixture.docker.getContainer("deployment-42").inspect()).State
@@ -970,9 +971,8 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   const image = fixture.images.get("ghcr.io/fixture/42:42");
   await createDeploymentExecutor({
     ...dependencies,
-    getCloneSource: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
     createBuilderContainer: async () => {
       throw new Error("Adoption must not rebuild");
     },
@@ -1190,21 +1190,22 @@ test(
     });
     const execute = createDeploymentExecutor({
       ...fixture.dependencies,
-      getCloneSource: async (_user, _repository, signal) => {
-        requested();
-        await new Promise<void>((resolve) => {
-          const fallback = setTimeout(resolve, 1500);
-          signal?.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(fallback);
-              resolve();
-            },
-            { once: true },
-          );
-        });
-        throw new Error("No repository reply");
-      },
+      getCloneSource: () =>
+        step(async (signal) => {
+          requested();
+          await new Promise<void>((resolve) => {
+            const fallback = setTimeout(resolve, 1500);
+            signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(fallback);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          throw new Error("No repository reply");
+        }),
     });
     const interrupted = assert.rejects(execute({ userId, deploymentId }));
     await pending;

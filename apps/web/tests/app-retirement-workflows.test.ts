@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import {
   fixtureChallenge,
   signingKey,
@@ -494,8 +495,8 @@ test(
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
       await import("@repo/database/access-layer/deployment-logs.dal");
-    const { withAppLifecycleLock } =
-      await import("@repo/database/access-layer/app-retirement.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const { createDeploymentExecutor } =
       await import("../../worker/src/deployment/execute-deployment");
     for (const scope of ["app", "project"] as const) {
@@ -513,7 +514,7 @@ test(
             ...persistence,
             ...publication,
             createDeploymentLogs,
-            withAppLifecycleLock,
+            withAppLifecycle,
           })({ userId, deploymentId: resource.deploymentId }),
           /Start application/,
         );
@@ -616,7 +617,7 @@ test(
       );
       for (const request of [
         {},
-        { action: "cleanup" as const },
+        { operation: "cleanup" as const },
         { operation: "publish" as const },
       ])
         await assert.rejects(
@@ -625,7 +626,7 @@ test(
             ...persistence,
             ...publication,
             createDeploymentLogs,
-            withAppLifecycleLock,
+            withAppLifecycle,
           })({ userId, deploymentId: resource.deploymentId, ...request }),
           /not found/,
         );
@@ -1127,7 +1128,7 @@ test("project outcome discovery and retry deny foreign and anonymous users while
 test(
   "project retirement waits for every in-flight child and excludes queued ordinary, cleanup and publication work",
   { timeout: 30000 },
-  async () => {
+  async (t) => {
     const userId = "project-in-flight-owner";
     const caller = owner(userId);
     const first = await resourceFixture(userId);
@@ -1148,10 +1149,12 @@ test(
       await import("@repo/database/access-layer/deployment-logs.dal");
     const publicationPersistence =
       await import("@repo/database/access-layer/deployment-publication.dal");
-    const { withAppLifecycleLock } =
-      await import("@repo/database/access-layer/app-retirement.dal");
-    const { executeDeployment } =
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
+    const { createProductionExecutor } =
       await import("../../worker/src/deployment/production-executor");
+    const executeDeployment = createProductionExecutor();
+    t.after(executeDeployment.close);
     const entered = gate();
     const release = gate();
     const persistence = {
@@ -1181,15 +1184,16 @@ test(
         ...persistence,
         getDocker: dockerFixture.dependencies.getDocker,
       }),
-      withAppLifecycleLock,
-      getCloneSource: async () => {
-        entered.resolve();
-        await release.promise;
-        return {
-          url: "https://fixture.invalid/repo.git",
-          authorization: () => Buffer.from("\n"),
-        };
-      },
+      withAppLifecycle,
+      getCloneSource: () =>
+        Effect.promise(async () => {
+          entered.resolve();
+          await release.promise;
+          return {
+            url: "https://fixture.invalid/repo.git",
+            authorization: () => Buffer.from("\n"),
+          };
+        }),
     });
     const running = execute({ userId, deploymentId: second.deploymentId });
     await entered.promise;
@@ -1226,7 +1230,7 @@ test(
       );
       queued.push(execute({ userId, deploymentId: first.deploymentId }));
       for (const operation of [
-        { action: "cleanup" },
+        { operation: "cleanup" },
         { operation: "publish" },
       ] as const)
         queued.push(
@@ -1264,11 +1268,11 @@ test(
       const fresh = createDeploymentExecutor({
         ...dockerFixture.dependencies,
         ...persistence,
-        withAppLifecycleLock,
+        withAppLifecycle,
       });
       for (const operation of [
         {},
-        { action: "cleanup" },
+        { operation: "cleanup" },
         { operation: "publish" },
       ] as const)
         await assert.rejects(
@@ -1488,7 +1492,7 @@ test(
 test(
   "retirement waits for an in-flight execution and queued retries cannot restore it",
   { timeout: 30000 },
-  async () => {
+  async (t) => {
     const userId = "in-flight-retirement-owner";
     const caller = owner(userId);
     const resource = await resourceFixture(userId, "queued");
@@ -1502,8 +1506,8 @@ test(
       await import("@repo/database/access-layer/deployment-logs.dal");
     const publicationPersistence =
       await import("@repo/database/access-layer/deployment-publication.dal");
-    const { withAppLifecycleLock } =
-      await import("@repo/database/access-layer/app-retirement.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const entered = gate();
     const release = gate();
     const persistence = {
@@ -1520,17 +1524,18 @@ test(
         ...persistence,
         getDocker: dockerFixture.dependencies.getDocker,
       }),
-      withAppLifecycleLock,
+      withAppLifecycle,
       // GitHub credential acquisition is an external boundary. Hold the actual
       // execution there while retirement arrives from another request process.
-      getCloneSource: async () => {
-        entered.resolve();
-        await release.promise;
-        return {
-          url: "https://fixture.invalid/repo.git",
-          authorization: () => Buffer.from("\n"),
-        };
-      },
+      getCloneSource: () =>
+        Effect.promise(async () => {
+          entered.resolve();
+          await release.promise;
+          return {
+            url: "https://fixture.invalid/repo.git",
+            authorization: () => Buffer.from("\n"),
+          };
+        }),
     });
     const running = execute({ userId, deploymentId: resource.deploymentId });
     await entered.promise;
@@ -1554,7 +1559,7 @@ test(
     const freshExecutor = createDeploymentExecutor({
       ...dockerFixture.dependencies,
       ...persistence,
-      withAppLifecycleLock,
+      withAppLifecycle,
     });
     await assert.rejects(
       freshExecutor({ userId, deploymentId: resource.deploymentId }),
@@ -1568,10 +1573,12 @@ test(
 
     // Both operation-only paths use the shared production adapter. Retirement
     // queues first at a real database lock; recovery must recheck after it wins.
-    const { executeDeployment } =
+    const { createProductionExecutor } =
       await import("../../worker/src/deployment/production-executor");
+    const executeDeployment = createProductionExecutor();
+    t.after(executeDeployment.close);
     for (const request of [
-      { action: "cleanup" },
+      { operation: "cleanup" },
       { operation: "publish" },
     ] as const) {
       const pending = await resourceFixture(userId);

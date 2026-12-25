@@ -123,21 +123,12 @@
   charges do not grant compute. Webhook inbox transactions join before
   acknowledgement. No transaction waits for a provider.
 
-## Interfaces retained for the next batch
+## Supported boundaries
 
 The public Promise forms of `ControlPanelAPIClient`, `tasks.trigger` and
-`ownerTasks` remain supported. The standalone queue helpers, default
-control panel client, `resolveSource`, direct executor, legacy active-owner
-cleanup action and injected Promise lock are compatible entry points.
-The production worker and operator command use the cancellable app lock.
-See [deployment management](deployment-management.md) and
-[identity and import](identity-project-import.md) for older database,
-import, redeploy and retirement adapters. Transaction callbacks, BullMQ
-processors, Node streams, provider SDK calls and local child process APIs
-still meet Promise or callback drivers at their boundaries. The two
-historical `deployment.worker.old*` files are not registered consumers.
-Setup scripts, smoke tests and hardware rehearsals are not production
-entry points. Removal decisions belong to #119.
+`ownerTasks` remain supported. See the [final caller inventory](server-workflows.md)
+for the deployed entry points, transaction and driver boundaries, operator
+cleanup authority and retired compatibility forms.
 
 ## Local verification
 

@@ -1786,9 +1786,9 @@ test("retained volumes outlive retirement, and infrastructure and cached images 
   const owner = randomUUID();
   const first = await service(owner, "database");
   await first.start();
-  const { deactivateOwnedProject } =
+  const { deactivateProject } =
     await import("@repo/database/access-layer/project-retirement.dal");
-  await deactivateOwnedProject(first.target.projectId, owner);
+  await Effect.runPromise(deactivateProject(first.target.projectId, owner));
   const { rows } = await db.query(
     `SELECT state FROM "ResourceStarts" WHERE "ownerId"=$1`,
     [owner],
@@ -3350,7 +3350,8 @@ test("a denied restart preserves the quota stop and exact disk after allowance r
 test("retiring a stopped database's project keeps owner cleanup available without permitting a restart", async (t) => {
   const { scope, owner, pg, service, admitted, checkExecution } =
     await runningDatabase(t);
-  const { retireProject, retiredProjects } =
+  const { runRetirement } = await import("../src/services/apps");
+  const { retireProjectEffect, listRetiredProjects } =
     await import("../src/services/project-retirement");
   const { retireService } = await import("../src/services/service-retirement");
   const { postgresDisks } = await import("../src/services/postgres-retention");
@@ -3371,7 +3372,10 @@ test("retiring a stopped database's project keeps owner cleanup available withou
   );
 
   await admitted(checkExecution(owner, { ...scope, action: "stop" }));
-  const retired = await retireProject(target.projectId, owner);
+  const retired = await runRetirement(
+    retireProjectEffect(target.projectId, owner),
+    "project",
+  );
   assert.deepEqual(retired.retiredServices, []);
   assert.deepEqual(
     retired.services.map((item) => item.id),
@@ -3397,7 +3401,7 @@ test("retiring a stopped database's project keeps owner cleanup available withou
   );
   assert.equal((await admitted(retireService(owner, target))).pending, 0);
   assert.ok((await admitted(postgresDisks(owner, target)))[0]?.revision);
-  const [project] = await retiredProjects(owner);
+  const [project] = await runRetirement(listRetiredProjects(owner), "project");
   assert.equal(project?.retiredServices[0]?.id, target.serviceId);
   assert.equal(await pg.read(), null);
   // The detached disk still consumes half the Free storage allowance.
@@ -4706,16 +4710,18 @@ test("a committed VM handoff excludes duplicate starts, stale cancellation and r
   await app.cancel();
   assert.equal((await app.read())?.execution?.state, "unknown");
   assert.equal((await waiting.start()).state, "waiting");
-  const { deactivateOwnedProject } =
+  const { deactivateProject } =
     await import("@repo/database/access-layer/project-retirement.dal");
-  await assert.rejects(deactivateOwnedProject(app.input.projectId, owner));
+  await assert.rejects(
+    Effect.runPromise(deactivateProject(app.input.projectId, owner)),
+  );
   assert.equal(node.vms.size, 1);
   await execute("stop");
   unblock.resolve();
   await pending;
   assert.equal((await app.read())?.execution?.state, "stopped");
   assert.equal(node.vms.size, 0);
-  await deactivateOwnedProject(app.input.projectId, owner);
+  await Effect.runPromise(deactivateProject(app.input.projectId, owner));
   assert.equal(await app.read(), null);
 });
 

@@ -1,18 +1,10 @@
-import { eq, InferInsertModel } from "drizzle-orm";
 import { database } from "..";
-import { Projects, type ProjectServices } from "../schema";
-import { UpdateInput } from "../utils/types";
+import type { ProjectServices } from "../schema";
 import {
   activeAppEligibility,
   activeDeploymentEligibility,
   activeDomains,
 } from "./app-eligibility";
-
-export const getProject = async (projectId: number) => {
-  return database.query.Projects.findFirst({
-    where: { id: projectId, resourceStatus: "active" },
-  });
-};
 
 export const getUserProjects = async (userId: string) => {
   const projects = await database.query.Projects.findMany({
@@ -85,21 +77,3 @@ export function serviceLists<T extends ServiceSummary>(
     ),
   };
 }
-
-export const createProject = async (
-  params: InferInsertModel<typeof Projects>,
-) => {
-  const [project] = await database.insert(Projects).values(params).returning();
-
-  return project;
-};
-
-export const updateProject = (
-  params: UpdateInput<InferInsertModel<typeof Projects>, "id">,
-  updatedBy: string,
-) => {
-  return database
-    .update(Projects)
-    .set({ ...params, modifiedBy: updatedBy, id: undefined })
-    .where(eq(Projects.id, params.id));
-};

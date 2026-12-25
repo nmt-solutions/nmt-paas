@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { signingKey } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -124,7 +125,10 @@ test(
       await import("../../worker/src/deployment/execute-deployment.ts");
     const { createDockerCommandAdapter } =
       await import("../../worker/src/deployment/docker-command-adapter.ts");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const persistence = {
+      withAppLifecycle,
       ...publicationPersistence,
       getDeployment,
       updateDeployment,
@@ -325,9 +329,7 @@ test(
     const dependencies = {
       ...dockerFixture.dependencies,
       ...persistence,
-      getCloneSource: async () => {
-        throw new Error("Cleanup must not clone");
-      },
+      getCloneSource: () => Effect.die(new Error("Cleanup must not clone")),
       registerLegacyDiagnostics: async () => {
         throw new Error("Cleanup must not load build configuration");
       },
@@ -349,7 +351,7 @@ test(
     const partial = await createDeploymentExecutor(dependencies)({
       userId,
       deploymentId,
-      action: "cleanup",
+      operation: "cleanup",
     });
     assert.equal(partial.status, "pending");
     await assert.rejects(
@@ -386,7 +388,7 @@ test(
     const stillPending = await restarted({
       userId,
       deploymentId,
-      action: "cleanup",
+      operation: "cleanup",
     });
     assert.equal(stillPending.status, "pending");
     assert.equal(
@@ -427,7 +429,7 @@ test(
     const complete = (await caller.get({ appId: 7 })).deployments[0].cleanup;
     assert.equal(complete.status, "complete");
     assert.deepEqual(
-      await restarted({ userId, deploymentId, action: "cleanup" }),
+      await restarted({ userId, deploymentId, operation: "cleanup" }),
       complete,
     );
     assert.deepEqual(

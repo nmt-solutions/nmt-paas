@@ -5,6 +5,7 @@ import {
   safeDiagnosticError,
 } from "../services/diagnostics.js";
 import type {
+  CloneSource,
   DeploymentExecutionDependencies,
   DeploymentScope,
 } from "./execute-deployment.js";
@@ -23,9 +24,7 @@ export function cloneRepository(
   executeCommand: DeploymentExecutionDependencies["executeCommand"],
   container: Docker.Container,
   scope: DeploymentScope,
-  source: Awaited<
-    ReturnType<DeploymentExecutionDependencies["getCloneSource"]>
-  >,
+  source: CloneSource,
 ) {
   return executeCommand(
     container,

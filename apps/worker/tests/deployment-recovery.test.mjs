@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import test, { mock } from "node:test";
 import { Queue, QueueEvents } from "bullmq";
+import * as Effect from "effect/Effect";
 import pg from "pg";
 import { readHistoryLogs } from "./history.mjs";
 import {
@@ -136,8 +137,6 @@ test(
     });
     ({ database } = await import("@repo/database"));
     const schema = await import("@repo/database/schema");
-    const { createDeployment } =
-      await import("@repo/database/access-layer/deployment.dal");
     const { getUserApp } = await import("@repo/database/access-layer/apps.dal");
     const [project] = await database
       .insert(schema.Projects)
@@ -250,21 +249,57 @@ test(
       },
     );
 
-    const { admitDeployment, claimPendingDispatches, finishDispatch } =
-      await import("@repo/database/access-layer/deployment-dispatch.dal");
-    const admit = (id) =>
-      admitDeployment(
-        {
-          id,
+    const {
+      admitDeploymentEffect,
+      getDeploymentSubmission,
+      claimPendingDispatches,
+      finishDispatch,
+    } = await import("@repo/database/access-layer/deployment-dispatch.dal");
+    await t.test(
+      "an unverified installation cannot reserve a deployment or its retry key",
+      async () => {
+        const { InstallationChanged } =
+          await import("@repo/database/access-layer/github.dal");
+        const submission = {
+          userId,
+          submissionId: randomUUID(),
+          requestHash: "checked",
+        };
+        const deployment = {
           appId: 7,
           repoId: 123,
           branch: "release",
-          commit: "1234567890abcdef1234567890abcdef12345678",
+          commit: "a".repeat(40),
           env: "production",
           userId,
           createdBy: userId,
-        },
-        { userId, submissionId: randomUUID(), requestHash: "fixture" },
+        };
+        await assert.rejects(
+          Effect.runPromise(admitDeploymentEffect(deployment, submission)),
+          InstallationChanged,
+        );
+        assert.equal(
+          await getDeploymentSubmission(userId, submission.submissionId),
+          undefined,
+        );
+      },
+    );
+    const admit = (id) =>
+      Effect.runPromise(
+        admitDeploymentEffect(
+          {
+            id,
+            appId: 7,
+            repoId: 123,
+            branch: "release",
+            commit: "1234567890abcdef1234567890abcdef12345678",
+            env: "production",
+            userId,
+            createdBy: userId,
+          },
+          { userId, submissionId: randomUUID(), requestHash: "fixture" },
+          1,
+        ),
       );
 
     // Evict immediately to exercise the worker independently of Redis retention.
@@ -289,7 +324,7 @@ test(
           await database.delete(schema.DeploymentLogs);
           await database.delete(schema.DeploymentPublications);
           await database.delete(schema.Deployments);
-          await createDeployment({
+          await database.insert(schema.Deployments).values({
             id: deploymentId,
             appId: 7,
             repoId: 123,

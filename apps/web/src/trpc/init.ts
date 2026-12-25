@@ -7,13 +7,8 @@ import { hasVerification } from "@/services/admin-verification";
 import * as Effect from "effect/Effect";
 import superjson from "superjson";
 
-/**
- * This context creator accepts `headers` so it can be reused in both
- * the RSC server caller (where you pass `next/headers`) and the
- * API route handler (where you pass the request headers).
- */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export const createTRPCContext = (_opts: { headers: Headers }) => {
+// ConsoleIdentity reads the session from the current Next request.
+export const createTRPCContext = () => {
   const context = Effect.gen(function* () {
     const userInfo = (yield* readConsoleSession) ?? { user: null };
     if (userInfo.user && userInfo.permissions?.includes("admin")) {
@@ -42,7 +37,6 @@ const t = initTRPC
 
 // Base router and procedure helpers
 export const createTRPCRouter = t.router;
-export const createCallerFactory = t.createCallerFactory;
 export const baseProcedure = t.procedure;
 
 export const authenticatedProcedure = t.procedure.use(async (opts) => {

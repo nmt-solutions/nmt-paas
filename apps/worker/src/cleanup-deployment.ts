@@ -36,10 +36,10 @@ const cleanup = Effect.gen(function* () {
     ({ database }) => Effect.promise(() => database.$client.end()),
   );
 
+  const { getRecordedDeploymentCleanup } = yield* step(
+    () => import("@repo/database/access-layer/deployment.dal"),
+  );
   if (mode === "--status") {
-    const { getRecordedDeploymentCleanup } = yield* step(
-      () => import("@repo/database/access-layer/deployment.dal"),
-    );
     const { withAppLifecycle } = yield* step(
       () => import("@repo/database/access-layer/lifecycle"),
     );
@@ -61,10 +61,13 @@ const cleanup = Effect.gen(function* () {
     return 0;
   }
 
-  const { executeDeployment } = yield* step(
+  const { createProductionExecutor } = yield* step(
     () => import("./deployment/production-executor.js"),
   );
-  yield* Effect.addFinalizer(() => executeDeployment.shutdown);
+  const executeDeployment = yield* Effect.acquireRelease(
+    Effect.sync(() => createProductionExecutor(getRecordedDeploymentCleanup)),
+    (executor) => executor.shutdown,
+  );
   const result = yield* step((signal) =>
     executeDeployment({ userId, deploymentId, operation: "cleanup" }, signal),
   );

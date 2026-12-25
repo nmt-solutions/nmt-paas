@@ -29,36 +29,24 @@ export function step<A>(operation: (signal: AbortSignal) => Promise<A>) {
   });
 }
 
-export function appCoordinator({
-  withAppLifecycle,
-  withAppLifecycleLock,
-}: Pick<
-  DeploymentExecutionDependencies,
-  "withAppLifecycle" | "withAppLifecycleLock"
->) {
+export function appCoordinator(
+  withAppLifecycle: DeploymentExecutionDependencies["withAppLifecycle"],
+) {
   const locks = new Map<number, { gate: Semaphore.Semaphore; users: number }>();
 
   function exclusive<A>(
     appId: number,
     work: Effect.Effect<A, DeploymentFailure>,
   ) {
-    if (withAppLifecycle) {
-      return withAppLifecycle(appId, work).pipe(
-        Effect.mapError((error) =>
-          error instanceof DeploymentFailure
-            ? error
-            : new DeploymentFailure({
-                message: "Deployment coordination unavailable",
-              }),
-        ),
-      );
-    }
-    if (withAppLifecycleLock) {
-      return step((signal) =>
-        withAppLifecycleLock(appId, () => Effect.runPromise(work, { signal })),
-      );
-    }
-    return work;
+    return withAppLifecycle(appId, work).pipe(
+      Effect.mapError((error) =>
+        error instanceof DeploymentFailure
+          ? error
+          : new DeploymentFailure({
+              message: "Deployment coordination unavailable",
+            }),
+      ),
+    );
   }
 
   return <A>(appId: number, work: Effect.Effect<A, DeploymentFailure>) =>

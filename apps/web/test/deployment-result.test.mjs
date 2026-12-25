@@ -116,7 +116,10 @@ test(
       await import("../../worker/src/deployment/execute-deployment.ts");
     const { createDockerCommandAdapter } =
       await import("../../worker/src/deployment/docker-command-adapter.ts");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const persistence = {
+      withAppLifecycle,
       ...publicationPersistence,
       getDeployment,
       updateDeployment,

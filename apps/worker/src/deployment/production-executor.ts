@@ -1,8 +1,10 @@
 import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
-import { createDeploymentExecutor } from "./execute-deployment.js";
+import {
+  createDeploymentExecutor,
+  type DeploymentExecutionDependencies,
+} from "./execute-deployment.js";
 import {
   getDeployment,
-  getRecordedDeploymentCleanup,
   updateDeployment,
   saveDeploymentCleanup,
 } from "@repo/database/access-layer/deployment.dal";
@@ -24,12 +26,14 @@ import env from "../env/vars.js";
 
 // One instance per process shares app coordination for execution and recovery.
 // Importing this adapter does not register a queue consumer.
-export const createProductionExecutor = () =>
+export const createProductionExecutor = (
+  getCleanupTarget: DeploymentExecutionDependencies["getCleanupTarget"] = getDeployment,
+) =>
   createDeploymentExecutor({
     hostedZones: [env.variables.BASE_DOMAIN.toLowerCase().replace(/\.$/, "")],
     withAppLifecycle,
     getDeployment,
-    getRecordedDeploymentCleanup,
+    getCleanupTarget,
     updateDeployment,
     saveDeploymentCleanup,
     getPublication,
@@ -47,6 +51,3 @@ export const createProductionExecutor = () =>
       password: env.variables.GITHUB_PAT,
     },
   });
-
-// Direct callers can still reconcile a recorded operation without a consumer.
-export const executeDeployment = createProductionExecutor();

@@ -9,6 +9,7 @@ import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
 import { mockSession } from "./fixtures/session";
 import { Client } from "pg";
+import * as Effect from "effect/Effect";
 import {
   consumeRuntimeLogStream,
   encodeRuntimeLogEvent,
@@ -343,7 +344,7 @@ test("a pooled connection rechecks the current owner for each saved submission",
 test("a stale admission cannot create work for a different project owner", async () => {
   const userId = "admission-owner";
   const resource = await resourceFixture(userId);
-  const { admitDeployment } =
+  const { admitDeploymentEffect } =
     await import("@repo/database/access-layer/deployment-dispatch.dal");
   const submission = {
     userId,
@@ -355,17 +356,20 @@ test("a stale admission cannot create work for a different project owner", async
     [resource.projectId],
   );
   await assert.rejects(
-    admitDeployment(
-      {
-        appId: resource.appId,
-        repoId: resource.repoId,
-        branch: "release",
-        commit: "waiting",
-        env: "production",
-        userId,
-        createdBy: userId,
-      },
-      submission,
+    Effect.runPromise(
+      admitDeploymentEffect(
+        {
+          appId: resource.appId,
+          repoId: resource.repoId,
+          branch: "release",
+          commit: "waiting",
+          env: "production",
+          userId,
+          createdBy: userId,
+        },
+        submission,
+        456,
+      ),
     ),
     /App not found/,
   );
@@ -437,7 +441,6 @@ test("late worker results leave status, history, cleanup and publication unchang
 });
 
 test("a client read waiting on a changed credential scope cannot record use or return status", async () => {
-  const Effect = await import("effect/Effect");
   const { ClientCredentials, manageCredential, clientStatus } =
     await import("../src/services/service-credentials");
   const ownerId = "credential-scope-owner";
@@ -743,8 +746,11 @@ test("queued delivery after retirement cannot start a runtime or alter deploymen
     updateDeployment,
     createDeploymentLogs,
   };
+  const { withAppLifecycle } =
+    await import("@repo/database/access-layer/lifecycle");
   const execute = createDeploymentExecutor({
     ...docker.dependencies,
+    withAppLifecycle,
     ...persistence,
     ...createDockerCommandAdapter({
       ...persistence,
@@ -811,7 +817,7 @@ test("queued delivery after retirement cannot start a runtime or alter deploymen
       execute({
         userId: state === "foreign-delivery" ? "another-owner" : userId,
         deploymentId: queued.id,
-        action: "cleanup",
+        operation: "cleanup",
       }),
       /Deployment not found/,
       `${state}: cleanup`,
@@ -910,8 +916,11 @@ test("execution discards an eligible snapshot retired before it acquires the app
   let retireSnapshot = true;
   const publicationPersistence =
     await import("@repo/database/access-layer/deployment-publication.dal");
+  const { withAppLifecycle } =
+    await import("@repo/database/access-layer/lifecycle");
   const execute = createDeploymentExecutor({
     ...docker.dependencies,
+    withAppLifecycle,
     ...publicationPersistence,
     updateDeployment,
     createDeploymentLogs,
@@ -960,7 +969,11 @@ test("execution discards an eligible snapshot retired before it acquires the app
   // than touching Docker, writing history, or claiming a missing ledger.
   retireSnapshot = true;
   await assert.rejects(
-    execute({ userId, deploymentId: resource.deploymentId, action: "cleanup" }),
+    execute({
+      userId,
+      deploymentId: resource.deploymentId,
+      operation: "cleanup",
+    }),
     /Deployment not found/,
   );
   assert.deepEqual(

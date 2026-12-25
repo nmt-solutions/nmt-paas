@@ -42,7 +42,7 @@ export class SubmissionError extends Data.TaggedError("SubmissionError")<{
   readonly message: string;
 }> {}
 
-// Only the tRPC entry points and the Promise adapters translate public failures.
+// Translate public failures only at the tRPC entry points.
 export function deploymentError(error: SubmissionError | GithubError) {
   return new TRPCError({ code: error.code, message: error.message });
 }
@@ -70,12 +70,6 @@ export const matchSubmission = Effect.fn("matchSubmission")(function* (
   }
   return existing;
 });
-
-export function existingSubmission(submission: Submission) {
-  return Effect.runPromise(
-    matchSubmission(submission).pipe(Effect.mapError(deploymentError)),
-  );
-}
 
 export function admissionError(
   error: unknown,
@@ -108,16 +102,6 @@ export const handOffSubmission = Effect.fn("handOffSubmission")(function* (
   yield* recoverPendingDispatches(accepted.deployment.id).pipe(Effect.ignore);
   return submissionResult(yield* requireSubmission(submission));
 });
-
-// Promise form for callers outside an Effect request.
-export function dispatchSubmission(submission: Submission) {
-  return Effect.runPromise(
-    handOffSubmission(submission).pipe(
-      Effect.provide(DeploymentHost.layer),
-      Effect.mapError(deploymentError),
-    ),
-  );
-}
 
 const outcomes = {
   dispatched: {

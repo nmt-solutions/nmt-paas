@@ -20,7 +20,6 @@ import { encrypt } from "./env-vars";
 import { Github, type GithubInstallation } from "./github";
 import {
   admissionError,
-  deploymentError,
   SubmissionError,
   deploymentSubmission,
   handOffSubmission,
@@ -374,13 +373,3 @@ export const redeploy = Effect.fn("redeploy")(function* (
   }
   return yield* store.dispatch(submission);
 });
-
-// Promise adapter for linked application admission.
-export function redeployApp(params: LinkedApp) {
-  return Effect.runPromise(
-    deployLinked(params).pipe(
-      Effect.provide(importLayer),
-      Effect.mapError(deploymentError),
-    ),
-  );
-}

@@ -1,14 +1,8 @@
 import { eq } from "drizzle-orm";
-import { database } from "..";
+import type { AdmissionTransaction } from "./deployment-dispatch.dal";
 import env from "../env/vars";
 import { AppDomains, DomainNames } from "../schema";
 import { generateReadableRandomText } from "../utils/readable-random-text";
-
-export const getAppDomains = async (appId: number) => {
-  return await database.query.AppDomains.findMany({
-    where: { appId: appId, resourceStatus: "active" },
-  });
-};
 
 // Repository names may contain punctuation and exceed the DNS label limit.
 // The app retains its original name. Only its generated label is normalized.
@@ -26,7 +20,7 @@ export const createProductionDomain = async (
   appId: number,
   appName: string,
   userId: string,
-  connection: Pick<typeof database, "select" | "insert"> = database,
+  connection: AdmissionTransaction,
 ) => {
   const base = env.variables.BASE_DOMAIN.toLowerCase().replace(/\.$/, "");
   const prefix = label(appName);

@@ -18,7 +18,7 @@ const handler = (req: Request) =>
     req,
     router: appRouter,
     createContext: async ({ info }) => {
-      const context = await createTRPCContext({ headers: req.headers });
+      const context = await createTRPCContext();
       if (
         context.userInfo.user &&
         !activation.publicWorkloads &&

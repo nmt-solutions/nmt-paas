@@ -3,8 +3,14 @@ import { finished } from "node:stream/promises";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { appCoordinator, failure, step } from "./operations.js";
+import {
+  appCoordinator,
+  failure,
+  step,
+  type DeploymentFailure,
+} from "./operations.js";
 import { publishImage } from "./publish-image.js";
 import { cloneRepository } from "./docker-command-adapter.js";
 import type Docker from "dockerode";
@@ -20,12 +26,17 @@ import {
   withDeploymentDiagnostics,
 } from "../services/diagnostics.js";
 
-export type DeploymentRequest = {
-  userId: string;
-  deploymentId: number;
-  action?: "cleanup";
-  operation?: "publish" | "cleanup";
-};
+export const deploymentDelivery = Schema.Struct({
+  userId: Schema.NonEmptyString,
+  deploymentId: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  operation: Schema.optionalKey(Schema.Literal("publish")),
+});
+
+const deploymentRequest = Schema.Struct({
+  ...deploymentDelivery.fields,
+  operation: Schema.optionalKey(Schema.Literals(["publish", "cleanup"])),
+});
+export type DeploymentRequest = typeof deploymentRequest.Type;
 
 export type DeploymentScope = Pick<
   DeploymentRequest,
@@ -84,12 +95,13 @@ export type PublicationRecord = {
   lastError: string | null;
 };
 
+export type CloneSource = {
+  url: string;
+  authorization: () => Buffer;
+};
+
 export type DeploymentExecutionDependencies = {
-  withAppLifecycle?: typeof import("@repo/database/access-layer/lifecycle").withAppLifecycle;
-  withAppLifecycleLock?: <T>(
-    appId: number,
-    operation: () => Promise<T>,
-  ) => Promise<T>;
+  withAppLifecycle: typeof import("@repo/database/access-layer/lifecycle").withAppLifecycle;
   getPublication: (
     deploymentId: number,
     userId: string,
@@ -107,7 +119,7 @@ export type DeploymentExecutionDependencies = {
     id: number,
     userId: string,
   ) => Promise<DeploymentSnapshot | undefined>;
-  getRecordedDeploymentCleanup?: (
+  getCleanupTarget?: (
     id: number,
     userId: string,
   ) => Promise<CleanupSnapshot | undefined>;
@@ -145,8 +157,7 @@ export type DeploymentExecutionDependencies = {
   getCloneSource: (
     userId: string,
     repositoryId: number,
-    signal?: AbortSignal,
-  ) => Promise<{ url: string; authorization: () => Buffer }>;
+  ) => Effect.Effect<CloneSource, DeploymentFailure>;
   registerLegacyDiagnostics: (
     projectId: number,
     env: "production" | "preview",
@@ -171,9 +182,8 @@ type DeploymentContainer = {
  */
 export const createDeploymentExecutor = ({
   withAppLifecycle,
-  withAppLifecycleLock,
   getDeployment,
-  getRecordedDeploymentCleanup = getDeployment,
+  getCleanupTarget = getDeployment,
   saveDeploymentCleanup,
   getPublication,
   recordPublication,
@@ -193,10 +203,7 @@ export const createDeploymentExecutor = ({
     `deployment-${deploymentId}`;
 
   const lifetime = Scope.makeUnsafe("parallel");
-  const withAppLock = appCoordinator({
-    withAppLifecycle,
-    withAppLifecycleLock,
-  });
+  const withAppLock = appCoordinator(withAppLifecycle);
 
   /**
    * Serializes deployment log writes.
@@ -907,9 +914,7 @@ export const createDeploymentExecutor = ({
 
       yield* stage("cloning");
       yield* log(`Cloning repository for ${appName}...`);
-      const source = yield* step((signal) =>
-        getCloneSource(userId, deployment.repoId, signal),
-      );
+      const source = yield* getCloneSource(userId, deployment.repoId);
       yield* step((signal) =>
         cloneRepository(executeCommand, acquired, { ...scope, signal }, source),
       );
@@ -1027,19 +1032,18 @@ export const createDeploymentExecutor = ({
       }),
     );
 
-  const program = Effect.fn("executeDeployment")(function* ({
-    userId,
-    deploymentId,
-    action,
-    operation,
-  }: DeploymentRequest) {
+  const program = Effect.fn("executeDeployment")(function* (
+    request: DeploymentRequest,
+  ) {
     registerDiagnosticSecrets(registry.password);
+    const { userId, deploymentId, operation } =
+      yield* Schema.decodeUnknownEffect(deploymentRequest, {
+        onExcessProperty: "error",
+      })(request).pipe(
+        Effect.mapError(() => failure(new Error("Invalid deployment request"))),
+      );
 
-    // Only the operator command can select historical cleanup. The older
-    // action form retains its active-owner check, even with a publish flag.
-    const historical = operation === "cleanup";
-    const cleanup = historical || action === "cleanup";
-    if (!cleanup && operation === "publish") {
+    if (operation === "publish") {
       const image = yield* step(() => getPublication(deploymentId, userId));
       const deployment = yield* step(() => getDeployment(deploymentId, userId));
       if (!image || !deployment)
@@ -1047,9 +1051,11 @@ export const createDeploymentExecutor = ({
       return yield* publication(deployment.appId, deploymentId, userId);
     }
 
-    const lookup = historical ? getRecordedDeploymentCleanup : getDeployment;
+    // Only the local operator supplies a reader for retired resources.
+    const cleanup = operation === "cleanup";
+    const lookup = cleanup ? getCleanupTarget : getDeployment;
     const saved = yield* step(() => lookup(deploymentId, userId));
-    if (!saved || (historical && saved.userId !== userId)) {
+    if (!saved || (cleanup && saved.userId !== userId)) {
       return yield* failure(
         cleanup
           ? new Error("Deployment not found for cleanup owner")
@@ -1064,8 +1070,7 @@ export const createDeploymentExecutor = ({
           if (
             !current ||
             current.userId !== userId ||
-            current.appId !== saved.appId ||
-            (historical && !current.cleanup)
+            current.appId !== saved.appId
           )
             return yield* failure(
               new Error("Deployment not found for cleanup owner"),
