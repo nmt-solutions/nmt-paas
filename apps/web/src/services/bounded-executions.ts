@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -32,6 +32,11 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import { effectivePlan, lockAccountPlan, recordUsage } from "./account";
+import {
+  executionIdentity,
+  matchesAssignment,
+  releasePayload,
+} from "./execution-identity";
 import { closeExpiredGrace } from "./renewal-grace";
 import {
   budget,
@@ -118,7 +123,6 @@ import {
   productionApps,
   releaseAccess,
   releaseAction,
-  releasePayload,
   releasesEnabled,
   reserveRelease,
   runtimeChoice,
@@ -194,6 +198,7 @@ type Recovery = typeof RecoverySelection.Type;
 function incidentReason(run: Execution, now: number) {
   if (run.pending && now < confirmationDeadline(run)) return null;
   if (run.stopRequested) return "Stop unconfirmed";
+  if (run.guestChanged) return "Guest identity changed";
   if (now >= Math.min(run.expiresAt, run.leaseExpiresAt))
     return "Time limit reached";
   if (!run.heartbeatAt) return "Start unconfirmed";
@@ -208,12 +213,19 @@ function operatorHolds(operatorId: string) {
       request: starts,
       name: nodes.name,
       revoked: nodes.revokedAt,
+      invalidRevision: sql<boolean>`${nodes.enrolledAt} is null or ${starts.nodeRevision} is null
+        or ${nodes.revision} < ${starts.nodeRevision}`,
       now: nowMs,
     })
     .from(starts)
     .innerJoin(
       nodes,
-      and(eq(nodes.id, starts.nodeId), eq(nodes.ownerId, operatorId)),
+      // Only the issuing operator can see the guest. A stale reservation
+      // must not disclose its identity to a different host's operator.
+      and(
+        sql`${nodes.id}::text = coalesce(${starts.execution}->>'issuedNodeId', ${starts.nodeId}::text)`,
+        eq(nodes.ownerId, operatorId),
+      ),
     );
 }
 
@@ -240,15 +252,19 @@ export const executionIncidents = Effect.fn("executionIncidents")(function* (
     catch: () => new DefinitionUnavailable(),
   });
   const incidents = [];
-  for (const { request, name, revoked, now } of rows) {
+  for (const { request, name, revoked, invalidRevision, now } of rows) {
     const run = request.execution!;
+    const assignmentChanged =
+      invalidRevision || !matchesAssignment(request, run);
     const confirmedAt =
       request.state === "released" ? run.confirmedAt : undefined;
     const reason = confirmedAt
       ? "Stop confirmed"
       : revoked
         ? "Node revoked"
-        : incidentReason(run, now);
+        : assignmentChanged
+          ? "Assignment changed"
+          : incidentReason(run, now);
     if (!reason) continue;
     incidents.push({
       node: name,
@@ -259,61 +275,12 @@ export const executionIncidents = Effect.fn("executionIncidents")(function* (
       expiresAt: run.expiresAt,
       reason,
       confirmedAt,
-      recoverable: !confirmedAt && !revoked && !!run.generation,
+      recoverable:
+        !confirmedAt && !revoked && !assignmentChanged && !!run.generation,
     });
   }
   return incidents;
 });
-
-// Match the stable portion of the node journal, including the exact image,
-// volume and original rate. Never derive a fresh identity from a retry.
-function executionIdentity(request: Start, run: Execution) {
-  const scope = [
-    request.ownerId,
-    request.projectId,
-    request.environmentId,
-    request.serviceId,
-    request.requestId,
-    request.workload,
-    request.nodeId,
-    request.plan,
-    request.hardware,
-    request.allocation,
-    request.release ? releasePayload(request.release) : null,
-    run.executionId,
-    run.generation,
-    run.volumeId,
-    run.issuedAt,
-    run.expiresAt,
-  ];
-  if (run.postgres) {
-    const { version, image, initialize, protectedBytes } = run.postgres;
-    scope.push(version, image, String(initialize), protectedBytes);
-  }
-  if (run.postgresCredentialVolume) scope.push(run.postgresCredentialVolume);
-  if (run.postgresOrigin) {
-    const {
-      sourceRequestId,
-      sourceExecutionId,
-      sourceVolumeId,
-      selection,
-      systemId,
-    } = run.postgresOrigin;
-    scope.push(
-      sourceRequestId,
-      sourceExecutionId,
-      sourceVolumeId,
-      selection.submissionId,
-      selection.digest,
-      systemId,
-    );
-    if (selection.upgrade) {
-      const { from, to } = selection.upgrade;
-      scope.push(from.version, from.image, to.version, to.image);
-    }
-  }
-  return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
-}
 
 export function executionCommand(
   request: Start,
@@ -1068,15 +1035,9 @@ async function claim(
   const scope = await authorize(tx, ownerId, input, build);
   const { account, service, key, request } = scope;
   const { workload, hardware, allocation, nodeId } = request;
-  // A partially restored row cannot redirect even an inspection or stop
-  // to another valid node. Keep its unconfirmed hold for reconciliation.
-  if (
-    request.execution &&
-    (request.execution.issuedNodeId
-      ? request.execution.issuedNodeId !== nodeId
-      : request.execution.issuedIdentity !==
-        executionIdentity(request, request.execution))
-  )
+  // The node pin alone cannot detect a partially restored disk, generation
+  // or release. Even a stop must address the original assignment.
+  if (request.execution && !matchesAssignment(request, request.execution))
     throw new ProjectUnavailable();
   if (
     input.postgresResize &&
@@ -1643,7 +1604,15 @@ async function claim(
     .from(nodes)
     .where(and(eq(nodes.id, nodeId), isNull(nodes.revokedAt)))
     .for("update");
-  if (!node?.enrolledAt) throw new ProjectUnavailable();
+  if (
+    !node?.enrolledAt ||
+    request.nodeRevision === null ||
+    node.revision < request.nodeRevision
+  )
+    throw new ProjectUnavailable();
+  if (node.drainingAt && action !== "stop") throw new ProjectUnavailable();
+  if (node.drainingAt && execution.postgresStopReason === "lease")
+    execution.postgresStopReason = "administrative";
   if (input.recovery && node.ownerId !== input.recovery.operatorId)
     throw new ProjectUnavailable();
   const command = executionCommand(request, execution, node, action);
@@ -1761,7 +1730,13 @@ const deliver = Effect.fn("deliverExecution")(function* (
         ),
       )
       .for("update");
-    if (!node) return;
+    if (
+      !node?.enrolledAt ||
+      request.nodeRevision === null ||
+      node.revision < request.nodeRevision ||
+      (node.drainingAt && command.action !== "stop")
+    )
+      return;
     const [clock] = await tx.select({ now: nowMs }).from(starts).where(key);
     if (!clock) throw new DefinitionUnavailable();
     const now = clock.now;
@@ -1774,16 +1749,18 @@ const deliver = Effect.fn("deliverExecution")(function* (
     const expired = now >= Math.min(run.expiresAt, run.leaseExpiresAt);
     // The node attested the pre-I/O command. A partial restore during
     // delivery must not settle another size, release or UTC interval.
-    const sameScope = isDeepStrictEqual(
-      command,
-      executionCommand(request, run, node, command.action),
-    );
+    const sameScope =
+      matchesAssignment(request, run) &&
+      isDeepStrictEqual(
+        command,
+        executionCommand(request, run, node, command.action),
+      );
     if (
       !proof ||
       !result ||
       !sameScope ||
       late ||
-      differentGuest ||
+      (result.state === "running" && (differentGuest || run.guestChanged)) ||
       (result.runningMs !== undefined &&
         result.runningMs < (run.runningMs ?? 0)) ||
       (run.postgres &&
@@ -1798,6 +1775,9 @@ const deliver = Effect.fn("deliverExecution")(function* (
           execution: {
             ...run,
             ...revokeTaskAccess(run),
+            // Conflicting identities require cleanup. A later heartbeat
+            // from either boot cannot establish exclusive authority.
+            ...(differentGuest && { guestChanged: true }),
             pending: false,
             state: "unknown",
           },
@@ -2069,6 +2049,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
       released &&
       run.production === "serving" &&
       run.stopRequested &&
+      !node.drainingAt &&
       releasesEnabled
     ) {
       const [restart] = await tx
@@ -2140,7 +2121,8 @@ export function confirmedStopReport(
     !run.confirmedAt ||
     run.pending ||
     run.runningMs === undefined ||
-    run.issuedIdentity !== executionIdentity(row, run)
+    row.nodeId !== node.id ||
+    !matchesAssignment(row, run)
   )
     return false;
   const report = authenticatedExecutionReport(
@@ -2719,6 +2701,24 @@ export const dispatchReleases = Effect.fn("dispatchReleases")(function* () {
 export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
   scope: "all" | "cleanupOnly" = "all",
 ) {
+  // A reservation without an issued command can queue again under the
+  // original deadline. Never move a guest, a maintenance hold or a disk.
+  yield* transaction(async (tx) => {
+    await tx.update(starts).set({
+      state: "waiting",
+      reason: "host",
+      nodeId: null,
+      nodeRevision: null,
+      allocation: null,
+    }).where(sql`(${starts.ownerId}, ${starts.requestId}) in (
+      select ${starts.ownerId}, ${starts.requestId} from ${starts}
+      join ${nodes} on ${nodes.id} = ${starts.nodeId}
+      where ${starts.state} = 'reserved' and ${starts.execution} is null
+        and ${starts.workload} <> 'maintenance'
+        and (${nodes.drainingAt} is not null or ${nodes.revokedAt} is not null)
+      for update of ${starts} skip locked
+    )`);
+  });
   // A withdrawn node can no longer receive a stop or certify cleanup.
   yield* interruptTask("unavailableNodes");
   yield* transaction(closeExpiredGrace);
@@ -2774,11 +2774,14 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
         or ${starts.execution}->>'taskOutcome' is not null or ${starts.execution}->>'state'='unknown'
         or ${heartbeatAge} >= ${renewalMs}::bigint or ${!tasksEnabled}
         or not exists(select 1 from "UserAccounts" where "UserAccounts"."ownerId"=${starts.ownerId} and ${effectivePlan}=${starts.plan}))`;
+  const drainStop = sql<boolean>`${nodes.drainingAt} is not null
+    and ${starts.execution}->>'stopRequested' is distinct from 'true'`;
   const due = yield* Effect.tryPromise({
     try: () =>
       database
         .select({
           start: starts,
+          drainStop,
           expired,
           quotaStop,
           taskStop,
@@ -2793,8 +2796,8 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
             isNull(nodes.revokedAt),
             sql`${starts.execution}->>'generation' is not null`,
             scope === "cleanupOnly"
-              ? sql`((${quotaStop}) or (${taskStop}) or (${checkPlan}))`
-              : sql`((${taskStop}) or (${checkPlan}) or (${starts.execution}->>'automaticStopAt' is null
+              ? sql`((${drainStop}) or (${quotaStop}) or (${taskStop}) or (${checkPlan}))`
+              : sql`((${drainStop}) or (${taskStop}) or (${checkPlan}) or (${starts.execution}->>'automaticStopAt' is null
               and (${expired} or ${quotaStop} or (
                 ${starts.execution}->>'state'='running'
                 and ${starts.execution}->>'pending'='false'
@@ -2809,6 +2812,7 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
     due,
     ({
       start: item,
+      drainStop,
       expired,
       quotaStop,
       taskStop,
@@ -2819,13 +2823,19 @@ export const reconcileExecutions = Effect.fn("reconcileExecutions")(function* (
         !item.execution?.stopRequested &&
         (scope === "cleanupOnly" || !expired) &&
         (periodEnded || incompatibleSize(item, currentPlan));
-      if (scope === "cleanupOnly" && !stopForPlan && !quotaStop && !taskStop)
+      if (
+        scope === "cleanupOnly" &&
+        !drainStop &&
+        !stopForPlan &&
+        !quotaStop &&
+        !taskStop
+      )
         return Effect.void;
       return execute(
         item.ownerId,
         {
           action:
-            stopForPlan || expired || quotaStop || taskStop
+            drainStop || stopForPlan || expired || quotaStop || taskStop
               ? "stop"
               : "heartbeat",
           quotaStop,

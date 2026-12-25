@@ -449,6 +449,11 @@ test("a blocked start rechecks signed evidence, remaining CU-hours and the origi
     const fresh = await service(randomUUID());
     assert.equal((await fresh.start()).state, "waiting");
     await fresh.cancel();
+    const { reconcileExecutions } =
+      await import("../src/services/bounded-executions");
+    await run(reconcileExecutions("cleanupOnly"));
+    assert.equal((await another.read())?.state, "waiting");
+    await another.cancel();
   } finally {
     await db.query("rollback");
   }
@@ -1005,6 +1010,26 @@ test("a missing measurement or tampered receipt cannot substitute for proof, and
   assert.equal((await app.read())?.state, "reserved");
 });
 
+// Some fixtures model a different initial grant, such as a shortened
+// month, a prior database version or an already serving image. Include
+// its original journal binding.
+async function bindFixtureGrant(requestId: string) {
+  const { executionIdentity } =
+    await import("../src/services/execution-identity");
+  const { rows } = await db.query(
+    'SELECT * FROM "ResourceStarts" WHERE "requestId"=$1',
+    [requestId],
+  );
+  const [request] = rows;
+  assert.ok(request?.execution);
+  await db.query(
+    `UPDATE "ResourceStarts"
+     SET execution=jsonb_set(execution,'{issuedIdentity}',to_jsonb($2::text))
+     WHERE "requestId"=$1`,
+    [requestId, executionIdentity(request, request.execution)],
+  );
+}
+
 async function leasedService(t: TestContext) {
   const context = await fixture();
   const { node, run, service, refresh } = context;
@@ -1043,7 +1068,9 @@ async function leasedService(t: TestContext) {
 }
 
 test("a changed node assignment cannot redirect an issued stop or release either hold", async (t) => {
-  const { app, execute, node, evidence, service, scope } =
+  const { executionIncidents, recoverExecution } =
+    await import("../src/services/bounded-executions");
+  const { app, execute, node, evidence, service, scope, run } =
     await leasedService(t);
   const spare = await fixture();
   await spare.refresh({ cpuMillicores: 3000 });
@@ -1054,6 +1081,11 @@ test("a changed node assignment cannot redirect an issued stop or release either
   );
   await assert.rejects(execute("stop"), { _tag: "ProjectUnavailable" });
   assert.equal((await app.read())?.state, "recovery");
+  const [conflict] = await run(executionIncidents(scope.ownerId));
+  assert.equal(conflict?.reason, "Assignment changed");
+  assert.equal(conflict.recoverable, false);
+  await assert.rejects(run(recoverExecution(scope.ownerId, conflict)));
+  assert.deepEqual(await run(executionIncidents(spare.scope.ownerId)), []);
   assert.equal(node.vms.size, 1);
   const other = await service(randomUUID());
   assert.equal((await other.start()).reason, "host");
@@ -1064,6 +1096,41 @@ test("a changed node assignment cannot redirect an issued stop or release either
   );
   await execute("stop");
   assert.equal(node.vms.size, 0);
+});
+
+test("a stale disk assignment on the right node cannot release the actual guest", async (t) => {
+  const { app, node, scope, run, execute } = await leasedService(t);
+  const { executionIncidents } =
+    await import("../src/services/bounded-executions");
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{volumeId}',to_jsonb($2::text))
+     WHERE "requestId"=$1`,
+    [guest.requestId, randomUUID()],
+  );
+  await assert.rejects(execute("stop"));
+  assert.equal(node.vms.size, 1);
+  assert.equal((await app.read())?.state, "recovery");
+  assert.equal((await app.read())?.execution?.state, "unavailable");
+  const [incident] = await run(executionIncidents(scope.ownerId));
+  assert.equal(incident?.reason, "Assignment changed");
+  assert.equal(incident.recoverable, false);
+});
+
+test("an older node revision cannot certify a stop after its inventory rolls back", async (t) => {
+  const { app, node, scope, run, execute } = await leasedService(t);
+  const { executionIncidents } =
+    await import("../src/services/bounded-executions");
+  await db.query('UPDATE "WorkloadNodes" SET revision=0 WHERE id=$1', [
+    scope.nodeId,
+  ]);
+  assert.equal((await app.read())?.execution?.state, "unavailable");
+  await assert.rejects(execute("stop"));
+  assert.equal(node.vms.size, 1);
+  const [incident] = await run(executionIncidents(scope.ownerId));
+  assert.equal(incident?.reason, "Assignment changed");
+  assert.equal(incident.recoverable, false);
 });
 
 test("database status offers inspection only after a pending start finishes or expires", async (t) => {
@@ -1290,6 +1357,94 @@ async function runningDatabase(t: TestContext, paid = false) {
   };
 }
 
+test("a stale disk cannot obtain the writer's data grant on the same host", async (t) => {
+  const { scope, image, node } = await runningDatabase(t);
+  const { database } = await import("@repo/database");
+  const { writer } = await import("../src/services/postgres");
+  const { buildGrant } = await import("@repo/api-sdk/node-execution");
+  const { bootId, credentialId, ...command } = node.vms.get(scope.executionId)!;
+  assert.ok(bootId && credentialId);
+  const watch = buildGrant(command);
+  const access = () =>
+    database.transaction((tx) => writer(tx, scope, image, { watch }));
+  await access();
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{volumeId}',to_jsonb($2::text))
+     WHERE "requestId"=$1`,
+    [scope.requestId, randomUUID()],
+  );
+  await assert.rejects(access());
+});
+
+test("draining stops the writer administratively and a spare cannot mount its retained disk", async (t) => {
+  const { pg, scope, node, admitted, evidence } = await runningDatabase(t);
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const writer = node.vms.get(scope.executionId)!;
+  const other = await fixture();
+  evidence.profiles.push(...other.evidence.profiles);
+  await admitted(
+    manageNode(writer.operatorId, {
+      id: writer.nodeId,
+      revision: 3,
+      action: "drain",
+    }),
+  );
+  await admitted(reconcileExecutions("cleanupOnly"));
+  const stopped = await pg.read();
+  assert.equal(stopped?.execution?.postgresStopReason, "administrative");
+  assert.equal(stopped.retainedDatabase, true);
+  assert.equal(stopped.execution.volumeId, writer.volumeId);
+  assert.equal(node.vms.has(writer.executionId), false);
+  pg.input.requestId = randomUUID();
+  assert.equal((await pg.start()).state, "waiting");
+  await pg.cancel();
+});
+
+test("a writer stop delivered after revocation cannot return its capacity even after the lease expires", async (t) => {
+  const { pg, scope, node, admitted, owner, transport, checkExecution } =
+    await runningDatabase(t);
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const { reconcileExecutions, executionIncidents, recoverExecution } =
+    await import("../src/services/bounded-executions");
+  const { accountPlan } = await import("../src/services/account");
+  const writer = node.vms.get(scope.executionId)!;
+  const balance = (await admitted(accountPlan(owner))).balance;
+  assert.ok(balance.reservedMilliCuMs > 0);
+  transport.send = async (command) => {
+    const proof = node.execute(command);
+    await admitted(
+      manageNode(writer.operatorId, {
+        id: writer.nodeId,
+        action: "revoke",
+        revision: 1,
+      }),
+    );
+    return proof;
+  };
+  await admitted(checkExecution(owner, { ...pg.input, action: "stop" }));
+  assert.equal(node.vms.has(writer.executionId), false);
+  const afterExpiry = new Date(writer.leaseExpiresAt + 60000).toISOString();
+  await atReset(afterExpiry, async () => {
+    await admitted(reconcileExecutions("cleanupOnly"));
+    const incidents = await admitted(executionIncidents(writer.operatorId));
+    const incident = incidents.find(
+      (item) => item.executionId === writer.executionId,
+    );
+    assert.equal(incident?.reason, "Node revoked");
+    assert.equal(incident.recoverable, false);
+    await assert.rejects(
+      admitted(recoverExecution(writer.operatorId, incident)),
+    );
+    assert.equal((await pg.read())?.state, "recovery");
+    assert.deepEqual((await admitted(accountPlan(owner))).balance, balance);
+    await assert.rejects(
+      admitted(requestStart(owner, { ...pg.input, requestId: randomUUID() })),
+    );
+  });
+});
+
 test("cleanup workers fence a paid writer at expiry even with admission closed and preserve its original usage", async (t) => {
   const { owner, pg, scope, admitted, node } = await runningDatabase(t, true);
   const { accountPlan } = await import("../src/services/account");
@@ -1331,6 +1486,7 @@ test("a database uses its last funded minute for shutdown and retains the hold t
      WHERE "requestId"=$1`,
     [scope.requestId],
   );
+  await bindFixtureGrant(scope.requestId);
   node.elapsed = () => 14000;
   transport.send = (command) => {
     node.execute(command);
@@ -2338,6 +2494,7 @@ async function upgradeCandidate(t: TestContext) {
      WHERE "requestId"=$1`,
     [scope.requestId],
   );
+  await bindFixtureGrant(scope.requestId);
   const upgrade = {
     from: { version: "18.4", image },
     to: { version: "18.6", image: "sha256:" + "9".repeat(64) },
@@ -2980,6 +3137,82 @@ test("heartbeat and renewal respect cadence, preserve the hard deadline and stop
   await execute("stop");
 });
 
+test("drain withdraws placement and lets competing coordinators stop only the issued guest", async (t) => {
+  const { listNodes, manageNode } =
+    await import("../src/services/node-enrollment");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { app, node, scope, run, service, refresh, execute } =
+    await leasedService(t);
+  await refresh({ cpuMillicores: 8000 });
+  const spare = await service(randomUUID());
+  assert.equal((await spare.start()).state, "reserved");
+  const list = async () => (await run(listNodes(scope.ownerId)))[0]!;
+  const selection = {
+    id: scope.nodeId,
+    revision: (await list()).revision,
+    action: "drain",
+  } as const;
+  await assert.rejects(run(manageNode(app.ownerId, selection)));
+  const claims = await Promise.allSettled([
+    run(manageNode(scope.ownerId, selection)),
+    run(manageNode(scope.ownerId, selection)),
+  ]);
+  assert.equal(
+    claims.filter((claim) => claim.status === "fulfilled").length,
+    1,
+  );
+  const draining = await list();
+  assert.equal(draining.status, "Draining");
+  assert.equal(draining.capacity, null);
+  assert.equal(draining.reservations, 2);
+  assert.equal((await app.read())?.execution?.state, "unavailable");
+  await assert.rejects(execute("inspect"));
+  const resume = {
+    ...selection,
+    action: "resume",
+    revision: draining.revision,
+  } as const;
+  await assert.rejects(run(manageNode(scope.ownerId, resume)));
+  const next = await service(randomUUID());
+  assert.equal((await next.start()).reason, "host");
+  await Promise.all([
+    run(reconcileExecutions("cleanupOnly")),
+    run(reconcileExecutions()),
+  ]);
+  assert.equal(node.vms.size, 0);
+  assert.equal((await app.read())?.state, "released");
+  assert.equal((await spare.read())?.state, "waiting");
+  await spare.cancel();
+  await next.cancel();
+  assert.equal((await list()).status, "Drained");
+  await run(manageNode(scope.ownerId, resume));
+  assert.equal((await list()).capacity, null);
+  await assert.rejects(run(manageNode(scope.ownerId, selection)));
+});
+
+test("a changed guest boot requires cleanup even if the old boot reports running again", async (t) => {
+  const { executionIncidents, recoverExecution } =
+    await import("../src/services/bounded-executions");
+  const { app, run, node, scope, execute } = await leasedService(t);
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const original = guest.bootId;
+  guest.bootId = randomUUID();
+  await execute("inspect");
+  assert.equal((await app.read())?.execution?.state, "unknown");
+  guest.bootId = original;
+  await execute("inspect");
+  assert.equal((await app.read())?.execution?.state, "unknown");
+  const [incident] = await run(executionIncidents(scope.ownerId));
+  assert.ok(incident);
+  assert.equal(incident.reason, "Guest identity changed");
+  assert.equal(node.vms.size, 1);
+  await run(recoverExecution(scope.ownerId, incident));
+  assert.equal(node.vms.size, 0);
+  assert.equal((await app.read())?.state, "released");
+});
+
 test("partition recovery is scoped to the operator and stale fencing cannot release a different execution", async (t) => {
   const { executionIncidents, recoverExecution } =
     await import("../src/services/bounded-executions");
@@ -3066,6 +3299,7 @@ test("a service stop stays exclusive through grace and confirmation, and a late 
     WHERE "ownerId"=$2 AND "requestId"=$3`,
     [version, app.ownerId, guest.requestId],
   );
+  await bindFixtureGrant(guest.requestId);
   const command = {
     ...app.target,
     requestId: guest.requestId,

@@ -43,7 +43,10 @@ requires [recent verification](console-sessions.md).
    active Admin view polls every 2.5 seconds for changes. If status updates
    stall for ten seconds, the console hides capacity until it can refresh.
    Refreshing the page reads the last result without contacting the host.
-4. **Revoke** permanently withdraws this identity, including pending approval.
+4. [Drain](node-recovery.md) withdraws placement and requests verified
+   stops. Resume requires an empty reservation list and a new preflight
+   before the node can advertise capacity.
+5. **Revoke** permanently withdraws this identity, including pending approval.
    It wins against in-flight probes without waiting for the remote machine.
    Close the private tunnel and retire the key separately. This action
    neither stops nor fences existing work. Never reuse a reservation on

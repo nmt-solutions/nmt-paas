@@ -22,6 +22,7 @@ import { SecretRoot, currentPostgresAccess } from "./scoped-secrets";
 import { PostgresAdmission } from "./postgres-admission";
 import type { PostgresActivity } from "./postgres-activity";
 import { wakePostgres } from "./bounded-executions";
+import { checkStatus } from "./resource-starts";
 import {
   readBytes,
   secureWriter,
@@ -113,7 +114,8 @@ async function authorizePeer(
           inArray(services.kind, ["frontend", "backend", "job"]),
           sql`not exists (select 1 from ${starts} where ${starts.serviceId}=${peer.serviceId}
               and ${starts.state}='recovery' and ${starts.workload} not in ('build','maintenance')
-              and (${starts.execution}->>'state' is distinct from 'running'
+              and (${checkStatus.unavailable} or ${checkStatus.expiredCheck}
+                or ${starts.execution}->>'state' is distinct from 'running'
                 or ${starts.execution}->>'stopRequested'='true'))`,
         ),
       );

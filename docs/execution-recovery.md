@@ -75,10 +75,9 @@ connections as well as new ones.
 
 ## Remaining acceptance
 
-Public admission stays closed. Issues #52, #53 and #54 retain their separate
-approval requirements. No customer runtime or database writer is enabled.
-The only admitted payload here is the isolated diagnostic. It always ends
-before a full five-minute lease can elapse. Verify the complete partition,
+Public admission stays closed. The diagnostic always ends before a full
+five-minute lease can elapse. For releases, database writers and tasks see
+[recovery across private nodes](node-recovery.md). Verify the complete partition,
 lost reply, reboot, process and volume matrix on the approved separate Kata
 host before real acceptance. Fixtures cannot validate a production lease,
 a persistent writer, live routing, a provider or hardware support.

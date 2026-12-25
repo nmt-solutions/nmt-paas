@@ -21,11 +21,8 @@ import {
 } from "@repo/api-sdk/node-execution";
 import settings from "../../config/releases.json";
 import { buildCanaryName } from "../../utils/secret-consumers";
-import {
-  releasePayload,
-  releasesEnabled,
-  runtimeChoice,
-} from "../source-releases";
+import { releasePayload } from "../execution-identity";
+import { releasesEnabled, runtimeChoice } from "../source-releases";
 import evidence from "../../config/hardware-evidence.json";
 import { registerTasks, TaskProblem, type JobBuild } from "./tasks";
 import { SecretRoot, withBuildInputs } from "../scoped-secrets";

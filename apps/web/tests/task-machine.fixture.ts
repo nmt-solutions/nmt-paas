@@ -4,12 +4,29 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { TestContext } from "node:test";
 import { json } from "node:stream/consumers";
+import * as Effect from "effect/Effect";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import { signingKey } from "../../../tests/node-credentials.mjs";
 import { testNode } from "../../../tests/preflight-fixture";
 import evidence from "../src/config/hardware-evidence.json";
 import { fixtureEvidence } from "../test/hardware-evidence";
 import { db } from "./task-submission-fixture";
+
+// Supply one disposable delivery at the worker boundary. This path needs
+// the persisted run and outbox intent but no long-lived queue connection.
+export async function deliverRun(runId: string) {
+  const { dispatchTask } = await import("../src/services/bounded-executions");
+  const notification = crypto.randomUUID();
+  await db.query(
+    `UPDATE "TaskRunOutbox" SET "notificationId"=$2,
+    "dueAt"=clock_timestamp()+interval '30 seconds'
+    WHERE "runId"=$1 AND "dueAt" <= clock_timestamp()`,
+    [runId, notification],
+  );
+  const deliver = () => Effect.runPromise(dispatchTask(notification));
+  await Promise.all([deliver(), deliver()]);
+  return deliver;
+}
 
 export async function machine(t: TestContext) {
   const node = Object.assign(testNode(), {

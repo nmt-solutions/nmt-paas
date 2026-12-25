@@ -55,6 +55,7 @@ import {
 } from "./postgres-storage";
 import { lockProject } from "./project-definitions";
 import { checkStatus } from "./resource-starts";
+import { matchesAssignment } from "./execution-identity";
 import { SecretCustody, SecretError } from "./secret-custody";
 import {
   SecretRoot,
@@ -126,11 +127,7 @@ export async function writer(
   );
   const [row] = await tx
     .select({
-      state: starts.state,
-      request: starts.requestId,
-      nodeId: starts.nodeId,
-      run: starts.execution,
-      hardware: starts.hardware,
+      start: starts,
       now: sql<number>`floor(extract(epoch from clock_timestamp())*1000)`.mapWith(
         Number,
       ),
@@ -143,11 +140,13 @@ export async function writer(
     .orderBy(desc(starts.createdAt))
     .limit(1)
     .for("update");
-  const run = row?.run;
+  const run = row?.start.execution;
   if (
     !row ||
-    (exact && row.request !== exact.requestId) ||
+    (exact && row.start.requestId !== exact.requestId) ||
     !run?.postgres ||
+    run.guestChanged ||
+    !matchesAssignment(row.start, run) ||
     (typeof approval === "string"
       ? run.postgres.image !== approval
       : !admittedEngine(approval, run.postgres)) ||
@@ -156,10 +155,13 @@ export async function writer(
   )
     throw denied();
   const sleeping =
-    allowIdle && !grant && row.state === "released" && confirmedIdleStop(run);
+    allowIdle &&
+    !grant &&
+    row.start.state === "released" &&
+    confirmedIdleStop(run);
   if (
     !sleeping &&
-    (row.state !== "recovery" || row.expired || run.stopRequested)
+    (row.start.state !== "recovery" || row.expired || run.stopRequested)
   )
     throw denied();
   if (typeof grant === "object") {
@@ -193,14 +195,14 @@ export async function writer(
     run.postgresRestore?.state !== "capturing" &&
     (usage?.pressure === "normal" || usage?.pressure === "warning");
   return {
-    key: and(key, eq(starts.requestId, row.request)),
-    requestId: row.request,
-    nodeId: row.nodeId,
+    key: and(key, eq(starts.requestId, row.start.requestId)),
+    requestId: row.start.requestId,
+    nodeId: row.start.nodeId,
     sleeping,
     run,
     usage,
     canConnect,
-    hardware: row.hardware,
+    hardware: row.start.hardware,
     plan: service.plan,
     scope: { ownerId, projectId, serviceId, environmentId },
   };

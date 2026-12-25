@@ -377,7 +377,14 @@ function StartControls({
     <div className="grid gap-2 border-b pb-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {held && execution?.state === "unavailable" ? (
-          <p role="status">Node unavailable · Hardware held</p>
+          <p role="status">
+            {execution.nodeStatus ?? "Node unavailable"} · Hardware held
+            {database && (
+              <span className="block text-muted-foreground">
+                Connections paused. Data stays on this node.
+              </span>
+            )}
+          </p>
         ) : held && execution ? (
           <>
             <p role="status">

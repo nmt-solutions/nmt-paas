@@ -80,6 +80,8 @@ No guest needs a registry or object-store key. An issued command, retained
 volume or database writer cannot move to a spare. Every PostgreSQL size
 and each intermediate scaling step must fit the writer's own host.
 Uncertain execution retains capacity until independently reconciled.
+Follow [node recovery](node-recovery.md) to drain a host or handle a
+partition, unexpected reboot or revoked identity.
 
 ## Private service traffic
 

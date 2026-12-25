@@ -23,5 +23,6 @@ export const WorkloadNodes = pgTable("WorkloadNodes", {
   finishedAt: timestamp({ withTimezone: true }),
   receipt: jsonb(),
   enrolledAt: timestamp({ withTimezone: true }),
+  drainingAt: timestamp({ withTimezone: true }),
   revokedAt: timestamp({ withTimezone: true }),
 });

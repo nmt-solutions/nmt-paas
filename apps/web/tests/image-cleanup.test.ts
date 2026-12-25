@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { generateKeyPairSync, randomUUID, createHash, sign } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { testNode } from "../../../tests/preflight-fixture";
+import { deliverRun, machine } from "./task-machine.fixture";
 import { db, published, stageJobRelease } from "./task-submission-fixture";
 import cleanup from "../src/config/image-cleanup.json";
 import releases from "../src/config/releases.json";
@@ -152,6 +153,46 @@ async function fixture() {
   const plan = () => Effect.runPromise(imageCleanup(operator));
   return { operator, job, build, plan };
 }
+
+test("a drain during handoff denies a second image read and withholds the task input", async (t) => {
+  const { job, build } = await fixture();
+  const node = await machine(t);
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const { imageBroker } =
+    await import("../src/services/publication/image-broker");
+  const current = await build(digest("b"));
+  await current.publish();
+  const reads: string[] = [];
+  const pull = imageBroker({
+    async pullBearer() {
+      return "fixture";
+    },
+    async request(input) {
+      reads.push(new URL(String(input)).pathname);
+      return new Response(null, { status: 404 });
+    },
+  });
+  node.beforeStartReply = async () => {
+    const [guest] = node.vms.values();
+    const { bootId, credentialId, ...command } = guest!;
+    assert.ok(bootId && credentialId);
+    await Effect.runPromise(pull(command, node.publicKey));
+    await Effect.runPromise(
+      manageNode(command.operatorId, {
+        id: command.nodeId,
+        revision: 1,
+        action: "drain",
+      }),
+    );
+    await Effect.runPromise(pull(command, node.publicKey));
+  };
+  const run = await Effect.runPromise(submitTask(job.ownerId, job.input));
+  await deliverRun(run.id);
+  assert.equal(node.vms.size, 1);
+  assert.equal(node.tickets.length, 0);
+  assert.equal(reads.length, 1);
+  assert.ok(reads[0]?.endsWith("/manifests/" + digest("b")));
+});
 
 test("the current job release and a compatibility-held queued run keep their separate images", async () => {
   const { job, plan, build } = await fixture();

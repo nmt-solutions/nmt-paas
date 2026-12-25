@@ -15,6 +15,7 @@ import {
   WorkloadNodes as nodes,
 } from "@repo/database/schema";
 import { executionCommand } from "../bounded-executions";
+import { matchesAssignment } from "../execution-identity";
 import { lockProject, ProjectUnavailable } from "../project-definitions";
 import { releasesEnabled, validateRelease } from "../source-releases";
 import {
@@ -69,6 +70,7 @@ async function authorize(command: ExecutionCommand, peerPublicKey: string) {
           eq(starts.requestId, requestId),
           eq(starts.state, "recovery"),
           isNull(nodes.revokedAt),
+          isNull(nodes.drainingAt),
           sql`clock_timestamp() < to_timestamp(${Math.min(command.expiresAt, command.leaseExpiresAt)}::double precision/1000)`,
         ),
       )
@@ -80,6 +82,7 @@ async function authorize(command: ExecutionCommand, peerPublicKey: string) {
       claim.node.publicKey !== peerPublicKey ||
       !run?.pending ||
       run.issuedNodeId !== claim.node.id ||
+      !matchesAssignment(claim.row, run) ||
       claim.row.nodeRevision === null ||
       claim.node.revision < claim.row.nodeRevision ||
       run.stopRequested ||
