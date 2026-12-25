@@ -4,6 +4,10 @@
   "description": "",
   "main": "index.js",
   "exports": {
+    "./shutdown": {
+      "types": "./dist/shutdown.d.ts",
+      "default": "./dist/shutdown.js"
+    },
     "./connection": {
       "types": "./dist/connection.d.ts",
       "default": "./dist/connection.js"
@@ -31,6 +35,7 @@
   },
   "dependencies": {
     "dotenv": "^17.4.2",
+    "effect": "4.2.1",
     "ioredis": "^5.10.1",
     "zod": "^4.4.3"
   }

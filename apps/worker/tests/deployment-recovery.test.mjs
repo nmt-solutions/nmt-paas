@@ -8,6 +8,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
@@ -592,6 +593,25 @@ test(
           app.deployments.find(({ id }) => id === current.id).status,
           "success",
         );
+      },
+    );
+
+    await t.test(
+      "a deployment consumer can shut down while Redis is stalled",
+      async () => {
+        const client = await queue.client;
+        await client.call("CLIENT", "PAUSE", 8_000, "ALL");
+        try {
+          const start = performance.now();
+          await closeWorker();
+          assert.ok(
+            performance.now() - start < 5_000,
+            "Shutdown waited for Redis",
+          );
+        } finally {
+          await client.call("CLIENT", "UNPAUSE");
+        }
+        assert.equal(await queue.getWorkersCount(), 0);
       },
     );
   },

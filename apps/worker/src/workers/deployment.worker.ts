@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Schema from "effect/Schema";
 import { workerConnection } from "@repo/redis/connection";
+import { closeQueue } from "@repo/redis/shutdown";
 import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
 import { createProductionExecutor } from "../deployment/production-executor.js";
@@ -49,10 +50,9 @@ const acquire = Effect.gen(function* () {
       catch: () => new WorkerUnavailable(),
     }),
     (worker) =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
         shutdown.abort();
-        // Closing without force waits for processors and their compensations.
-        await worker.close();
+        yield* closeQueue(worker);
       }),
   );
 });

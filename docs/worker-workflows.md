@@ -44,6 +44,11 @@
   Redis connections, interrupts active processors before draining, and
   closes background logs and publication before the process pool closes.
   `startDeploymentWorker` exposes the same layer to explicit embedders.
+- The task and deployment consumers and the task producer own their Redis
+  sockets. During shutdown, `@repo/redis/shutdown` gives BullMQ one second
+  per connection to drain normally before disconnecting a stalled transport.
+  The process still waits for active processors to finish cleanup. A missing
+  acknowledgement leaves recovery to the existing durable job identity.
 - `production-executor` binds the Drizzle accessors, GitHub installation,
   local Docker command and image adapters. `execute-deployment` serializes
   by app, takes the cancellable database lifecycle lock and rechecks current
@@ -159,7 +164,9 @@ Use only fixture keys and loopback PostgreSQL and Redis.
   while the competing session still holds it. A fresh consumer completes
   the original generation.
 - The console recovery test registers twice and verifies one active Redis
-  consumer, then stops and repeats. The Jobs tests interrupt a stalled
+  consumer, then stops and repeats. Both worker suites pause a private Redis
+  for eight seconds and require shutdown to finish within five seconds.
+  The Jobs tests interrupt a stalled
   receipt and a cancelled owner request. Payment tests disconnect the
   webhook body before its final byte. Existing contracts cover replay,
   account limits, failed and ambiguous provider actions, lease expiry,

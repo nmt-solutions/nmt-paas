@@ -1,5 +1,6 @@
 import "server-only";
 import { Queue, Worker } from "bullmq";
+import { closeQueue } from "@repo/redis/shutdown";
 import { joinedRequest } from "@repo/api-sdk/joined-request";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -269,7 +270,7 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
         },
       }).on("error", unavailable),
     ),
-    (queue) => Effect.promise(() => queue.close()),
+    closeQueue,
   );
   const shutdown = new AbortController();
   yield* Effect.acquireRelease(
@@ -287,11 +288,10 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
       ).on("error", unavailable),
     ),
     (worker) =>
-      Effect.promise(async () => {
-        // BullMQ waits for active processors. Interrupt host I/O first and
-        // leave any committed assignment to the generation-aware reconciler.
+      Effect.gen(function* () {
+        // Leave committed assignments for generation-aware reconciliation.
         shutdown.abort();
-        await worker.close();
+        yield* closeQueue(worker);
       }),
   );
   while (true) {

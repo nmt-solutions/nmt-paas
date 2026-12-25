@@ -38,6 +38,7 @@
     "@fontsource-variable/space-grotesk": "^5.3.1",
     "@repo/api-sdk": "*",
     "@repo/database": "*",
+    "@repo/redis": "*",
     "@tanstack/react-query": "^5.100.10",
     "@tanstack/react-table": "^8.21.3",
     "@trpc/client": "^11.17.0",
