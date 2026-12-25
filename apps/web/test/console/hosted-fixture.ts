@@ -1,12 +1,11 @@
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import { createServer as createTLS } from "node:https";
+import { listenHosted } from "../../src/services/attachment-listeners";
 import { createConnection } from "node:net";
 import { Pool } from "pg";
 import { chromium } from "@playwright/test";
 import settings from "../../src/config/domains.json" with { type: "json" };
 import {
-  hostedIngress,
   type HostedTarget,
   type ProductionLookup,
 } from "../../src/services/hosted-ingress";
@@ -63,10 +62,12 @@ export async function hostedFixture(
     }),
     cleanup,
   );
+  const lifetime = new AbortController();
+  cleanup.defer(() => lifetime.abort());
   const target = {
     ...scope,
     port: scope.port ?? 8080,
-    signal: new AbortController().signal,
+    signal: lifetime.signal,
     open: () => createConnection({ host: "127.0.0.1", port: backend }),
   };
   const policy = {
@@ -77,9 +78,17 @@ export async function hostedFixture(
     hostedZone: "example.invalid",
     trustedProxies: [] as string[],
   };
-  const receive = hostedIngress(pool, activation, policy, [target], production);
+
   const tls = domainTLS();
-  const port = await listen(createTLS(tls, receive), cleanup);
+  const { port } = await listenHosted(
+    pool,
+    activation,
+    policy,
+    [target],
+    production,
+    tls,
+    lifetime.signal,
+  );
   const browser = await chromium.launch({
     channel,
     args: [

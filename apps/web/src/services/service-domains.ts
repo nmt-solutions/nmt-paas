@@ -152,7 +152,7 @@ export const serviceDomains = Effect.fn("serviceDomains")(function* (
   });
 });
 
-function policy() {
+export function domainPolicy() {
   return {
     ...settings,
     consoleHost: new URL(process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!).hostname,
@@ -161,7 +161,7 @@ function policy() {
 }
 
 function allowedDomain(value: string) {
-  return customDomain(value, policy());
+  return customDomain(value, domainPolicy());
 }
 
 export const checkDomainHTTPS = Effect.fn("checkDomainHTTPS")(function* (
@@ -176,7 +176,7 @@ export const checkDomainHTTPS = Effect.fn("checkDomainHTTPS")(function* (
     return yield* new ProjectUnavailable();
   }
   if (!settings.publicIngress.length) return "unconfigured" as const;
-  const ok = yield* probePlatformURL(entry.url, entry.domain, policy());
+  const ok = yield* probePlatformURL(entry.url, entry.domain, domainPolicy());
   const refreshed = yield* serviceDomains(ownerId, input);
   if (
     !refreshed.entries.some(

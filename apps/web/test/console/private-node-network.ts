@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import * as tls from "node:tls";
 import { Pool } from "pg";
-import { privateNetwork } from "../../src/services/private-network";
+import { listenPrivate } from "../../src/services/attachment-listeners";
 import { domainTLS } from "./domain-tls";
 
 type Peer = {
@@ -66,7 +66,7 @@ export async function privateNodeNetwork(
   const v4 = await listen("127.0.0.1", b, [gateway.cert], backend);
   const v6 = await listen("::1", b, [gateway.cert], backend);
   const foreign = await listen("::1", other, [gateway.cert], backend);
-  const receive = privateNetwork(
+  const entry = await listenPrivate(
     pool,
     { publicWorkloads: true },
     { ...shared, serviceId: source.serviceId, peer: source },
@@ -87,12 +87,8 @@ export async function privateNodeNetwork(
           }),
       },
     ],
-  );
-  const entry = await listen(
-    "127.0.0.1",
-    gateway,
-    [a.cert, other.cert],
-    (socket) => receive(socket, { address: "10.231.0.7", port: 8080 }),
+    { address: "10.231.0.7", port: 8080 },
+    { ...gateway, ca: [a.cert, other.cert] },
   );
   return {
     wrong,
