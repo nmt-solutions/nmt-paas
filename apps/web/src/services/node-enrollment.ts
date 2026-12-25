@@ -103,7 +103,7 @@ const stack = [
   `PostgreSQL ${runtime.postgresql}`,
 ].join(" / ");
 
-function failure(evidence: NodeEvidence, bundleDigest: string) {
+export function preflightFailure(evidence: NodeEvidence, bundleDigest: string) {
   const baseline = catalog.runtime.hostBaseline;
   if (
     evidence.ubuntu !== baseline.osVersion ||
@@ -149,7 +149,7 @@ export const inspectNode = Effect.fnUntraced(function* (
     node.receipt,
   );
   const reason = verified
-    ? failure(verified.evidence, node.bundleDigest)
+    ? preflightFailure(verified.evidence, node.bundleDigest)
     : "Preflight unconfirmed";
   return { reason, evidence: verified && !reason ? verified.evidence : null };
 });

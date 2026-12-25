@@ -59,9 +59,17 @@ func readPreflightIdentity(root string) (preflightIdentity, error) {
 	}
 	unavailable := errors.New("node identity unavailable")
 	settings, err := os.ReadFile(filepath.Join(root, "etc/nmt/preflight.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return preparedIdentity(root)
+	}
 	if err != nil || !strictJSON(bytes.NewReader(settings), &config) {
 		return preflightIdentity{}, unavailable
 	}
+	return localIdentity(root, config.NodeID, config.OwnerID, config.NetworkPeer)
+}
+
+func localIdentity(root, nodeID, ownerID, peer string) (preflightIdentity, error) {
+	unavailable := errors.New("node identity unavailable")
 	raw, err := os.ReadFile(filepath.Join(root, "etc/machine-id"))
 	machine := strings.TrimSpace(string(raw))
 	if err != nil || !machineID.MatchString(machine) || machine == strings.Repeat("0", 32) {
@@ -74,10 +82,10 @@ func readPreflightIdentity(root string) (preflightIdentity, error) {
 		return preflightIdentity{}, unavailable
 	}
 	return preflightIdentity{
-		NodeID:      config.NodeID,
-		OwnerID:     config.OwnerID,
+		NodeID:      nodeID,
+		OwnerID:     ownerID,
 		HostID:      fmt.Sprintf("%x", sha256.Sum256([]byte(machine))),
-		NetworkPeer: config.NetworkPeer,
+		NetworkPeer: peer,
 		Key:         ed25519.NewKeyFromSeed(seed),
 	}, nil
 }

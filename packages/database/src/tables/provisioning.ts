@@ -56,6 +56,39 @@ export const PoolMachines = pgTable(
   ],
 );
 
+// Only inventory administrators can register a tunnel and receipt key.
+// Approval is independent of both planning and the connection directory.
+export const ExistingHosts = pgTable(
+  "ExistingHosts",
+  {
+    hostId: text().primaryKey(),
+    poolId: uuid().notNull(),
+    bundleDigest: text().notNull(),
+    nodeId: uuid().notNull().unique(),
+    name: text().notNull(),
+    publicKey: text().notNull().unique(),
+    endpoint: text().notNull().unique(),
+    template: text({ enum: ["existing-linux-v1"] }).notNull(),
+  },
+  (host) => [
+    foreignKey({
+      columns: [host.poolId, host.hostId, host.bundleDigest],
+      foreignColumns: [
+        PoolMachines.poolId,
+        PoolMachines.hostId,
+        PoolMachines.bundleDigest,
+      ],
+    }),
+    check("host_key", sql`${host.publicKey} ~ '^[0-9a-f]{64}$'`),
+    check(
+      "host_endpoint",
+      sql`${host.endpoint} ~ '^https?://(127[.]0[.]0[.]1|[[]::1[]]):[1-9][0-9]{0,4}/api/v1$' and substring(${host.endpoint} from ':([0-9]{1,5})/api/v1$')::integer <= 65535`,
+    ),
+    check("host_template", sql`${host.template} = 'existing-linux-v1'`),
+    check("host_name", sql`length(trim(${host.name})) between 1 and 64`),
+  ],
+);
+
 export const ProvisioningOperations = pgTable(
   "ProvisioningOperations",
   {
@@ -67,9 +100,13 @@ export const ProvisioningOperations = pgTable(
     bundleDigest: text().notNull(),
     revision: integer().notNull(),
     costPaise: integer().notNull(),
-    state: text({ enum: ["pending", "uncertain"] })
+    state: text({ enum: ["pending", "uncertain", "enrolled", "cleaned"] })
       .notNull()
       .default("pending"),
+    attempt: integer().notNull().default(0),
+    checkingAt: timestamp({ withTimezone: true }),
+    cleanupRequested: boolean().notNull().default(false),
+    preflightFailed: boolean().notNull().default(false),
     createdAt: timestamp({ withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -89,6 +126,9 @@ export const ProvisioningOperations = pgTable(
       ],
     }),
     check("machine_cost", sql`${operation.costPaise} >= 0`),
-    check("machine_state", sql`${operation.state} in ('pending','uncertain')`),
+    check(
+      "machine_state",
+      sql`${operation.state} in ('pending','uncertain','enrolled','cleaned')`,
+    ),
   ],
 );

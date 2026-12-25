@@ -63,6 +63,10 @@ provisioning or host configuration endpoint.
 
 ## Private installation
 
+For a planned [existing host](existing-host-enrollment.md), use the
+provisioner's local approval and journal in place of the manual identity
+file and registration below. Both paths require the same signed preflight.
+
 Run the Go manager natively on a separate approved Linux x86_64 host.
 The unprivileged Compose container lacks the host evidence. Never give it
 host namespaces or additional devices to force a pass. Follow the

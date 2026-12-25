@@ -130,6 +130,15 @@ export function testNode() {
       .subarray(-32)
       .toString("hex"),
     evidence,
+    bootstrap(scope: unknown, state: string) {
+      const report = JSON.stringify({ scope, state });
+      const signature = sign(
+        null,
+        Buffer.from("nmt-bootstrap-v1\n" + report),
+        key.privateKey,
+      );
+      return { report, signature: signature.toString("base64url") };
+    },
     sign(scope: unknown) {
       const report = JSON.stringify({ scope, evidence });
       const signature = sign(

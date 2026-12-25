@@ -4,6 +4,11 @@
   "license": "ISC",
   "main": "./dist/index.js",
   "exports": {
+    "./node-bootstrap": {
+      "types": "./dist/node-bootstrap.d.ts",
+      "import": "./dist/node-bootstrap.js",
+      "default": "./dist/node-bootstrap.js"
+    },
     "./node-execution": {
       "types": "./dist/node-execution.d.ts",
       "import": "./dist/node-execution.js",

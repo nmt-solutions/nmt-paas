@@ -2172,6 +2172,36 @@ test("provisioning policy needs the verified pool operator and a current revisio
   assert.equal(saved?.budgetPaise, 5000);
 });
 
+test("existing host operations require recent operator verification and reject connection or template inputs", async () => {
+  const input = {
+    id: crypto.randomUUID(),
+    revision: 1,
+    attempt: 0,
+    action: "add" as const,
+  };
+  await assert.rejects(owner("pool-owner").admin.manageExistingHost(input), {
+    code: "FORBIDDEN",
+  });
+  await assert.rejects(
+    owner("pool-owner", ["admin"]).admin.manageExistingHost(input),
+    { code: "PRECONDITION_REQUIRED" },
+  );
+  const operator = owner("pool-owner", ["admin"], true).admin;
+  for (const change of [
+    { hostId: "1".repeat(64) },
+    { endpoint: "http://127.0.0.1:1" },
+    { template: "existing-linux-v1" },
+    { script: "unapproved" },
+    { path: "/tmp" },
+    { attempt: -1 },
+    { revision: 1.5 },
+  ]) {
+    await assert.rejects(operator.manageExistingHost({ ...input, ...change }), {
+      code: "BAD_REQUEST",
+    });
+  }
+});
+
 test("one operator can consume an approved bootstrap once across concurrent requests and restart", async () => {
   const id = crypto.randomUUID();
   const operator = () => owner("node-owner", ["admin"], true).admin;

@@ -398,3 +398,46 @@ test("execution receipts require the right node, scope, independent identities a
     null,
   );
 });
+
+test("existing host bootstrap needs a separate grant on the exact approved tunnel and a matching signed receipt", async (t) => {
+  const { existingHostFixture } =
+    await import("../../../tests/existing-host-fixture");
+  const host = await existingHostFixture();
+  t.after(host.close);
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    DOTENV_CONFIG_PATH: "__no_dev_environment__",
+    WORKLOAD_NODE_CONNECTIONS: JSON.stringify([host.route]),
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const { exchangeBootstrap } = await import("../src/node-bootstrap");
+  const scope = {
+    ...host.approval,
+    operationId: crypto.randomUUID(),
+    action: "prepare" as const,
+    challenge: crypto.randomUUID(),
+  };
+  const send = (input = scope, endpoint = host.route.baseUrl) =>
+    Effect.runPromise(exchangeBootstrap(input, host.node.publicKey, endpoint));
+
+  for (const invalid of [
+    { template: "shell" },
+    { script: "unapproved" },
+    { path: "/tmp" },
+    { hostId: "wrong" },
+  ]) {
+    assert.equal(await send({ ...scope, ...invalid }), null);
+  }
+  assert.equal(await send(scope, "http://127.0.0.1:1/api/v1"), null);
+  host.misdirected = true;
+  assert.equal(await send(), null);
+  host.misdirected = false;
+  assert.equal(host.operation, undefined);
+  assert.equal(await send(), "prepared");
+  assert.equal(host.operation, scope.operationId);
+  host.staleReply = true;
+  assert.equal(await send({ ...scope, challenge: crypto.randomUUID() }), null);
+});

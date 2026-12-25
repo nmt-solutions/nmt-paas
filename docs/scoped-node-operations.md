@@ -110,7 +110,9 @@ including before it requests a challenge.
 GET `/health` is a process liveness check. There is no Docker resource
 browser, generic deletion, host configuration, shell, file or MAAS endpoint.
 The Go manager also accepts the [private preflight request](node-enrollment.md)
-for independently approved hosts. Public isolation evidence and distributed
+for independently approved hosts. The separate [existing-host bootstrap
+route](existing-host-enrollment.md) requires its own provisioner signature
+and an exact local approval. Public isolation evidence and distributed
 fencing remain separate work.
 
 Run `npm run test:console`, `npm run test:auth --workspace web` with a disposable

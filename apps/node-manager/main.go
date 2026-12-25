@@ -85,6 +85,7 @@ func nodeManager(cfg config, client *http.Client) *gin.Engine {
 	})
 	authenticated.POST("/node/operations", nodeOperationHandler(client))
 	authenticated.POST("/node/preflight", installedPreflight())
+	authenticated.POST("/node/bootstrap", bootstrapHandler("/"))
 	authenticated.POST("/node/executions", installedExecution())
 	authenticated.POST("/node/tasks", installedTaskChannel())
 	authenticated.POST("/initialization/inspect", initializationHandler(client, false))

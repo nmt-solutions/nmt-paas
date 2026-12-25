@@ -80,11 +80,17 @@ export const verifyPreflight = Effect.fnUntraced(
 );
 
 export const requestPreflight = Effect.fn("requestPreflight")(
-  function* (input: Scope, publicKey: string) {
+  function* (input: Scope, publicKey: string, approvedEndpoint?: string) {
     const scope = yield* Schema.decodeUnknownEffect(Scope)(input, strict);
     const response = yield* Effect.tryPromise(async (signal) =>
       axios.request<unknown>({
-        ...(await workloadPost("/node/preflight", scope, publicKey, signal)),
+        ...(await workloadPost(
+          "/node/preflight",
+          scope,
+          publicKey,
+          signal,
+          approvedEndpoint,
+        )),
         signal,
         maxContentLength: 8192,
       }),

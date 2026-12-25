@@ -12,6 +12,7 @@ import {
   type SQL,
 } from "@repo/database/drizzle-orm";
 import {
+  ExistingHosts as hosts,
   ProvisioningPools as pools,
   PoolMachines as machines,
   ProvisioningOperations as operations,
@@ -93,16 +94,32 @@ export const savePool = Effect.fn("savePool")(function* (
 
 type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
-async function inventory(tx: Transaction, poolId: string) {
+export const checkingHost = sql<boolean>`${operations.checkingAt} > clock_timestamp() - interval '60 seconds'`;
+
+export async function inventory(tx: Transaction, poolId: string) {
   const rows = await tx
     .select({
       machine: machines,
       nodeId: nodes.id,
+      revokedAt: nodes.revokedAt,
+      drainingAt: nodes.drainingAt,
       operation: operations,
+      hostName: hosts.name,
+      busy: checkingHost,
+      waiting: sql<boolean>`${starts.state} = 'waiting' and ${starts.reason} = 'host'
+        and ${starts.deadline} > clock_timestamp()`,
     })
     .from(machines)
     .leftJoin(nodes, eq(nodes.hostId, machines.hostId))
     .leftJoin(operations, eq(operations.hostId, machines.hostId))
+    .leftJoin(hosts, eq(hosts.hostId, machines.hostId))
+    .leftJoin(
+      starts,
+      and(
+        eq(starts.ownerId, operations.ownerId),
+        eq(starts.requestId, operations.requestId),
+      ),
+    )
     .where(eq(machines.poolId, poolId))
     .orderBy(machines.hostId);
   let heldNodes = 0;
@@ -110,16 +127,34 @@ async function inventory(tx: Transaction, poolId: string) {
   let pending = 0;
   let uncertain = 0;
   const available = [];
-  for (const { machine, nodeId, operation } of rows) {
+  const existingHosts = [];
+  for (const row of rows) {
+    const { machine, nodeId, operation, hostName, busy, waiting } = row;
     if (nodeId || operation) heldNodes++;
     else if (!machine.quarantined) available.push(machine);
     if (operation) {
+      if (hostName) {
+        const { id, attempt, state, cleanupRequested, preflightFailed } =
+          operation;
+        existingHosts.push({
+          id,
+          attempt,
+          state,
+          cleanupRequested,
+          preflightFailed,
+          name: hostName,
+          revoked: !!row.revokedAt,
+          draining: !!row.drainingAt,
+          checking: state === "uncertain" && !!busy,
+          eligible: !!waiting && !machine.quarantined && !nodeId,
+        });
+      }
       heldPaise += operation.costPaise;
       if (operation.state === "pending") pending++;
-      else uncertain++;
+      else if (operation.state === "uncertain") uncertain++;
     }
   }
-  return { heldNodes, heldPaise, pending, uncertain, available };
+  return { heldNodes, heldPaise, pending, uncertain, available, existingHosts };
 }
 
 export const listPools = Effect.fn("listPools")(function* (operatorId: string) {
@@ -167,7 +202,8 @@ export async function planMachine(
         pin.hostId === candidate.hostId &&
         pin.bundleDigest === candidate.bundleDigest,
     );
-  if (prior && (prior.state === "uncertain" || matches(prior))) return true;
+  if (prior && prior.state !== "pending") return prior.state === "uncertain";
+  if (prior && matches(prior)) return true;
   const eligible = tx
     .select({ poolId: machines.poolId })
     .from(machines)
@@ -224,7 +260,7 @@ export async function planMachine(
   return false;
 }
 
-// Read-only reconciliation input for a future adapter. No claim, grant,
+// Read-only reconciliation input for adapters. No claim, grant,
 // enrollment or advertised capacity is created by reading this list.
 export const provisioningHandoff = Effect.fn("provisioningHandoff")(function* (
   operatorId: string,
@@ -263,6 +299,7 @@ export const provisioningHandoff = Effect.fn("provisioningHandoff")(function* (
             or(
               eq(operations.state, "uncertain"),
               and(
+                eq(operations.state, "pending"),
                 eq(pools.enabled, true),
                 eq(pools.costPaise, operations.costPaise),
                 or(eq(pools.costPaise, 0), eq(pools.costApproved, true)),
