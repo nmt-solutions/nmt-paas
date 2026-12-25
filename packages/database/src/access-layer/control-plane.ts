@@ -17,7 +17,8 @@ class ControlPool extends Pool {
         rows: [binding],
       } = await client.query<Binding>(
         `SELECT epoch, activation, cluster=current_setting('cluster_name') AND db=current_database()
-          AND checkpoint IS NULL AND activation IS NOT NULL AS local FROM "ControlPlane" WHERE singleton`,
+          AND checkpoint IS NULL AND activation IS NOT NULL AND NOT pg_is_in_recovery() AS local
+          FROM "ControlPlane" WHERE singleton`,
       );
       if (!binding?.local) throw new Error("Unexpected database");
       if (
@@ -44,8 +45,11 @@ class ControlPool extends Pool {
       // still obtain a live answer before returning a management session.
       this.authority.on("error", () => {});
     }
+    // A lagging standby can still report the previous epoch as active.
+    // Check leadership in the same statement that reads the fence.
     const current = await this.authority.query(
-      `SELECT 1 FROM "ControlAuthority" WHERE epoch=$1 AND activation=$2 AND phase='active'`,
+      `SELECT 1 FROM "ControlAuthority" WHERE epoch=$1 AND activation=$2
+        AND phase='active' AND NOT pg_is_in_recovery()`,
       [this.epoch, this.activation],
     );
     if (current.rowCount !== 1) throw new Error("Inactive authority");

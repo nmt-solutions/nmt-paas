@@ -16,10 +16,22 @@ export async function register() {
     const { startCapacityRecovery } =
       await import("./services/capacity-recovery");
     startCapacityRecovery(activation);
-    const { startPaymentRecovery } = await import("./services/payments");
-    await startPaymentRecovery();
-    const { startNoticeDelivery } = await import("./services/notice-delivery");
-    startNoticeDelivery();
+
+    // Keep inactive providers out of the recovery startup path. Each
+    // worker still validates its full policy before doing any work.
+    const { default: billing } = await import("./config/billing.json");
+    if (billing.checkout) {
+      const { startPaymentRecovery } = await import("./services/payments");
+      await startPaymentRecovery();
+    }
+
+    const { default: email } = await import("./config/email.json");
+    if (email.enabled) {
+      const { startNoticeDelivery } =
+        await import("./services/notice-delivery");
+      startNoticeDelivery();
+    }
+
     if (activation.publicWorkloads) {
       const { startTaskWorker } = await import("./services/task-dispatch");
       startTaskWorker();

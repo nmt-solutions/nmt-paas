@@ -33,12 +33,17 @@ export async function recoveryFixture(dir: string) {
       windowsHide: true,
       timeout: 45000,
       env: {
-        ...env,
+        NODE_ENV: env.NODE_ENV,
+        TEMP: dir,
+        TMP: dir,
+        HOME: dir,
         CONTROL_DATABASE_URL: current.url,
         CONTROL_AUTHORITY_DATABASE_URL: authority,
         CONTROL_RECOVERY_KEY: key,
-        DEV_DATABASE_URL: current.url,
-        PROD_DATABASE_URL: current.url,
+        ENV_ENCRYPTION_KEY: env.ENV_ENCRYPTION_KEY,
+        SERVICE_SECRET_KEY: env.SERVICE_SECRET_KEY,
+        RAZORPAY_KEY_ID: env.RAZORPAY_KEY_ID,
+        RAZORPAY_KEY_SECRET: env.RAZORPAY_KEY_SECRET,
       },
     });
     const outcome = JSON.parse(result.stdout);

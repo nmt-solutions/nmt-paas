@@ -14,6 +14,16 @@ async function main() {
     (!database && action !== "fence")
   )
     throw new Error();
+
+  if (action === "reconcile" && database) {
+    // The shared billing module loads the application database configuration.
+    // In this offline process both legacy slots must point at the one explicit
+    // recovery target. Never inherit a console database or a routable domain.
+    process.env.DEV_DATABASE_URL = database;
+    process.env.PROD_DATABASE_URL = database;
+    process.env.BASE_DOMAIN = "recovery.invalid";
+  }
+
   const result = await Effect.runPromise(
     recoverControlPlane(
       { database: database ?? "", authority },

@@ -103,10 +103,7 @@
         "ENV_ENCRYPTION_KEY",
         "SERVICE_SECRET_KEY",
         "RAZORPAY_KEY_ID",
-        "RAZORPAY_KEY_SECRET",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
+        "RAZORPAY_KEY_SECRET"
       ]
     },
     "db-gen": {

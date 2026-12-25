@@ -28,7 +28,10 @@ does not grant permission to move, wipe, replace or attach any volume.
    protection. Never use an unenrolled backup for recovery.
 2. Install [control-authority.sql](../packages/database/database/control-authority.sql)
    once on a different PostgreSQL cluster with independent durability and
-   access control. Use its current write leader for all fence reads. Never
+   access control. Use its current write leader for all fence reads. The
+   coordinator rejects PostgreSQL standbys for both databases. A promoted
+   copy can still be stale, so independently confirm the current leader
+   and isolate superseded primaries before routing any traffic. Never
    recover it from management or Redis backups. A lost, stale or unavailable
    authority means stop and escalate. Do not initialize a replacement row.
 3. Grant the coordinator role only `SELECT (epoch, phase, activation)` on
@@ -50,9 +53,9 @@ does not grant permission to move, wipe, replace or attach any volume.
 5. Stop all management clients. In a protected offline session supply
    `CONTROL_DATABASE_URL` for management, the custodian connection in
    `CONTROL_AUTHORITY_DATABASE_URL` and the three keys through the secret
-   manager. Use the matching deployment's application configuration. Supply
-   `BASE_DOMAIN` and point both application database URLs at the selected
-   target for the billing module. Keep secrets out of arguments, history,
+   manager. Use the matching deployment's application configuration. The
+   offline command uses only the explicit management target. It needs no
+   console database URLs or routing domain. Keep secrets out of arguments, history,
    traces and logs. From the repository root run
    `npm run control-plane --workspace web -- enroll`. Record the returned
    epoch in the incident inventory. Restart the protected processes.

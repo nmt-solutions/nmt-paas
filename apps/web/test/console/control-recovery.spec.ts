@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openConsole, test, verifyAdmin } from "./fixture";
+import { openConsole, ownerConnection, test, verifyAdmin } from "./fixture";
 import { seed } from "./capacity-fixture";
 
 test.use({
@@ -63,10 +63,19 @@ test("a restored console holds the old node and resumes one pinned run after ind
   await button("Review quote").click();
   await button("Checkout").click();
   await expect.poll(() => payments.orders.length).toBe(1);
+  const before = await ownerConnection(page, origin);
   await page.goto("about:blank");
   const restored = await management.restore(() =>
     payments.capture(payments.orders[0]!),
   );
+  // Use the same browser cookie against the restarted console. An empty
+  // cookie jar would also produce a 401 without testing revocation.
+  await page.goto(restored);
+  await expect(
+    page.getByRole("link", { name: "Log in" }).first(),
+  ).toBeVisible();
+  const after = await ownerConnection(page, restored);
+  expect(after.session === before.session).toBe(true);
   expect(
     (await page.request.get(restored + "/api/trpc/account.plan")).status(),
   ).toBe(401);

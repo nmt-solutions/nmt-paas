@@ -148,14 +148,13 @@ export async function managementPostgres() {
       await db.end();
       await custody.end();
     }
-    async function snapshot(keepOldWal = false) {
-      const client = await source.connect();
-      const base = join(root, "base");
+    async function physicalBase(origin: typeof source, base: string) {
+      const client = await origin.connect();
       try {
         // PostgreSQL brackets the physical base and returns its backup label.
         // The WAL tail will include changes committed *after* this copy.
         await client.query("SELECT pg_backup_start('management', true)");
-        await cp(source.directory, base, {
+        await cp(origin.directory, base, {
           recursive: true,
           filter: (path) =>
             ![
@@ -170,15 +169,36 @@ export async function managementPostgres() {
         );
         await writeFile(join(base, "backup_label"), result.rows[0].labelfile);
         await mkdir(join(base, "pg_stat_tmp"));
-        if (keepOldWal) {
-          await cp(join(source.directory, "pg_wal"), join(root, "old_wal"), {
-            recursive: true,
-          });
-        }
       } finally {
         await client.end();
       }
     }
+
+    async function snapshot(keepOldWal = false) {
+      await physicalBase(source, join(root, "base"));
+      if (keepOldWal) {
+        await cp(join(source.directory, "pg_wal"), join(root, "old_wal"), {
+          recursive: true,
+        });
+      }
+    }
+
+    async function standby(origin: typeof source) {
+      // These replicas have no upstream. Both retain the original name
+      // and can keep serving stale state after their leaders have moved on.
+      const name = origin.name + "-standby";
+      const directory = join(root, name);
+      await physicalBase(origin, directory);
+      await cp(join(origin.directory, "pg_wal"), join(directory, "pg_wal"), {
+        recursive: true,
+      });
+      await writeFile(join(directory, "standby.signal"), "");
+      const replica = await cluster(name, true, origin.name);
+      const replicaReader = new URL(origin === authority ? reader : source.url);
+      replicaReader.port = new URL(replica.url).port;
+      return { ...replica, reader: replicaReader.toString() };
+    }
+
     async function restore(epoch: string, stale = false) {
       if (!/^[a-f0-9-]{36}$/.test(epoch))
         throw new Error("Invalid recovery identity");
@@ -200,6 +220,7 @@ export async function managementPostgres() {
     return {
       source,
       authority,
+      standby,
       reader: reader.toString(),
       snapshot,
       restore,

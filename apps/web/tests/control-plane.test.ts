@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Client } from "pg";
 import * as Effect from "effect/Effect";
 import { razorpayFixture } from "../test/console/razorpay";
 import {
@@ -100,6 +101,23 @@ test("an independent fence denies a warm worker and a restarted console before r
     SELECT 'batch','exhausted',i::text,'unknown',now(),repeat('c',64),repeat('d',64)
     FROM generate_series(1,31) AS i`);
   await writer.end();
+  const { controlPool } =
+    await import("@repo/database/access-layer/control-plane");
+  const managementReplica = await pg.standby(pg.source);
+  const staleManagement = controlPool({
+    connectionString: managementReplica.reader,
+  });
+  try {
+    await assert.rejects(
+      staleManagement.query("select 1"),
+      /Control plane unavailable/,
+    );
+  } finally {
+    await staleManagement.end();
+    await managementReplica.stop();
+  }
+
+  const replica = await pg.standby(pg.authority);
   const [incident, competing] = await Promise.all([
     run({ action: "fence", epoch }),
     run({ action: "fence", epoch }),
@@ -108,8 +126,31 @@ test("an independent fence denies a warm worker and a restarted console before r
   assert.notEqual(incident.epoch, epoch);
   await assert.rejects(async () => await read());
   await database.$client.end();
-  const { controlPool } =
-    await import("@repo/database/access-layer/control-plane");
+
+  // Even a valid read-only connection can report stale authorization.
+  const reader = new Client({ connectionString: replica.reader });
+  await reader.connect();
+  try {
+    const stale = await reader.query(
+      'SELECT pg_is_in_recovery() AS standby, epoch, phase FROM "ControlAuthority"',
+    );
+    assert.deepEqual(stale.rows, [{ standby: true, epoch, phase: "active" }]);
+  } finally {
+    await reader.end();
+  }
+  process.env.CONTROL_AUTHORITY_DATABASE_URL = replica.reader;
+  const misdirected = controlPool({ connectionString: settings.database });
+  try {
+    await assert.rejects(
+      misdirected.query("select 1"),
+      /Control plane unavailable/,
+    );
+  } finally {
+    process.env.CONTROL_AUTHORITY_DATABASE_URL = pg.reader;
+    await misdirected.end();
+    await replica.stop();
+  }
+
   const restarted = controlPool({ connectionString: settings.database });
   try {
     await assert.rejects(restarted.query("select 1"));
