@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { database } from "..";
 import {
-  legacyFailure,
   lifecycleQuery,
   withLifecycleSession,
   writeFailure,
@@ -50,15 +50,15 @@ export const getOwnedRetiredProjects = (userId: string) =>
     ...retirementSelection(userId),
   });
 
+class ProjectRetirementBlocked extends Data.TaggedError(
+  "ProjectRetirementBlocked",
+)<{
+  message: string;
+}> {}
+
 /** Project lock first, then ascending app locks, all on one dedicated session.
  * App execution/retirement never takes a project lock. No pool slot is held by
  * a waiter and no transaction is open while waiting for in-flight execution. */
-export function deactivateOwnedProject(projectId: number, userId: string) {
-  return Effect.runPromise(
-    deactivateProject(projectId, userId).pipe(Effect.mapError(legacyFailure)),
-  );
-}
-
 export function deactivateProject(projectId: number, userId: string) {
   return withLifecycleSession((connection, lock) =>
     Effect.gen(function* () {
@@ -103,7 +103,10 @@ export function deactivateProject(projectId: number, userId: string) {
                 ),
               )
               .limit(1);
-            if (issued) throw new Error("Execution cleanup pending");
+            if (issued)
+              throw new ProjectRetirementBlocked({
+                message: "Execution cleanup pending",
+              });
             const [deleting] = await tx
               .select({ id: ResourceStarts.requestId })
               .from(ResourceStarts)
@@ -114,7 +117,10 @@ export function deactivateProject(projectId: number, userId: string) {
                 ),
               )
               .limit(1);
-            if (deleting) throw new Error("Database deletion pending");
+            if (deleting)
+              throw new ProjectRetirementBlocked({
+                message: "Database deletion pending",
+              });
             // Preserve the owner's retry path if only credential cleanup remains.
             const [pending] = await tx
               .select({ id: ProjectServices.id })
@@ -127,7 +133,10 @@ export function deactivateProject(projectId: number, userId: string) {
                 ),
               )
               .limit(1);
-            if (pending) throw new Error("Service cleanup pending");
+            if (pending)
+              throw new ProjectRetirementBlocked({
+                message: "Service cleanup pending",
+              });
             // These holds have never issued execution authority. Keep uncertain
             // reservations and retained volumes, even after project retirement.
             await tx
@@ -187,7 +196,10 @@ export function deactivateProject(projectId: number, userId: string) {
             }
             return apps.map((app) => app.id);
           }),
-        catch: writeFailure,
+        catch: (cause) =>
+          cause instanceof ProjectRetirementBlocked
+            ? cause
+            : writeFailure(cause),
       }).pipe(Effect.uninterruptible);
     }),
   );

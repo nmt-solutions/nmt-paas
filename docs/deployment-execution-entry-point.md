@@ -2,17 +2,18 @@
 
 `apps/worker/src/deployment/execute-deployment.ts` exports
 `createDeploymentExecutor(dependencies)`. Construct one executor per worker
-process, then call `executeDeployment({ userId, deploymentId })`. The production
+process and call the returned function with `{ userId, deploymentId }`. The production
 BullMQ callback in `apps/worker/src/workers/deployment.worker.ts` and the behavior
 tests use this same interface. Importing the execution module does not import
 production adapters, validate environment variables, connect to infrastructure,
 or register a consumer.
 
-The dependencies cover Docker, GitHub repository access, deployment/log storage,
-environment-value retrieval, and registry configuration. Production wiring stays
-in the worker registration module. `services/docker.ts` supplies the existing
-authenticated Docker connector and binds the Docker command adapter to persistent
-log storage. Tests inject fixture adapters at these external boundaries.
+The worker layer acquires an executor through `createProductionExecutor`
+and closes it on shutdown. The operator command acquires its own executor
+with the recorded cleanup reader. Only that command can recover artifacts
+after retirement. The ordinary reader checks active ownership again inside
+the cancellable app lock. The Docker command adapter persists build logs.
+Tests supply disposable peers at those [boundaries](server-workflows.md).
 
 ## Outcome and delivery contract
 
@@ -21,10 +22,9 @@ log storage. Tests inject fixture adapters at these external boundaries.
   It does not establish application
   readiness or a zero-downtime guarantee.
 - Execution preserves clone, recorded-commit checkout, install, build, image
-  commit, and runtime start behavior. Saved configuration reaches install/build
-  and runtime through process environments; repository metadata is removed before
-  commit. It retains process-local serialization of deployments for the same app. All callers of
-  that process must share the executor instance.
+  commit and runtime start. Repository metadata is removed before commit.
+  Legacy project environment values are used for diagnostic redaction only.
+  Callers in one worker share its executor and per-app serialization.
 - Before runtime start, failure attempts to persist `failed` and its scrubbed diagnostic,
   then rejects with a sanitized error. Failure-reporting errors do not hide that
   diagnostic. Original stacks, causes, requests and command properties are

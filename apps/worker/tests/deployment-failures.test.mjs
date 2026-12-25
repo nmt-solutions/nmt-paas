@@ -61,12 +61,10 @@ test(
     });
     ({ database } = await import("@repo/database"));
     const schema = await import("@repo/database/schema");
-    const {
-      getDeployment,
-      createDeployment,
-      updateDeployment,
-      saveDeploymentCleanup,
-    } = await import("@repo/database/access-layer/deployment.dal");
+    const { getDeployment, updateDeployment, saveDeploymentCleanup } =
+      await import("@repo/database/access-layer/deployment.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const publicationPersistence =
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
@@ -164,7 +162,7 @@ test(
         await database.delete(schema.DeploymentLogs);
         await database.delete(schema.DeploymentPublications);
         await database.delete(schema.Deployments);
-        await createDeployment({
+        await database.insert(schema.Deployments).values({
           id: deploymentId,
           appId: 7,
           repoId: 123,
@@ -177,6 +175,7 @@ test(
         const fixture = await deploymentFixture(scenario.options);
         t.after(fixture.close);
         const storage = {
+          withAppLifecycle,
           ...publicationPersistence,
           getDeployment,
           updateDeployment,

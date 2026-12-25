@@ -2,12 +2,7 @@ import "server-only";
 import * as Effect from "effect/Effect";
 import { serviceLists } from "@repo/database/access-layer/project.dal";
 import type { getOwnedProjectRetirement } from "@repo/database/access-layer/project-retirement.dal";
-import {
-  retireApp,
-  RetirementMissing,
-  RetirementStore,
-  runRetirement,
-} from "./apps";
+import { retireApp, RetirementMissing, RetirementStore } from "./apps";
 
 function outcome(
   project: NonNullable<Awaited<ReturnType<typeof getOwnedProjectRetirement>>>,
@@ -51,11 +46,6 @@ export const listRetiredProjects = Effect.fn("listRetiredProjects")(function* (
   return projects.map((project) => outcome(project, userId));
 });
 
-// Existing retained-volume callers use the Promise form.
-export function retiredProjects(userId: string) {
-  return runRetirement(listRetiredProjects(userId), "project");
-}
-
 export const projectRetirementStatus = Effect.fn("projectRetirementStatus")(
   function* (projectId: number, userId: string) {
     const store = yield* RetirementStore;
@@ -64,10 +54,6 @@ export const projectRetirementStatus = Effect.fn("projectRetirementStatus")(
     return outcome(project, userId);
   },
 );
-
-export function retireProject(projectId: number, userId: string) {
-  return runRetirement(retireProjectEffect(projectId, userId), "project");
-}
 
 export const retireProjectEffect = Effect.fn("retireProject")(function* (
   projectId: number,

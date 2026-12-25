@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -108,6 +109,8 @@ test(
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
       await import("@repo/database/access-layer/deployment-logs.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const { getCloneSource } = await import("../src/services/github.ts");
     const { createDeploymentExecutor } =
       await import("../src/deployment/execute-deployment.ts");
@@ -179,7 +182,7 @@ test(
         returnedId = 456;
         try {
           await assert.rejects(
-            getCloneSource(userId, 123),
+            Effect.runPromise(getCloneSource(userId, 123)),
             /Unable to access GitHub repository/,
           );
         } finally {
@@ -188,8 +191,33 @@ test(
       },
     );
 
+    await t.test(
+      "a newer connection without an installation cannot fall back to an older clone grant",
+      async () => {
+        const owner = "reconnecting-owner";
+        await database.insert(schema.GithubAppInstallations).values([
+          {
+            userId: owner,
+            createdBy: owner,
+            installationId: 81,
+            state: "completed",
+          },
+          {
+            userId: owner,
+            createdBy: owner,
+            installationId: null,
+            state: "started",
+          },
+        ]);
+        await assert.rejects(
+          Effect.runPromise(getCloneSource(owner, 123)),
+          /GitHub installation not found.*[Cc]onnect/,
+        );
+      },
+    );
+
     await t.test("a clone source supplies credentials only once", async () => {
-      const source = await getCloneSource(userId, 123);
+      const source = await Effect.runPromise(getCloneSource(userId, 123));
       const credential = source.authorization();
       credential.fill(0);
       assert.throws(() => source.authorization(), /already used/);
@@ -215,6 +243,7 @@ test(
         t.after(fixture.close);
         const dependencies = {
           ...fixture.dependencies,
+          withAppLifecycle,
           ...publicationPersistence,
           getDeployment,
           updateDeployment,
@@ -255,6 +284,7 @@ test(
         t.after(fixture.close);
         const dependencies = {
           ...fixture.dependencies,
+          withAppLifecycle,
           ...publicationPersistence,
           getDeployment,
           updateDeployment,
@@ -303,6 +333,7 @@ test(
         await assert.rejects(
           createDeploymentExecutor({
             ...fixture.dependencies,
+            withAppLifecycle,
             getDeployment,
             updateDeployment,
             saveDeploymentCleanup,
@@ -343,6 +374,7 @@ test(
         await assert.rejects(
           createDeploymentExecutor({
             ...fixture.dependencies,
+            withAppLifecycle,
             getDeployment,
             updateDeployment,
             saveDeploymentCleanup,

@@ -1,5 +1,5 @@
 import { database } from "..";
-import { eq, InferInsertModel } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Deployments, type DeploymentCleanup } from "../schema";
 import {
   activeAppEligibility,
@@ -58,17 +58,6 @@ export const getRecordedDeploymentCleanup = async (
     columns: { appId: true, userId: true, status: true, cleanup: true },
   });
   return record?.cleanup ? record : undefined;
-};
-
-export const createDeployment = async (
-  params: InferInsertModel<typeof Deployments>,
-) => {
-  const [deployment] = await database
-    .insert(Deployments)
-    .values(params)
-    .returning();
-
-  return deployment;
 };
 
 export const updateDeployment = (

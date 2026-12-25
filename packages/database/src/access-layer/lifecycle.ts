@@ -9,19 +9,12 @@ export class LifecycleUnavailable extends Data.TaggedError(
   "LifecycleUnavailable",
 ) {}
 
-// Promise callers still distinguish their original transaction errors. Keep
-// diagnostics out of the Effect error presented at the web boundary.
+// Keep transaction diagnostics out of the public failure.
 export class LifecycleWriteFailed extends Data.TaggedError(
   "LifecycleWriteFailed",
 )<{
   failure: Redacted.Redacted<unknown>;
 }> {}
-
-export function legacyFailure(error: unknown) {
-  return error instanceof LifecycleWriteFailed
-    ? Redacted.value(error.failure)
-    : error;
-}
 
 export function writeFailure(cause: unknown) {
   return new LifecycleWriteFailed({ failure: Redacted.make(cause) });

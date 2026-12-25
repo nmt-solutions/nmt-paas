@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -38,7 +39,7 @@ test("publication-only recovery preserves incomplete cleanup and never resumes d
     getCleanupDocker: forbidden,
     createBuilderContainer: forbidden,
     executeCommand: forbidden,
-    getCloneSource: forbidden,
+    getCloneSource: () => Effect.promise(forbidden),
     registerLegacyDiagnostics: forbidden,
     updateDeployment: forbidden,
     saveDeploymentCleanup: forbidden,

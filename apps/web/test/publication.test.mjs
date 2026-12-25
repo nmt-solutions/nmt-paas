@@ -146,8 +146,6 @@ test(
     });
     ({ database } = await import("@repo/database"));
     const schema = await import("@repo/database/schema");
-    const { createDeployment } =
-      await import("@repo/database/access-layer/deployment.dal");
     const [project] = await database
       .insert(schema.Projects)
       .values({ name: "recovery-fixture", userId, createdBy: userId })
@@ -287,7 +285,7 @@ test(
         verified,
       });
     const owner = caller(userId);
-    await createDeployment({
+    await database.insert(schema.Deployments).values({
       id: deploymentId,
       appId: 7,
       repoId: 123,
@@ -321,8 +319,10 @@ test(
         "Registry authentication unavailable fixture-registry-token",
       );
     });
-    const { executeDeployment: reconcile } =
+    const { createProductionExecutor } =
       await import("../../worker/src/deployment/production-executor.ts?local-reconciliation");
+    const reconcile = createProductionExecutor();
+    t.after(reconcile.close);
     await reconcile({ deploymentId, userId });
     await assert.rejects(
       reconcile({ deploymentId, userId, operation: "publish" }),

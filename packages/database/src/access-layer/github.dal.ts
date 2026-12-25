@@ -25,7 +25,10 @@ export async function lockUserInstallation(
     .orderBy(desc(GithubAppInstallations.id))
     .limit(1)
     .for("share");
-  if (connection?.installationId !== installationId) {
+  if (
+    !connection?.installationId ||
+    connection.installationId !== installationId
+  ) {
     throw new InstallationChanged();
   }
 }

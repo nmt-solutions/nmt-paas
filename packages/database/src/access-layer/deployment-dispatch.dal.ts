@@ -5,7 +5,7 @@ import { Apps, DeploymentDispatches, Deployments, Projects } from "../schema";
 import { activeDeploymentScope, lockOwnedApp } from "./app-eligibility";
 import { InstallationChanged, lockUserInstallation } from "./github.dal";
 import * as Effect from "effect/Effect";
-import { legacyFailure, withAppLifecycle, writeFailure } from "./lifecycle";
+import { withAppLifecycle, writeFailure } from "./lifecycle";
 
 export type Submission = {
   userId: string;
@@ -128,18 +128,10 @@ export async function recordDeploymentDispatch(
   await tx.insert(DeploymentDispatches).values({ ...submission, deploymentId });
 }
 
-export function admitDeployment(
-  ...args: Parameters<typeof admitDeploymentEffect>
-) {
-  return Effect.runPromise(
-    admitDeploymentEffect(...args).pipe(Effect.mapError(legacyFailure)),
-  );
-}
-
 export function admitDeploymentEffect(
   params: typeof Deployments.$inferInsert,
   submission: Submission,
-  installationId?: number,
+  installationId: number,
 ) {
   // Wait outside the pool and transaction. Execution may still be retiring
   // the previous runtime, and needs its own database writes to finish.
@@ -169,9 +161,7 @@ export function admitDeploymentEffect(
             throw new AdmissionDenied();
           }
           if (existing) return existing.deployment;
-          if (installationId !== undefined) {
-            await lockUserInstallation(tx, submission.userId, installationId);
-          }
+          await lockUserInstallation(tx, submission.userId, installationId);
           const [target] = await tx
             .update(Apps)
             .set({ desiredGeneration: sql`${Apps.desiredGeneration} + 1` })

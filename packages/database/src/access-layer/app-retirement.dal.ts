@@ -1,29 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { database } from "..";
-import * as Effect from "effect/Effect";
-import { legacyFailure, withAppLifecycle, writeFailure } from "./lifecycle";
 import { Apps } from "../schema";
 import { retireAppVisibility } from "./retirement-visibility";
 import { lockOwnedApp } from "./app-eligibility";
-
-// A session lock spans host cleanup without holding a database transaction open.
-// Execution takes the same lock, then reloads active eligibility before Docker.
-export async function withAppLifecycleLock<T>(
-  appId: number,
-  operation: () => Promise<T>,
-): Promise<T> {
-  // Promise adapter for the worker and cleanup command. Once a caller starts
-  // its operation, wait for its own cleanup before relinquishing the lock.
-  return Effect.runPromise(
-    withAppLifecycle(
-      appId,
-      Effect.tryPromise({
-        try: operation,
-        catch: writeFailure,
-      }).pipe(Effect.uninterruptible),
-    ).pipe(Effect.mapError(legacyFailure)),
-  );
-}
 
 export const getOwnedAppRetirement = (
   appId: number,

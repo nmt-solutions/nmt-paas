@@ -42,15 +42,11 @@ clock. The console drops the selected window when that value changes or the
 deployment leaves the owner's list. Only a following window polls for new
 records. A historical window no longer downloads the same page every 2.5 seconds.
 
-The signed SDK keeps its Promise forms and accepts optional cancellation signals.
-The worker, deployment cleanup command and older database callers retain
-`withAppLifecycleLock`, `admitDeployment` and `deactivateOwnedProject`. The
-standalone queue helpers remain available to existing producers. The console
-uses Effect directly for redeploy and retirement, with Promise entry points for
-existing callers of `redeployApp`, `existingSubmission`, `dispatchSubmission`,
-`retireProject` and `retiredProjects`. The worker still executes jobs, publishes
-images and reconciles recorded artifacts. Provider internals, worker migration
-and removal of compatibility adapters belong to subsequent batches.
+The signed SDK keeps its Promise forms and optional cancellation signals.
+The worker, operator cleanup command and console share the cancellable
+`withAppLifecycle` program. The project visibility commit uses the same
+session mechanism for ordered locks. The [final caller inventory](server-workflows.md)
+records which adapters were retired and how to exercise the surviving programs.
 
 ## Local verification
 

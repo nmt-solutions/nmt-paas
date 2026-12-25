@@ -126,11 +126,6 @@ export const readSource = Effect.fn("readSource")(
   Effect.mapError(() => new SourceUnavailable()),
 );
 
-// Compatibility for direct JavaScript callers. Release workers use readSource.
-export function resolveSource(userId: string, input: SourceInput) {
-  return Effect.runPromise(readSource(userId, input));
-}
-
 export const saveProductionSource = Effect.fn("saveProductionSource")(
   function* (userId: string, input: SourceInput) {
     const service = and(

@@ -106,6 +106,12 @@ test("an owner can recover the same deployment after a lost reply and inspect an
     });
     await redeploy.click();
     await expect(page.getByText("Could not confirm deployment")).toBeVisible();
+    // The installation disappears after commit. Resolving this retry must
+    // recover the accepted operation without admitting another generation.
+    await db.exec(`
+      UPDATE "GithubAppInstallations" SET "resourceStatus" = 'inactive'
+      WHERE "userId" = 'user_operations' AND "installationId" = 456
+    `);
     await page.reload();
     await redeploy.click();
     await expect(operation).toContainText("Generation 2");
@@ -120,6 +126,10 @@ test("an owner can recover the same deployment after a lost reply and inspect an
     await expect(operation).not.toContainText(/ready|container started/i);
     const secondId = Number(new URL(page.url()).searchParams.get("deployment"));
     expect(host.queue.deployments.has(secondId)).toBe(true);
+    await db.exec(`
+      UPDATE "GithubAppInstallations" SET "resourceStatus" = 'active'
+      WHERE "userId" = 'user_operations' AND "installationId" = 456
+    `);
     await db.query(
       "UPDATE \"Deployments\" SET status = 'success' WHERE id = $1",
       [secondId],

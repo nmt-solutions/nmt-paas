@@ -211,10 +211,10 @@ test("service retirement persists a custody failure and revokes only its own bac
   );
   assert.equal((await retire()).pending, 1);
   await assert.rejects(inventory(), { status: 404 });
-  const { deactivateOwnedProject } =
+  const { deactivateProject } =
     await import("@repo/database/access-layer/project-retirement.dal");
   await assert.rejects(
-    deactivateOwnedProject(target.projectId, ownerId),
+    Effect.runPromise(deactivateProject(target.projectId, ownerId)),
     /Service cleanup pending/,
   );
   await independent.query(

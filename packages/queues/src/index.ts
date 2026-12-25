@@ -111,17 +111,3 @@ export function openDeploymentQueue() {
   }
   return { enqueueDeployment, enqueuePublication, close };
 }
-
-// Promise adapters for existing producers outside a managed application.
-let shared: ReturnType<typeof openDeploymentQueue> | undefined;
-export function enqueueDeployment(data: DeploymentPayload) {
-  shared ??= openDeploymentQueue();
-  return shared.enqueueDeployment(data);
-}
-
-export function enqueuePublication(
-  data: Pick<DeploymentPayload, "userId" | "deploymentId">,
-) {
-  shared ??= openDeploymentQueue();
-  return shared.enqueuePublication(data);
-}

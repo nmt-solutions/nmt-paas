@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import Docker from "dockerode";
+import * as Effect from "effect/Effect";
 import { createDockerCommandAdapter } from "../../src/deployment/docker-command-adapter.js";
 import type { DeploymentExecutionDependencies } from "../../src/deployment/execute-deployment.js";
 import type { DeploymentCleanup } from "@repo/database/schema";
@@ -505,6 +506,8 @@ export async function deploymentFixture({
     },
   };
   const dependencies: DeploymentExecutionDependencies = {
+    // The in-memory database has no second process or advisory locks.
+    withAppLifecycle: (_appId, work) => Effect.scoped(work),
     hostedZones: ["invalid", "example.test", "fixture.localhost"],
     ...database,
     getDocker: async () => docker,
@@ -512,10 +515,11 @@ export async function deploymentFixture({
       ...database,
       getDocker: async () => docker,
     }),
-    getCloneSource: async () => ({
-      url: "https://fixture.invalid/repo.git",
-      authorization: () => Buffer.from("\n"),
-    }),
+    getCloneSource: () =>
+      Effect.succeed({
+        url: "https://fixture.invalid/repo.git",
+        authorization: () => Buffer.from("\n"),
+      }),
     registerLegacyDiagnostics: async () => {},
     registry: { username: "Fixture", password: "fixture-pat" },
   };

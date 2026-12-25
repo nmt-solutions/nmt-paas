@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import console from "node:console";
@@ -235,9 +236,7 @@ test(
     const recoveryDependencies = {
       ...fixture.dependencies,
       registerLegacyDiagnostics,
-      getCloneSource: async () => {
-        throw new Error("Recovery must not clone");
-      },
+      getCloneSource: () => Effect.die(new Error("Recovery must not clone")),
       createBuilderContainer: async () => {
         throw new Error("Recovery must not build");
       },

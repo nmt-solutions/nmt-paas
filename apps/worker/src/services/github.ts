@@ -2,9 +2,8 @@ import { App, Octokit } from "octokit";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { step, failure } from "../deployment/operations.js";
-import { database } from "@repo/database";
+import { getUserAppInstall } from "@repo/database/access-layer/github.dal";
 import env from "../env/vars.js";
-import { tryCatch } from "../utils/try-catch.js";
 import { registerDiagnosticSecrets } from "./diagnostics.js";
 
 function github(signal: AbortSignal) {
@@ -33,43 +32,21 @@ const repository = Schema.Struct({
 });
 const credential = Schema.Struct({ token: Schema.NonEmptyString });
 
-export const getUserAppInstall = (userId: string) => {
-  return database.query.GithubAppInstallations.findFirst({
-    where: { userId, resourceStatus: "active" },
-  });
-};
-
-export async function getUserGithubAppInstallationId(userId: string) {
-  const { data: appInstall, error: appInstallError } = await tryCatch(
-    getUserAppInstall(userId),
-  );
-
-  if (appInstallError) {
-    throw new Error("Unable to get app installation");
-  }
-
-  if (!appInstall) {
-    throw new Error(
-      "GitHub installation not found. Connect the GitHub App and grant repository access.",
-    );
-  }
-
-  if (!appInstall.installationId) {
-    throw new Error(
-      "GitHub installation not found. Connect the GitHub App and grant repository access.",
-    );
-  }
-
-  return appInstall.installationId;
-}
-
-const resolveClone = Effect.fn("resolveClone")(function* (
+export const getCloneSource = Effect.fn("getCloneSource")(function* (
   userId: string,
   repositoryId: number,
 ) {
-  const installationId = yield* step(() =>
-    getUserGithubAppInstallationId(userId),
+  const installation = yield* step(() => getUserAppInstall(userId)).pipe(
+    Effect.mapError(() => failure(new Error("Unable to get app installation"))),
   );
+  if (!installation?.installationId) {
+    return yield* failure(
+      new Error(
+        "GitHub installation not found. Connect the GitHub App and grant repository access.",
+      ),
+    );
+  }
+  const installationId = installation.installationId;
   const unavailable = () =>
     failure(
       new Error(
@@ -136,11 +113,3 @@ const resolveClone = Effect.fn("resolveClone")(function* (
     },
   };
 });
-
-export function getCloneSource(
-  userId: string,
-  repositoryId: number,
-  signal?: AbortSignal,
-) {
-  return Effect.runPromise(resolveClone(userId, repositoryId), { signal });
-}

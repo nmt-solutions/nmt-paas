@@ -9,15 +9,8 @@ import { workerConnection } from "@repo/redis/connection";
 import { closeQueue } from "@repo/redis/shutdown";
 import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
+import { deploymentDelivery } from "../deployment/execute-deployment.js";
 import { createProductionExecutor } from "../deployment/production-executor.js";
-
-// Neither cleanup spelling is a queue operation. Only the local operator
-// command may recover artifacts belonging to an already retired app.
-const delivery = Schema.Struct({
-  userId: Schema.NonEmptyString,
-  deploymentId: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  operation: Schema.optionalKey(Schema.Literal("publish")),
-});
 
 class WorkerUnavailable extends Data.TaggedError("WorkerUnavailable") {}
 
@@ -28,7 +21,7 @@ const acquire = Effect.gen(function* () {
     catch: () => new WorkerUnavailable(),
   }).pipe(Effect.uninterruptible);
   const execute = yield* Effect.acquireRelease(
-    Effect.sync(createProductionExecutor),
+    Effect.sync(() => createProductionExecutor()),
     (executor) => executor.shutdown,
   );
   const shutdown = new AbortController();
@@ -38,7 +31,7 @@ const acquire = Effect.gen(function* () {
         new Worker<unknown>(
           "deployment-queue",
           async (job) => {
-            const request = Schema.decodeUnknownOption(delivery, {
+            const request = Schema.decodeUnknownOption(deploymentDelivery, {
               onExcessProperty: "error",
             })(job.data);
             if (request._tag === "None")

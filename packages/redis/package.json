@@ -2,7 +2,6 @@
   "name": "@repo/redis",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
   "exports": {
     "./shutdown": {
       "types": "./dist/shutdown.d.ts",
@@ -11,11 +10,6 @@
     "./connection": {
       "types": "./dist/connection.d.ts",
       "default": "./dist/connection.js"
-    },
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
     }
   },
   "scripts": {
@@ -36,7 +30,6 @@
   "dependencies": {
     "dotenv": "^17.4.2",
     "effect": "4.2.1",
-    "ioredis": "^5.10.1",
     "zod": "^4.4.3"
   }
 }
