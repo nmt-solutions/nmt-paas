@@ -26,6 +26,13 @@ import { RuntimeEvidence } from "./hardware-profiles";
 import { capacity, preflightFailure } from "./node-enrollment";
 import { checkingHost as checking, inventory } from "./provisioning";
 import { lockMachineDemand } from "./resource-starts";
+import {
+  approvedMaasRoute,
+  MaasReview,
+  maasWorker,
+  provisionMaas,
+  type MaasStage,
+} from "./maas";
 
 class HostUnavailable extends Schema.TaggedError<HostUnavailable>()(
   "HostUnavailable",
@@ -37,7 +44,13 @@ export const HostSelection = Schema.Struct({
   id: Schema.String.check(Schema.isUUID()),
   revision: version,
   attempt: version,
-  action: Schema.Literals(["add", "reconcile", "cleanup"]),
+  action: Schema.Literals([
+    "add",
+    "reconcile",
+    "cleanup",
+    "provision",
+    "check-maas",
+  ]),
 });
 type Selection = typeof HostSelection.Type;
 type Host = typeof hosts.$inferSelect;
@@ -110,6 +123,8 @@ async function authorized<A>(
       );
     if (!target) throw new HostUnavailable();
     const { operation, host } = target;
+    const maas = input.action === "provision" || input.action === "check-maas";
+    if (maas !== !!host.maasSystemId) throw new HostUnavailable();
     const cleanup = input.action === "cleanup";
     const demand = cleanup
       ? undefined
@@ -174,7 +189,9 @@ async function authorized<A>(
           eq(operations.attempt, input.attempt),
           eq(
             operations.state,
-            input.action === "add" ? "pending" : "uncertain",
+            input.action === "add" || input.action === "provision"
+              ? "pending"
+              : "uncertain",
           ),
           or(isNull(operations.checkingAt), sql`not (${checking})`),
         )
@@ -202,7 +219,8 @@ export const manageExistingHost = Effect.fn("manageExistingHost")(function* (
   const database = yield* Provisioner;
   const evidence = yield* RuntimeEvidence;
   const cleanup = input.action === "cleanup";
-  const host = yield* persist(() =>
+  const review = yield* MaasReview;
+  const claim = yield* persist(() =>
     authorized(
       database,
       operatorId,
@@ -210,8 +228,16 @@ export const manageExistingHost = Effect.fn("manageExistingHost")(function* (
       evidence,
       true,
       async (tx, approval) => {
+        const route = approval.maasControllerId
+          ? approvedMaasRoute(
+              approval.poolId,
+              approval.maasControllerId,
+              review,
+            )
+          : undefined;
+        if (approval.maasControllerId && !route) throw new HostUnavailable();
         // Commit uncertainty before any network access, including inspection.
-        await tx
+        const [claimed] = await tx
           .update(operations)
           .set({
             state: "uncertain",
@@ -219,13 +245,30 @@ export const manageExistingHost = Effect.fn("manageExistingHost")(function* (
             attempt: input.attempt + 1,
             cleanupRequested: cleanup,
             preflightFailed: false,
+            maasBlocked: false,
           })
-          .where(eq(operations.id, input.id));
-        return approval;
+          .where(eq(operations.id, input.id))
+          .returning({
+            stage: operations.maasStage,
+            command: operations.maasCommandId,
+          });
+        if (!claimed) throw new HostUnavailable();
+        const worker = route
+          ? maasWorker(route, approval, operatorId, input.id)
+          : undefined;
+        return { host: approval, ...claimed, worker };
       },
     ),
   );
-  yield* reconcileHost(operatorId, input, evidence, host).pipe(
+  yield* reconcileHost(operatorId, input, evidence, claim).pipe(
+    Effect.catchTag("InventoryUnavailable", () =>
+      persist(() =>
+        database
+          .update(operations)
+          .set({ checkingAt: null, maasBlocked: true })
+          .where(current(input)),
+      ),
+    ),
     // A rejected recheck can make cleanup the only remaining action.
     // Clear this attempt's busy indicator without releasing the hold.
     Effect.onError(() => finishAttempt(database, input).pipe(Effect.ignore)),
@@ -249,8 +292,14 @@ const reconcileHost = Effect.fn("reconcileHost")(function* (
   operatorId: string,
   input: Selection,
   evidence: unknown,
-  host: Host,
+  claim: {
+    host: Host;
+    worker: ReturnType<typeof maasWorker> | undefined;
+    stage: MaasStage | null;
+    command: string | null;
+  },
 ) {
+  const { host, worker, stage, command } = claim;
   const database = yield* Provisioner;
   const cleanup = input.action === "cleanup";
   const {
@@ -278,17 +327,22 @@ const reconcileHost = Effect.fn("reconcileHost")(function* (
       endpoint,
     );
 
-  const recheck = () =>
+  const recheck = (maasStage?: MaasStage, maasCommandId?: string) =>
     persist(() =>
-      authorized(
-        database,
-        operatorId,
-        input,
-        evidence,
-        false,
-        async () => undefined,
-      ),
+      authorized(database, operatorId, input, evidence, false, async (tx) => {
+        if (!maasStage) return;
+        const [saved] = await tx
+          .update(operations)
+          .set({ maasStage, maasCommandId, checkingAt: sql`clock_timestamp()` })
+          .where(current(input))
+          .returning({ id: operations.id });
+        if (!saved) throw new HostUnavailable();
+      }),
     );
+  if (worker && !(yield* provisionMaas(worker, stage, command, recheck))) {
+    yield* finishAttempt(database, input);
+    return;
+  }
   let state = yield* exchange("inspect");
   if (!state) {
     yield* finishAttempt(database, input);
@@ -298,7 +352,7 @@ const reconcileHost = Effect.fn("reconcileHost")(function* (
     yield* recheck();
     state = yield* exchange(cleanup ? "cleanup" : "prepare");
   }
-  if (state === "cleaned") {
+  if (state === "cleaned" && !worker) {
     yield* persist(() =>
       database
         .update(operations)
@@ -335,6 +389,8 @@ const reconcileHost = Effect.fn("reconcileHost")(function* (
     yield* finishAttempt(database, input, true);
     return;
   }
+  if (worker && (yield* worker.inspect()).status !== "Deployed")
+    return yield* new HostUnavailable();
   yield* persist(() =>
     authorized(database, operatorId, input, evidence, false, async (tx) => {
       // The node and its evidence become visible together. There is never a

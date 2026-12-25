@@ -69,6 +69,12 @@ export const ExistingHosts = pgTable(
     publicKey: text().notNull().unique(),
     endpoint: text().notNull().unique(),
     template: text({ enum: ["existing-linux-v1"] }).notNull(),
+    // The signed manager is shared by both adapters. MAAS identities are
+    // registered atomically with it and covered by the same immutable row.
+    maasControllerId: text(),
+    maasSystemId: text(),
+    maasHardwareUuid: uuid().unique(),
+    maasDiskSerial: text().unique(),
   },
   (host) => [
     foreignKey({
@@ -86,6 +92,20 @@ export const ExistingHosts = pgTable(
     ),
     check("host_template", sql`${host.template} = 'existing-linux-v1'`),
     check("host_name", sql`length(trim(${host.name})) between 1 and 64`),
+    unique().on(host.maasControllerId, host.maasSystemId),
+    check(
+      "maas_identity",
+      sql`
+      num_nonnulls(${host.maasControllerId}, ${host.maasSystemId}, ${host.maasHardwareUuid}, ${host.maasDiskSerial}) = 0
+      or (
+        num_nonnulls(${host.maasControllerId}, ${host.maasSystemId}, ${host.maasHardwareUuid}, ${host.maasDiskSerial}) = 4
+        and ${host.maasControllerId} ~ '^[a-z0-9]{6}$'
+        and ${host.maasSystemId} ~ '^[a-z0-9]{6}$'
+        and ${host.maasSystemId} not in (${host.maasControllerId}, 'dxhy4x', 'rebrww')
+        and ${host.maasDiskSerial} ~ '^[A-Za-z0-9._-]{1,128}$'
+      )
+    `,
+    ),
   ],
 );
 
@@ -107,6 +127,11 @@ export const ProvisioningOperations = pgTable(
     checkingAt: timestamp({ withTimezone: true }),
     cleanupRequested: boolean().notNull().default(false),
     preflightFailed: boolean().notNull().default(false),
+    maasStage: text({
+      enum: ["allocating", "deploying", "installing", "deployed"],
+    }),
+    maasBlocked: boolean().notNull().default(false),
+    maasCommandId: uuid(),
     createdAt: timestamp({ withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -126,6 +151,17 @@ export const ProvisioningOperations = pgTable(
       ],
     }),
     check("machine_cost", sql`${operation.costPaise} >= 0`),
+    check(
+      "maas_stage",
+      sql`
+      (${operation.maasStage} is null and ${operation.maasCommandId} is null)
+      or (${operation.maasStage} is not null and ${operation.maasCommandId} is not null
+        and ${operation.maasStage} in ('allocating','deploying','installing','deployed')
+        and ${operation.state} in ('uncertain','enrolled')
+        and not ${operation.cleanupRequested}
+        and (${operation.state} <> 'enrolled' or ${operation.maasStage} = 'deployed'))
+    `,
+    ),
     check(
       "machine_state",
       sql`${operation.state} in ('pending','uncertain','enrolled','cleaned')`,

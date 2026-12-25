@@ -22,6 +22,7 @@ import {
   ProjectServices,
 } from "@repo/database/schema";
 import { catalog } from "./platform-catalog";
+import { approvedMaasRoute, MaasReview } from "./maas";
 
 class PolicyUnavailable extends Schema.TaggedError<PolicyUnavailable>()(
   "PolicyUnavailable",
@@ -96,7 +97,11 @@ type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export const checkingHost = sql<boolean>`${operations.checkingAt} > clock_timestamp() - interval '60 seconds'`;
 
-export async function inventory(tx: Transaction, poolId: string) {
+export async function inventory(
+  tx: Transaction,
+  poolId: string,
+  review?: unknown,
+) {
   const rows = await tx
     .select({
       machine: machines,
@@ -105,6 +110,7 @@ export async function inventory(tx: Transaction, poolId: string) {
       drainingAt: nodes.drainingAt,
       operation: operations,
       hostName: hosts.name,
+      controllerId: hosts.maasControllerId,
       busy: checkingHost,
       waiting: sql<boolean>`${starts.state} = 'waiting' and ${starts.reason} = 'host'
         and ${starts.deadline} > clock_timestamp()`,
@@ -130,8 +136,11 @@ export async function inventory(tx: Transaction, poolId: string) {
   const existingHosts = [];
   for (const row of rows) {
     const { machine, nodeId, operation, hostName, busy, waiting } = row;
+    const approved =
+      !row.controllerId ||
+      !!approvedMaasRoute(poolId, row.controllerId, review);
     if (nodeId || operation) heldNodes++;
-    else if (!machine.quarantined) available.push(machine);
+    else if (!machine.quarantined && approved) available.push(machine);
     if (operation) {
       if (hostName) {
         const { id, attempt, state, cleanupRequested, preflightFailed } =
@@ -142,11 +151,14 @@ export async function inventory(tx: Transaction, poolId: string) {
           state,
           cleanupRequested,
           preflightFailed,
+          maas: !!row.controllerId,
+          maasStage: operation.maasStage,
+          maasBlocked: operation.maasBlocked || !approved,
           name: hostName,
           revoked: !!row.revokedAt,
           draining: !!row.drainingAt,
           checking: state === "uncertain" && !!busy,
-          eligible: !!waiting && !machine.quarantined && !nodeId,
+          eligible: !!waiting && !machine.quarantined && !nodeId && approved,
         });
       }
       heldPaise += operation.costPaise;
@@ -158,6 +170,7 @@ export async function inventory(tx: Transaction, poolId: string) {
 }
 
 export const listPools = Effect.fn("listPools")(function* (operatorId: string) {
+  const review = yield* MaasReview;
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
@@ -168,7 +181,7 @@ export const listPools = Effect.fn("listPools")(function* (operatorId: string) {
           .orderBy(pools.name);
         const summaries = [];
         for (const pool of registered) {
-          const { available, ...usage } = await inventory(tx, pool.id);
+          const { available, ...usage } = await inventory(tx, pool.id, review);
           summaries.push({ ...pool, ...usage, available: available.length });
         }
         return summaries;

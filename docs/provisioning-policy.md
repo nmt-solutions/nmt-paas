@@ -29,6 +29,8 @@ empty inventory. There is no registration API or environment switch.
    planned and uncertain machines, occupied slots and held amount. Enabling
    planning cannot open public admission or run a machine. An approved
    [existing host](existing-host-enrollment.md) has a separate Add action.
+   A [MAAS worker](maas-worker.md) has a separate Provision action in
+   disposable rehearsals only.
 4. Turn planning off to withdraw unissued plans. Existing workloads and
    uncertain operations stay in place. An enabled policy cannot reduce
    limits below commitments. No renewal, monthly reset, refund or unattended
@@ -79,8 +81,9 @@ the failed P18 erase target. Its disk remains quarantined.
   lock and persists uncertainty before any external action. It reconciles
   ambiguous outcomes under the same ID before retry. Expiry, cancellation
   and disabling the pool cannot clear uncertainty. Enrolled and cleaned
-  operations retain their commitments and leave the handoff. MAAS and
-  verified retirement remain separate under #111–112.
+  operations retain their commitments and leave the handoff. The
+  [MAAS adapter](maas-worker.md) adds allocation and deployment checks to
+  this claim. Verified retirement remains separate under #112.
 
 ## Disposable verification
 
