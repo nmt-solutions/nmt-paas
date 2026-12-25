@@ -1,6 +1,6 @@
 import "server-only";
 import * as Effect from "effect/Effect";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ApiReviewEmailOutbox,
@@ -22,7 +22,6 @@ import {
   servingApp,
 } from "./source-releases";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
 type Service = typeof ProjectServices.$inferSelect;
 const limits = catalog.executionDefaults;

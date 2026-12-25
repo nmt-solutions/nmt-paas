@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   eq,
@@ -40,7 +40,6 @@ import {
   type ProviderSubscription,
 } from "./razorpay";
 
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Policy = Effect.Success<ReturnType<typeof billingPolicy>>;
 type Renewal = typeof renewals.$inferSelect;
 

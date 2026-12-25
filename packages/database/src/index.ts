@@ -10,3 +10,7 @@ const config: PoolConfig = {
 const pool = controlPool(config);
 
 export const database = databaseFor(pool);
+
+export type Transaction = Parameters<
+  Parameters<typeof database.transaction>[0]
+>[0];

@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   desc,
@@ -93,8 +93,6 @@ function forService(service: Service, ownerId: string) {
     eq(credentials.operation, permission.operation),
   );
 }
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 // Keep the owner and active state stable until the operation commits.
 async function serviceOwner(tx: Transaction, service: Service) {

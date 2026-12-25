@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, inArray, ne, sql } from "@repo/database/drizzle-orm";
 import {
   GithubAppInstallations as installations,
@@ -47,7 +47,6 @@ export const Push = Schema.Struct({
 type Event = typeof Push.Type;
 type Receipt = Pick<NonNullable<SourceRelease["push"]>, "digest" | "delivery">;
 type Service = typeof services.$inferSelect;
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
 
 type Scope = Pick<

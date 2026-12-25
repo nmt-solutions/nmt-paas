@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { taskId } from "@nmt/jobs/contract";
 import * as Schema from "effect/Schema";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, eq, inArray, isNull, ne, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices as services,
@@ -15,7 +15,6 @@ import {
 import { ProjectId, ProjectUnavailable } from "./project-definitions";
 import { SizeUnavailable } from "./service-hardware";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Service = typeof services.$inferSelect;
 const uuid = Schema.String.check(Schema.isUUID());
 

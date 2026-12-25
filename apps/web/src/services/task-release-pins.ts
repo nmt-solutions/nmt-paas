@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { hook, retryPolicy, taskId } from "@nmt/jobs/contract";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, eq, isNull } from "@repo/database/drizzle-orm";
 import {
   JobReleases as releases,
@@ -32,7 +32,6 @@ import {
   selection,
 } from "./source-releases";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 const uuid = Schema.String.check(Schema.isUUID());
 const target = Schema.Struct({
   ownerId: Schema.NonEmptyString,

@@ -2,7 +2,7 @@ import "server-only";
 import * as Schema from "effect/Schema";
 import { serialize } from "@nmt/jobs";
 import { waitSeconds } from "@nmt/jobs/contract";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   TaskCheckpoints as checkpoints,
@@ -11,7 +11,6 @@ import {
 import { ProjectUnavailable } from "./project-definitions";
 import { checkQueue, checkTaskStorage } from "./task-submission";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Run = typeof TaskRuns.$inferSelect;
 
 function forRun(run: Pick<Run, "ownerId" | "runId">) {

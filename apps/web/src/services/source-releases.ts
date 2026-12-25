@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { prepareBuildContext } from "@repo/api-sdk/node-execution";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import {
   and,
   desc,
@@ -89,7 +89,6 @@ export class ReviewChanged extends Schema.TaggedError<ReviewChanged>()(
 type Target = typeof ReleaseTarget.Type;
 type Start = typeof starts.$inferSelect;
 type Service = typeof services.$inferSelect;
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 const required = [
   "P02",
   "P03",

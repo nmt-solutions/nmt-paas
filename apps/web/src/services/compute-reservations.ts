@@ -1,7 +1,7 @@
 import "server-only";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import type { database } from "@repo/database";
+import type { Transaction } from "@repo/database";
 import { and, eq, gt, inArray, lte, ne } from "@repo/database/drizzle-orm";
 import {
   ComputeExtensions as extensions,
@@ -11,7 +11,6 @@ import {
 import { catalog, planTerms } from "./platform-catalog";
 
 type Start = typeof starts.$inferSelect;
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 const limits = catalog.executionDefaults;
 export const leaseMs = limits.executionLeaseSeconds * 1000;
 const overlapMs = limits.releaseOverlapMaximumSeconds * 1000;

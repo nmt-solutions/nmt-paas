@@ -6,7 +6,7 @@ import {
   buildGrant,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, isNull, or, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -31,8 +31,6 @@ import {
   type PinnedTask,
   type RunTarget,
 } from "./task-release-pins";
-
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export const tasksEnabled = releasesEnabled && settings.taskExecution;
 

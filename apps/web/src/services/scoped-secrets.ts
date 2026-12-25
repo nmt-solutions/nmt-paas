@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
@@ -43,7 +43,6 @@ export const SecretTarget = Schema.Struct({
 type Target = typeof SecretTarget.Type;
 type Scope = Target & { ownerId: string; environmentId: string };
 type Kind = typeof ProjectServices.$inferSelect.kind;
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 const value = Schema.RedactedFromValue(
   // Unpaired surrogates would silently change when encoded as UTF-8.

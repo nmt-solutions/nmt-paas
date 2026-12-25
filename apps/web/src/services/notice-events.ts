@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   NoticeInbox as inbox,
@@ -12,7 +12,6 @@ import {
 } from "@repo/database/schema";
 import { digest, emailScope, mailbox, signingSecret } from "./resend";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 class InvalidReceipt extends Schema.TaggedError<InvalidReceipt>()(
   "InvalidReceipt",
   { status: Schema.Int },

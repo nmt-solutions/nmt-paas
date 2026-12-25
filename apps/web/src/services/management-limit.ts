@@ -1,13 +1,12 @@
 import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { effectivePlan } from "@repo/database/access-layer/effective-plan";
 import { eq, sql } from "@repo/database/drizzle-orm";
 import { UserAccounts } from "@repo/database/schema";
 import { planTerms } from "./plan-terms";
 
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 const timestamps = Schema.decodeUnknownSync(Schema.Array(Schema.Int));
 
 // Call only with a verified principal. All console sessions, credentials

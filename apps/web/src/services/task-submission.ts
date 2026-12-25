@@ -8,7 +8,7 @@ import {
   ownerSubmission as ConsoleSubmission,
   trigger,
 } from "@nmt/jobs/contract";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -65,8 +65,6 @@ export class SubmissionRejected extends Schema.TaggedError<SubmissionRejected>()
     ]),
   },
 ) {}
-
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 // pinRelease holds the owner's account row across all projects. Read
 // reservations after that lock, then insert this one before releasing it.

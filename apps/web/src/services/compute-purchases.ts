@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
   ComputeExtensions as extensions,
@@ -53,8 +53,6 @@ export const applyVerifiedComputeUpgrade = Effect.fn(
     catch: () => new AccountUnavailable(),
   });
 });
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export async function grantUpgrade(
   tx: Transaction,

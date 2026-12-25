@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   Artifacts as files,
@@ -27,7 +27,6 @@ import { catalog } from "./platform-catalog";
 import { lockProject, ProjectUnavailable } from "./project-definitions";
 import { checkTaskStorage, SubmissionRejected } from "./task-submission";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type File = typeof files.$inferSelect;
 const uuid = Schema.String.check(Schema.isUUID(4));
 export const ArtifactTarget = Schema.Struct({

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   desc,
@@ -175,7 +175,6 @@ type Operation = Omit<Input, "action"> & {
   };
   serviceCommand?: typeof ServiceCommand.Type;
 };
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
 const limits = catalog.executionDefaults;
 const heartbeatMs = limits.heartbeatSeconds * 1000;

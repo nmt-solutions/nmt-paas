@@ -6,7 +6,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { serialize } from "@nmt/jobs";
 import { taskId } from "@nmt/jobs/contract";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, gte, isNull, or, sql } from "@repo/database/drizzle-orm";
 import {
   MonthlyComputeGrants as grants,
@@ -33,7 +33,6 @@ import {
   SubmissionRejected,
 } from "./task-submission";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Target = Omit<RunTarget, "runId">;
 const uuid = Schema.String.check(Schema.isUUID());
 const fields = { projectId: ProjectId, environmentId: uuid, serviceId: uuid };

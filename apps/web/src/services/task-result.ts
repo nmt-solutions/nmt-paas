@@ -2,7 +2,7 @@ import "server-only";
 import { joinedRequest } from "@repo/api-sdk/joined-request";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   Artifacts,
@@ -69,7 +69,7 @@ export const earlierTaskAttempts = Effect.fn("earlierTaskAttempts")(function* (
 // Derive the log only from durable platform events. Guest output can contain
 // credentials, inputs and exception text, even on a successful attempt.
 async function runLog(
-  tx: Parameters<Parameters<typeof database.transaction>[0]>[0],
+  tx: Tx,
   target: RunTarget,
   run: Run,
   timing: {
@@ -247,7 +247,6 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
   const checkpoint = checkpointNumber !== undefined;
   const source = checkpoint ? checkpoints : results;
   const outcome = checkpoint ? "checkpointed" : "succeeded";
-  type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
   const lookup = async (tx: Tx) => {
     const key = and(
       eq(runs.ownerId, ownerId),

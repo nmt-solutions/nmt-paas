@@ -7,7 +7,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, inArray, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
@@ -22,8 +22,6 @@ import { lockProject } from "./project-definitions";
 import { imagePartition } from "./publication/registry";
 import { RegistryCleaner } from "./registry-cleaner";
 import { releasesEnabled } from "./source-releases";
-
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export class CleanupUnavailable extends Schema.TaggedError<CleanupUnavailable>()(
   "CleanupUnavailable",

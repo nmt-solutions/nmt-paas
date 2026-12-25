@@ -1,7 +1,7 @@
 import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   Projects,
@@ -53,8 +53,6 @@ export class StartInProgress extends Schema.TaggedError<StartInProgress>()(
   "StartInProgress",
   {},
 ) {}
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 // While a resize waits for capacity, the service still records the last
 // working size. Retry and dispatch must check the pending selection instead.

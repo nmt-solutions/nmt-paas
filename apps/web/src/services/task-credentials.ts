@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, gt, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   TaskTriggerCredentials as keys,
@@ -18,7 +18,6 @@ import {
 } from "./source-releases";
 import { lockTaskService, PinUnavailable } from "./task-release-pins";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 const bearer = Schema.is(
   Schema.String.check(Schema.isPattern(/^Bearer nmt_jobs_[a-zA-Z0-9_-]{43}$/)),
 );

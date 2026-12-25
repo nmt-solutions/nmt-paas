@@ -1,7 +1,7 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
@@ -50,7 +50,6 @@ export const ServiceCommand = Schema.Union([
   }),
 ]);
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Service = typeof ProjectServices.$inferSelect;
 type Start = typeof starts.$inferSelect;
 type ReleaseAccess = {

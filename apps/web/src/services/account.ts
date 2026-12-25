@@ -2,7 +2,7 @@ import "server-only";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { retainedObjectBytes } from "@repo/database/access-layer/object-storage";
 import { backupUsage } from "./postgres-backups";
 import { backupPolicy } from "./postgres-backup-policy";
@@ -42,8 +42,6 @@ import {
 export { effectivePlan };
 
 const milliCuMsPerCuHour = catalog.units.oneCuHourInMilliCuMilliseconds;
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export class AccountUnavailable extends Schema.TaggedError<AccountUnavailable>()(
   "AccountUnavailable",

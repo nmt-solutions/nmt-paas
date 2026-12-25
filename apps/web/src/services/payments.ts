@@ -2,7 +2,7 @@ import "server-only";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   desc,
@@ -171,7 +171,6 @@ type Observation = {
 
 type OrderState = Intent["order"]["state"];
 type Notification = typeof inbox.$inferSelect;
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 // A dispute or refund fences even an older, successful in-flight read.
 // Preserve any prior grant and consumption for financial review.

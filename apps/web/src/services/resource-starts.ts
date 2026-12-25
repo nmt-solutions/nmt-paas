@@ -2,7 +2,7 @@ import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   desc,
@@ -77,7 +77,6 @@ export const CancelRequest = Schema.Struct({
 
 type Target = typeof HardwareTarget.Type;
 type Start = typeof starts.$inferSelect;
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 const expiredWait = and(
   inArray(starts.state, ["queued", "waiting"]),

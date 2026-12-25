@@ -5,7 +5,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import settings from "../../config/releases.json";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
@@ -22,7 +22,6 @@ import { validateRelease } from "../source-releases";
 import { buildInputs } from "../scoped-secrets";
 import { coversIssuedPlan } from "../plan-terms";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type Provenance = NonNullable<SourceRelease["provenance"]>;
 export type Target = Pick<
   ExecutionCommand,

@@ -4,7 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   count,
@@ -37,8 +37,6 @@ import {
 } from "@repo/database/schema";
 import { HostReport, HostScope } from "@repo/api-sdk/models/initialization";
 import { SecretCustody } from "./secret-custody";
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export class InitializationUnavailable extends Schema.TaggedError<InitializationUnavailable>()(
   "InitializationUnavailable",

@@ -1,7 +1,7 @@
 import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   eq,
@@ -93,8 +93,6 @@ export const savePool = Effect.fn("savePool")(function* (
     catch: () => new PolicyUnavailable(),
   });
 });
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export const checkingHost = sql<boolean>`${operations.checkingAt} > clock_timestamp() - interval '60 seconds'`;
 

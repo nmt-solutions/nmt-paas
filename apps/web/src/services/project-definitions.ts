@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import { getUserProjects } from "@repo/database/access-layer/project.dal";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { and, eq, or, sql } from "@repo/database/drizzle-orm";
 import {
   Apps,
@@ -53,8 +53,6 @@ export class ServiceConflict extends Schema.TaggedError<ServiceConflict>()(
   "ServiceConflict",
   {},
 ) {}
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export class CreationLimit extends Schema.TaggedError<CreationLimit>()(
   "CreationLimit",

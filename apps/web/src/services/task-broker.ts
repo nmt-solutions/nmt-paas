@@ -9,7 +9,7 @@ import {
   taskExchange,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -47,7 +47,6 @@ import {
   SubmissionRejected,
 } from "./task-submission";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type TaskGuest = {
   command: ExecutionCommand;
   bootId: string;

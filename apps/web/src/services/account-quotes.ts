@@ -6,7 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   desc,
@@ -114,7 +114,6 @@ export const QuoteSelection = Schema.Struct({
 
 type Grant = typeof grants.$inferSelect;
 type Card = typeof rateCard.Type;
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export async function readQuoteAccount(tx: Transaction, ownerId: string) {
   const [account] = await tx
