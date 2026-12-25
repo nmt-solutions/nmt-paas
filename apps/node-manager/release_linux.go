@@ -68,6 +68,7 @@ type brokerReply struct {
 	State          string           `json:"state"`
 	Quota          int64            `json:"quotaBytes,omitempty"`
 	Network        string           `json:"network,omitempty"`
+	Inputs         string           `json:"inputs,omitempty"`
 	Rootless       bool             `json:"rootless,omitempty"`
 	ProcessSandbox bool             `json:"processSandbox,omitempty"`
 	BuildKit       string           `json:"buildKit,omitempty"`
@@ -139,7 +140,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		if cmd.isService() && !reply.Retained {
 			return empty, errUnconfirmed
 		}
-		if reply.State != "absent" {
+		if reply.State != "absent" || reply.Inputs != "" || reply.Guest != nil {
 			return empty, errUnconfirmed
 		}
 		return reply, nil
@@ -157,6 +158,9 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 		image = cmd.Release.Image
 	}
 	if reply.Quota != cmd.Storage || reply.Lease != cmd.deadline() || time.Now().UnixMilli() >= reply.Lease {
+		return empty, errUnconfirmed
+	}
+	if reply.Inputs != guestConsumer(cmd) {
 		return empty, errUnconfirmed
 	}
 	if cmd.Workload == "build" {
@@ -216,6 +220,17 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 	volume := mounts[len(mounts)-1]
 	volume["destination"] = "/data"
 	process["args"] = []string{"/nmt/entry"}
+	if guestConsumer(cmd) != "" {
+		// The reviewed provisioner seals a per-execution tmpfs before
+		// acknowledging prepare. Never put values in the OCI configuration.
+		path := fs + "/inputs"
+		if !sealedInputs(path) {
+			return errUnconfirmed
+		}
+		mounts = append(mounts, obj{"destination": "/run/nmt-secrets", "type": "bind", "source": path,
+			"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+		spec["mounts"] = mounts
+	}
 	if cmd.taskWorkload() {
 		// The private broker supplies one assignment after a signed running
 		// observation. Only scratch is writable. No app port or service data.

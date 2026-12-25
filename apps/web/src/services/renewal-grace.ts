@@ -1,6 +1,6 @@
 import "server-only";
 import * as DateTime from "effect/DateTime";
-import type { database } from "@repo/database";
+import type { Transaction } from "@repo/database";
 import { and, eq, or, sql } from "@repo/database/drizzle-orm";
 import {
   MonthlyComputeGrants as grants,
@@ -14,7 +14,6 @@ import {
 } from "@repo/database/access-layer/effective-plan";
 import { catalog, planTerms } from "./platform-catalog";
 
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 const graceHours = catalog.providers.billing.renewalGraceHours;
 const units = catalog.units.oneCuHourInMilliCuMilliseconds;
 

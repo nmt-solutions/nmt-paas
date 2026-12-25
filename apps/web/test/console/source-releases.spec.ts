@@ -51,6 +51,9 @@ test("an owner builds a selected production commit and serves only its published
   await expect(dialog).toBeHidden();
   await button("Release Store").click({ timeout: 7000 });
   await expect(dialog).toContainText("a".repeat(40));
+  host.releases.verifyRuntime = createHash("sha256")
+    .update(privateInputs[1]!)
+    .digest("hex");
   await button("Build and run").click();
   await expect
     .poll(() => host.releases.alteredDenied, { timeout: 15000 })
@@ -95,6 +98,10 @@ test("an owner builds a selected production commit and serves only its published
   expect(host.workload.vms.size).toBe(1);
   expect(service!.executionId).not.toBe(builder!.executionId);
   expect(service!.workload).toBe("frontend");
+  expect(host.releases.runtimeVerified).toBe(true);
+  expect(
+    privateInputs.some((value) => JSON.stringify(service).includes(value)),
+  ).toBe(false);
   expect(service!.release).toHaveProperty("port", 3000);
   expect(service!.release!.image).toBe(host.releases.digest);
   await expect(dialog).toContainText(host.releases.digest);

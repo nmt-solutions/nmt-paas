@@ -345,7 +345,7 @@ export default function AppDetails({
           <details className="group mt-3 text-sm">
             <summary className="flex w-fit cursor-pointer list-none items-center gap-2 font-medium">
               <span
-                className={`size-2 rounded-full ${isStarted ? "bg-emerald-600" : status === "failed" ? "bg-destructive" : "bg-slate-400"}`}
+                className={`size-2 rounded-full ${isStarted ? "bg-success" : status === "failed" ? "bg-destructive" : "bg-muted-foreground"}`}
               />
               <span className="sr-only">
                 {selectedDeployment === latest ? "Latest" : "Selected"}{" "}
@@ -675,7 +675,7 @@ function DeploymentHistory({
                 className={`flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-primary/5 sm:px-6 ${isActive ? "bg-primary/5" : ""}`}
               >
                 <span
-                  className={`size-2.5 shrink-0 rounded-full ${isSuccess ? "bg-emerald-500" : isRunning ? "animate-pulse bg-amber-500" : superseded ? "bg-muted-foreground" : "bg-destructive"}`}
+                  className={`size-2.5 shrink-0 rounded-full ${isSuccess ? "bg-success" : isRunning ? "animate-pulse bg-warning" : superseded ? "bg-muted-foreground" : "bg-destructive"}`}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1101,7 +1101,7 @@ function LogOutput({
         {copied ? "Copied" : "Copy"}
       </Button>
       <pre
-        className={`${fullscreen ? "h-full" : "max-h-80"} overflow-auto p-5 pr-20 font-mono text-xs leading-6 whitespace-pre-wrap text-[#17213b] [overflow-wrap:anywhere] dark:text-slate-100`}
+        className={`${fullscreen ? "h-full" : "max-h-80"} overflow-auto p-5 pr-20 font-mono text-xs leading-6 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]`}
       >
         {content}
       </pre>

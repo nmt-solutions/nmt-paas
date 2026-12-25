@@ -1,3 +1,4 @@
+import { managementLimit } from "@/services/management-limit";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { consoleSession } from "@/services/console-session";
@@ -28,6 +29,8 @@ async function handle(request: Request, context: Context) {
       return { status: 401 } as const;
     }
 
+    const refusal = yield* managementLimit(session.user.id);
+    if (refusal) return refusal;
     const service = yield* Schema.decodeUnknownEffect(Service)(params);
     if (request.method !== "POST") {
       return yield* manageCredential(service, session.user.id, {
@@ -47,8 +50,11 @@ async function handle(request: Request, context: Context) {
     program.pipe(
       Effect.provide(ClientCredentials.layer),
       Effect.match({
-        onSuccess: ({ status, ...result }) =>
-          Response.json(result, { status, headers }),
+        onSuccess: (response) => {
+          if (response instanceof Response) return response;
+          const { status, ...result } = response;
+          return Response.json(result, { status, headers });
+        },
         onFailure: (error) =>
           new Response(null, {
             status: error._tag === "SchemaError" ? 400 : 503,

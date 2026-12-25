@@ -21,6 +21,7 @@ export type PinOperation =
   | { action: "read"; input: RunTarget };
 
 type Reply = {
+  runtimeVerified?: boolean;
   pin?: PinnedTask | null;
   failure?: string;
   target?: {
@@ -147,6 +148,11 @@ export function releaseFixture(primary: ReturnType<typeof testNode>) {
     productionTarget,
     assigned,
     taskDependencyDown: false,
+    verifyRuntime: "",
+    runtimeVerified: false,
+    orderBackend: undefined as
+      | { serviceId: string; read: () => Promise<unknown> }
+      | undefined,
     deferTaskResults: false,
     loseTaskReply: false,
     beforeTaskReply: undefined as (() => Promise<void>) | undefined,
@@ -251,7 +257,26 @@ export function releaseFixture(primary: ReturnType<typeof testNode>) {
           target.image === guest.release.image &&
           primary.vms.has(guest.executionId)
         ) {
-          if (!data) return images.get(guest.release.image);
+          if (!data) {
+            const content = images.get(guest.release.image);
+            const backend = this.orderBackend;
+            if (!backend || backend.serviceId !== guest.serviceId)
+              return content;
+            // Only the fixed test adapter can read SQL. Never interpret source as code.
+            if (content?.toString() !== "fixture:orders") return;
+            const order = await backend.read().catch(() => undefined);
+            if (!order || !primary.vms.has(guest.executionId)) return;
+            const active = await request({ route: guest });
+            if (
+              active.target?.executionId !== guest.executionId ||
+              active.target.generation !== guest.generation ||
+              active.target.releaseId !== guest.release.id ||
+              active.target.image !== guest.release.image ||
+              active.target.port !== guest.release.port
+            )
+              return;
+            return Buffer.from(JSON.stringify(order));
+          }
           const file = resolve(
             directory,
             `fixture-${guest.serviceId}-${guest.volumeId}.data`,
@@ -290,6 +315,18 @@ export function releaseFixture(primary: ReturnType<typeof testNode>) {
         images.set(release.image, Buffer.from(content));
       }
       if (release.image && !images.has(release.image)) return null;
+      if (release.image && scope.action === "start" && this.verifyRuntime) {
+        const reply = await request({
+          scope,
+          verifyRuntime: {
+            publicKey: node.publicKey,
+            digest: this.verifyRuntime,
+          },
+        });
+        this.verifyRuntime = "";
+        this.runtimeVerified = reply.runtimeVerified === true;
+        if (!this.runtimeVerified) return null;
+      }
       if (release.image && scope.action === "start" && this.failServiceStart) {
         node.failure = "limits";
       }

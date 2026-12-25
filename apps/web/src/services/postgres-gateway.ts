@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { SecureContext } from "node:tls";
 import type { Socket } from "node:net";
 import * as Effect from "effect/Effect";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, inArray, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ServiceBindings as bindings,
@@ -57,8 +57,6 @@ type Attachment = {
   ca: Buffer;
   signal: AbortSignal;
 };
-
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 function denied() {
   return new SecretError({ status: 404 });

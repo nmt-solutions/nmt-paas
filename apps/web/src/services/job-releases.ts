@@ -1,6 +1,6 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import {
   aliasedTable,
   and,
@@ -32,7 +32,6 @@ import {
   computeExhaustedFor,
 } from "./resource-starts";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
 type Scope = Pick<
   Start,

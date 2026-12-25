@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -58,9 +59,10 @@ export type ManagementAdapters = {
   registryBearer: (repository: string, signal: AbortSignal) => Promise<string>;
   request?: typeof fetch;
   runScanner?: Parameters<typeof scanRelease>[3];
-  // Only the authenticated execution bridge can receive files or seal output.
-  solve: (handoff: BuildHandoff) => Promise<void>;
 };
+
+// Each solve belongs to the authenticated execution that requested the files.
+export type Solve = (handoff: BuildHandoff) => Promise<void>;
 
 function pin(key: KeyObject) {
   return createPublicKey(key)
@@ -155,7 +157,6 @@ export function releaseManager(adapters: ManagementAdapters) {
       source: ServiceSource;
       archive: string;
       job?: JobBuild;
-      expiry: Fiber.Fiber<void>;
     }
   >();
   const staging = new Map<string, Promise<void>>();
@@ -167,6 +168,7 @@ export function releaseManager(adapters: ManagementAdapters) {
     source: ServiceSource,
     installationId: number,
     signal: AbortSignal,
+    schedule: (expiry: Effect.Effect<void>) => void,
   ) {
     const id = contextKey(target);
     const directory = await mkdtemp(join(adapters.directory, "stage-"));
@@ -219,14 +221,8 @@ export function releaseManager(adapters: ManagementAdapters) {
           ),
         );
       });
-      const expiry = await Effect.runPromise(
-        Effect.sleep("60 seconds").pipe(
-          Effect.ensuring(expire),
-          Effect.forkIn(lifetime, { startImmediately: true }),
-        ),
-      );
-      signal.throwIfAborted();
-      contexts.set(id, { directory, source, archive, expiry, job });
+      contexts.set(id, { directory, source, archive, job });
+      schedule(Effect.sleep("60 seconds").pipe(Effect.ensuring(expire)));
     } catch {
       await discard(directory);
       await database.transaction(async (tx) => {
@@ -239,6 +235,7 @@ export function releaseManager(adapters: ManagementAdapters) {
 
   const context = Effect.fnUntraced(
     function* (request: typeof BuildContext.Type) {
+      let expiry: Effect.Effect<void> | undefined;
       return yield* joinedRequest({
         try: async (signal) => {
           const { ownerId, projectId, serviceId, environmentId, challenge } =
@@ -283,6 +280,9 @@ export function releaseManager(adapters: ManagementAdapters) {
                 source,
                 release.installationId,
                 signal,
+                (timer) => {
+                  expiry = timer;
+                },
               ).finally(() => staging.delete(id));
               staging.set(id, work);
             }
@@ -296,12 +296,27 @@ export function releaseManager(adapters: ManagementAdapters) {
           };
         },
         catch: () => new SourceUnavailable(),
-      });
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            // The last interruption may race a completed stage. The staging
+            // fiber owns the timer even if the signed response was lost.
+            if (!expiry) return Effect.void;
+            return Effect.forkIn(expiry, lifetime, {
+              startImmediately: true,
+            }).pipe(Effect.asVoid);
+          }),
+        ),
+      );
     },
     Effect.catch(() => Effect.succeed(null)),
   );
 
-  const build = Effect.fnUntraced(function* (input: ExecutionCommand) {
+  const build = Effect.fnUntraced(function* (
+    input: ExecutionCommand,
+    solve: Solve,
+  ) {
+    const clock = yield* Clock.Clock;
     const scope = yield* Effect.try(() => decodeExecution(input)).pipe(
       Effect.catch(() => Effect.succeed(null)),
     );
@@ -328,7 +343,6 @@ export function releaseManager(adapters: ManagementAdapters) {
         if (contexts.get(id) !== staged) throw new SourceUnavailable();
         delivered = true;
         contexts.delete(id);
-        await Effect.runPromise(Fiber.interrupt(staged.expiry));
         const { directory, source } = staged;
         const canary = Buffer.from(randomBytes(32).toString("hex"));
         const context = join(directory, "context");
@@ -355,11 +369,13 @@ export function releaseManager(adapters: ManagementAdapters) {
             });
           }
           failure = "failed";
-          const deadline = AbortSignal.timeout(
-            Math.max(1, scope.expiresAt - Date.now()),
-          );
+          const remaining =
+            Math.min(scope.expiresAt, scope.leaseExpiresAt) -
+            clock.currentTimeMillisUnsafe();
+          if (remaining <= 0) throw new SourceUnavailable();
+          const deadline = AbortSignal.timeout(remaining);
           const bounded = AbortSignal.any([signal, deadline]);
-          await adapters.solve({
+          await solve({
             scope,
             context,
             secrets,
@@ -484,7 +500,8 @@ export function releaseManager(adapters: ManagementAdapters) {
   });
   return {
     context: (request: typeof BuildContext.Type) => managed(context(request)),
-    build: (input: ExecutionCommand) => managed(build(input)),
+    build: (input: ExecutionCommand, solve: Solve) =>
+      managed(build(input, solve)),
     close: Scope.close(lifetime, Exit.void),
   };
 }

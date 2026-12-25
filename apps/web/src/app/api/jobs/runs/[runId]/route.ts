@@ -1,3 +1,4 @@
+import { managementLimit } from "@/services/management-limit";
 import { runStatus } from "@nmt/jobs/contract";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,8 @@ export async function GET(
   const session = await consoleSession();
   if (!session || request.headers.has("authorization"))
     return failure("session");
+  const refusal = await Effect.runPromise(managementLimit(session.user.id));
+  if (refusal) return refusal;
   const { runId } = await params;
   if (!Schema.is(uuid)(runId)) return failure("runInput");
 

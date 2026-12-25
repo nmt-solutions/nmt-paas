@@ -7,6 +7,47 @@ test.afterEach(({ consoleApp }) => {
   consoleApp.host.identity.id = "user_owner";
 });
 
+test("one Free management window covers console batches and owner HTTP requests and recovers after a minute", async ({
+  page,
+  consoleApp: { host, origin, db },
+}) => {
+  host.identity.id = "user_management";
+  await openConsole(page, origin);
+  await page.goto(origin);
+  const at = async (instant: string) =>
+    db.exec(`
+      CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+        LANGUAGE sql VOLATILE AS $$ SELECT '${instant}'::timestamptz $$;
+      SET search_path = public, pg_catalog;`);
+  try {
+    await at("2030-01-01T00:00:45Z");
+    const read = () => page.request.get(origin + "/api/trpc/project.list");
+    const invalid = () => page.request.get(origin + "/api/jobs/runs/missing");
+    // Invalid input from a verified owner consumes a slot, too.
+    for (let n = 0; n < 118; n++) {
+      expect((await invalid()).status()).toBe(400);
+    }
+    const batch = await page.request.get(
+      origin + "/api/trpc/project.list,project.list?batch=1",
+    );
+    expect(batch.status()).toBe(200);
+    await at("2030-01-01T00:01:00Z");
+    for (const request of [read, invalid]) {
+      const response = await request();
+      expect(response.status()).toBe(429);
+      expect(response.headers()["retry-after"]).toBe("45");
+    }
+    await at("2030-01-01T00:01:45Z");
+    expect((await read()).status()).toBe(200);
+    await page.goto(origin + "/account");
+    await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  } finally {
+    await db.exec(
+      "RESET search_path; DROP FUNCTION IF EXISTS public.clock_timestamp()",
+    );
+  }
+});
+
 test("a suspended owner can review recovery and see a new UTC allowance without reloading", async ({
   page,
   consoleApp: { host, origin, db },

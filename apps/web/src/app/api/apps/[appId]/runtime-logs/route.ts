@@ -1,3 +1,4 @@
+import { managementLimit } from "@/services/management-limit";
 import "server-only";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -44,6 +45,10 @@ export async function GET(
       Effect.provide(ConsoleIdentity.layer),
     );
     if (!session) return new Response("Log in again.", { status: 401 });
+    const refusal = yield* managementLimit(session.user.id);
+    if (refusal?.status === 503)
+      return new Response("Runtime logs unavailable", { status: 503 });
+    if (refusal) return refusal;
     const { user } = session;
 
     const id = yield* Schema.decodeUnknownEffect(appIdSchema)(appId);

@@ -1,4 +1,8 @@
 import { requestBytes } from "@/services/request-body";
+import {
+  type ManagementLimited,
+  rateResponse,
+} from "@/services/management-limit";
 import { allowanceMessage, taskFailures } from "@nmt/jobs/contract";
 import * as Effect from "effect/Effect";
 import type { InvalidTaskKey } from "@/services/task-credentials";
@@ -69,6 +73,7 @@ export function respond<A>(
   program: Effect.Effect<
     A,
     | PinUnavailable
+    | ManagementLimited
     | InvalidTaskKey
     | SubmissionRejected
     | ScheduleRejected
@@ -86,14 +91,16 @@ export function respond<A>(
             headers: { "Cache-Control": "private, no-store" },
           }),
         onFailure: (error) =>
-          failure(
-            error._tag === "InvalidTaskKey"
-              ? "key"
-              : "reason" in error
-                ? error.reason
-                : invalid,
-            error._tag === "PinUnavailable" ? error.resetsAt : undefined,
-          ),
+          error._tag === "ManagementLimited"
+            ? rateResponse(error.seconds)
+            : failure(
+                error._tag === "InvalidTaskKey"
+                  ? "key"
+                  : "reason" in error
+                    ? error.reason
+                    : invalid,
+                error._tag === "PinUnavailable" ? error.resetsAt : undefined,
+              ),
       }),
     ),
   );

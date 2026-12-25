@@ -6,7 +6,7 @@ import {
   buildGrant,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, isNull, or, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -25,14 +25,12 @@ import { requireIdle, SizeUnavailable } from "./service-hardware";
 import { readyDependencies, releasesEnabled } from "./source-releases";
 import { latestCheckpoint } from "./task-checkpoints";
 import {
-  readTaskRelease,
-  pinTaskRelease,
+  readPin,
+  pinRelease,
   retryLimit,
   type PinnedTask,
   type RunTarget,
 } from "./task-release-pins";
-
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export const tasksEnabled = releasesEnabled && settings.taskExecution;
 
@@ -166,7 +164,7 @@ export async function prepareTask(
     .where(eq(outbox.notificationId, notificationId));
   if (!target) return;
   const { ownerId, runId, projectId, environmentId, serviceId } = target;
-  const pin = await Effect.runPromise(readTaskRelease(tx, target));
+  const pin = await readPin(tx, target);
   if (!pin) throw new ProjectUnavailable();
   const { plan, terms } = await lockAccountPlan(tx, ownerId);
   const [run] = await tx
@@ -297,8 +295,10 @@ export async function prepareTask(
   }
   // A consumer can lose access while queued. Revalidate the original
   // caller against current bindings without changing its saved release.
-  await Effect.runPromise(
-    pinTaskRelease(tx, { ...target, origin: pin.origin, taskId: pin.task.id }),
+  await pinRelease(
+    tx,
+    { ...target, origin: pin.origin, taskId: pin.task.id },
+    evidence,
   );
   await requireIdle(tx, serviceId, workload);
   // Preserve the first request ID for existing runs. Each retry needs
@@ -403,6 +403,7 @@ export async function activeTaskAttempt(
 // coordinator crashed before issuing a credential there is nothing to resume.
 export async function canContinueTask(
   tx: Tx,
+  evidence: unknown,
   request: typeof starts.$inferSelect,
 ) {
   if (
@@ -422,21 +423,27 @@ export async function canContinueTask(
     serviceId,
     runId: attempt.runId,
   };
-  const pin = await Effect.runPromise(
-    readTaskRelease(tx, target).pipe(Effect.orElseSucceed(() => null)),
-  );
+  const pin = await readPin(tx, target).catch(() => null);
   if (
     !pin ||
     pin.releaseId !== request.release?.id ||
     pin.image !== request.release.image
   )
     return false;
-  const current = pinTaskRelease(tx, {
-    ...target,
-    taskId: pin.task.id,
-    origin: pin.origin,
-  });
-  return Effect.runPromise(Effect.isSuccess(current));
+  try {
+    await pinRelease(
+      tx,
+      {
+        ...target,
+        taskId: pin.task.id,
+        origin: pin.origin,
+      },
+      evidence,
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 type Attempt = typeof attempts.$inferSelect;

@@ -73,11 +73,13 @@ the installation redirect and returns the console's state. The source peer
 supplies a single synthetic repository. Publish the two app roots and the
 Job release. A separate browser context opens the frontend without console
 cookies. The page runs ordinary JavaScript and reads the backend over
-loopback HTTP. The test copies a committed SQL row into the backend's static
-JSON response and submits the returned order through the Jobs form.
+loopback HTTP. A fixed backend adapter reads disposable PostgreSQL through
+the private gateway on each request. After a second connection updates the
+order, a reload shows the changed quantity on the same execution. The test
+submits that order through the Jobs form.
 The task runs through the Jobs SDK in a permission-limited Node child.
 This checks real SQL, app selection and task input and output. It does not
-exercise a live backend process connected to PostgreSQL, a private network
+exercise a customer backend process, a guest private network
 binding, an automatic backend trigger, a real image build or a Linux guest.
 
 The billing example uses a synthetic INR rate card, an intercepted checkout

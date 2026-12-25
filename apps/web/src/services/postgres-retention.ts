@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -24,7 +24,6 @@ import {
 } from "./service-retirement";
 
 type Target = typeof ServiceRetirement.Type;
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Start = typeof starts.$inferSelect;
 
 export const DeletePostgresData = Schema.Struct({

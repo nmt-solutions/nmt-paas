@@ -132,6 +132,22 @@ before(async () => {
   // SDK, both HTTP hops, Express handler and Dockerode are the production code.
   mockSession(() => "fixture-owner");
   class FixturePool {
+    async connect() {
+      return {
+        release() {},
+        async query(input: string | { text: string }) {
+          const text = typeof input === "string" ? input : input.text;
+          if (text.includes('"ControlPlane"'))
+            return { rows: [{ epoch: null, local: true }] };
+          if (text.includes('select "managementWindow"'))
+            return { rows: [[[]]] };
+          if (text.includes('from "UserAccounts"'))
+            return { rows: [["Free", 1000]] };
+          return { rows: [] };
+        },
+      };
+    }
+
     async query(query: { text: string }) {
       // Keep the session lookup available when testing a failed ownership read.
       if (query.text.includes('"ControlPlane"'))

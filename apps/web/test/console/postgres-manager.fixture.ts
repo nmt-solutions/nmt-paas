@@ -24,8 +24,8 @@ if (!/[\\/]\.console-e2e-[^\\/]+[\\/]web$/.test(process.cwd()))
   throw new Error("Expected disposable console");
 const services = (file: string) =>
   pathToFileURL(resolve("src/services/" + file + ".ts")).href;
-const db: typeof import("../../src/services/postgres") = await import(
-  services("postgres")
+const db: typeof import("../../src/services/postgres-endpoint") = await import(
+  services("postgres-endpoint")
 );
 const network: typeof import("../../src/services/postgres-gateway") =
   await import(services("postgres-gateway"));
@@ -380,7 +380,7 @@ process.on(
         port,
         caFile: resolve(data, "server.crt"),
       };
-      const monitor = yield* db.initializePostgres(
+      yield* db.serveWriter(
         scope,
         (role, password) => {
           const client = new Client({
@@ -398,75 +398,70 @@ process.on(
         activity,
         { volumeId: scope.volumeId, usedBytes: () => clusterBytes(data) },
         connection,
-      );
-      yield* Effect.tryPromise(async () => {
-        recoverRows = async (backupId, password, recoveryPort) => {
-          const {
-            inspectPostgresBackup,
-          }: typeof import("../../src/services/postgres-backup-broker") =
-            await import(services("postgres-backup-broker"));
-          const attachment = {
-            source: scope,
-            image: scope.postgres!.image,
-            grant: buildGrant(scope),
-            monitor: maintenance!,
-            connection,
-          };
-          if (typeof backupId === "number") {
+        () => createConnection({ host: "127.0.0.1", port }),
+        async (writer) => {
+          recoverRows = async (backupId, password, recoveryPort) => {
             const {
-              inspectPostgresTime,
-            }: typeof import("../../src/services/postgres-history-broker") =
-              await import(services("postgres-history-broker"));
-            return inspectPostgresTime(
-              attachment,
-              backupId,
-              signal,
-              async (path) => {
-                // PostgreSQL must reach the requested time or startup fails.
-                // All required segments are already staged in the copy's pg_wal.
-                await appendFile(
-                  resolve(path, "postgresql.auto.conf"),
-                  `
+              inspectPostgresBackup,
+            }: typeof import("../../src/services/postgres-backup-broker") =
+              await import(services("postgres-backup-broker"));
+            const attachment = {
+              source: scope,
+              image: scope.postgres!.image,
+              grant: buildGrant(scope),
+              monitor: maintenance!,
+              connection,
+            };
+            if (typeof backupId === "number") {
+              const {
+                inspectPostgresTime,
+              }: typeof import("../../src/services/postgres-history-broker") =
+                await import(services("postgres-history-broker"));
+              return inspectPostgresTime(
+                attachment,
+                backupId,
+                signal,
+                async (path) => {
+                  // PostgreSQL must reach the requested time or startup fails.
+                  // All required segments are already staged in the copy's pg_wal.
+                  await appendFile(
+                    resolve(path, "postgresql.auto.conf"),
+                    `
 restore_command = 'exit 1'
 recovery_target_time = '${new Date(backupId).toISOString().replace("T", " ").replace("Z", "+00")}'
 recovery_target_action = 'promote'
 `,
-                );
-                await writeFile(resolve(path, "recovery.signal"), "");
-                return readRecovered(
-                  path,
-                  recoveryPort,
-                  password,
-                  ca,
-                  scope.serviceId,
-                );
-              },
+                  );
+                  await writeFile(resolve(path, "recovery.signal"), "");
+                  return readRecovered(
+                    path,
+                    recoveryPort,
+                    password,
+                    ca,
+                    scope.serviceId,
+                  );
+                },
+              );
+            }
+            return inspectPostgresBackup(attachment, backupId, signal, (path) =>
+              readRecovered(path, recoveryPort, password, ca, scope.serviceId),
             );
+          };
+          current = writer;
+          if (ports && endpointVolume && endpointVolume !== scope.volumeId) {
+            endpoint.abort();
+            endpoint = new AbortController();
+            ports = undefined;
           }
-          return inspectPostgresBackup(attachment, backupId, signal, (path) =>
-            readRecovered(path, recoveryPort, password, ca, scope.serviceId),
-          );
-        };
-        current = {
-          activity,
-          target: scope,
-          signal,
-          open: () => createConnection({ host: "127.0.0.1", port }),
-        };
-        if (ports && endpointVolume && endpointVolume !== scope.volumeId) {
-          endpoint.abort();
-          endpoint = new AbortController();
-          ports = undefined;
-        }
-        ports ??= await listenForClients(scope, data, ca, sourceId);
-        endpointVolume = scope.volumeId;
-        ready = true;
-        process.send!({ id, ready, ports });
-      });
-      yield* monitor;
+          ports ??= await listenForClients(scope, data, ca, sourceId);
+          endpointVolume = scope.volumeId;
+          ready = true;
+          process.send!({ id, ready, ports });
+        },
+      );
     });
     await Effect.runPromiseExit(program.pipe(Effect.scoped), { signal });
-    if (current?.signal === signal) current = undefined;
+    if (lifetime === controller) current = undefined;
     if (!signal.aborted) {
       controller.abort();
       if (!ready) process.send!({ id, ready: false });

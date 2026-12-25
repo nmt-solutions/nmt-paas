@@ -2,7 +2,7 @@ import "server-only";
 import * as Schema from "effect/Schema";
 import { serialize } from "@nmt/jobs";
 import { waitSeconds } from "@nmt/jobs/contract";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   TaskCheckpoints as checkpoints,
@@ -11,7 +11,6 @@ import {
 import { ProjectUnavailable } from "./project-definitions";
 import { checkQueue, checkTaskStorage } from "./task-submission";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Run = typeof TaskRuns.$inferSelect;
 
 function forRun(run: Pick<Run, "ownerId" | "runId">) {
@@ -51,15 +50,21 @@ export async function guestProgress(tx: Tx, run: Run, limit: number) {
     .where(forRun(run))
     .orderBy(desc(checkpoints.number))
     .limit(1);
-  return saved ? decodeProgress(saved.progress, limit) : undefined;
+  return saved ? decodeTaskJson(saved.progress, limit) : undefined;
 }
 
+const decodeJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Json),
+);
+
 // Require the compact, lossless JSON that the SDK would have produced.
-function decodeProgress(progress: string, limit: number) {
-  if (Buffer.byteLength(progress) > limit) throw new ProjectUnavailable();
-  const value: unknown = JSON.parse(progress);
-  if (serialize(value, limit) !== progress) throw new ProjectUnavailable();
-  return value;
+export function decodeTaskJson(encoded: string, limit: number) {
+  // Bound bytes before parsing, including when reading restored data.
+  if (Buffer.byteLength(encoded) > limit) throw new ProjectUnavailable();
+  const decoded = decodeJson(encoded);
+  if (decoded._tag === "None" || serialize(decoded.value, limit) !== encoded)
+    throw new ProjectUnavailable();
+  return decoded.value;
 }
 
 export async function saveCheckpoint(
@@ -74,7 +79,7 @@ export async function saveCheckpoint(
   if (!match) throw new ProjectUnavailable();
   const seconds = Schema.decodeUnknownSync(waitSeconds)(Number(match[1]));
   const progress = output.slice(match[0].length);
-  decodeProgress(progress, maxCheckpointBytes);
+  decodeTaskJson(progress, maxCheckpointBytes);
   const terms = await checkQueue(tx, run.ownerId, run.payloadBytes, run.runId);
   const previous = await latestCheckpoint(tx, run);
   if ((previous?.waits ?? 0) >= Math.min(run.waitLimit, terms.maxWaitsPerRun))

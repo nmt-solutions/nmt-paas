@@ -3,14 +3,13 @@ import { joinedRequest } from "@repo/api-sdk/joined-request";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
-import { serialize } from "@nmt/jobs";
 import {
   buildGrant,
   isTaskWorkload,
   taskExchange,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -26,6 +25,7 @@ import { lockAccountPlan } from "./account";
 import { verifyBudget } from "./bounded-executions";
 import { matchesAssignment } from "./execution-identity";
 import { catalog } from "./platform-catalog";
+import { coversIssuedPlan } from "./plan-terms";
 import { ProjectUnavailable } from "./project-definitions";
 import { RuntimeEvidence } from "./service-hardware";
 import {
@@ -35,15 +35,18 @@ import {
   tasksEnabled,
   requirePublishedBuild,
 } from "./task-attempt";
-import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
-import { guestProgress, saveCheckpoint } from "./task-checkpoints";
+import { readPin, pinRelease } from "./task-release-pins";
+import {
+  decodeTaskJson,
+  guestProgress,
+  saveCheckpoint,
+} from "./task-checkpoints";
 import {
   checkTaskStorage,
   fitsTaskStorage,
   SubmissionRejected,
 } from "./task-submission";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type TaskGuest = {
   command: ExecutionCommand;
   bootId: string;
@@ -71,7 +74,7 @@ export async function authorizeTaskGuest(
     throw new ProjectUnavailable();
   const { runId } = attempt;
   const target = { ownerId, projectId, environmentId, serviceId, runId };
-  const pin = await Effect.runPromise(readTaskRelease(tx, target));
+  const pin = await readPin(tx, target);
   const { plan, terms } = await lockAccountPlan(tx, ownerId);
   const [run] = await tx
     .select()
@@ -104,7 +107,7 @@ export async function authorizeTaskGuest(
     !pin ||
     !run?.payload ||
     !request ||
-    request.plan !== plan ||
+    !coversIssuedPlan(plan, request.plan) ||
     pin.releaseId !== command.release.id ||
     pin.image !== command.release.image ||
     !isDeepStrictEqual(
@@ -132,8 +135,10 @@ export async function authorizeTaskGuest(
     execution.taskGrant !== buildGrant(command)
   )
     throw new ProjectUnavailable();
-  await Effect.runPromise(
-    pinTaskRelease(tx, { ...target, taskId: pin.task.id, origin: pin.origin }),
+  await pinRelease(
+    tx,
+    { ...target, taskId: pin.task.id, origin: pin.origin },
+    evidence,
   );
   const end = Math.min(
     run.deadline.getTime(),
@@ -157,8 +162,8 @@ export async function authorizeTaskGuest(
     pin,
     run,
     attempt,
-    logRate: terms.maxLogBytesPerSecondPerExecution,
-    logBytes: terms.maxLogBytesPerExecution,
+    logRate: command.logRate,
+    logBytes: command.logBytes,
     maxCheckpointBytes: Math.min(
       pin.maxCheckpointBytes,
       terms.maxCheckpointBytes,
@@ -282,12 +287,8 @@ const stageResult = Effect.fn("stageResult")(function* (
           maxResultBytes,
           maxArtifactAndTaskObjectBytes,
         } = await authorizeOutput(tx, guest, evidence, output);
-        if (
-          attempt.hookNumber ||
-          data.length > maxResultBytes ||
-          serialize(JSON.parse(result), maxResultBytes) !== result
-        )
-          throw new ProjectUnavailable();
+        if (attempt.hookNumber) throw new ProjectUnavailable();
+        decodeTaskJson(result, maxResultBytes);
         await checkTaskStorage(
           tx,
           run.ownerId,
@@ -384,11 +385,7 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           );
         } else if (result) {
           const bytes = Buffer.byteLength(result);
-          if (
-            bytes > maxResultBytes ||
-            serialize(JSON.parse(result), maxResultBytes) !== result
-          )
-            throw new ProjectUnavailable();
+          decodeTaskJson(result, maxResultBytes);
           await checkTaskStorage(
             tx,
             run.ownerId,

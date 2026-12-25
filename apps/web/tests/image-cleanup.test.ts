@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { verify } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { archive } from "../test/release-archive";
 import { generateKeyPairSync, randomUUID, createHash, sign } from "node:crypto";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
+import * as Redacted from "effect/Redacted";
 import { testNode } from "../../../tests/preflight-fixture";
 import { deliverRun, machine } from "./task-machine.fixture";
 import { db, published, stageJobRelease } from "./task-submission-fixture";
 import cleanup from "../src/config/image-cleanup.json";
 import releases from "../src/config/releases.json";
-import { publicationMessage } from "@repo/api-sdk/node-execution";
+import { buildGrant, publicationMessage } from "@repo/api-sdk/node-execution";
 
 cleanup.enabled = true;
 const publisher = generateKeyPairSync("ed25519");
@@ -143,16 +151,89 @@ async function fixture() {
         execution,
       ],
     );
+    return command;
   }
-  await attest(releaseId, digest("b"));
+  const originalCommand = await attest(releaseId, digest("b"));
   async function build(image: string) {
     const next = await stageJobRelease(job);
     await attest(next.requestId, image);
     return next;
   }
   const plan = () => Effect.runPromise(imageCleanup(operator));
-  return { operator, job, build, plan };
+  return {
+    operator,
+    job,
+    build,
+    plan,
+    originalCommand,
+    publicKey: node.publicKey,
+  };
 }
+
+test("only the enrolled pending guest receives the Job binding once and buffers are erased", async (t) => {
+  const { job, build } = await fixture();
+  const node = await machine(t);
+  const { SecretChecks, SecretRoot, manageSecret, withGuestInputs } =
+    await import("../src/services/scoped-secrets");
+  const { SecretCustody } = await import("../src/services/secret-custody");
+  const roots = {
+    legacy: Redacted.make("1".repeat(64)),
+    service: Redacted.make("2".repeat(64)),
+  };
+  for (const name of ["ONLY_JOB", "UNBOUND"]) {
+    await Effect.runPromise(
+      manageSecret(job.target, job.ownerId, {
+        action: "create",
+        environmentId: job.target.environmentId,
+        name,
+        value: Redacted.make("synthetic-" + name),
+        consumer: name === "ONLY_JOB" ? "job" : undefined,
+      }).pipe(
+        Effect.provideService(SecretRoot, roots),
+        Effect.provide(SecretCustody.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  }
+  const current = await build(digest("c"));
+  await current.publish();
+  let calls = 0;
+  node.beforeStartReply = async () => {
+    const [guest] = node.vms.values();
+    const { bootId, credentialId, ...command } = guest!;
+    assert.ok(bootId && credentialId);
+    let retained: Buffer | undefined;
+    const deliver = (key: string, generation = command.generation) =>
+      Effect.runPromise(
+        withGuestInputs({ ...command, generation }, key, async (inputs) => {
+          calls++;
+          assert.deepEqual([...inputs.keys()], ["ONLY_JOB"]);
+          retained = inputs.get("ONLY_JOB");
+          assert.equal(retained?.toString(), "synthetic-ONLY_JOB");
+          const events = await db.query(
+            'select * from "SecretAccessEvents" where "serviceId"=$1 and action=$2',
+            [job.target.serviceId, "job"],
+          );
+          assert.equal(events.rowCount, 1);
+          assert.doesNotMatch(
+            JSON.stringify(events.rows),
+            /synthetic|ONLY_JOB/,
+          );
+        }).pipe(
+          Effect.provideService(SecretRoot, roots),
+          Effect.provide(SecretCustody.layer),
+        ),
+      );
+    await assert.rejects(deliver("0".repeat(64)));
+    await assert.rejects(deliver(node.publicKey, command.generation + 1));
+    await deliver(node.publicKey);
+    assert.ok(retained && retained.every((byte) => byte === 0));
+    await assert.rejects(deliver(node.publicKey));
+  };
+  const run = await Effect.runPromise(submitTask(job.ownerId, job.input));
+  await deliverRun(run.id);
+  assert.equal(calls, 1);
+});
 
 test("a drain during handoff denies a second image read and withholds the task input", async (t) => {
   const { job, build } = await fixture();
@@ -176,6 +257,23 @@ test("a drain during handoff denies a second image read and withholds the task i
     const [guest] = node.vms.values();
     const { bootId, credentialId, ...command } = guest!;
     assert.ok(bootId && credentialId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        yield* pull(command, node.publicKey).pipe(
+          Effect.provideService(Clock.Clock, {
+            currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+            currentTimeNanos: clock.currentTimeNanos,
+            monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: clock.monotonicTimeNanos,
+            sleep: (duration) => clock.sleep(duration),
+            currentTimeMillisUnsafe: () => command.leaseExpiresAt,
+            currentTimeMillis: Effect.succeed(command.leaseExpiresAt),
+          }),
+        );
+      }),
+    );
+    assert.equal(reads.length, 0);
     await Effect.runPromise(pull(command, node.publicKey));
     await Effect.runPromise(
       manageNode(command.operatorId, {
@@ -492,4 +590,191 @@ test("a signed execution still counts toward storage if its provenance is missin
     database.transaction((tx) => checkTaskStorage(tx, job.ownerId, 0, 255)),
     { reason: "objects" },
   );
+});
+
+test("the private listener stages only the signed selection, consumes the challenge and closes the stage", async (t) => {
+  const { job, publicKey, originalCommand } = await fixture();
+  const { executionIdentity } =
+    await import("../src/services/execution-identity");
+  const {
+    rows: [original],
+  } = await db.query('select * from "ResourceStarts" where "requestId"=$1', [
+    job.releaseId,
+  ]);
+  const { planTerms } = await import("../src/services/plan-terms");
+  const { startReleaseBroker } =
+    await import("../src/services/publication/private-broker");
+  const client = generateKeyPairSync("ed25519");
+  const source = generateKeyPairSync("ed25519");
+  const previous = releases.sourcePublicKey;
+  releases.sourcePublicKey = source.publicKey
+    .export({ format: "der", type: "spki" })
+    .subarray(-32)
+    .toString("hex");
+  const directory = await mkdtemp(join(tmpdir(), "nmt-private-"));
+  t.after(async () => {
+    releases.sourcePublicKey = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const commands = {
+    installCommand: "npm ci",
+    buildCommand: "npm run build",
+    startCommand: "npm start",
+  };
+  const {
+    rows: [service],
+  } = await db.query(
+    'update "ProjectServices" set source=source || $1 where id=$2 returning source',
+    [commands, job.target.serviceId],
+  );
+  const terms = planTerms("Free");
+  const release = {
+    id: job.releaseId,
+    repoId: service.source.repoId,
+    commit: service.source.commit,
+    sourceDigest: createHash("sha256")
+      .update(JSON.stringify([service.source, null]))
+      .digest("hex"),
+    archiveLimit: terms.maxOciArchiveBytes,
+    unpackedLimit: terms.maxUnpackedImageBytes,
+  };
+  await db.query(
+    `update "ResourceStarts" set "nodeRevision"=0,execution=null, state='reserved', deadline=now()+interval '5 min', release=$1 where "requestId"=$2`,
+    [
+      {
+        ...release,
+        installationId: 456,
+        buildOnly: true,
+        buildInputs: [],
+        provenance: { outcome: "selected" },
+      },
+      job.releaseId,
+    ],
+  );
+  const deny = async () => {
+    throw new Error("Unexpected adapter");
+  };
+  const broker = await startReleaseBroker({
+    verificationKey: client.publicKey
+      .export({ type: "spki", format: "der" })
+      .toString("base64"),
+    directory,
+    sourceKey: source.privateKey,
+    publisherKey: publisher.privateKey,
+    baseImage: "node@sha256:" + "1".repeat(64),
+    githubAppJwt: async () => "fixture",
+    registryBearer: deny,
+    pullBearer: deny,
+    async request(input) {
+      const url = new URL(String(input));
+      if (url.pathname === "/app/installations/456/access_tokens")
+        return Response.json(
+          {
+            token: "fixture",
+            permissions: { contents: "read" },
+            repositories: [{ id: 4567, full_name: "studio/storefront" }],
+          },
+          { status: 201 },
+        );
+      if (url.pathname === "/repos/studio/storefront/tarball/" + release.commit)
+        return Response.redirect(
+          "https://codeload.github.com/studio/storefront/legacy.tar.gz/" +
+            release.commit,
+        );
+      if (url.hostname !== "codeload.github.com") return deny();
+      const bytes = await archive([
+        { name: "repo/index", content: "selected" },
+      ]);
+      return new Response(new Uint8Array(gzipSync(bytes)));
+    },
+    async runScanner() {
+      return JSON.stringify({
+        SchemaVersion: 2,
+        Results: [
+          { Target: "fixture", Packages: [{ Name: "sample", Version: "1" }] },
+        ],
+      });
+    },
+  });
+  t.after(() => broker.close());
+  const url = broker.origin + "/releases/context";
+  const request = {
+    ownerId: job.ownerId,
+    ...job.target,
+    release,
+    installationId: 456,
+    rootDirectory: ".",
+    ...commands,
+    challenge: randomUUID(),
+  };
+  const body = JSON.stringify(request);
+  const challenge = await fetch(url, { method: "HEAD" });
+  const id = challenge.headers.get("NMT-Challenge");
+  const signature = sign(
+    null,
+    Buffer.from(["nmt-v1", id, "POST", "/releases/context", body].join("\n")),
+    client.privateKey,
+  );
+  const post = (content: string) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: "NMT " + id + "." + signature.toString("base64url"),
+        "content-type": "application/json",
+      },
+      body: content,
+    });
+  assert.equal((await post(body.replace("npm ci", "wrong"))).status, 401);
+  const response = await post(body);
+  assert.equal(response.status, 200);
+  const proof = await response.json();
+  assert.ok(
+    verify(
+      null,
+      Buffer.from("nmt-build-context-v1\n" + body),
+      source.publicKey,
+      Buffer.from(proof.signature, "base64url"),
+    ),
+  );
+  assert.equal((await post(body)).status, 401);
+  assert.equal((await readdir(directory)).length, 1);
+  // Simulate the independently issued start in the disposable control DB.
+  // No uploaded code runs. The sole solve fails before an export is returned.
+  const saved = original.execution;
+  const command = {
+    ...originalCommand,
+    action: "start" as const,
+    sequence: 1,
+    release,
+  };
+  const run = {
+    ...command,
+    issuedNodeId: command.nodeId,
+    buildGrant: buildGrant(command),
+    pending: true,
+    state: "unknown",
+    issuedIdentity: executionIdentity({ ...original, release }, saved),
+  };
+  await db.query(
+    `update "ResourceStarts" set state='recovery',execution=$2 where "requestId"=$1`,
+    [job.releaseId, run],
+  );
+  const seen: string[] = [];
+  const peer = {
+    publicKey,
+    signal: new AbortController().signal,
+    async solve({ context }: { context: string }) {
+      seen.push(await readFile(join(context, "source", "index"), "utf8"));
+      throw new Error("No isolated builder in this test");
+    },
+  };
+  await assert.rejects(
+    broker.prepare(command, { ...peer, publicKey: "0".repeat(64) }),
+  );
+  assert.deepEqual(seen, []);
+  await assert.rejects(broker.prepare(command, peer));
+  await assert.rejects(broker.prepare(command, peer));
+  assert.deepEqual(seen, ["selected"]);
+  await broker.close();
+  assert.deepEqual(await readdir(directory), []);
 });

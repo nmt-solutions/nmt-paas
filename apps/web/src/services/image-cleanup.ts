@@ -3,9 +3,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, inArray, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
@@ -20,8 +22,6 @@ import { lockProject } from "./project-definitions";
 import { imagePartition } from "./publication/registry";
 import { RegistryCleaner } from "./registry-cleaner";
 import { releasesEnabled } from "./source-releases";
-
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export class CleanupUnavailable extends Schema.TaggedError<CleanupUnavailable>()(
   "CleanupUnavailable",
@@ -301,6 +301,9 @@ export const removeImage = Effect.fn("removeImage")(function* (
   if (!releasesEnabled || !config.enabled)
     return yield* new CleanupUnavailable();
   const registry = yield* RegistryCleaner;
+  const clock = yield* Clock.Clock;
+  const timestamp = () =>
+    DateTime.formatIso(DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()));
   return yield* Effect.tryPromise({
     try: async (signal) => {
       const bounded = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
@@ -323,7 +326,7 @@ export const removeImage = Effect.fn("removeImage")(function* (
         revision: input.revision,
         versionId,
         state: versionId ? "pending" : "failed",
-        updatedAt: new Date().toISOString(),
+        updatedAt: timestamp(),
       };
       await database.transaction(async (tx) => {
         const current = await selected(tx, operatorId, input);
@@ -343,7 +346,7 @@ export const removeImage = Effect.fn("removeImage")(function* (
         await save(tx, current, {
           ...cleanup,
           state,
-          updatedAt: new Date().toISOString(),
+          updatedAt: timestamp(),
         });
       });
     },

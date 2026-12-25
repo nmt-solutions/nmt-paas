@@ -50,6 +50,12 @@ func response(status, code int, message string, data, errs any) apiResponse {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "release-broker" {
+		if runReleaseBroker() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	loadDotEnv(".env")
 	cfg, err := loadConfig()
 	if err != nil {

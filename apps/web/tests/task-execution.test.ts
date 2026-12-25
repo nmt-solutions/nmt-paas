@@ -572,6 +572,77 @@ async function startGuest(
   };
 }
 
+test("a funded upgrade renews an active task without repeating its assignment or changing its deadline", async (t) => {
+  const node = await machine(t);
+  const task = await startGuest(node, undefined);
+  const { ownerId } = task.job;
+  const { accountPlan } = await import("../src/services/account");
+  const { applyVerifiedComputeUpgrade } =
+    await import("../src/services/compute-purchases");
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const before = await Effect.runPromise(accountPlan(ownerId));
+  await Effect.runPromise(
+    applyVerifiedComputeUpgrade({
+      ownerId,
+      monthStart: before.monthStart,
+      plan: "Starter",
+      includedMilliCuMs: 1100 * 3600000000,
+    }),
+  );
+  await Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  assert.equal((await task.status()).status, "running");
+
+  // Reach renewal with recent liveness. The broker returns the result on
+  // that lease, using the only ticket issued at the start of this attempt.
+  const sweep = () => Effect.runPromise(reconcileExecutions());
+  await delay(16000);
+  await sweep();
+  await delay(14100);
+  node.output = "42";
+  await Promise.all([sweep(), sweep()]);
+  await assert.rejects(task.report("99"));
+  await sweep();
+  await task.dispatch();
+  const done = await task.status();
+  assert.equal(done.status, "succeeded");
+  assert.equal(done.attempts.length, 1);
+  assert.equal(node.tickets.length, 1);
+  assert.equal(node.vms.size, 0);
+  const stopped = JSON.parse(node.lastStop!.report).scope;
+  assert.equal(stopped.executionId, task.command.executionId);
+  assert.equal(stopped.expiresAt, task.command.expiresAt);
+  assert.ok(stopped.leaseExpiresAt >= task.command.leaseExpiresAt + 30000);
+  assert.equal(stopped.logBytes, task.command.logBytes);
+});
+
+test("a downgrade still fences the issued paid task and cannot repeat its guest assignment", async (t) => {
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  await db.query(
+    `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { database } = await import("@repo/database");
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const replay = await deliverRun(run.id);
+  assert.equal(node.vms.size, 1);
+  await db.query(`UPDATE "UserAccounts" SET plan='Free' WHERE "ownerId"=$1`, [
+    ownerId,
+  ]);
+  await Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  await replay();
+  const [saved] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  assert.equal(saved?.status, "interrupted");
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 1);
+});
+
 test("exhaustion fences active tasks and holds only declared safe retries after cleanup", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
@@ -1743,6 +1814,39 @@ test("a Pro task retry policy cannot replay an interrupted cancellation hook", a
   assert.equal(saved.hookAttempts[0]?.decision, "off");
   assert.equal(node.tickets.length, 1);
   assert.equal(node.vms.size, 0);
+});
+
+test("owner inspection refuses a damaged, noncanonical persisted checkpoint", async (t) => {
+  const node = await machine(t);
+  const task = await startGuest(node, undefined);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { readTaskResult } = await import("../src/services/task-result");
+  // Simulate a torn import at the disposable storage boundary. The SDK
+  // never emits duplicate keys, even when JSON.parse accepts the string.
+  await db.query(`
+    CREATE FUNCTION damage_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        NEW.progress = '{"page":1,"page":2}';
+        RETURN NEW;
+      END $$;
+    CREATE TRIGGER damage BEFORE INSERT ON "TaskCheckpoints"
+      FOR EACH ROW EXECUTE FUNCTION damage_checkpoint()`);
+  try {
+    await task.report('wait:60:{"page":1}');
+  } finally {
+    await db.query(
+      'DROP TRIGGER damage ON "TaskCheckpoints"; DROP FUNCTION damage_checkpoint()',
+    );
+  }
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal((await task.status()).status, "waiting");
+  await assert.rejects(
+    Effect.runPromise(
+      readTaskResult(task.job.ownerId, task.command.requestId, 1),
+    ),
+    { _tag: "ProjectUnavailable" },
+  );
 });
 
 test("a signed stop releases a durable wait once and the pinned guest resumes after loss of the outbox", async (t) => {

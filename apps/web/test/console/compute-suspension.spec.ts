@@ -148,7 +148,10 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
   await refresh();
   await db.exec(`
     CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz
-      LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.clock_timestamp() + interval '1 month' $$;
+      LANGUAGE sql VOLATILE AS $$
+        SELECT (date_trunc('month', pg_catalog.clock_timestamp() at time zone 'UTC')
+          + interval '2 months' - interval '150 seconds') at time zone 'UTC'
+      $$;
     SET search_path = public, pg_catalog;
     UPDATE "WorkloadNodes" SET "startedAt"=clock_timestamp(),"finishedAt"=clock_timestamp()`);
   await expect
@@ -163,6 +166,36 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
     {
       volumeId: backend.volumeId,
       generation: backend.generation + 2,
+      release: backend.release,
+    },
+  ]);
+
+  // The next month ends with unused allowance. Stop within the original
+  // shutdown window, then recover the same serving release without a click.
+  const [funded] = host.workload.vms.values();
+  const advance = async (instant: number) => {
+    const timestamp = new Date(instant).toISOString();
+    await db.exec(`
+      CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+        LANGUAGE sql VOLATILE AS $$ SELECT '${timestamp}'::timestamptz $$;
+      UPDATE "WorkloadNodes" SET "startedAt"=clock_timestamp(),"finishedAt"=clock_timestamp()`);
+  };
+  await advance(funded!.expiresAt - 20000);
+  await expect.poll(() => host.workload.vms.size).toBe(0);
+  await expect(status).toHaveText("Waiting to restart");
+  await advance(funded!.expiresAt + 1000);
+  await expect
+    .poll(async () => (await page.request.get(api)).status(), {
+      timeout: 15000,
+    })
+    .toBe(200);
+  await page.reload();
+  await button("Release Ledger").click();
+  await expect(status).toHaveText("Running");
+  expect([...host.workload.vms.values()]).toMatchObject([
+    {
+      volumeId: backend.volumeId,
+      generation: backend.generation + 3,
       release: backend.release,
     },
   ]);

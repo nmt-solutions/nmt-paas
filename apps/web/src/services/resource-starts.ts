@@ -2,7 +2,7 @@ import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   desc,
@@ -77,7 +77,6 @@ export const CancelRequest = Schema.Struct({
 
 type Target = typeof HardwareTarget.Type;
 type Start = typeof starts.$inferSelect;
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 const expiredWait = and(
   inArray(starts.state, ["queued", "waiting"]),
@@ -438,7 +437,12 @@ async function checkCapacity(
       ),
     );
   if (!clock) throw new DefinitionUnavailable();
-  const terms = planTerms(request.plan);
+  // Recheck aggregate headroom against the locked current plan. Keep the
+  // original physical allocation (including cache and image bytes) pinned.
+  const accountPlan = request.execution
+    ? (await lockAccountPlan(tx, request.ownerId)).plan
+    : request.plan;
+  const terms = planTerms(accountPlan);
   const grant = await lockGrant(
     tx,
     request.ownerId,
@@ -456,7 +460,8 @@ async function checkCapacity(
     resize && resize.milliCu > request.hardware.milliCu
       ? { ...request, hardware: resize }
       : request;
-  if (!accountFits(heldByOwner, largest)) return "account" as const;
+  if (!accountFits(heldByOwner, { ...largest, plan: accountPlan }))
+    return "account" as const;
   // Only new disks require additional usable capacity. A downgrade must
   // not prevent renewing a sibling's lease or remounting its retained data.
   const newAllocation =

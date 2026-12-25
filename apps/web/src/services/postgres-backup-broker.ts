@@ -5,7 +5,7 @@ import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Redacted from "effect/Redacted";
 import type { Client } from "pg";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq } from "@repo/database/drizzle-orm";
 import {
   PostgresBackups as backups,
@@ -36,7 +36,6 @@ import {
   type BackupAttachment,
 } from "./postgres-physical";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Inventory = Awaited<ReturnType<typeof inventory>>;
 export type Attachment = {
   source: Source;

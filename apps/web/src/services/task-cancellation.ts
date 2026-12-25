@@ -1,7 +1,7 @@
 import "server-only";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
@@ -21,7 +21,6 @@ import {
 const cancellation = Schema.Struct({
   runId: Schema.String.check(Schema.isUUID()),
 });
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 async function cancelRunning(tx: Tx, target: RunTarget) {
   const { ownerId, runId } = target;

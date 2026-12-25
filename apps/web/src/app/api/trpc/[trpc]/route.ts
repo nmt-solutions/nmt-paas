@@ -17,7 +17,7 @@ const handler = (req: Request) =>
     endpoint: "/api/trpc",
     req,
     router: appRouter,
-    createContext: async ({ info }) => {
+    createContext: async ({ info, resHeaders }) => {
       const context = await createTRPCContext();
       if (
         context.userInfo.user &&
@@ -29,7 +29,7 @@ const handler = (req: Request) =>
           message: "Public workload admission is closed.",
         });
       }
-      return context;
+      return { ...context, resHeaders };
     },
   });
 

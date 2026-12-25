@@ -1,7 +1,7 @@
 import "server-only";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import {
   and,
   eq,
@@ -153,8 +153,6 @@ const readEvidence = Effect.fn("readRenewalEvidence")(function* (
 });
 
 type Evidence = Effect.Success<ReturnType<typeof readEvidence>>;
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 // The owner lock serializes settlement with admission, fallback and Orders.
 // A replay can never overwrite a later purchase or extend a different month.

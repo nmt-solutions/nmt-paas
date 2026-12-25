@@ -1,3 +1,4 @@
+import { managementLimit } from "@/services/management-limit";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { consoleSession } from "@/services/console-session";
@@ -33,6 +34,8 @@ async function handle(request: Request, context: Context) {
       catch: () => new ArtifactError({ status: 503 }),
     });
     if (!session) return deny(401);
+    const refusal = yield* managementLimit(session.user.id);
+    if (refusal) return refusal;
     const target = {
       ...(yield* Schema.decodeUnknownEffect(ArtifactTarget)(params)),
       ownerId: session.user.id,

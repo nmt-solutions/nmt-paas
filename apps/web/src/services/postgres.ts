@@ -8,7 +8,7 @@ import { isIP, SocketAddress } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import review from "../config/postgresql.json";
 import { Client } from "pg";
-import { database } from "@repo/database";
+import { database, type Transaction as Tx } from "@repo/database";
 import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
@@ -75,7 +75,6 @@ export type DatabaseScope = typeof PostgresTarget.Type & {
   serviceId: string;
 };
 export type DatabaseEndpoint = Omit<DatabaseScope, "executionId" | "requestId">;
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 function denied() {
   return new SecretError({ status: 404 });

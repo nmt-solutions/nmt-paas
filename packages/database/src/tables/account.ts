@@ -23,6 +23,7 @@ export const UserAccounts = pgTable(
     plan: text().notNull(),
     // Exclusive end of verified cover. Grace never moves this boundary.
     planExpiresOn: date(),
+    managementWindow: jsonb().$type<number[]>().notNull().default([]),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (account) => [

@@ -144,17 +144,19 @@ test("a new owner brings a production project online with one shared allowance",
     const client = await postgres.client("private", password);
     try {
       const result = await client.query("SELECT id, crates FROM orders");
-      expect(result.rows).toEqual([{ id: 75, crates: 6 }]);
+      expect(result.rows).toHaveLength(1);
       return result.rows[0];
     } finally {
       await client.end();
     }
   }
 
-  // Only the test transfers the SQL snapshot to the synthetic backend.
-  // The release peer serves the selected root's index from the published image.
+  host.releases.orderBackend = {
+    serviceId: serviceId("backend"),
+    read: readOrder,
+  };
   host.releases.files = {
-    "orders/index": JSON.stringify(await readOrder()),
+    "orders/index": "fixture:orders",
     "shop/index": `<!doctype html>
       <meta charset="utf-8">
       <h1>Dispatch</h1>
@@ -226,8 +228,23 @@ test("a new owner brings a production project online with one shared allowance",
   try {
     await shop.goto(frontend);
     await expect(shop.getByText("Order 75 · 6 crates")).toBeVisible();
+    const backendExecution = () =>
+      [...host.workload.vms.values()].find(
+        (guest) => guest.serviceId === serviceId("backend"),
+      )?.executionId;
+    const originalExecution = backendExecution();
+    expect(originalExecution).toBeTruthy();
+    const writer = await postgres.client("private", password);
+    try {
+      await writer.query("UPDATE orders SET crates=9 WHERE id=75");
+    } finally {
+      await writer.end();
+    }
+    await shop.reload();
+    await expect(shop.getByText("Order 75 · 9 crates")).toBeVisible();
     const order = await (await shop.request.get(backend)).json();
-    expect(order).toEqual({ id: 75, crates: 6 });
+    expect(order).toEqual({ id: 75, crates: 9 });
+    expect(backendExecution()).toBe(originalExecution);
 
     await test.step("Submit the order to a TypeScript task and reopen the result", async () => {
       await refresh();
@@ -254,7 +271,7 @@ test("a new owner brings a production project online with one shared allowance",
       await runs.getByText("Result", { exact: true }).click();
       await expect(
         runs.getByRole("region", { name: "Task result" }),
-      ).toContainText("Order 75 needs 12 labels");
+      ).toContainText("Order 75 needs 18 labels");
       await click("Close dialog");
     });
 
@@ -266,7 +283,7 @@ test("a new owner brings a production project online with one shared allowance",
       expect((await shop.request.get(backend)).status()).toBe(503);
       await shop.reload();
       await expect(shop.getByText("Orders offline")).toBeVisible();
-      await readOrder();
+      expect(await readOrder()).toEqual({ id: 75, crates: 9 });
     });
   } finally {
     await shop.close();
@@ -393,7 +410,7 @@ test("a new owner brings a production project online with one shared allowance",
     await expect(dialog.getByText("PostgreSQL 18.6 running")).toBeVisible({
       timeout: 30_000,
     });
-    await readOrder();
+    expect(await readOrder()).toEqual({ id: 75, crates: 9 });
     await click("Stop database");
     await expect(dialog.getByText(/Database stopped/)).toBeVisible();
     expect(await postgres.denied("private", password)).toBe(true);

@@ -1,5 +1,5 @@
 import "server-only";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, desc, eq, ne, sql } from "@repo/database/drizzle-orm";
 import {
   PostgresBackups as backups,
@@ -13,7 +13,6 @@ import { backupPolicy } from "./postgres-backup-policy";
 import { historyPolicy, recoverableHistory } from "./postgres-history-policy";
 import { SecretError } from "./secret-custody";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type Backup = typeof backups.$inferSelect;
 export type Source = DatabaseScope & { volumeId: string };
 

@@ -1,3 +1,4 @@
+import { managementLimit } from "@/services/management-limit";
 import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
 import { auditIdentity } from "@/services/security-audit";
@@ -22,6 +23,8 @@ export function POST(request: Request) {
     if (!session.permissions?.includes("admin")) {
       return new NextResponse("Operator access required.", { status: 403 });
     }
+    const refusal = yield* managementLimit(session.user.id);
+    if (refusal) return refusal;
     const input = yield* identityRequest(() => request.json());
     const proof = yield* verifyAdministrator(session, input);
     yield* auditIdentity(session.user.id, "Administrator verified");

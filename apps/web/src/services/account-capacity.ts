@@ -1,5 +1,5 @@
 import "server-only";
-import type { database } from "@repo/database";
+import type { Transaction } from "@repo/database";
 import {
   and,
   eq,
@@ -25,8 +25,6 @@ import {
 } from "./hardware-profiles";
 import type { planTerms } from "./platform-catalog";
 import { effectivePlan } from "./renewal-grace";
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 export async function accountHardware(
   tx: Transaction,

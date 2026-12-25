@@ -1,5 +1,5 @@
 import "server-only";
-import type { database } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, desc, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   JobReleases,
@@ -7,7 +7,6 @@ import {
   ResourceStarts as starts,
 } from "@repo/database/schema";
 
-type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 type Service = typeof services.$inferSelect;
 
 // One backend slot per project. Keep the service ID in the declaration so

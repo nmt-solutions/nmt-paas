@@ -3,7 +3,7 @@ import { Resolver } from "node:dns/promises";
 import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { and, eq, isNull, inArray, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices as services,
@@ -45,8 +45,6 @@ export class DomainUnavailable extends Schema.TaggedError<DomainUnavailable>()(
   "DomainUnavailable",
   {},
 ) {}
-
-type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
 function ownedDomains<A>(
   ownerId: string,
@@ -154,7 +152,7 @@ export const serviceDomains = Effect.fn("serviceDomains")(function* (
   });
 });
 
-function policy() {
+export function domainPolicy() {
   return {
     ...settings,
     consoleHost: new URL(process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!).hostname,
@@ -163,7 +161,7 @@ function policy() {
 }
 
 function allowedDomain(value: string) {
-  return customDomain(value, policy());
+  return customDomain(value, domainPolicy());
 }
 
 export const checkDomainHTTPS = Effect.fn("checkDomainHTTPS")(function* (
@@ -178,7 +176,7 @@ export const checkDomainHTTPS = Effect.fn("checkDomainHTTPS")(function* (
     return yield* new ProjectUnavailable();
   }
   if (!settings.publicIngress.length) return "unconfigured" as const;
-  const ok = yield* probePlatformURL(entry.url, entry.domain, policy());
+  const ok = yield* probePlatformURL(entry.url, entry.domain, domainPolicy());
   const refreshed = yield* serviceDomains(ownerId, input);
   if (
     !refreshed.entries.some(
