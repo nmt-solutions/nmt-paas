@@ -21,6 +21,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { providers } from "./providers";
 import { domainRecords } from "./domain-records";
 import { ConsoleDatabase } from "./console-database";
+import { recoveryFixture } from "./recovery-fixture";
 import { taskRedis } from "../task-redis";
 import { razorpayFixture } from "./razorpay";
 import { artifactBucket } from "./artifact-store";
@@ -56,6 +57,9 @@ async function seed(db: PGlite) {
 }
 
 export interface ConsoleFixture {
+  management?: Awaited<ReturnType<typeof recoveryFixture>> & {
+    restore: (whileOffline: () => void) => Promise<string>;
+  };
   maas?: Awaited<ReturnType<typeof maasFixture>>;
   existingHosts: Awaited<ReturnType<typeof existingHostFixture>>[];
   registry?: Awaited<ReturnType<typeof ociServer>>;
@@ -83,6 +87,8 @@ export interface ConsoleFixture {
 type ConsoleWorker = {
   consoleApp: ConsoleFixture;
   integrations:
+    | "writerRecovery"
+    | "controlRecovery"
     | "postgres"
     | "postgresStorage"
     | "postgresIdle"
@@ -160,17 +166,22 @@ export const test = base.extend<object, ConsoleWorker>({
         journey === "existingHosts" ||
         journey === "hostFailure" ||
         journey === "maas";
-      const suite = bootstrap
-        ? "provisioning"
-        : journey === "nodeRecovery"
+      const suite =
+        journey === "writerRecovery"
           ? "postgres"
-          : journey === "placement"
+          : journey === "controlRecovery"
             ? "taskExecution"
-            : journey === "appPlan" || journey === "renewalGrace"
-              ? "resize"
-              : journey === "postgresPlan"
-                ? "postgresResize"
-                : journey;
+            : bootstrap
+              ? "provisioning"
+              : journey === "nodeRecovery"
+                ? "postgres"
+                : journey === "placement"
+                  ? "taskExecution"
+                  : journey === "appPlan" || journey === "renewalGrace"
+                    ? "resize"
+                    : journey === "postgresPlan"
+                      ? "postgresResize"
+                      : journey;
       // Apply tests have their own owner, registry and node clock.
       const upgrade =
         suite === "postgresUpgrade" || suite === "postgresUpgradeRecovery";
@@ -279,7 +290,9 @@ export const test = base.extend<object, ConsoleWorker>({
           );
         }
         const payments =
-          suite === "payments" || journey === "renewalGrace"
+          journey === "controlRecovery" ||
+          suite === "payments" ||
+          journey === "renewalGrace"
             ? await razorpayFixture()
             : undefined;
         if (payments) cleanup.defer(payments.close);
@@ -454,7 +467,13 @@ export const test = base.extend<object, ConsoleWorker>({
         });
         await postgres.start();
         cleanup.defer(() => postgres.stop());
-        const databaseURL = `postgres://postgres@${postgres.getServerConn()}/postgres`;
+        const management =
+          journey === "controlRecovery" || journey === "writerRecovery"
+            ? cleanup.use(await recoveryFixture(dir))
+            : undefined;
+        const databaseURL =
+          management?.url ??
+          `postgres://postgres@${postgres.getServerConn()}/postgres`;
         let custodyURL: string | undefined;
         let custody: PGlite | undefined;
         if (
@@ -584,6 +603,8 @@ export const test = base.extend<object, ConsoleWorker>({
           );
         }
         const serviceKey = randomBytes(32).toString("hex");
+        let disconnectBroker: (() => Promise<void>) | undefined;
+        let reconnect: (() => Promise<void>) | undefined;
         if (integrations === "release" || postgresSuite) {
           const connect = postgresSuite
             ? (directory: string, config: Record<string, string>) =>
@@ -604,20 +625,31 @@ export const test = base.extend<object, ConsoleWorker>({
                   upgrade,
                 )
             : host.releases.connect.bind(host.releases);
-          cleanup.defer(
-            await connect(dir, {
+          const connectBroker = () =>
+            connect(dir, {
               ...(postgresSuite && {
                 NODE_SIGNING_KEY: signingKey,
                 API_BASE_URL: `http://127.0.0.1:${address.port}`,
               }),
-              DEV_DATABASE_URL: databaseURL,
-              PROD_DATABASE_URL: databaseURL,
+              DEV_DATABASE_URL: management?.url ?? databaseURL,
+              PROD_DATABASE_URL: management?.url ?? databaseURL,
+              ...(management && {
+                CONTROL_AUTHORITY_DATABASE_URL: management.authority,
+              }),
               BASE_DOMAIN: "example.invalid",
               ENV_ENCRYPTION_KEY: encryptionKey,
               SERVICE_SECRET_KEY: serviceKey,
               SECRET_AUTHORITY_DATABASE_URL: custodyURL!,
-            }),
-          );
+            });
+          let disconnect = await connectBroker();
+          cleanup.defer(() => disconnect());
+          disconnectBroker = async () => {
+            await disconnect();
+            disconnect = async () => {};
+          };
+          reconnect = async () => {
+            disconnect = await connectBroker();
+          };
         }
         const webhookSecret = randomBytes(32).toString("hex");
         const serverOptions: import("node:child_process").ForkOptions = {
@@ -629,6 +661,9 @@ export const test = base.extend<object, ConsoleWorker>({
             : ["ignore", "ignore", "inherit", "ipc"],
           env: {
             NODE_ENV: "development",
+            ...(management && {
+              CONTROL_AUTHORITY_DATABASE_URL: management.authority,
+            }),
             ...payments?.env,
             ...(registry && { REGISTRY_CLEANUP_TOKEN: registry.cleanup }),
             ...mail?.env,
@@ -693,6 +728,7 @@ export const test = base.extend<object, ConsoleWorker>({
           maas?.checkLogs(server.stderr);
           return server;
         };
+        await management?.enroll(serverOptions.env!, host.workload.publicKey);
         let child = launch();
         const stop = async () => {
           if (!child.connected) return;
@@ -717,6 +753,21 @@ export const test = base.extend<object, ConsoleWorker>({
           await readFile(join(dir, "src/config/activation.json"), "utf8"),
         );
         await use({
+          management:
+            management &&
+            Object.assign(management, {
+              async restore(whileOffline: () => void) {
+                await stop();
+                if (host.postgres) await host.postgres.disconnectManagement();
+                else await disconnectBroker?.();
+                await management.recover(serverOptions.env!, whileOffline);
+                if (host.postgres)
+                  host.postgres.reconnectManagement(management.url);
+                else await reconnect?.();
+                child = launch();
+                return ready();
+              },
+            }),
           existingHosts,
           maas,
           artifacts,

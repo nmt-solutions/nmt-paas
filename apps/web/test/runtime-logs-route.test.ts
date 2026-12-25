@@ -121,6 +121,7 @@ before(async () => {
   const address = host.address();
   assert.ok(address && typeof address !== "string");
   Object.assign(process.env, {
+    WORKOS_COOKIE_PASSWORD: "fixture".repeat(8),
     NODE_SIGNING_KEY: signingKey,
     API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
     DEV_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
@@ -131,7 +132,10 @@ before(async () => {
   // SDK, both HTTP hops, Express handler and Dockerode are the production code.
   mockSession(() => "fixture-owner");
   class FixturePool {
-    async query() {
+    async query(query: { text: string }) {
+      // Keep the session lookup available when testing a failed ownership read.
+      if (query.text.includes('"ControlPlane"'))
+        return { rows: [{ epoch: null }] };
       if (!databaseAvailable) {
         throw new Error("Private driver diagnostic");
       }

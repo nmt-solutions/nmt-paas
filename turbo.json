@@ -65,7 +65,8 @@
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": ["CONTROL_AUTHORITY_DATABASE_URL"]
     },
     "web#dev": {
       "cache": false,
@@ -89,7 +90,23 @@
         "RELEASE_BROKER_SIGNING_KEY",
         "RELEASE_BROKER_URL",
         "SERVICE_SECRET_KEY",
-        "SECRET_AUTHORITY_DATABASE_URL"
+        "SECRET_AUTHORITY_DATABASE_URL",
+        "CONTROL_AUTHORITY_DATABASE_URL"
+      ]
+    },
+    "web#control-plane": {
+      "cache": false,
+      "passThroughEnv": [
+        "CONTROL_DATABASE_URL",
+        "CONTROL_AUTHORITY_DATABASE_URL",
+        "CONTROL_RECOVERY_KEY",
+        "ENV_ENCRYPTION_KEY",
+        "SERVICE_SECRET_KEY",
+        "RAZORPAY_KEY_ID",
+        "RAZORPAY_KEY_SECRET",
+        "DEV_DATABASE_URL",
+        "PROD_DATABASE_URL",
+        "BASE_DOMAIN"
       ]
     },
     "db-gen": {

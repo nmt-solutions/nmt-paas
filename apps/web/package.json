@@ -10,6 +10,7 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "next typegen && tsc --noEmit",
     "test:console": "playwright test test/console --workers=1 --output=.next/console-results",
+    "control-plane": "node --conditions=react-server --import tsx scripts/control-plane.ts",
     "test:postgres": "playwright test test/postgres --workers=1 --output=.next/postgres-results",
     "test:deployment-result": "tsx --tsconfig test/tsconfig.json --experimental-test-module-mocks --test test/deployment-result.test.mjs",
     "test:cleanup": "tsx --tsconfig test/tsconfig.json --experimental-test-module-mocks --test test/deployment-cleanup.test.mjs",

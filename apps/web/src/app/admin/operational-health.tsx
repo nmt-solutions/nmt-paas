@@ -7,6 +7,13 @@ import { useTRPC } from "@/trpc/client";
 import { ExecutionRecovery } from "./execution-recovery";
 
 const issues = {
+  payment: {
+    title: "Payment needs review",
+    guidance:
+      "Check the order against settlement records before taking another payment.",
+    href: "/account",
+    action: "Review billing",
+  },
   runtime: {
     title: "Runtime needs recovery",
     guidance: "Keep hardware reserved until the stop is confirmed.",
@@ -109,6 +116,15 @@ export function OperationalHealth() {
             Check again
           </Button>
         </div>
+        {health.data?.recoveryTime && (
+          <div className="space-y-1 border-t pt-3">
+            <h3 className="font-semibold">Management database restored</h3>
+            <p className="text-muted-foreground">
+              {health.data.recoveryTime.toLocaleString()}
+              {" \u00b7 "}Review held work and check nodes before resuming.
+            </p>
+          </div>
+        )}
         {health.isError ||
         recovery.isError ||
         (recovery.isSuccess && recovery.isStale) ? (

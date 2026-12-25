@@ -167,6 +167,7 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
     database
       .select({
         node: nodes,
+        quarantined: sql<boolean>`exists (select from "ControlNodeHolds" h where h."nodeId"=${nodes.id})`,
         checking: pending,
         current: fresh,
         reservations,
@@ -178,7 +179,14 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       .orderBy(nodes.name, nodes.id),
   );
   const result = [];
-  for (const { node, checking, current, reservations, retiring } of items) {
+  for (const {
+    node,
+    checking,
+    current,
+    reservations,
+    retiring,
+    quarantined,
+  } of items) {
     const { id, name, revision, challenge, action } = node;
     const item = {
       id,
@@ -191,9 +199,14 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       checkedAt: node.finishedAt,
       reservations,
       retiring,
+      quarantined,
     };
     if (node.revokedAt) {
       result.push({ ...item, status: "Revoked", capacity: null });
+      continue;
+    }
+    if (quarantined) {
+      result.push({ ...item, status: "Quarantined", capacity: null });
       continue;
     }
     if (node.drainingAt) {
@@ -249,6 +262,9 @@ export const manageNode = Effect.fn("manageNode")(function* (
     eq(nodes.id, id),
     eq(nodes.ownerId, ownerId),
     isNull(nodes.revokedAt),
+    action === "revoke"
+      ? undefined
+      : sql`not exists (select from "ControlNodeHolds" h where h."nodeId"=${nodes.id})`,
     sql`not exists (select 1 from ${retirements} where ${retirements.nodeId} = ${nodes.id})`,
   );
   // The identity never changes. Revocation wins even when a new check

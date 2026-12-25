@@ -1,4 +1,7 @@
 import "server-only";
+import { createHmac } from "node:crypto";
+import { database } from "@repo/database";
+import { sql } from "@repo/database/drizzle-orm";
 import { WorkOS } from "@workos-inc/node";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
 import * as DateTime from "effect/DateTime";
@@ -59,14 +62,31 @@ export function identityRequest<A>(request: () => Promise<A>) {
   );
 }
 
+// Even a still-active provider session and an unchanged sealing secret
+// cannot authorize a browser, CLI or step-up proof from a prior restore.
+export async function cookiePassword(purpose: "session" | "verification") {
+  const root = process.env.WORKOS_COOKIE_PASSWORD;
+  if (!root) throw new SignInFailed();
+  const {
+    rows: [binding],
+  } = await database.execute<{ epoch: string | null }>(
+    sql`select epoch from "ControlPlane"`,
+  );
+  if (!binding) throw new SignInFailed();
+  if (!binding.epoch) return root;
+  return createHmac("sha256", root)
+    .update("nmt/" + purpose + "/" + binding.epoch)
+    .digest("hex");
+}
+
 export const authenticate = Effect.fn("authenticate")(function* (
   sessionData: string,
 ): Effect.fn.Return<UserInfo, SignInFailed | MfaRequired> {
-  const result = yield* identityRequest(() =>
+  const result = yield* identityRequest(async () =>
     workos()
       .userManagement.loadSealedSession({
         sessionData,
-        cookiePassword: process.env.WORKOS_COOKIE_PASSWORD!,
+        cookiePassword: await cookiePassword("session"),
       })
       .authenticate(),
   );
