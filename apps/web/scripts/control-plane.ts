@@ -1,9 +1,13 @@
+import { interrupted } from "./console-input.mjs";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { recoverControlPlane } from "../src/services/control-plane-recovery";
 
 // Only the offline custodian runs this entry point. The console and workers
 // have read-only authority credentials and no recovery proof key.
-async function main() {
+class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
+
+const main = Effect.gen(function* () {
   const [action, epoch, nodeId, ...extra] = process.argv.slice(2);
   const authority = process.env.CONTROL_AUTHORITY_DATABASE_URL;
   const database = process.env.CONTROL_DATABASE_URL;
@@ -13,7 +17,7 @@ async function main() {
     !authority ||
     (!database && action !== "fence")
   )
-    throw new Error();
+    return yield* new Refused();
 
   if (action === "reconcile" && database) {
     // The shared billing module loads the application database configuration.
@@ -24,22 +28,23 @@ async function main() {
     process.env.BASE_DOMAIN = "recovery.invalid";
   }
 
-  const result = await Effect.runPromise(
-    recoverControlPlane(
-      { database: database ?? "", authority },
-      nodeId
-        ? { action, epoch, nodeId }
-        : epoch
-          ? { action, epoch }
-          : { action },
-    ),
+  const result = yield* recoverControlPlane(
+    { database: database ?? "", authority },
+    nodeId ? { action, epoch, nodeId } : epoch ? { action, epoch } : { action },
   );
   process.stdout.write(JSON.stringify(result) + "\n");
-}
-
-main().catch(() => {
-  console.error(
-    "Recovery step refused. Check the incident, target and independent custody.",
-  );
-  process.exitCode = 1;
+  return 0;
 });
+
+process.exitCode = await Effect.runPromise(
+  Effect.raceFirst(interrupted, main).pipe(
+    Effect.catchCause(() =>
+      Effect.sync(() => {
+        console.error(
+          "Recovery step refused. Check the incident, target and independent custody.",
+        );
+        return 1;
+      }),
+    ),
+  ),
+);

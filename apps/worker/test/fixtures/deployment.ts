@@ -14,15 +14,18 @@ export async function deploymentFixture({
   failCommand,
   source,
   failStart,
+  loseStartReply,
   failCreate,
   failPull = false,
   failCommit = false,
+  followLogs,
   failRemove = {},
   disappearOnRemove = [],
   beforeRemove,
   failInspect = {},
   pushOutput = () => ['{"status":"42: digest: sha256:1234 size: 123"}\n'],
 }: {
+  followLogs?: (response: import("node:http").ServerResponse) => void;
   failCommand?: string;
   source?: {
     rootDirectory: string;
@@ -34,6 +37,7 @@ export async function deploymentFixture({
     files?: Record<string, string>;
   };
   failStart?: string;
+  loseStartReply?: string;
   failCreate?: string;
   failPull?: boolean;
   failCommit?: boolean;
@@ -324,6 +328,10 @@ export async function deploymentFixture({
           }
         }
         container.State = "running";
+        if (id === loseStartReply) {
+          response.destroy();
+          return;
+        }
         return send(204);
       }
       if (match[2] === "json") {
@@ -342,6 +350,10 @@ export async function deploymentFixture({
         response.writeHead(200, {
           "Content-Type": "application/vnd.docker.raw-stream",
         });
+        if (followLogs) {
+          followLogs(response);
+          return;
+        }
         const config = configurations.get(id);
         const image = config ? images.get(config.Image!) : undefined;
         const output = image?.artifact;

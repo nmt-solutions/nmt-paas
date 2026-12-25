@@ -458,33 +458,31 @@ export const taskExchange = Effect.fn("taskExchange")(function* (
     (assignment !== undefined) !== (scope.action === "start")
   )
     return yield* Effect.fail(invalid);
-  const response = yield* Effect.tryPromise({
-    try: async (signal) =>
-      axios.request<Buffer>({
-        ...(await workloadPost(
-          "/node/tasks",
-          {
-            scope,
-            bootId,
-            credentialId,
-            ...(assignment !== undefined && {
-              assignment: Buffer.from(JSON.stringify(assignment)).toString(
-                "base64",
-              ),
-            }),
-          },
-          guest.publicKey,
-          signal,
-        )),
+  const response = yield* nodeCommand(async (signal) =>
+    axios.request<Buffer>({
+      ...(await workloadPost(
+        "/node/tasks",
+        {
+          scope,
+          bootId,
+          credentialId,
+          ...(assignment !== undefined && {
+            assignment: Buffer.from(JSON.stringify(assignment)).toString(
+              "base64",
+            ),
+          }),
+        },
+        guest.publicKey,
         signal,
-        responseType: "arraybuffer",
-        // Base64 assignment with a 4 MB input and 1 MB checkpoint.
-        maxBodyLength: 6900000,
-        // One credential, an optional output summary and the Pro result.
-        maxContentLength: 65 + 16 + 16000000,
-      }),
-    catch: () => invalid,
-  });
+      )),
+      signal,
+      responseType: "arraybuffer",
+      // Base64 assignment with a 4 MB input and 1 MB checkpoint.
+      maxBodyLength: 6900000,
+      // One credential, an optional output summary and the Pro result.
+      maxContentLength: 65 + 16 + 16000000,
+    }),
+  ).pipe(Effect.mapError(() => invalid));
   if (response.status === 204) return;
   if (response.status !== 200) return yield* Effect.fail(invalid);
   return yield* Effect.try(() =>

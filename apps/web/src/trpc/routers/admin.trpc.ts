@@ -169,7 +169,7 @@ export const adminRouter = createTRPCRouter({
         parseOptions: { onExcessProperty: "error" },
       }),
     )
-    .mutation(({ ctx, input }) =>
+    .mutation(({ ctx, input, signal }) =>
       Effect.runPromise(
         recoverExecution(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(
@@ -180,6 +180,7 @@ export const adminRouter = createTRPCRouter({
               }),
           ),
         ),
+        { signal },
       ),
     ),
   manageNode: adminProcedure

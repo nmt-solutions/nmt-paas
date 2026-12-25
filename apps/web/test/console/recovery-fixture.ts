@@ -72,6 +72,10 @@ export async function recoveryFixture(dir: string) {
         "scripts/control-plane.ts",
         join(dir, "scripts/control-plane.ts"),
       );
+      await cp(
+        "scripts/console-input.mjs",
+        join(dir, "scripts/console-input.mjs"),
+      );
       await command(env, "enroll");
     },
     snapshot: postgres.snapshot,

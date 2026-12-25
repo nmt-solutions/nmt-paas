@@ -1,3 +1,4 @@
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import { ownerConnection } from "@nmt/jobs/contract";
 import { createTRPCClient, httpLink, TRPCClientError } from "@trpc/client";
 import * as Console from "effect/Console";
@@ -6,7 +7,7 @@ import * as Schema from "effect/Schema";
 import superjson from "superjson";
 import type { AppRouter } from "../src/trpc/routers/_app";
 import { releaseErrors } from "../src/trpc/release-errors.mjs";
-import { readConsoleInput } from "./console-input.mjs";
+import { interrupted, readConsoleInput } from "./console-input.mjs";
 
 const uuid = Schema.String.check(Schema.isUUID());
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
@@ -98,10 +99,9 @@ const connect = Effect.fn("connect")(function* () {
   const unavailable = new ApplyError({
     message: "A console session is required on standard input.",
   });
-  const input = yield* Effect.tryPromise({
-    try: () => readConsoleInput(),
-    catch: () => unavailable,
-  });
+  const input = yield* readConsoleInput().pipe(
+    Effect.mapError(() => unavailable),
+  );
   const { origin, session } = yield* Schema.decodeUnknownEffect(connection, {
     onExcessProperty: "error",
   })(input).pipe(Effect.mapError(() => unavailable));
@@ -115,7 +115,9 @@ const connect = Effect.fn("connect")(function* () {
           fetch(url, {
             ...options,
             redirect: "error",
-            signal: AbortSignal.timeout(15000),
+            signal: options?.signal
+              ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
+              : AbortSignal.timeout(15000),
           }),
       }),
     ],
@@ -135,10 +137,10 @@ const apply = Effect.fn("apply")(function* (args: string[]) {
     );
   const client = yield* connect();
   const input = { projectId, serviceId, requestId };
-  const status = yield* Effect.tryPromise({
-    try: async () =>
+  const status = yield* joinedRequest({
+    try: async (signal) =>
       Schema.decodeUnknownSync(releaseStatus)(
-        await client.releaseStatus.query(input),
+        await client.releaseStatus.query(input, { signal }),
       ),
     catch: () =>
       new ApplyError({
@@ -191,15 +193,18 @@ const apply = Effect.fn("apply")(function* (args: string[]) {
       message:
         "Release unconfirmed. Check access and retry with the same request ID.",
     });
-  const reply = yield* Effect.tryPromise({
-    try: () =>
-      client.requestRelease.mutate({
-        ...input,
-        selection,
-        buildOnly: proposal.buildOnly,
-        decision,
-        review: proposal.review,
-      }),
+  const reply = yield* joinedRequest({
+    try: (signal) =>
+      client.requestRelease.mutate(
+        {
+          ...input,
+          selection,
+          buildOnly: proposal.buildOnly,
+          decision,
+          review: proposal.review,
+        },
+        { signal },
+      ),
     catch: (error) => {
       if (
         error instanceof TRPCClientError &&
@@ -236,7 +241,7 @@ const apply = Effect.fn("apply")(function* (args: string[]) {
 });
 
 process.exitCode = await Effect.runPromise(
-  apply(process.argv.slice(2)).pipe(
+  Effect.raceFirst(interrupted, apply(process.argv.slice(2))).pipe(
     Effect.catch((error) => Console.error(error.message).pipe(Effect.as(1))),
   ),
 );

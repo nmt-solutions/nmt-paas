@@ -1,4 +1,5 @@
 import "server-only";
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
@@ -326,7 +327,10 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
   if (file) {
     const content = yield* Effect.gen(function* () {
       const store = yield* ArtifactStore;
-      return yield* Effect.tryPromise(() => store.read(file));
+      return yield* joinedRequest({
+        try: (signal) => store.read(file, signal),
+        catch: () => new ProjectUnavailable(),
+      });
     }).pipe(
       Effect.provide(ArtifactStore.layer),
       Effect.mapError(() => new ProjectUnavailable()),

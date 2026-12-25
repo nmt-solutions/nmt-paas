@@ -1,3 +1,4 @@
+import { requestBytes } from "./request-body";
 import "server-only";
 import { createHash } from "node:crypto";
 import * as DateTime from "effect/DateTime";
@@ -131,38 +132,15 @@ const routing = Effect.fn("paymentEventRouting")(function* (
   };
 });
 
-async function readBytes(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new InvalidDelivery({ status: 400 });
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 256 * 1024) throw new InvalidDelivery({ status: 413 });
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks);
-  } finally {
-    await reader.cancel();
-  }
-}
-
 export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
   function* (request: Request) {
     const { checkout } = yield* billingPolicy();
     if (!checkout) return 503;
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     if (!secret) return 503;
-    const bytes = yield* Effect.tryPromise({
-      try: () => readBytes(request),
-      catch: (cause) =>
-        cause instanceof InvalidDelivery
-          ? cause
-          : new InvalidDelivery({ status: 400 }),
-    });
+    const bytes = yield* requestBytes(request, 256 * 1024).pipe(
+      Effect.mapError(({ status }) => new InvalidDelivery({ status })),
+    );
     if (!signedBy(bytes, request.headers.get("x-razorpay-signature"), secret)) {
       return 401;
     }
@@ -400,7 +378,7 @@ export const acceptPaymentEvent = Effect.fn("acceptPaymentEvent")(
         cause instanceof InvalidDelivery
           ? cause
           : new InvalidDelivery({ status: 503 }),
-    });
+    }).pipe(Effect.uninterruptible);
   },
   Effect.catch((error) => Effect.succeed(error.status)),
 );

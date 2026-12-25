@@ -131,3 +131,38 @@ test("tasks.trigger authenticates outside the payload and preserves a key after 
   };
   assert.deepEqual(requests, [input, input]);
 });
+
+test(
+  "interrupting a partial trigger receipt closes the request and retains the retry key",
+  { timeout: 2500 },
+  async (t) => {
+    const controller = new globalThis.AbortController();
+    const closed = Promise.withResolvers();
+    const server = createServer((request, response) => {
+      request.resume();
+      response.once("close", closed.resolve);
+      response.writeHead(202).write("{");
+      controller.abort();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    env.NMT_JOBS_URL = "http://127.0.0.1:" + server.address().port;
+    env.NMT_JOBS_TOKEN = "nmt_jobs_" + randomBytes(32).toString("base64url");
+    t.after(() => {
+      delete env.NMT_JOBS_URL;
+      delete env.NMT_JOBS_TOKEN;
+      server.closeAllConnections();
+      server.close();
+    });
+
+    const pending = jobs.tasks.trigger("greet", null, {
+      signal: controller.signal,
+      idempotencyKey: "lost-confirmation",
+    });
+    await assert.rejects(pending, {
+      idempotencyKey: "lost-confirmation",
+      message: /same idempotency key/,
+    });
+    await closed.promise;
+  },
+);

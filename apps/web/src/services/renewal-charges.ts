@@ -31,7 +31,10 @@ type Charge = typeof charges.$inferSelect;
 type Provider = Effect.Success<ReturnType<typeof razorpay>>;
 
 function store<A>(run: () => Promise<A>) {
-  return Effect.tryPromise({ try: run, catch: () => new PaymentUnavailable() });
+  return Effect.tryPromise({
+    try: run,
+    catch: () => new PaymentUnavailable(),
+  }).pipe(Effect.uninterruptible);
 }
 
 async function claimDue(checkout: CheckoutBinding) {

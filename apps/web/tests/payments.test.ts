@@ -1563,3 +1563,32 @@ test("a create response alone cannot establish authorization for a new subscript
   assert.equal((await item.billing()).renewal?.state, "review");
   assert.equal((await item.account()).includedCuHours, 1100);
 });
+
+test(
+  "a disconnected payment webhook releases an incomplete body without accepting it",
+  { timeout: 5000 },
+  async () => {
+    const { acceptPaymentEvent } =
+      await import("../src/services/payment-events");
+    const controller = new AbortController();
+    let released = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull() {
+        controller.abort();
+      },
+      cancel() {
+        released = true;
+      },
+    });
+    const init = {
+      method: "POST",
+      body,
+      signal: controller.signal,
+      duplex: "half",
+    };
+    const request = new Request("http://localhost/api/payments/webhook", init);
+    assert.equal(await run(acceptPaymentEvent(request)), 400);
+    assert.equal(released, true);
+    assert.equal(body.locked, false);
+  },
+);

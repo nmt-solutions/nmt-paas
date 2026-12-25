@@ -1,7 +1,7 @@
 import "server-only";
 import { Queue, Worker } from "bullmq";
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
@@ -13,6 +13,10 @@ import { DefinitionUnavailable } from "./project-definitions";
 import { catalog } from "./platform-catalog";
 import { tasksEnabled } from "./task-attempt";
 import { sweepSchedules } from "./task-schedules";
+
+function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
+  return joinedRequest({ try: run, catch: () => new DefinitionUnavailable() });
+}
 
 // Never couple a PostgreSQL transaction to a Redis connection. A crash before
 // or after addBulk has the same recovery path. Replacing the notification
@@ -124,34 +128,39 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
           return result.rows;
         }),
       catch: () => new DefinitionUnavailable(),
-    });
+    }).pipe(Effect.uninterruptible);
     if (!batch.length) return;
-    // Bound even the initial Redis handshake. Database expiry and recovery
-    // must keep progressing during an outage. Late adds carry stale IDs.
-    yield* Effect.tryPromise({
-      try: async (signal) => {
-        await queue.addBulk(
+    // The handshake can retry indefinitely. Only start a mutation once it
+    // succeeds, then join each bounded Redis command before releasing the queue.
+    const publish = Effect.gen(function* () {
+      yield* Effect.tryPromise({
+        try: () => queue.waitUntilReady(),
+        catch: () => new DefinitionUnavailable(),
+      });
+      yield* attempt(() =>
+        queue.addBulk(
           batch.map(({ id, runId }) => ({
             name: "dispatch",
             data: id,
             opts: { jobId: runId, removeOnComplete: true, removeOnFail: true },
           })),
-        );
-        // BullMQ ignores a duplicate job ID, including its new data. Refresh
-        // a backlogged job in place so it keeps its position with a usable ID.
-        // A worker that already took the old ID still has to pass the DB claim.
-        signal.throwIfAborted();
-        await Promise.all(
-          batch.map(async ({ runId, id }) => {
-            const job = await queue.getJob(runId);
-            if (!job || job.data === id) return;
-            signal.throwIfAborted();
-            await job.updateData(id);
+        ),
+      );
+      // BullMQ retains the first payload for an ID. Refresh backlogged jobs
+      // in place. Workers must still pass the current PostgreSQL claim.
+      yield* Effect.forEach(
+        batch,
+        ({ runId, id }) =>
+          Effect.gen(function* () {
+            const job = yield* attempt(() => queue.getJob(runId));
+            if (job && job.data !== id) {
+              yield* attempt(() => job.updateData(id));
+            }
           }),
-        );
-      },
-      catch: () => new DefinitionUnavailable(),
-    }).pipe(Effect.timeout("3 seconds"));
+        { concurrency: 10, discard: true },
+      );
+    });
+    yield* publish.pipe(Effect.timeout("3 seconds"));
   },
 );
 
@@ -161,15 +170,14 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
 export const collectExpiredResults = Effect.fn("collectExpiredResults")(
   function* () {
     const store = yield* ArtifactStore;
-    yield* Effect.tryPromise({
-      try: async () => {
-        // Lock before invalidating an abandoned write. A concurrent final
-        // lease check may still be committing the result and its receipt.
-        const pending = await database
-          .update(Artifacts)
-          .set({ state: "removing" })
-          .where(
-            sql`${Artifacts.id} in (
+    const pending = yield* attempt(async () => {
+      // Lock before invalidating an abandoned write. A concurrent final
+      // lease check may still be committing the result and its receipt.
+      return database
+        .update(Artifacts)
+        .set({ state: "removing" })
+        .where(
+          sql`${Artifacts.id} in (
             select a.id from "Artifacts" a
             where a."runId" is not null and (
               a.state='removing' or
@@ -186,25 +194,25 @@ export const collectExpiredResults = Effect.fn("collectExpiredResults")(
             )
             order by random() limit 10 for update skip locked
           )`,
-          )
-          .returning();
-        for (const file of pending) {
-          try {
-            await store.remove(file);
-            await database
+        )
+        .returning();
+    });
+    for (const file of pending) {
+      // An interrupted or uncertain delete keeps the exact manifest charged.
+      yield* attempt((signal) => store.remove(file, signal)).pipe(
+        Effect.andThen(() =>
+          attempt(async () =>
+            database
               .update(Artifacts)
               .set({ state: "removed" })
               .where(
                 and(eq(Artifacts.id, file.id), eq(Artifacts.state, file.state)),
-              );
-          } catch {
-            // Leave this exact manifest pending for the next sweep.
-            continue;
-          }
-        }
-      },
-      catch: () => new DefinitionUnavailable(),
-    });
+              ),
+          ),
+        ),
+        Effect.ignore,
+      );
+    }
   },
   Effect.provide(ArtifactStore.layer),
 );
@@ -255,6 +263,7 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
         connection: {
           ...connection,
           maxRetriesPerRequest: 1,
+          enableOfflineQueue: false,
           connectTimeout: 1000,
           commandTimeout: 1500,
         },
@@ -262,19 +271,28 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
     ),
     (queue) => Effect.promise(() => queue.close()),
   );
+  const shutdown = new AbortController();
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       new Worker(
         "task-runs",
         async (job) => {
           if (job.name === "dispatch") {
-            await Effect.runPromise(dispatchTask(job.data));
+            await Effect.runPromise(dispatchTask(job.data), {
+              signal: shutdown.signal,
+            });
           }
         },
         { connection, concurrency: 4 },
       ).on("error", unavailable),
     ),
-    (worker) => Effect.promise(() => worker.close()),
+    (worker) =>
+      Effect.promise(async () => {
+        // BullMQ waits for active processors. Interrupt host I/O first and
+        // leave any committed assignment to the generation-aware reconciler.
+        shutdown.abort();
+        await worker.close();
+      }),
   );
   while (true) {
     yield* publishTaskNotifications(queue).pipe(
@@ -283,17 +301,3 @@ export const taskWorker = Effect.fn("taskWorker")(function* () {
     yield* Effect.sleep("1 second");
   }
 }, Effect.scoped);
-
-const runtime = globalThis as typeof globalThis & {
-  taskWorkerStarted?: boolean;
-};
-export function startTaskWorker() {
-  if (!tasksEnabled || runtime.taskWorkerStarted) return;
-  runtime.taskWorkerStarted = true;
-  const worker = Effect.runFork(
-    taskWorker().pipe(Effect.catch(() => Effect.sync(unavailable))),
-  );
-  const stop = () => Effect.runFork(Fiber.interrupt(worker));
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-}

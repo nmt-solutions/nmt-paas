@@ -21,8 +21,30 @@ test("Account keeps balances visible through a billing outage and a lost quote r
 }) => {
   host.identity.id = "user_billing_recovery";
   await openConsole(page, origin);
-  await page.route("**/api/trpc/account.billing?*", (route) => route.abort(), {
-    times: 1,
+  // The account queries may share one tRPC batch. Fail just billing and
+  // preserve the real balances and notices returned alongside it.
+  const billingRead = (url: URL) =>
+    url.pathname.startsWith("/api/trpc/") &&
+    url.pathname.split("/").at(-1)!.split(",").includes("account.billing");
+  await page.route(billingRead, async (route) => {
+    const url = new URL(route.request().url());
+    const index = url.pathname
+      .split("/")
+      .at(-1)!
+      .split(",")
+      .indexOf("account.billing");
+    const response = await route.fetch();
+    const replies = await response.json();
+    replies[index] = {
+      error: {
+        json: {
+          message: "Billing unavailable",
+          code: -32603,
+          data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503 },
+        },
+      },
+    };
+    await route.fulfill({ response, json: replies });
   });
   await page.goto(origin + "/account");
   await page.getByText("Billing", { exact: true }).click();
@@ -31,6 +53,7 @@ test("Account keeps balances visible through a billing outage and a lost quote r
     .getByRole("region", { name: "Free plan" })
     .getByRole("alert");
   await expect(alert).toContainText("Quotes are unavailable");
+  await page.unroute(billingRead);
   await page
     .getByRole("button", { name: "Try again" })
     .click({ timeout: 5000 });

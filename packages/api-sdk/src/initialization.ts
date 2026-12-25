@@ -29,16 +29,19 @@ export const verifyTarget = Effect.fn("verifyTarget")(function* (
     HttpClientRequest.setHeaders(grant.headers),
     HttpClientRequest.bodyJsonUnsafe(scope),
   );
-  const result = yield* client.execute(request).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(HostReport)),
-    Effect.provideService(FetchHttpClient.RequestInit, {
-      redirect: "error",
-      cache: "no-store",
-    }),
-    Effect.timeout("12 seconds"),
-    Effect.mapError(() => new HostUnconfirmed()),
-  );
+  const result = yield* HttpClient.withScope(client)
+    .execute(request)
+    .pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(HostReport)),
+      Effect.provideService(FetchHttpClient.RequestInit, {
+        redirect: "error",
+        cache: "no-store",
+      }),
+      Effect.scoped,
+      Effect.timeout("12 seconds"),
+      Effect.mapError(() => new HostUnconfirmed()),
+    );
   if (result.targetId !== scope.targetId || result.hostId !== scope.hostId) {
     return yield* new HostUnconfirmed();
   }

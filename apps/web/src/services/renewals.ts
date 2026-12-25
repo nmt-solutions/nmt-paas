@@ -51,7 +51,7 @@ function store<A>(run: () => Promise<A>) {
       cause instanceof PaymentRejected || cause instanceof OfferChanged
         ? new PaymentRejected()
         : new PaymentUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 }
 
 async function currentPeriod(

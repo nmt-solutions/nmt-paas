@@ -197,3 +197,17 @@ test("owner commands do not follow redirects or mix backend and session credenti
   assert.equal(requests, 2);
   assert.equal(forwarded, false);
 });
+
+test("an interrupted owner cancellation sends no command or status request", async (t) => {
+  let requests = 0;
+  const connection = await consoleStub(t, (req, res) => {
+    requests++;
+    res.writeHead(500).end();
+  });
+  const client = ownerTasks(connection);
+  await assert.rejects(
+    client.cancel(randomUUID(), { signal: globalThis.AbortSignal.abort() }),
+    /confirm/i,
+  );
+  assert.equal(requests, 0);
+});

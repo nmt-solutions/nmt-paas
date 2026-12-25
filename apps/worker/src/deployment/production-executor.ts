@@ -1,4 +1,4 @@
-import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
+import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
 import { createDeploymentExecutor } from "./execute-deployment.js";
 import {
   getDeployment,
@@ -24,25 +24,29 @@ import env from "../env/vars.js";
 
 // One instance per process shares app coordination for execution and recovery.
 // Importing this adapter does not register a queue consumer.
-export const executeDeployment = createDeploymentExecutor({
-  hostedZones: [env.variables.BASE_DOMAIN.toLowerCase().replace(/\.$/, "")],
-  withAppLifecycleLock,
-  getDeployment,
-  getRecordedDeploymentCleanup,
-  updateDeployment,
-  saveDeploymentCleanup,
-  getPublication,
-  recordPublication,
-  updatePublication,
-  createDeploymentLogs,
-  getDocker,
-  getCleanupDocker: async () => getLocalDocker(),
-  createBuilderContainer,
-  executeCommand,
-  getCloneSource,
-  registerLegacyDiagnostics,
-  registry: {
-    username: env.variables.GITHUB_USER_NAME,
-    password: env.variables.GITHUB_PAT,
-  },
-});
+export const createProductionExecutor = () =>
+  createDeploymentExecutor({
+    hostedZones: [env.variables.BASE_DOMAIN.toLowerCase().replace(/\.$/, "")],
+    withAppLifecycle,
+    getDeployment,
+    getRecordedDeploymentCleanup,
+    updateDeployment,
+    saveDeploymentCleanup,
+    getPublication,
+    recordPublication,
+    updatePublication,
+    createDeploymentLogs,
+    getDocker,
+    getCleanupDocker: async () => getLocalDocker(),
+    createBuilderContainer,
+    executeCommand,
+    getCloneSource,
+    registerLegacyDiagnostics,
+    registry: {
+      username: env.variables.GITHUB_USER_NAME,
+      password: env.variables.GITHUB_PAT,
+    },
+  });
+
+// Direct callers can still reconcile a recorded operation without a consumer.
+export const executeDeployment = createProductionExecutor();

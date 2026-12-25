@@ -1,3 +1,4 @@
+import { JobsTransport } from "./transport.js";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -37,6 +38,7 @@ const request = Effect.fnUntraced(function* (
   action:
     | { method: "GET"; runId: string }
     | { method: "DELETE" | "POST"; body: string },
+  signal?: AbortSignal,
 ) {
   const { origin, session } = yield* Schema.decodeUnknownEffect(
     ownerConnection,
@@ -55,36 +57,28 @@ const request = Effect.fnUntraced(function* (
   const reading = action.method === "GET";
   const submitting = action.method === "POST";
   const unconfirmed = submitting ? retrySubmission : uncertain;
-  const response = yield* Effect.tryPromise({
-    try: () =>
-      fetch(reading ? url + "/" + action.runId : url, {
-        method: action.method,
-        body: reading ? undefined : action.body,
-        headers: {
-          Accept: "application/json",
-          ...(!reading && { "Content-Type": "application/json" }),
-          Origin: origin,
-          Cookie: "__Host-nmt-session=" + session,
-        },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-      }),
-    catch: unconfirmed,
-  });
+  const transport = yield* JobsTransport;
+  const response = yield* transport
+    .exchange(reading ? url + "/" + action.runId : url, {
+      method: action.method,
+      body: reading ? undefined : action.body,
+      headers: {
+        Accept: "application/json",
+        ...(!reading && { "Content-Type": "application/json" }),
+        Origin: origin,
+        Cookie: "__Host-nmt-session=" + session,
+      },
+      signal,
+    })
+    .pipe(Effect.mapError(unconfirmed));
   if (response.status !== (submitting ? 202 : 200)) {
-    const body = yield* Effect.tryPromise(() => response.json()).pipe(
-      Effect.orElseSucceed(() => null),
-    );
-    const refusal = taskRefusal(response.status, body);
+    const refusal = taskRefusal(response.status, response.body);
     return yield* new OwnerTaskError({
       ...(refusal ?? { message: unconfirmed().message }),
       status: response.status,
     });
   }
-  return yield* Effect.tryPromise({
-    try: () => response.json(),
-    catch: unconfirmed,
-  });
+  return response.body;
 });
 
 type Submission = Omit<typeof ownerSubmission.Type, "payload"> & {
@@ -94,6 +88,7 @@ type Submission = Omit<typeof ownerSubmission.Type, "payload"> & {
 const submit = Effect.fnUntraced(function* (
   connection: Connection,
   input: Submission,
+  signal?: AbortSignal,
 ) {
   const invalid = () =>
     new OwnerTaskError({
@@ -106,7 +101,7 @@ const submit = Effect.fnUntraced(function* (
     try: () => serialize(submission, Number.MAX_SAFE_INTEGER),
     catch: invalid,
   });
-  const result = yield* request(connection, { method: "POST", body });
+  const result = yield* request(connection, { method: "POST", body }, signal);
   return yield* Schema.decodeUnknownEffect(receipt)(result).pipe(
     Effect.mapError(retrySubmission),
   );
@@ -118,21 +113,26 @@ const inspect = Effect.fnUntraced(function* (
   connection: Connection,
   runId: string,
   cancel: boolean,
+  signal?: AbortSignal,
 ) {
   if (!Schema.is(runStatus.fields.id)(runId)) {
     return yield* new OwnerTaskError({ message: "Check the run ID." });
   }
   if (cancel) {
-    const result = yield* request(connection, {
-      method: "DELETE",
-      body: JSON.stringify({ runId }),
-    });
+    const result = yield* request(
+      connection,
+      {
+        method: "DELETE",
+        body: JSON.stringify({ runId }),
+      },
+      signal,
+    );
     if (!Schema.is(cancellation)(result) || result.id !== runId)
       return yield* uncertain();
   }
   // A cancellation receipt confirms the request, not the outcome. A result
   // can win the race or the guest might still be stopping.
-  const body = yield* request(connection, { method: "GET", runId });
+  const body = yield* request(connection, { method: "GET", runId }, signal);
   const run = yield* Schema.decodeUnknownEffect(runStatus)(body).pipe(
     Effect.mapError(uncertain),
   );
@@ -140,17 +140,37 @@ const inspect = Effect.fnUntraced(function* (
   return run;
 });
 
-export function ownerTasks(input: Connection) {
+type Options = { signal?: AbortSignal };
+
+export function ownerTaskPrograms(input: Connection) {
   const connection = { ...input };
   return {
-    submit(submission: Submission) {
-      return Effect.runPromise(submit(connection, submission));
+    submit(submission: Submission, options?: Options) {
+      return submit(connection, submission, options?.signal).pipe(
+        Effect.provide(JobsTransport.layer),
+      );
     },
-    status(runId: string) {
-      return Effect.runPromise(inspect(connection, runId, false));
+    status(runId: string, options?: Options) {
+      return inspect(connection, runId, false, options?.signal).pipe(
+        Effect.provide(JobsTransport.layer),
+      );
     },
-    cancel(runId: string) {
-      return Effect.runPromise(inspect(connection, runId, true));
+    cancel(runId: string, options?: Options) {
+      return inspect(connection, runId, true, options?.signal).pipe(
+        Effect.provide(JobsTransport.layer),
+      );
     },
+  };
+}
+
+export function ownerTasks(input: Connection) {
+  const client = ownerTaskPrograms(input);
+  return {
+    submit: (submission: Submission, options?: Options) =>
+      Effect.runPromise(client.submit(submission, options)),
+    status: (runId: string, options?: Options) =>
+      Effect.runPromise(client.status(runId, options)),
+    cancel: (runId: string, options?: Options) =>
+      Effect.runPromise(client.cancel(runId, options)),
   };
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
@@ -269,10 +270,10 @@ const stageResult = Effect.fn("stageResult")(function* (
   evidence: unknown,
 ) {
   const store = yield* ArtifactStore;
-  return yield* Effect.tryPromise({
-    try: async () => {
-      const data = Buffer.from(result);
-      const manifest = await database.transaction(async (tx) => {
+  const data = Buffer.from(result);
+  const manifest = yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
         const {
           execution,
           guard,
@@ -318,12 +319,14 @@ const stageResult = Effect.fn("stageResult")(function* (
           .returning();
         if (!file) throw new ProjectUnavailable();
         return file;
-      });
-      await store.publish(manifest, data);
-      return manifest;
-    },
+      }),
+    catch: resultFailure,
+  }).pipe(Effect.uninterruptible);
+  yield* joinedRequest({
+    try: (signal) => store.publish(manifest, data, signal),
     catch: resultFailure,
   });
+  return manifest;
 });
 
 // The guest is untrusted. Permit one small numeric summary, never a guest
@@ -456,66 +459,75 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
         if (!saved) throw new ProjectUnavailable();
       }),
     catch: resultFailure,
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
   guest: TaskGuest,
 ) {
-  const { command } = guest;
-  // Another replica may already have issued the only credential for
-  // this command. Losing that race must not revoke the winner.
-  const assignment =
-    command.action === "start"
-      ? yield* openTaskGuest(guest).pipe(
-          Effect.catch(() => interruptTask(command, "unassigned")),
-        )
-      : undefined;
-  if (command.action === "start" && !assignment) return;
-  const exchange = Effect.gen(function* () {
-    const [node] = yield* Effect.tryPromise(() =>
-      database
-        .select({ publicKey: nodes.publicKey })
-        .from(nodes)
-        .innerJoin(starts, eq(starts.nodeId, nodes.id))
-        .where(
-          and(
-            eq(nodes.id, command.nodeId),
-            eq(nodes.hostId, command.hostId),
-            eq(nodes.ownerId, command.operatorId),
-            eq(nodes.bundleDigest, command.bundleDigest),
-            isNull(nodes.revokedAt),
-            isNull(nodes.drainingAt),
-            // Another replica may have stopped this attempt since we
-            // prepared the assignment. Never send it to a later lease.
-            eq(starts.ownerId, command.ownerId),
-            eq(starts.requestId, command.requestId),
-            eq(starts.state, "recovery"),
-            sql`${nodes.enrolledAt} is not null and ${nodes.revision} >= ${starts.nodeRevision}
+  // Install the interrupt handler before restoring cancellation. A committed
+  // one-use credential must never be abandoned between claim and exchange.
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const { command } = guest;
+      // Another replica may already have issued the only credential for
+      // this command. Losing that race must not revoke the winner.
+      const assignment =
+        command.action === "start"
+          ? yield* openTaskGuest(guest).pipe(
+              Effect.catch(() => interruptTask(command, "unassigned")),
+            )
+          : undefined;
+      if (command.action === "start" && !assignment) return;
+      const exchange = Effect.gen(function* () {
+        const [node] = yield* Effect.tryPromise(() =>
+          database
+            .select({ publicKey: nodes.publicKey })
+            .from(nodes)
+            .innerJoin(starts, eq(starts.nodeId, nodes.id))
+            .where(
+              and(
+                eq(nodes.id, command.nodeId),
+                eq(nodes.hostId, command.hostId),
+                eq(nodes.ownerId, command.operatorId),
+                eq(nodes.bundleDigest, command.bundleDigest),
+                isNull(nodes.revokedAt),
+                isNull(nodes.drainingAt),
+                // Another replica may have stopped this attempt since we
+                // prepared the assignment. Never send it to a later lease.
+                eq(starts.ownerId, command.ownerId),
+                eq(starts.requestId, command.requestId),
+                eq(starts.state, "recovery"),
+                sql`${nodes.enrolledAt} is not null and ${nodes.revision} >= ${starts.nodeRevision}
               and ${starts.execution}->>'issuedNodeId' = ${nodes.id}::text
               and ${starts.execution}->>'taskGrant' = ${buildGrant(command)}
               and ${starts.execution}->>'bootId' = ${guest.bootId}
               and ${starts.execution}->>'credentialId' = ${guest.credentialId}
               and ${starts.execution}->>'taskVerifier' is not null
               and ${starts.execution}->>'taskOutcome' is null`,
+              ),
+            ),
+        );
+        if (!node) return yield* new ProjectUnavailable();
+        const output = yield* taskExchange(
+          { ...guest, publicKey: node.publicKey },
+          assignment,
+        );
+        if (output !== undefined) yield* submitTaskResult(guest, output);
+      });
+      // A missing assignment reply can mean the handler already ran. Withdraw
+      // this generation and let reconciliation stop it without sending it again.
+      yield* restore(exchange).pipe(
+        Effect.onInterrupt(() =>
+          interruptTask(command, "current").pipe(Effect.ignore),
+        ),
+        Effect.catch((error) =>
+          interruptTask(
+            command,
+            error instanceof SubmissionRejected ? "storage" : "current",
           ),
         ),
-    );
-    if (!node) return yield* new ProjectUnavailable();
-    const output = yield* taskExchange(
-      { ...guest, publicKey: node.publicKey },
-      assignment,
-    );
-    if (output !== undefined) yield* submitTaskResult(guest, output);
-  });
-  // A missing assignment reply can mean the handler already ran. Withdraw
-  // this generation and let reconciliation stop it without sending it again.
-  yield* exchange.pipe(
-    Effect.catch((error) =>
-      interruptTask(
-        command,
-        error instanceof SubmissionRejected ? "storage" : "current",
-      ),
-    ),
+      );
+    }),
   );
 });

@@ -1100,3 +1100,132 @@ test("a credential-removal failure prevents image commit and preserves the previ
     true,
   );
 });
+
+for (const headers of ["pending", "sent"]) {
+  test(
+    `closing an executor joins runtime logs with headers ${headers} without stopping the runtime`,
+    { timeout: 5000 },
+    async (t) => {
+      let onOpen!: () => void;
+      let onClose!: () => void;
+      const opened = new Promise<void>((resolve) => {
+        onOpen = resolve;
+      });
+      const closed = new Promise<void>((resolve) => {
+        onClose = resolve;
+      });
+      let expired = false;
+      const fixture = await deploymentFixture({
+        followLogs(response) {
+          if (headers === "sent") response.flushHeaders();
+          const fallback = setTimeout(() => {
+            expired = true;
+            response.end();
+          }, 1500);
+          response.once("close", () => {
+            clearTimeout(fallback);
+            onClose();
+          });
+          onOpen();
+        },
+      });
+      t.after(fixture.close);
+      const execute = createDeploymentExecutor(fixture.dependencies);
+      await execute({ userId, deploymentId });
+      await opened;
+      await execute.close();
+      await closed;
+      assert.equal(expired, false, "shutdown waited for the peer to close");
+      const runtime = await fixture.docker
+        .getContainer("deployment-42")
+        .inspect();
+      assert.ok(runtime.State.Running);
+      assert.equal(
+        (await fixture.database.getDeployment(deploymentId))?.status,
+        "success",
+      );
+    },
+  );
+}
+
+test("a lost start reply preserves the replacement and its image for adoption after restart", async (t) => {
+  const fixture = await deploymentFixture({ loseStartReply: "deployment-42" });
+  t.after(fixture.close);
+  const first = createDeploymentExecutor(fixture.dependencies);
+  await assert.rejects(first({ userId, deploymentId }), /start unconfirmed/i);
+  await first.close();
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "starting",
+  );
+  const replacement = await fixture.docker
+    .getContainer("deployment-42")
+    .inspect();
+  assert.ok(replacement.State.Running);
+  assert.ok(
+    (await fixture.docker.getContainer("previous").inspect()).State.Running,
+  );
+  const retry = createDeploymentExecutor(fixture.dependencies);
+  t.after(retry.close);
+  await retry({ userId, deploymentId });
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "success",
+  );
+  assert.equal(
+    (await fixture.docker.getContainer(replacement.Id).inspect()).Image,
+    replacement.Image,
+  );
+});
+
+test(
+  "closing during repository authorization joins builder compensation before restart",
+  { timeout: 5000 },
+  async (t) => {
+    const fixture = await deploymentFixture();
+    t.after(fixture.close);
+    let requested!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    const execute = createDeploymentExecutor({
+      ...fixture.dependencies,
+      getCloneSource: async (_user, _repository, signal) => {
+        requested();
+        await new Promise<void>((resolve) => {
+          const fallback = setTimeout(resolve, 1500);
+          signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(fallback);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        throw new Error("No repository reply");
+      },
+    });
+    const interrupted = assert.rejects(execute({ userId, deploymentId }));
+    await pending;
+    await execute.close();
+    const survivors = await fixture.docker.listContainers({ all: true });
+    await interrupted;
+    assert.deepEqual(survivors.map(({ Id }) => Id).sort(), [
+      "previous",
+      "unrelated",
+    ]);
+    assert.equal(
+      (await fixture.database.getDeployment(deploymentId))?.status,
+      "cloning",
+    );
+
+    const retry = createDeploymentExecutor(fixture.dependencies);
+    t.after(retry.close);
+    await retry({ userId, deploymentId });
+    assert.equal(
+      (await fixture.database.getDeployment(deploymentId))?.status,
+      "success",
+    );
+  },
+);

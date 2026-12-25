@@ -59,7 +59,12 @@ export const sendEmail = Effect.fn("sendEmail")(
       HttpClientRequest.bearerToken(key),
       HttpClientRequest.setHeader("Idempotency-Key", "notice/" + id),
       HttpClientRequest.bodyText(body, "application/json"),
-      HttpClient.execute,
+      (request) =>
+        HttpClient.HttpClient.pipe(
+          Effect.flatMap((client) =>
+            HttpClient.withScope(client).execute(request),
+          ),
+        ),
     );
     if ([400, 401, 403, 422].includes(response.status))
       return { status: "failed" } as const;
@@ -74,6 +79,7 @@ export const sendEmail = Effect.fn("sendEmail")(
     redirect: "error",
     cache: "no-store",
   }),
+  Effect.scoped,
   Effect.timeout("5 seconds"),
   Effect.catch(() => Effect.succeed({ status: "unknown" } as const)),
 );

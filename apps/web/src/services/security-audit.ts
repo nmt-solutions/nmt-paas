@@ -137,26 +137,14 @@ export const pruneSecurityAudit = Effect.fn("pruneSecurityAudit")(function* () {
   return result.rows[0]!.removed;
 });
 
-const maintenance = globalThis as typeof globalThis & {
-  auditCleanupStarted?: boolean;
-};
-
-export function startAuditCleanup() {
-  if (maintenance.auditCleanupStarted) return;
-  maintenance.auditCleanupStarted = true;
-
-  async function clean() {
-    const removed = await Effect.runPromise(
-      pruneSecurityAudit().pipe(
-        Effect.catch(() =>
-          Effect.as(
-            Effect.logWarning("Audit cleanup unavailable. Retrying."),
-            0,
-          ),
-        ),
+export const auditCleanup = Effect.gen(function* () {
+  while (true) {
+    const removed = yield* pruneSecurityAudit().pipe(
+      Effect.uninterruptible,
+      Effect.catch(() =>
+        Effect.as(Effect.logWarning("Audit cleanup unavailable. Retrying."), 0),
       ),
     );
-    setTimeout(() => void clean(), removed >= 250 ? 1000 : 60000).unref();
+    yield* Effect.sleep(removed >= 250 ? "1 second" : "1 minute");
   }
-  void clean();
-}
+});

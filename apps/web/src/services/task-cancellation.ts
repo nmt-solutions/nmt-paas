@@ -140,5 +140,5 @@ export const cancelTask = Effect.fn("cancelTask")(function* (
       new PinUnavailable({
         reason: cause instanceof ProjectUnavailable ? "scope" : "storage",
       }),
-  });
+  }).pipe(Effect.uninterruptible);
 });

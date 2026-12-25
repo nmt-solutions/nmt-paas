@@ -1,5 +1,5 @@
 import type Docker from "dockerode";
-import { PassThrough } from "node:stream";
+import { addAbortSignal, PassThrough, type Readable } from "node:stream";
 import {
   DiagnosticOutput,
   safeDiagnosticError,
@@ -51,23 +51,19 @@ export const createDockerCommandAdapter = ({
   ): Promise<Docker.Container> {
     const { deploymentId } = scope;
     try {
-      // Create container from base image
-
       const docker = await getDocker();
-
-      await new Promise((resolve, reject) => {
-        docker.pull(
-          "node:22-alpine",
-          (err: object, stream: NodeJS.ReadableStream) => {
-            if (err) return reject(err);
-
-            docker.modem.followProgress(stream, (err) =>
-              err ? reject(err) : resolve(undefined),
-            );
-          },
-        );
+      const stream = await docker.pull("node:22-alpine", {
+        abortSignal: scope.signal,
+      });
+      if (scope.signal) addAbortSignal(scope.signal, stream as Readable);
+      await new Promise<void>((resolve, reject) => {
+        docker.modem.followProgress(stream, (error) => {
+          if (error) reject(error);
+          else resolve();
+        });
       });
 
+      scope.signal?.throwIfAborted();
       const container = await docker.createContainer({
         Image: "node:22-alpine",
         Cmd: ["tail", "-f", "/dev/null"],
@@ -82,7 +78,7 @@ export const createDockerCommandAdapter = ({
 
       onAcquired(container);
 
-      await container.start();
+      await container.start({ abortSignal: scope.signal });
 
       await executeCommand(
         container,
@@ -107,7 +103,9 @@ export const createDockerCommandAdapter = ({
     authorization?: () => Buffer,
   ) {
     try {
+      scope.signal?.throwIfAborted();
       const exec = await container.exec({
+        abortSignal: scope.signal,
         Cmd: command,
         AttachStdout: true,
         AttachStderr: true,
@@ -117,11 +115,13 @@ export const createDockerCommandAdapter = ({
       });
 
       const stream = await exec.start({
+        abortSignal: scope.signal,
         hijack: true,
         stdin: Boolean(authorization),
         Tty: !authorization,
       });
 
+      if (scope.signal) addAbortSignal(scope.signal, stream);
       let messages = stream;
       if (authorization) {
         // Non-TTY exec streams have Docker frame headers. Strip them before
@@ -164,11 +164,17 @@ export const createDockerCommandAdapter = ({
           ownerId: userId,
         });
       };
-      for await (const chunk of messages) {
-        await saveOutput(output.write(Buffer.from(chunk)).replace(/\0/g, ""));
+      try {
+        for await (const chunk of messages) {
+          await saveOutput(output.write(Buffer.from(chunk)).replace(/\0/g, ""));
+        }
+        await saveOutput(output.end().replace(/\0/g, ""));
+      } finally {
+        messages.destroy();
+        stream.destroy();
       }
-      await saveOutput(output.end().replace(/\0/g, ""));
 
+      scope.signal?.throwIfAborted();
       const result = await exec.inspect();
 
       if (result.ExitCode !== 0) {

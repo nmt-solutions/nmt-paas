@@ -1,3 +1,4 @@
+import { requestBytes } from "@/services/request-body";
 import * as Effect from "effect/Effect";
 import { consoleSession } from "@/services/console-session";
 import { confirmCheckout, PaymentRejected } from "@/services/payments";
@@ -6,10 +7,17 @@ export async function POST(request: Request) {
   const session = await consoleSession();
   if (!session) return new Response(null, { status: 401 });
   const status = await Effect.runPromise(
-    Effect.tryPromise({
-      try: () => request.json() as Promise<unknown>,
-      catch: () => new PaymentRejected(),
-    }).pipe(
+    requestBytes(request, 65536).pipe(
+      Effect.mapError(() => new PaymentRejected()),
+      Effect.flatMap((bytes) =>
+        Effect.try({
+          try: () =>
+            JSON.parse(
+              new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+            ) as unknown,
+          catch: () => new PaymentRejected(),
+        }),
+      ),
       Effect.flatMap((input) => confirmCheckout(session.user.id, input)),
       Effect.as(204),
       Effect.catch((error) =>

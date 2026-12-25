@@ -74,7 +74,7 @@ const decodeBranch = Schema.decodeUnknownEffect(
   Schema.Struct({ name: branchName, commit: Schema.Struct({ sha: commitId }) }),
 );
 
-const readSource = Effect.fn("readSource")(
+export const readSource = Effect.fn("readSource")(
   function* (userId: string, input: SourceInput) {
     // Keep the provider lazy for project and worker callers without GitHub configuration.
     const { Github } = yield* Effect.tryPromise(() => import("./github"));
@@ -126,7 +126,7 @@ const readSource = Effect.fn("readSource")(
   Effect.mapError(() => new SourceUnavailable()),
 );
 
-// The release coordinators still accept a Promise-returning resolver.
+// Compatibility for direct JavaScript callers. Release workers use readSource.
 export function resolveSource(userId: string, input: SourceInput) {
   return Effect.runPromise(readSource(userId, input));
 }

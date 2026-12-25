@@ -1,3 +1,4 @@
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { request } from "node:https";
@@ -174,7 +175,10 @@ function exchange<A>(
       message.on("error", reject);
       message.end(form?.toString());
     });
-  return Effect.tryPromise(receive).pipe(
+  return joinedRequest({
+    try: receive,
+    catch: () => new InventoryUnavailable(),
+  }).pipe(
     Effect.timeout("4 seconds"),
     Effect.flatMap(
       Schema.decodeUnknownEffect(

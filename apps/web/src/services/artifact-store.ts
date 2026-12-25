@@ -6,14 +6,39 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import review from "../config/artifacts.json";
-import { privateArtifacts, StorageFailure } from "./artifact-objects";
+import {
+  privateArtifacts,
+  StorageFailure,
+  type Manifest,
+} from "./artifact-objects";
 
 export const artifactsEnabled =
   review.enabled && review.passed.some((gate: string) => gate === "P10");
 
+// A task can be interrupted before the shared store scope closes. Tie all
+// requests in its multipart transfer or verification to that same cancellation.
+function scopedStore(
+  settings: Parameters<typeof privateArtifacts>[0],
+  lifetime: AbortSignal,
+) {
+  const client = privateArtifacts(settings, lifetime);
+  const forRequest = (signal?: AbortSignal) =>
+    signal
+      ? privateArtifacts(settings, AbortSignal.any([lifetime, signal]))
+      : client;
+  return {
+    read: (file: Manifest, signal?: AbortSignal) =>
+      forRequest(signal).read(file),
+    publish: (file: Manifest, data: Buffer, signal?: AbortSignal) =>
+      forRequest(signal).publish(file, data),
+    remove: (file: Manifest, signal?: AbortSignal) =>
+      forRequest(signal).remove(file),
+  };
+}
+
 export class ArtifactStore extends Context.Service<
   ArtifactStore,
-  ReturnType<typeof privateArtifacts>
+  ReturnType<typeof scopedStore>
 >()("web/artifacts/ArtifactStore") {
   static readonly layer = Layer.effect(
     ArtifactStore,
@@ -51,7 +76,7 @@ export class ArtifactStore extends Context.Service<
       );
       return yield* Effect.try({
         try: () =>
-          privateArtifacts(
+          scopedStore(
             {
               endpoint: connection.endpoint,
               bucket: review.bucket,

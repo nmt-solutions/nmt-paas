@@ -311,7 +311,7 @@ export const submitTask = Effect.fn("submitTask")(function* (
         return accept(tx, ownerId, input, { kind: "console" });
       }),
     catch: failure,
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 // Only the private broker supplies this authenticated guest. A run ID
@@ -358,7 +358,7 @@ export const submitChildTask = Effect.fn("submitChildTask")(function* (
         return receipt;
       }),
     catch: failure,
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 export const triggerTask = Effect.fn("triggerTask")(function* (
@@ -378,5 +378,5 @@ export const triggerTask = Effect.fn("triggerTask")(function* (
         );
       }),
     catch: failure,
-  });
+  }).pipe(Effect.uninterruptible);
 });

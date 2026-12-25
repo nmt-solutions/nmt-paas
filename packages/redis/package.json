@@ -4,6 +4,10 @@
   "description": "",
   "main": "index.js",
   "exports": {
+    "./connection": {
+      "types": "./dist/connection.d.ts",
+      "default": "./dist/connection.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",

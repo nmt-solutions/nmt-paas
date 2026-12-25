@@ -1,18 +1,22 @@
-import { redis } from "@repo/redis";
-import "./workers/deployment.worker.js";
-import { safeDiagnosticError } from "./services/diagnostics.js";
+import * as Effect from "effect/Effect";
+import { database } from "@repo/database";
+import { shutdown } from "./shutdown.js";
+import { serveDeployments } from "./workers/deployment.worker.js";
 
-const bootstrap = async () => {
-  redis
-    .ping()
-    .then(async (res) => {
-      console.log(res);
+const serve = Effect.gen(function* () {
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => database.$client.end()),
+  );
+  yield* serveDeployments;
+});
 
-      console.log("Deployment worker started");
-    })
-    .catch((err) => {
-      console.error(safeDiagnosticError(err));
-    });
-};
-
-bootstrap();
+await Effect.runPromise(
+  Effect.raceFirst(shutdown, Effect.scoped(serve)).pipe(
+    Effect.catch(() =>
+      Effect.sync(() => {
+        console.error("Deployment worker unavailable.");
+        process.exitCode = 1;
+      }),
+    ),
+  ),
+);
