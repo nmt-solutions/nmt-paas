@@ -703,6 +703,11 @@ export function ReleaseSettings({
                 </ol>
               </details>
             )}
+            {data.buildLogExpired && (
+              <p className="text-xs text-muted-foreground">
+                Build log expired.
+              </p>
+            )}
             {!!data.log.length && (
               <details className="min-w-0">
                 <summary className="cursor-pointer font-medium">

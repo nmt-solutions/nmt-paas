@@ -13,6 +13,7 @@ import {
   TaskRunOutbox as outbox,
   type TaskSchedules,
 } from "@repo/database/schema";
+import { retainedObjectBytes } from "@repo/database/access-layer/object-storage";
 import { queueUsage } from "./account-capacity";
 import { catalog, planTerms } from "./platform-catalog";
 import { inputExpired } from "./job-releases";
@@ -101,30 +102,18 @@ export async function checkTaskStorage(
   bytes: number,
   limit: number,
 ) {
-  const usage = await tx.execute<{ available: boolean }>(sql`
-    WITH retained AS (
-      SELECT coalesce(release #> '{provenance,receipt}', execution->'publication',
-        release #> '{provenance,upload}') AS content
-      FROM "ResourceStarts"
-      WHERE "ownerId"=${ownerId} AND workload='build'
-        AND release #>> '{imageCleanup,state}' IS DISTINCT FROM 'removed'
-    ), images AS (
-      SELECT max((content->>'bytes')::bigint) AS bytes
-      FROM retained WHERE content IS NOT NULL GROUP BY content->>'image'
-    )
-    SELECT coalesce((SELECT sum(bytes) FROM images),0)
-      + coalesce((SELECT sum("payloadBytes") FROM "TaskRuns"
-          WHERE "ownerId"=${ownerId} AND payload IS NOT NULL),0)
-      + coalesce((SELECT sum(octet_length(payload)) FROM "TaskSchedules" WHERE "ownerId"=${ownerId}),0)
-      + coalesce((SELECT sum(octet_length(result)) FROM "TaskResults" WHERE "ownerId"=${ownerId}),0)
-      + coalesce((SELECT sum(octet_length(progress)) FROM "TaskCheckpoints" WHERE "ownerId"=${ownerId}),0)
-      + coalesce((SELECT sum(bytes) FROM "Artifacts" WHERE "ownerId"=${ownerId}
-          AND state NOT IN ('failed','removed')
-          AND (state <> 'reserved' OR "expiresAt" > clock_timestamp())),0)
-      + ${bytes}::bigint <= ${limit}::bigint AS available
-  `);
-  if (!usage.rows[0]?.available)
+  if (!(await fitsTaskStorage(tx, ownerId, bytes, limit)))
     throw new SubmissionRejected({ reason: "objects" });
+}
+
+export async function fitsTaskStorage(
+  tx: Tx,
+  ownerId: string,
+  bytes: number,
+  limit: number,
+) {
+  const used = await retainedObjectBytes(tx, ownerId);
+  return used + BigInt(bytes) <= BigInt(limit);
 }
 
 type Child = {

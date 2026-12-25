@@ -108,6 +108,21 @@ test("an owner builds a selected production commit and serves only its published
   const result = await page.request.get(host.releases.url);
   expect(await result.text()).toBe("Store at aaaaaaaa");
 
+  // A long-running service retains its log independently of the build
+  // that supplied its image. Only that finished execution has aged out.
+  await db.exec(`
+    UPDATE "ResourceStarts" SET "createdAt"=now()-interval '8 days'
+      WHERE workload='frontend' AND "ownerId"='user_capacity';
+    UPDATE "ResourceStarts" SET execution=jsonb_set(execution,'{confirmedAt}',
+      to_jsonb((extract(epoch from now()-interval '8 days')*1000)::bigint))
+      WHERE workload='build' AND "ownerId"='user_capacity' AND state='released'
+  `);
+  await page.reload();
+  await button("Release Store").click();
+  await expect(dialog.getByText("Service log", { exact: true })).toBeVisible();
+  await expect(dialog).toContainText("Build log expired.");
+  await expect(dialog).not.toContainText("Rootless BuildKit");
+
   await button("Close dialog").click();
   await button("Source for Store").click();
   await dialog.getByLabel("Use default branch").uncheck();

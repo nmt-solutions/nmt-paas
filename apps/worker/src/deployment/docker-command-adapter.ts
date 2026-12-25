@@ -157,7 +157,6 @@ export const createDockerCommandAdapter = ({
       const output = new DiagnosticOutput();
       const saveOutput = async (message: string) => {
         if (!message) return;
-        console.log(message);
         await createDeploymentLogs({
           deploymentId,
           message,

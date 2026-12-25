@@ -1639,6 +1639,29 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   const node = await machine(t);
   const { ownerId, input, releaseId } = await published();
   const run = await Effect.runPromise(submitTask(ownerId, input));
+  // Advance only the first execution's log clock. Its checkpoint and input
+  // must survive both the sweep and an independent compatibility hold.
+  await db.query(`
+    CREATE FUNCTION "ageAttempt"() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW."runId" = '${run.id}' AND NEW.number = 1 THEN
+        IF TG_OP = 'INSERT' THEN
+          NEW."startedAt" := now() - interval '8 days';
+        ELSE
+          NEW."finishedAt" := now() - interval '7 days';
+        END IF;
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER "ageAttempt" BEFORE INSERT OR UPDATE ON "TaskAttempts"
+      FOR EACH ROW EXECUTE FUNCTION "ageAttempt"()
+  `);
+  t.after(async () => {
+    await db.query(
+      'DROP TRIGGER "ageAttempt" ON "TaskAttempts"; DROP FUNCTION "ageAttempt"()',
+    );
+  });
   const { database } = await import("@repo/database");
   const { recentTaskRuns } = await import("../src/services/job-releases");
   const { dispatchTask, reconcileExecutions } =
@@ -1671,7 +1694,13 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   const ticket = node.tickets[0]!;
   const report = (body: string, scope = first) =>
     Effect.runPromise(submitTaskResult(scope, ticket.token + "\n" + body));
-  const wait = 'wait:1:{"page":2}';
+  const wait = 'log:128:0:wait:1:{"page":2}';
+  const { inspectTaskRun } = await import("../src/services/task-result");
+  const log = async () =>
+    (await Effect.runPromise(inspectTaskRun(ownerId, run.id))).log.map(
+      (entry) => entry.message,
+    );
+  assert.ok((await log()).includes("Attempt 1 started"));
   await assert.rejects(report(wait, { ...first, bootId: crypto.randomUUID() }));
   await assert.rejects(
     report(wait, {
@@ -1709,6 +1738,12 @@ test("a signed stop releases a durable wait once and the pinned guest resumes af
   await reconcile();
   const waiting = await status();
   assert.equal(waiting.status, "waiting");
+  assert.ok(
+    !(await log()).some(
+      (message) =>
+        message.startsWith("Attempt 1") || message.includes("128 bytes"),
+    ),
+  );
   assert.equal(waiting.attempts[0]?.decision, "resume");
   assert.equal(await readCheckpoint(), '{"page":2}');
   await assert.rejects(readCheckpoint("foreign-owner"));
@@ -2402,6 +2437,14 @@ test("expired terminal data is collected without losing the accepted key or code
     [run.id],
   );
   assert.deepEqual(remaining.rows, [{ payload: null, result: null }]);
+  await assert.rejects(
+    db.query(
+      `INSERT INTO "TaskResults" ("ownerId","runId","executionId",generation,result)
+       VALUES ($1,$2,gen_random_uuid(),1,'99')`,
+      [ownerId, run.id],
+    ),
+    /terminal/,
+  );
   assert.deepEqual(await Effect.runPromise(submitTask(ownerId, input)), {
     ...run,
     state: "terminal",
@@ -2441,6 +2484,36 @@ test("a changed source binding revokes active authority before the next task exc
     [run.id],
   );
   assert.deepEqual(stopped.rows, [{ state: "terminal", result: null }]);
+});
+
+test("an attempt that cannot store its result explains the interruption without replaying", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published(undefined, 256000, undefined, 9);
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  await leaveTaskStorage(ownerId, 15);
+  node.output = "42";
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { inspectTaskRun } = await import("../src/services/task-result");
+  const notification = (await redis.queue.getJob(run.id))!.data;
+  await Effect.runPromise(dispatchTask(notification));
+  await delay(2200);
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions());
+  const detail = await Effect.runPromise(inspectTaskRun(ownerId, run.id));
+  assert.ok(
+    detail.log.some(
+      (entry) => entry.message === "Task data not saved · Storage full",
+    ),
+  );
+  assert.equal(
+    (await Effect.runPromise(submitTask(ownerId, input))).id,
+    run.id,
+  );
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 1);
 });
 
 test("a short attempt collects a handler failure before the regular heartbeat", async (t) => {

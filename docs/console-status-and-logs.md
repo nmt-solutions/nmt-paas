@@ -66,7 +66,7 @@ closes sockets and the database, and removes the temporary directory.
   A slow consumer that exhausts the queue must reconnect. Reconnect selects
   the current runtime and leaves persisted history intact.
 
-This read-only journey leaves public workload admission and unverified
-integrations disabled. It makes no changes to capacity, metering, plan limits,
-log retention or activation gates. The fixtures do not exercise live WorkOS,
-Docker or customer infrastructure.
+[Deployment history](task-data-retention.md) shows when output was
+truncated or expired. Expiry clears an open history at its next refresh.
+The fixtures leave public workload admission disabled and do not exercise
+live WorkOS, Docker or customer infrastructure.

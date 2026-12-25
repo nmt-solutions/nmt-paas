@@ -34,7 +34,11 @@ import {
 } from "./task-attempt";
 import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
 import { guestProgress, saveCheckpoint } from "./task-checkpoints";
-import { checkTaskStorage } from "./task-submission";
+import {
+  checkTaskStorage,
+  fitsTaskStorage,
+  SubmissionRejected,
+} from "./task-submission";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 export type TaskGuest = {
@@ -148,6 +152,8 @@ export async function authorizeTaskGuest(
     pin,
     run,
     attempt,
+    logRate: terms.maxLogBytesPerSecondPerExecution,
+    logBytes: terms.maxLogBytesPerExecution,
     maxCheckpointBytes: Math.min(
       pin.maxCheckpointBytes,
       terms.maxCheckpointBytes,
@@ -169,6 +175,8 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
           guard,
           run,
           pin,
+          logRate,
+          logBytes,
           maxResultBytes,
           maxCheckpointBytes,
         } = await authorizeTaskGuest(tx, guest, evidence);
@@ -207,6 +215,8 @@ export const openTaskGuest = Effect.fn("openTaskGuest")(function* (
           id,
           module,
           exportName,
+          logRate,
+          logBytes,
           maxResultBytes,
           ...context,
           payload: JSON.parse(run.payload!) as unknown,
@@ -238,17 +248,25 @@ async function authorizeOutput(
   return authority;
 }
 
+// Only expose a local quota decision. Object store and guest diagnostics
+// must never reach the run history.
+function resultFailure(error: unknown) {
+  if (error instanceof SubmissionRejected && error.reason === "objects")
+    return error;
+  return new ProjectUnavailable();
+}
+
 // Keep the upload outside the execution transaction. The second authorization
 // fences cancellation, new leases, stale deliveries and billing changes.
 const stageResult = Effect.fn("stageResult")(function* (
   guest: TaskGuest,
   output: string,
+  result: string,
   evidence: unknown,
 ) {
   const store = yield* ArtifactStore;
   return yield* Effect.tryPromise({
     try: async () => {
-      const result = output.slice(65);
       const data = Buffer.from(result);
       const manifest = await database.transaction(async (tx) => {
         const {
@@ -300,9 +318,13 @@ const stageResult = Effect.fn("stageResult")(function* (
       await store.publish(manifest, data);
       return manifest;
     },
-    catch: () => new ProjectUnavailable(),
+    catch: resultFailure,
   });
 });
+
+// The guest is untrusted. Permit one small numeric summary, never a guest
+// message, timestamp or caller-selected resource. Older guests omit it.
+const summary = /^log:([1-9][0-9]{0,8}):([01]):/;
 
 // A wait prefix cannot collide with a JSON result. An empty body denotes
 // handler failure. Never retain guest diagnostics.
@@ -311,15 +333,19 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
   output: string,
 ) {
   const evidence = yield* RuntimeEvidence;
-  const value = output.slice(65);
+  const body = output.slice(65);
+  const header = summary.exec(body);
+  if (body.startsWith("log:") && !header)
+    return yield* new ProjectUnavailable();
+  const result = header ? body.slice(header[0].length) : body;
   const manifest =
     artifactsEnabled &&
     guest.command.workload === "task-attempt" &&
-    value &&
-    !value.startsWith("wait:")
-      ? yield* stageResult(guest, output, evidence).pipe(
+    result &&
+    !result.startsWith("wait:")
+      ? yield* stageResult(guest, output, result, evidence).pipe(
           Effect.provide(ArtifactStore.layer),
-          Effect.mapError(() => new ProjectUnavailable()),
+          Effect.mapError(resultFailure),
         )
       : undefined;
   return yield* Effect.tryPromise({
@@ -333,8 +359,8 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           maxResultBytes,
           maxCheckpointBytes,
           maxArtifactAndTaskObjectBytes,
+          logBytes,
         } = await authorizeOutput(tx, guest, evidence, output);
-        const result = output.slice(65);
         const waiting = result.startsWith("wait:");
         if (attempt.hookNumber) {
           // Hooks may acknowledge completion or fail, never publish a task
@@ -389,11 +415,30 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
             artifactId: manifest?.id,
           });
         }
+        // The account is still locked. Progress and results take priority
+        // over an optional log. A skipped log needs only a status bit.
+        let taskLog: typeof execution.taskLog;
+        if (header) {
+          const [, count, truncated] = header;
+          const bytes = Math.min(Number(count), logBytes);
+          const message =
+            truncated === "1" || bytes < Number(count)
+              ? `Output truncated at ${bytes} bytes`
+              : `Output hidden · ${bytes} bytes`;
+          const fits = await fitsTaskStorage(
+            tx,
+            run.ownerId,
+            Buffer.byteLength(message),
+            maxArtifactAndTaskObjectBytes,
+          );
+          taskLog = fits ? message : { skipped: "log" };
+        }
         const [saved] = await tx
           .update(starts)
           .set({
             execution: {
               ...execution,
+              taskLog,
               taskOutcome: waiting
                 ? "checkpointed"
                 : result
@@ -406,7 +451,7 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           .returning({ id: starts.requestId });
         if (!saved) throw new ProjectUnavailable();
       }),
-    catch: () => new ProjectUnavailable(),
+    catch: resultFailure,
   });
 });
 
@@ -429,5 +474,12 @@ export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
   });
   // A missing assignment reply can mean the handler already ran. Withdraw
   // this generation and let reconciliation stop it without sending it again.
-  yield* exchange.pipe(Effect.catch(() => interruptTask(command)));
+  yield* exchange.pipe(
+    Effect.catch((error) =>
+      interruptTask(
+        command,
+        error instanceof SubmissionRejected ? "storage" : "current",
+      ),
+    ),
+  );
 });

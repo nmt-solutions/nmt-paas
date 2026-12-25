@@ -147,8 +147,9 @@ func taskOutput(dir string) ([]byte, error) {
 	file := os.NewFile(uintptr(out), "result")
 	defer file.Close()
 	var stat syscall.Stat_t
+	// Credential, optional 16-byte output summary and the Pro result.
 	if syscall.Fstat(out, &stat) != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Nlink != 1 ||
-		stat.Size < 65 || stat.Size > 16000065 {
+		stat.Size < 65 || stat.Size > 65+16+16000000 {
 		return nil, errUnconfirmed
 	}
 	data, err := io.ReadAll(io.LimitReader(file, stat.Size+1))

@@ -45,7 +45,7 @@ export function taskKey(ownerId: string, runId: string) {
 // result, ending the attempt or returning its hardware.
 export const interruptTask = Effect.fn("interruptTask")(function* (
   target: ExecutionCommand | "unavailableNodes",
-  scope: "unassigned" | "current" = "current",
+  scope: "unassigned" | "current" | "storage" = "current",
 ) {
   const pending = and(
     eq(starts.state, "recovery"),
@@ -72,13 +72,17 @@ export const interruptTask = Effect.fn("interruptTask")(function* (
             ? sql`${starts.execution}->>'taskVerifier' is null`
             : undefined,
         );
+  const interruption = {
+    taskOutcome: "interrupted",
+    state: "unknown",
+    taskLog: scope === "storage" ? { skipped: "data" } : undefined,
+  };
   yield* Effect.tryPromise({
     try: () =>
       database
         .update(starts)
         .set({
-          execution: sql`(${starts.execution} - 'taskVerifier') ||
-            '{"taskOutcome":"interrupted","state":"unknown"}'::jsonb`,
+          execution: sql`(${starts.execution} - 'taskVerifier') || ${JSON.stringify(interruption)}::jsonb`,
         })
         .where(affected),
     catch: () => new ProjectUnavailable(),

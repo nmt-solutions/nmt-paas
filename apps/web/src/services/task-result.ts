@@ -2,9 +2,10 @@ import "server-only";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
-import { and, eq, sql } from "@repo/database/drizzle-orm";
+import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   Artifacts,
+  type Execution,
   TaskRuns as runs,
   TaskAttempts as attempts,
   ResourceStarts as starts,
@@ -25,8 +26,9 @@ import {
   taskHistory,
 } from "./job-releases";
 import { ProjectUnavailable } from "./project-definitions";
+import { planTerms } from "./platform-catalog";
 import { jobCompatibility } from "./source-releases";
-import { lockRunService } from "./task-release-pins";
+import { lockRunService, type RunTarget } from "./task-release-pins";
 
 export const olderTaskRuns = Effect.fn("olderTaskRuns")(function* (
   ownerId: string,
@@ -65,39 +67,90 @@ export const earlierTaskAttempts = Effect.fn("earlierTaskAttempts")(function* (
 
 // Derive the log only from durable platform events. Guest output can contain
 // credentials, inputs and exception text, even on a successful attempt.
-function runLog(
+async function runLog(
+  tx: Parameters<Parameters<typeof database.transaction>[0]>[0],
+  target: RunTarget,
   run: Run,
   timing: {
     acceptedAt: Date;
     cancelRequestedAt: Date | null;
     terminalAt: Date | null;
-    logCutoff: number;
+    now: number;
+    retentionDays: number;
   },
 ) {
   const entries: { at: number; message: string }[] = [];
-  function record(time: Date | string, message: string) {
+  let expiredLogs = false;
+  const cutoff = timing.now - timing.retentionDays * 86400000;
+  function record(time: Date, message: string, retained = false) {
     const at = DateTime.toEpochMillis(DateTime.makeUnsafe(time));
-    if (at > timing.logCutoff) entries.push({ at, message });
+    if (retained || at > cutoff) entries.push({ at, message });
   }
   record(timing.acceptedAt, "Run accepted");
   if (timing.cancelRequestedAt)
     record(timing.cancelRequestedAt, "Cancellation requested");
 
-  function history(attempts: Run["attempts"], label: string) {
-    for (const attempt of attempts) {
-      const name = `${label} ${attempt.number}`;
-      record(attempt.startedAt, name + " started");
-      if (!attempt.finishedAt || !attempt.outcome) continue;
-      const outcome =
-        attempt.outcome === "checkpointed"
-          ? " · Checkpoint saved"
-          : " " + attempt.outcome;
-      record(attempt.finishedAt, name + outcome + " · Hardware released");
+  // Each attempt, including a hook, has its own plan and confirmed stop.
+  // A long execution must keep its start event until the whole log expires.
+  const history = await tx
+    .select({
+      number: attempts.number,
+      hook: attempts.hookNumber,
+      startedAt: attempts.startedAt,
+      finishedAt: attempts.finishedAt,
+      outcome: attempts.outcome,
+      plan: starts.plan,
+      summary: sql<Execution["taskLog"] | null>`${starts.execution}->'taskLog'`,
+    })
+    .from(attempts)
+    .innerJoin(
+      starts,
+      and(
+        eq(starts.ownerId, attempts.ownerId),
+        eq(starts.requestId, attempts.requestId),
+      ),
+    )
+    .where(
+      and(
+        eq(attempts.ownerId, target.ownerId),
+        eq(attempts.runId, target.runId),
+        eq(starts.projectId, target.projectId),
+        eq(starts.environmentId, target.environmentId),
+        eq(starts.serviceId, target.serviceId),
+      ),
+    )
+    .orderBy(desc(attempts.number))
+    .limit(15);
+  for (const attempt of history.reverse()) {
+    const days = planTerms(attempt.plan).logRetentionDays;
+    if (
+      attempt.finishedAt &&
+      attempt.finishedAt.getTime() + days * 86400000 <= timing.now
+    ) {
+      expiredLogs = true;
+      continue;
     }
+    const name = attempt.hook
+      ? `Hook attempt ${attempt.hook}`
+      : `Attempt ${attempt.number}`;
+    record(attempt.startedAt, name + " started", true);
+    if (!attempt.finishedAt || !attempt.outcome) continue;
+    if (typeof attempt.summary === "string") {
+      record(attempt.finishedAt, attempt.summary, true);
+    } else if (attempt.summary) {
+      const reason =
+        attempt.summary.skipped === "data"
+          ? "Task data not saved"
+          : "Log skipped";
+      record(attempt.finishedAt, reason + " · Storage full", true);
+    }
+    const outcome =
+      attempt.outcome === "checkpointed"
+        ? " · Checkpoint saved"
+        : " " + attempt.outcome;
+    record(attempt.finishedAt, name + outcome + " · Hardware released", true);
   }
 
-  history(run.attempts, "Attempt");
-  history(run.hookAttempts, "Hook attempt");
   if (timing.terminalAt) {
     record(
       timing.terminalAt,
@@ -105,7 +158,7 @@ function runLog(
     );
   }
   // Replace this small window on reconnect. Nothing accumulates per client.
-  return entries.sort((a, b) => a.at - b.at).slice(-32);
+  return { log: entries.sort((a, b) => a.at - b.at).slice(-32), expiredLogs };
 }
 
 export const inspectTaskRun = Effect.fn("inspectTaskRun")(function* (
@@ -128,10 +181,8 @@ export const inspectTaskRun = Effect.fn("inspectTaskRun")(function* (
             acceptedAt: runs.acceptedAt,
             cancelRequestedAt: runs.cancelRequestedAt,
             terminalAt: runs.terminalAt,
-            // Catalog 2026-11-07.3 pins the same number of days for logs
-            // and task data. Logs age per event, including during waits.
-            logCutoff: sql<number>`extract(epoch from (statement_timestamp() -
-              ${runs.retentionDays} * interval '24 hours')) * 1000`.mapWith(
+            retentionDays: runs.retentionDays,
+            now: sql<number>`extract(epoch from statement_timestamp()) * 1000`.mapWith(
               Number,
             ),
             commit: sql<string>`${releases.implementation}->>'commit'`,
@@ -173,7 +224,7 @@ export const inspectTaskRun = Effect.fn("inspectTaskRun")(function* (
           ...run,
           service: pin.service.name,
           acceptedAt: pin.acceptedAt,
-          log: runLog(run, pin),
+          ...(await runLog(tx, target, run, pin)),
           releaseId: pin.releaseId,
           commit: pin.commit,
           apiAtAcceptance: pin.apiAtAcceptance,

@@ -27,7 +27,10 @@ test("a replica crash preserves one run, its released wait and the checkpoint re
       export const sync = task({
         id: "sync",
         run({ name }, { checkpoint, waitFor }) {
-          if (!checkpoint) return waitFor(3, { page: 2 });
+          if (!checkpoint) {
+            console.log("Private task output");
+            return waitFor(3, { page: 2 });
+          }
           return { name, rows: checkpoint.page * 21 };
         }
       });`,
@@ -55,6 +58,23 @@ test("a replica crash preserves one run, its released wait and the checkpoint re
     timeout: 25000,
   });
   const baseline = await usage();
+  // Model a recovered, long-held wait. Only the execution log is old.
+  await db.exec(`
+    CREATE FUNCTION "ageWaitLog"() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.number = 1 THEN
+        IF TG_OP = 'INSERT' THEN
+          NEW."startedAt" := now() - interval '8 days';
+        ELSE
+          NEW."finishedAt" := now() - interval '7 days';
+        END IF;
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER "ageWaitLog" BEFORE INSERT OR UPDATE ON "TaskAttempts"
+      FOR EACH ROW EXECUTE FUNCTION "ageWaitLog"()
+  `);
   await button("Run sync").click();
   await dialog.getByLabel("JSON input").fill('{"name":"Asha"}');
   await button("Submit run").click();
@@ -111,6 +131,13 @@ test("a replica crash preserves one run, its released wait and the checkpoint re
   await expect(runs).toContainText(id);
   await expect(runs).toContainText(deadline);
   await expect(runs).toContainText("Compatibility review needed");
+  await runs.getByRole("link", { name: "View run" }).click();
+  const detail = page.getByRole("region", { name: "Task run" });
+  await expect(detail).toContainText("Earlier attempt logs expired");
+  await expect(detail.getByRole("log")).not.toContainText("Attempt 1 started");
+  await expect(detail).not.toContainText("Private task output");
+  await page.goto(restarted + "/projects");
+  await button("Release Reports").click();
   await runs.getByText("Checkpoint", { exact: true }).click();
   await expect(
     runs.getByRole("region", { name: "Task checkpoint" }),

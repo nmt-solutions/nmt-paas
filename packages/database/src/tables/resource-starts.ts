@@ -137,6 +137,7 @@ export type Execution = {
   taskGraceUntil?: number;
   taskStopUnconfirmed?: boolean;
   taskVerifier?: string;
+  taskLog?: string | { skipped: "log" | "data" };
   taskOutcome?: "succeeded" | "failed" | "interrupted" | "checkpointed";
   stage?: "solving" | "exporting" | "publishing" | "starting" | "ready";
   publication?: {

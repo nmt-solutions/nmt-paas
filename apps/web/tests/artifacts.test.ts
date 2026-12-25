@@ -69,6 +69,45 @@ test("only the live guest publishes a verified result, available after confirmed
   await assert.rejects(read());
 });
 
+test("the last two bytes go to the private result before optional log storage", async (t) => {
+  await using redis = await taskRedis();
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  await leaveTaskStorage(ownerId, 17);
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const { dispatchTask, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { submitTaskResult } = await import("../src/services/task-broker");
+  const { inspectTaskRun, readTaskResult } =
+    await import("../src/services/task-result");
+  await Effect.runPromise(publishTaskNotifications(redis.queue));
+  await Effect.runPromise(
+    dispatchTask((await redis.queue.getJob(run.id))!.data),
+  );
+  const [guest] = node.vms.values();
+  assert.ok(guest);
+  const { bootId, credentialId, ...command } = guest;
+  await Effect.runPromise(
+    submitTaskResult(
+      { bootId, credentialId, command },
+      node.tickets[0]!.token + "\nlog:100000:1:42",
+    ),
+  );
+  await Effect.runPromise(reconcileExecutions());
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal(await Effect.runPromise(readTaskResult(ownerId, run.id)), "42");
+  const saved = await Effect.runPromise(inspectTaskRun(ownerId, run.id));
+  assert.ok(
+    saved.log.some((entry) => entry.message === "Log skipped · Storage full"),
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      submitTask(ownerId, { ...input, idempotencyKey: "another", payload: 0 }),
+    ),
+    { reason: "objects" },
+  );
+});
+
 test("expired result cleanup retries a failed delete without disturbing retained objects", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
@@ -122,9 +161,31 @@ test("expired result cleanup retries a failed delete without disturbing retained
   bucket.failure.remove = true;
   await Effect.runPromise(collectExpiredResults());
   assert.equal(bucket.objects.size, initial + 1);
+  // A failed remove is still charged. The original request can replay
+  // while the same input under a new key would exceed the allowance.
+  await leaveTaskStorage(ownerId, 15);
+  const next = () =>
+    Effect.runPromise(
+      submitTask(ownerId, { ...input, idempotencyKey: "new-run" }),
+    );
+  await assert.rejects(next(), { reason: "objects" });
+  const replay = await Effect.runPromise(submitTask(ownerId, input));
+  assert.equal(replay.id, run.id);
+  assert.equal(replay.expired, true);
   bucket.failure.remove = false;
   await Effect.runPromise(collectExpiredResults());
   assert.equal(bucket.objects.size, initial);
+  // Even after object removal the immutable private receipt occupies the
+  // unique result slot. A delayed insert cannot recreate an inline value.
+  await assert.rejects(
+    db.query(
+      `INSERT INTO "TaskResults" ("ownerId","runId","executionId",generation,result)
+     VALUES ($1,$2,gen_random_uuid(),1,'99')`,
+      [ownerId, run.id],
+    ),
+  );
+  await assert.rejects(Effect.runPromise(readTaskResult(ownerId, run.id)));
+  assert.notEqual((await next()).id, run.id);
   assert.equal(
     (await Effect.runPromise(submitTask(ownerId, input))).id,
     run.id,

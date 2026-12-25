@@ -165,3 +165,24 @@ test("bounded live output and history controls remain readable on a phone", asyn
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
 });
+
+test("build log expiry clears an open history without interrupting the running app", async ({
+  page,
+  consoleApp,
+}) => {
+  await signIn(page, consoleApp.origin);
+  const history = page.getByRole("region", { name: "Deployment logs" });
+  await expect(history).toContainText("Build step 101", { timeout: 30000 });
+  await consoleApp.db.exec(
+    `UPDATE "Deployments" SET "logNotice"='storage' WHERE id=11`,
+  );
+  await expect(history).toContainText("Output truncated. Storage full.");
+  await consoleApp.db.exec(
+    `UPDATE "Deployments" SET "logExpiresAt"=now() WHERE id=11`,
+  );
+  await expect(history).toContainText("Deployment logs expired.");
+  await expect(history).not.toContainText("Build step");
+  await page.reload();
+  await expect(history).toContainText("Deployment logs expired.");
+  await expect(page.getByText("Listening on port 8080")).toBeVisible();
+});

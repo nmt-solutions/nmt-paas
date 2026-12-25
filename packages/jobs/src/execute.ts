@@ -18,6 +18,12 @@ const assignment = Schema.fromJsonString(
     hook: Schema.optionalKey(Schema.Literals(["onFailure", "onCancel"])),
     runId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
     payload: Schema.Json,
+    logRate: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000000 })),
+    ),
+    logBytes: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 250000000 })),
+    ),
     checkpoint: Schema.optionalKey(Schema.Json),
     maxCheckpointBytes: Schema.optionalKey(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000000 })),
@@ -28,12 +34,61 @@ const assignment = Schema.fromJsonString(
   }),
 );
 
+// One guest serves one assignment. Count writes without retaining their
+// contents, even during module loading. Direct file descriptor writes still
+// go to the VM's null device. The broker never accepts guest log text.
+function measureOutput(rate: number, limit: number) {
+  let total = 0;
+  let truncated = false;
+  let recent = 0;
+  const window = new Map<number, number>();
+
+  function write(
+    chunk: string | Uint8Array,
+    encoding?: BufferEncoding | ((error?: Error | null) => void),
+    callback?: (error?: Error | null) => void,
+  ) {
+    const now = Math.floor(performance.now());
+    // At most one bucket per millisecond across stdout and stderr.
+    for (const [time, bytes] of window) {
+      if (now - time < 1000) break;
+      window.delete(time);
+      recent -= bytes;
+    }
+    const bytes =
+      typeof chunk === "string"
+        ? Buffer.byteLength(
+            chunk,
+            typeof encoding === "string" ? encoding : "utf8",
+          )
+        : chunk.byteLength;
+    const accepted = Math.min(bytes, rate - recent, limit - total);
+    if (accepted < bytes) truncated = true;
+    if (accepted > 0) {
+      window.set(now, (window.get(now) ?? 0) + accepted);
+      recent += accepted;
+      total += accepted;
+    }
+    const done = typeof encoding === "function" ? encoding : callback;
+    if (done) queueMicrotask(done);
+    return true;
+  }
+
+  process.stdout.write = write;
+  process.stderr.write = write;
+  return () => (total ? `log:${total}:${Number(truncated)}:` : "");
+}
+
 const execute = Effect.fnUntraced(function* (input: string, output: string) {
   // The broker supplies the assignment only after observing this boot.
   const raw = yield* Effect.tryPromise(() => readFile(input, "utf8")).pipe(
     Effect.retry({ times: 300, schedule: Schedule.spaced("100 millis") }),
   );
   const job = yield* Schema.decodeUnknownEffect(assignment)(raw);
+  const summary =
+    job.logRate && job.logBytes
+      ? measureOutput(job.logRate, job.logBytes)
+      : () => "";
   const result = yield* Effect.tryPromise(async () => {
     const entries = await loadTaskModule(job.module);
     const value = entries.find(([name]) => name === job.exportName)?.[1];
@@ -70,7 +125,7 @@ const execute = Effect.fnUntraced(function* (input: string, output: string) {
     return serialize(outcome, job.maxResultBytes);
   }).pipe(Effect.catch(() => Effect.succeed("")));
   yield* Effect.tryPromise(() =>
-    writeFile(output, job.token + "\n" + result, { flag: "wx" }),
+    writeFile(output, job.token + "\n" + summary() + result, { flag: "wx" }),
   );
 });
 

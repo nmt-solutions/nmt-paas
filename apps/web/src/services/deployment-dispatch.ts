@@ -12,6 +12,7 @@ import {
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { TRPCError } from "@trpc/server";
 import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
+import { collectExpiredDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
 import cpApiClient from "./cp-api-client";
 import env from "@/env/vars";
 
@@ -187,6 +188,9 @@ export function startDeploymentDispatchRecovery() {
   if (recoveryGlobal.deploymentDispatchRecoveryStarted) return;
   recoveryGlobal.deploymentDispatchRecoveryStarted = true;
   const tick = async () => {
+    await collectExpiredDeploymentLogs().catch(() => {
+      console.warn("Deployment log cleanup unavailable. Retrying.");
+    });
     try {
       await recoverPendingDispatches();
     } catch {
