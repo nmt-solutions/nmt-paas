@@ -376,6 +376,13 @@ test("backend credentials bind one current owner, active consumer and job source
     );
   const original = await trigger();
   assert.equal((await trigger()).id, original.id);
+  for (let i = 0; i < 118; i++) assert.equal((await trigger()).id, original.id);
+  await assert.rejects(trigger(), { _tag: "ManagementLimited" });
+  await db.query(
+    'UPDATE "UserAccounts" SET plan=\'Starter\' WHERE "ownerId"=$1',
+    [ownerId],
+  );
+  assert.equal((await trigger()).id, original.id);
   await assert.rejects(issue(), { reason: "scope" });
   await db.query(
     `UPDATE "ProjectServices" SET source=jsonb_set(source,'{repoId}','9999') WHERE id=$1`,

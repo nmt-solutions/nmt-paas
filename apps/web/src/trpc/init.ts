@@ -4,6 +4,7 @@ import {
   readConsoleSession,
 } from "@/services/console-session";
 import { hasVerification } from "@/services/admin-verification";
+import { managementLimit, rateMessage } from "@/services/management-limit";
 import * as Effect from "effect/Effect";
 import superjson from "superjson";
 
@@ -27,7 +28,9 @@ export const createTRPCContext = () => {
 // For instance, the use of a t variable
 // is common in i18n libraries.
 const t = initTRPC
-  .context<Awaited<ReturnType<typeof createTRPCContext>>>()
+  .context<
+    Awaited<ReturnType<typeof createTRPCContext>> & { resHeaders?: Headers }
+  >()
   .create({
     /**
      * @see https://trpc.io/docs/server/data-transformers
@@ -48,6 +51,17 @@ export const authenticatedProcedure = t.procedure.use(async (opts) => {
     throw new TRPCError({
       code: "UNAUTHORIZED",
       message: "Your session ended. Log in again.",
+    });
+  }
+
+  // A batch invokes the middleware once for every logical request.
+  const refusal = await Effect.runPromise(managementLimit(userInfo.user.id));
+  if (refusal) {
+    const retry = refusal.headers.get("Retry-After");
+    if (retry) opts.ctx.resHeaders?.set("Retry-After", retry);
+    throw new TRPCError({
+      code: retry ? "TOO_MANY_REQUESTS" : "SERVICE_UNAVAILABLE",
+      message: retry ? rateMessage : "Account unavailable.",
     });
   }
 

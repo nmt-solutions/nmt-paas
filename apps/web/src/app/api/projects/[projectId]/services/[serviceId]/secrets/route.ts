@@ -1,3 +1,4 @@
+import { managementLimit } from "@/services/management-limit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -27,6 +28,8 @@ async function handle(request: Request, context: Context) {
     if (!session || request.headers.has("authorization")) {
       return new Response(null, { status: 401, headers });
     }
+    const refusal = yield* managementLimit(session.user.id);
+    if (refusal) return refusal;
     const target = yield* Schema.decodeUnknownEffect(SecretTarget)(params);
     const owner = session.user.id;
     if (request.method !== "POST") {

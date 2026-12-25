@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { rateResponse } from "@/services/management-limit";
 import {
   ClientCredentials,
   clientStatus,
@@ -26,9 +27,11 @@ export async function GET(
         onSuccess: (result) =>
           result ? Response.json(result, { headers }) : denied(),
         onFailure: (error) =>
-          error._tag === "SchemaError"
-            ? denied()
-            : new Response(null, { status: 503, headers }),
+          error._tag === "ManagementLimited"
+            ? rateResponse(error.seconds)
+            : error._tag === "SchemaError"
+              ? denied()
+              : new Response(null, { status: 503, headers }),
       }),
     ),
     { signal: request.signal },

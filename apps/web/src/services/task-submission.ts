@@ -28,6 +28,7 @@ import {
   type PinRequest,
 } from "./task-release-pins";
 import { authenticateBackend, InvalidTaskKey } from "./task-credentials";
+import { ManagementLimited, reserveManagement } from "./management-limit";
 import { RuntimeEvidence } from "./service-hardware";
 import type { TaskGuest } from "./task-broker";
 
@@ -365,6 +366,18 @@ export const triggerTask = Effect.fn("triggerTask")(function* (
   authorization: string | null,
   input: typeof trigger.Type,
 ) {
+  // Debit authenticated requests even on conflict, then recheck the key
+  // under the project lock so revocation still wins before acceptance.
+  const seconds = yield* Effect.tryPromise({
+    try: () =>
+      database.transaction(async (tx) => {
+        const { ownerId } = await authenticateBackend(tx, authorization);
+        return reserveManagement(tx, ownerId);
+      }),
+    catch: failure,
+  });
+  if (seconds) return yield* new ManagementLimited({ seconds });
+
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {

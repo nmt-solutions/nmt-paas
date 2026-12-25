@@ -1814,6 +1814,40 @@ test("the persisted plan sets current limits without replacing a recorded grant"
   assert.deepEqual(rows, [{ catalogVersion: "prior-version" }]);
 });
 
+test("concurrent management callers share the owner window and an upgrade preserves prior usage", async () => {
+  const id = "management-window";
+  const clients = [owner(id), owner(id)];
+  const read = (i: number) => clients[i % 2]!.project.list();
+  for (let i = 0; i < 11; i++) {
+    await Promise.all(Array.from({ length: 10 }, (_, n) => read(n)));
+  }
+  const race = await Promise.allSettled(
+    Array.from({ length: 16 }, (_, n) => read(n)),
+  );
+  assert.equal(
+    race.filter((result) => result.status === "fulfilled").length,
+    10,
+  );
+  for (const result of race) {
+    if (result.status === "rejected")
+      assert.equal(result.reason.code, "TOO_MANY_REQUESTS");
+  }
+  await assert.rejects(clients[0]!.account.plan(), {
+    code: "TOO_MANY_REQUESTS",
+  });
+  assert.deepEqual(await owner("another-management-owner").project.list(), []);
+  await fixtures.query(
+    'UPDATE "UserAccounts" SET plan=\'Starter\' WHERE "ownerId"=$1',
+    [id],
+  );
+  assert.deepEqual(await read(0), []);
+  await fixtures.query(
+    'UPDATE "UserAccounts" SET plan=\'Free\' WHERE "ownerId"=$1',
+    [id],
+  );
+  await assert.rejects(read(1), { code: "TOO_MANY_REQUESTS" });
+});
+
 test("simultaneous account reads grant Free compute once and preserve usage", async () => {
   const userId = "monthly-grant-owner";
   const caller = owner(userId);

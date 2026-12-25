@@ -1,4 +1,5 @@
 import "server-only";
+import { ManagementLimited, reserveManagement } from "./management-limit";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -234,6 +235,9 @@ function readStatus(service: Service, verifier: string) {
       return null;
     }
 
+    const seconds = await reserveManagement(tx, ownerId);
+    if (seconds) throw new ManagementLimited({ seconds });
+
     const [deployment] = await tx
       .select({ deploymentId: Deployments.id, status: Deployments.status })
       .from(Deployments)
@@ -255,7 +259,8 @@ function readStatus(service: Service, verifier: string) {
 function query<A>(run: () => Promise<A>) {
   return Effect.tryPromise({
     try: run,
-    catch: () => new CredentialUnavailable(),
+    catch: (error) =>
+      error instanceof ManagementLimited ? error : new CredentialUnavailable(),
   }).pipe(
     Effect.timeoutOrElse({
       duration: "10 seconds",
