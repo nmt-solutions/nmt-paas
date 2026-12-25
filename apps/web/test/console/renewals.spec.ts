@@ -70,6 +70,100 @@ async function expectRenewalIsPrivate(
   }
 }
 
+test("a February capture racing the UTC reset stays under review without funding March", async ({
+  page,
+  consoleApp: { host, db, origin, payments },
+}) => {
+  const provider = payments!;
+  host.identity.id = "user_reset_purchase";
+  const before = provider.orders.length;
+  provider.clock.fixed = Date.parse("2028-02-29T23:59:59Z") / 1000;
+  await db.exec(`CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+    LANGUAGE sql VOLATILE AS $$ SELECT '2028-02-29T23:59:59Z'::timestamptz $$;`);
+  await page.route("https://checkout.razorpay.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: "window.Razorpay = class {open(){}}",
+    }),
+  );
+  await openConsole(page, origin);
+  await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
+    WHERE "ownerId"='user_reset_purchase'`);
+  await page.goto(origin + "/account");
+  await expect(page.getByText(/Usage quota exhausted/)).toBeVisible();
+  const billing = page.getByText("Billing", { exact: true });
+  await billing.click();
+  await page.getByLabel("Quote for").selectOption({ label: "100 CU-hours" });
+  await page.getByRole("button", { name: "Review quote" }).click();
+  await page.getByRole("button", { name: "Checkout" }).click();
+  await expect(page.getByText("Awaiting payment")).toBeVisible();
+  const order = provider.orders.at(-1)!;
+  const payment = provider.capture(order);
+  const event = provider.event(payment);
+  const deliver = async () => {
+    const response = await fetch(origin + "/api/payments/webhook", {
+      method: "POST",
+      headers: event.headers,
+      body: event.data,
+    });
+    return response.status;
+  };
+
+  // Pause the actual capture read while two Account requests open March.
+  let checking = false;
+  let releasePayment!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    releasePayment = resolve;
+  });
+  provider.faults.beforePaymentList = async () => {
+    checking = true;
+    await pending;
+  };
+  const checked = page.waitForResponse((response) =>
+    response.url().includes("account.checkPayment"),
+  );
+  try {
+    await page.getByRole("button", { name: "Check payment" }).click();
+    await expect.poll(() => checking).toBe(true);
+    provider.clock.fixed = Date.parse("2028-03-01T00:00:00Z") / 1000;
+    await db.exec(`CREATE OR REPLACE FUNCTION public.clock_timestamp() RETURNS timestamptz
+      LANGUAGE sql VOLATILE AS $$ SELECT '2028-03-01T00:00:00Z'::timestamptz $$;`);
+    const plan = () => page.request.get(origin + "/api/trpc/account.plan");
+    const [first, second, ack] = await Promise.all([plan(), plan(), deliver()]);
+    expect(ack).toBe(202);
+    for (const response of [first, second]) {
+      expect((await response.json()).result.data.json).toMatchObject({
+        includedCuHours: 200,
+        usedCuHours: 0,
+        extensions: [],
+      });
+    }
+  } finally {
+    delete provider.faults.beforePaymentList;
+    releasePayment();
+  }
+  expect((await checked).ok()).toBe(true);
+  expect(await deliver()).toBe(202);
+  await page.reload();
+  await billing.click();
+  await expect(
+    page.getByText("Payment under review", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("200 CU-hours available")).toBeVisible();
+  await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Resume checkout" }),
+  ).toHaveCount(0);
+  expect(provider.orders).toHaveLength(before + 1);
+  const grants =
+    await db.query(`SELECT "monthStart"::text, "usedMilliCuMs"::text
+    FROM "MonthlyComputeGrants" WHERE "ownerId"='user_reset_purchase' ORDER BY "monthStart"`);
+  expect(grants.rows).toEqual([
+    { monthStart: "2028-02-01", usedMilliCuMs: "720000000000" },
+    { monthStart: "2028-03-01", usedMilliCuMs: "0" },
+  ]);
+});
+
 test("a Free owner pays only for February and reviews March renewal separately after reload", async ({
   browser,
   page,

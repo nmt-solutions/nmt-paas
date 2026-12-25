@@ -11,7 +11,7 @@ test.use({
 });
 test.setTimeout(240_000);
 
-test("a replica crash preserves one run, its released wait and the checkpoint received on restart", async ({
+test("concurrent workers and a replica crash preserve one run and its checkpoint across restart", async ({
   page,
   request,
   consoleApp,
@@ -82,10 +82,17 @@ test("a replica crash preserves one run, its released wait and the checkpoint re
   const id = await runs.locator("code").innerText();
   const deadline = await runs.getByText(/^Deadline/).innerText();
   host.releases.deferTaskResults = true;
-  await consoleApp.crashTaskReplica(id);
+  const notification = await consoleApp.crashTaskReplica(id);
+  // The surviving worker already handled the duplicate while the replica
+  // was waiting for its assignment reply. Deliver it again after the crash.
+  expect(Boolean(await tasks!.getJob(id))).toBe(false);
+  const replay = await tasks!.add(notification.name, notification.data, {
+    jobId: id,
+  });
   await tasks!.resume();
-  await expect.poll(async () => !!(await tasks!.getJob(id))).toBe(false);
+  await expect.poll(() => replay.getState()).toBe("completed");
   await tasks!.pause();
+  await replay.remove();
   await page.reload();
   await button("Release Reports").click();
   await expect(runs).toContainText("sync · Running · Version 1", {

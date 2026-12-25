@@ -15,7 +15,7 @@ test.use({
   screenshot: "off",
 });
 
-test("external changes require fresh review after force apply, email and allowance recovery", async ({
+test("force apply invalidates an in-flight review and holds survive email and allowance recovery", async ({
   page,
   consoleApp,
   browser,
@@ -66,11 +66,69 @@ test("external changes require fresh review after force apply, email and allowan
   await deliverWhileHeld(consoleApp, id);
   await toggle.click();
 
-  await dialog.getByLabel("Force apply").check();
-  await publish.click();
-  await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
-    timeout: 25000,
+  // Hold an authentic approval at the browser boundary. The exact same
+  // decision must fail for another owner now and for this owner after Apply.
+  const stale = await page.context().newPage();
+  const change = "**/api/trpc/project.changeJobCompatibility**";
+  let releaseApproval!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    releaseApproval = resolve;
   });
+  try {
+    await stale.goto(origin + "/projects");
+    await stale.getByRole("button", { name: "Release Reports" }).click();
+    await stale.getByText("Release history", { exact: true }).click();
+    const releases = stale.getByRole("list", { name: "Job releases" });
+    await releases.getByText(/^Version 1 ·/).click();
+    const approval = releases.getByLabel("I reviewed version 1 for production");
+    await approval.check();
+    await stale.route(change, async (route) => {
+      await pending;
+      await route.continue();
+    });
+    const sent = stale.waitForRequest(change);
+    const approve = releases.getByRole("button", { name: "Resume version 1" });
+    await approve.click();
+    const request = await sent;
+    const foreign = await browser.newPage();
+    try {
+      host.identity.id = "user_foreign_reviewer";
+      await openConsole(foreign, origin);
+      await foreign.goto(origin + "/projects");
+      await expect(
+        foreign.getByRole("heading", { name: "No projects yet" }),
+      ).toBeVisible();
+      await expect(
+        foreign.getByRole("button", { name: "Release Reports" }),
+      ).toHaveCount(0);
+      const denied = await foreign.request.post(request.url(), {
+        headers: { Origin: origin },
+        data: request.postDataJSON(),
+      });
+      expect(denied.status()).toBe(404);
+    } finally {
+      host.identity.id = "user_capacity";
+      await foreign.close();
+    }
+    await deliverWhileHeld(consoleApp, id);
+    await dialog.getByLabel("Force apply").check();
+    await publish.click();
+    await expect(dialog.getByText(/^Current version 2/)).toBeVisible({
+      timeout: 25000,
+    });
+    const rejected = stale.waitForResponse(change);
+    releaseApproval();
+    expect((await rejected).status()).toBe(409);
+    await expect(releases.getByRole("alert")).toContainText(
+      "Review the current release details and try again.",
+    );
+    await expect(approval).not.toBeChecked();
+    await expect(approve).toBeDisabled();
+    await deliverWhileHeld(consoleApp, id);
+  } finally {
+    releaseApproval();
+    await stale.close();
+  }
   await expect(runs).toContainText("Version 2 was published");
   await expect(runs).toContainText("External API changed");
   await page.goto(origin + "/account");

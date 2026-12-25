@@ -66,6 +66,7 @@ export async function razorpayFixture() {
     offline: boolean;
     unexpectedAuthorization?: boolean;
     beforeReply?: () => Promise<void>;
+    beforePaymentList?: () => Promise<void>;
   } = { loseCreate: false, offline: false };
   const orders: Order[] = [];
   const payments: Payment[] = [];
@@ -370,6 +371,7 @@ export async function razorpayFixture() {
         const items = payments.filter(
           (payment) => payment.order_id === order.id,
         );
+        await faults.beforePaymentList?.();
         response.end(
           JSON.stringify({ entity: "collection", count: items.length, items }),
         );
