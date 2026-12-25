@@ -255,6 +255,7 @@ process.on(
       | {
           id: string;
           pull?: { publicKey: string; otherKey: string };
+          verifyRuntime?: { publicKey: string; digest: string };
           operation?: PinOperation;
           files?: Record<string, string>;
           context?: Parameters<typeof manager.context>[0];
@@ -272,6 +273,39 @@ process.on(
       return;
     }
     const { id, context, scope } = message;
+    if (message.verifyRuntime) {
+      const { publicKey, digest } = message.verifyRuntime;
+      const {
+        withGuestInputs,
+        SecretRoot,
+      }: typeof import("../../src/services/scoped-secrets") = await import(
+        pathToFileURL(resolve("src/services/scoped-secrets.ts")).href
+      );
+      const {
+        SecretCustody,
+      }: typeof import("../../src/services/secret-custody") = await import(
+        pathToFileURL(resolve("src/services/secret-custody.ts")).href
+      );
+      let matched = false;
+      let buffer: Buffer | undefined;
+      const handoff = withGuestInputs(scope, publicKey, async (inputs) => {
+        buffer = inputs.get("SERVER_KEY");
+        matched =
+          inputs.size === 1 &&
+          !!buffer &&
+          createHash("sha256").update(buffer).digest("hex") === digest;
+      }).pipe(
+        Effect.provide(SecretRoot.layer),
+        Effect.provide(SecretCustody.layer),
+      );
+      const result = await Effect.runPromiseExit(handoff);
+      const runtimeVerified =
+        result._tag === "Success" &&
+        matched &&
+        buffer?.every((byte) => byte === 0);
+      process.send!({ id, runtimeVerified });
+      return;
+    }
     if (message.pull) {
       const { publicKey, otherKey } = message.pull;
       const altered = await Effect.runPromise(

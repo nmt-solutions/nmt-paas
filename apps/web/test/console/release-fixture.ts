@@ -21,6 +21,7 @@ export type PinOperation =
   | { action: "read"; input: RunTarget };
 
 type Reply = {
+  runtimeVerified?: boolean;
   pin?: PinnedTask | null;
   failure?: string;
   target?: {
@@ -147,6 +148,8 @@ export function releaseFixture(primary: ReturnType<typeof testNode>) {
     productionTarget,
     assigned,
     taskDependencyDown: false,
+    verifyRuntime: "",
+    runtimeVerified: false,
     orderBackend: undefined as
       | { serviceId: string; read: () => Promise<unknown> }
       | undefined,
@@ -312,6 +315,18 @@ export function releaseFixture(primary: ReturnType<typeof testNode>) {
         images.set(release.image, Buffer.from(content));
       }
       if (release.image && !images.has(release.image)) return null;
+      if (release.image && scope.action === "start" && this.verifyRuntime) {
+        const reply = await request({
+          scope,
+          verifyRuntime: {
+            publicKey: node.publicKey,
+            digest: this.verifyRuntime,
+          },
+        });
+        this.verifyRuntime = "";
+        this.runtimeVerified = reply.runtimeVerified === true;
+        if (!this.runtimeVerified) return null;
+      }
       if (release.image && scope.action === "start" && this.failServiceStart) {
         node.failure = "limits";
       }
