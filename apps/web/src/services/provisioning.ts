@@ -17,6 +17,7 @@ import {
   PoolMachines as machines,
   ProvisioningOperations as operations,
   WorkloadNodes as nodes,
+  WorkerRetirements as retirements,
   ResourceStarts as starts,
   Projects,
   ProjectServices,
@@ -106,6 +107,18 @@ export async function inventory(
     .select({
       machine: machines,
       nodeId: nodes.id,
+      nodeRevision: nodes.revision,
+      retirement: {
+        id: retirements.id,
+        attempt: retirements.attempt,
+        stage: retirements.stage,
+        problem: retirements.problem,
+        releasedAt: retirements.releasedAt,
+        verifiedBytes: sql<
+          number | null
+        >`(${retirements.sanitization}->'scan'->>'bytesRead')::integer`,
+        checking: sql<boolean>`${retirements.checkingAt} > clock_timestamp() - interval '60 seconds'`,
+      },
       revokedAt: nodes.revokedAt,
       drainingAt: nodes.drainingAt,
       operation: operations,
@@ -118,6 +131,7 @@ export async function inventory(
     .from(machines)
     .leftJoin(nodes, eq(nodes.hostId, machines.hostId))
     .leftJoin(operations, eq(operations.hostId, machines.hostId))
+    .leftJoin(retirements, eq(retirements.operationId, operations.id))
     .leftJoin(hosts, eq(hosts.hostId, machines.hostId))
     .leftJoin(
       starts,
@@ -136,11 +150,14 @@ export async function inventory(
   const existingHosts = [];
   for (const row of rows) {
     const { machine, nodeId, operation, hostName, busy, waiting } = row;
-    const approved =
-      !row.controllerId ||
-      !!approvedMaasRoute(poolId, row.controllerId, review);
-    if (nodeId || operation) heldNodes++;
-    else if (!machine.quarantined && approved) available.push(machine);
+    const route = row.controllerId
+      ? approvedMaasRoute(poolId, row.controllerId, review)
+      : undefined;
+    const approved = !row.controllerId || !!route;
+    if (nodeId || operation) {
+      // A release returns a slot, never the historical price or the identity.
+      if (row.retirement?.stage !== "released") heldNodes++;
+    } else if (!machine.quarantined && approved) available.push(machine);
     if (operation) {
       if (hostName) {
         const { id, attempt, state, cleanupRequested, preflightFailed } =
@@ -155,6 +172,15 @@ export async function inventory(
           maasStage: operation.maasStage,
           maasBlocked: operation.maasBlocked || !approved,
           name: hostName,
+          nodeId,
+          retirement: row.retirement,
+          nodeRevision: row.nodeRevision,
+          canRetire:
+            state === "enrolled" &&
+            !machine.quarantined &&
+            route?.retirement?.hostId === machine.hostId &&
+            route.retirement.nodeId === nodeId &&
+            (!!row.retirement || !row.revokedAt),
           revoked: !!row.revokedAt,
           draining: !!row.drainingAt,
           checking: state === "uncertain" && !!busy,

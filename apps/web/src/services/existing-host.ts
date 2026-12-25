@@ -59,7 +59,7 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 // Keep authority to issue plans and insert verified nodes off the ordinary
 // console connection. A missing provisioner connection fails this action only.
-class Provisioner extends Context.Service<Provisioner, Database>()(
+export class Provisioner extends Context.Service<Provisioner, Database>()(
   "web/services/ExistingHostProvisioner",
 ) {
   static readonly layer = Layer.effect(

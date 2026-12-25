@@ -52,6 +52,25 @@ export async function existingHostFixture(hostId = "1".repeat(64)) {
 
     const scope = JSON.parse(body);
     if (
+      req.url === "/api/v1/node/executions" &&
+      host.operation &&
+      !host.cleaned &&
+      scope.operatorId === approval.ownerId &&
+      scope.nodeId === approval.nodeId &&
+      scope.hostId === hostId &&
+      !scope.postgres &&
+      !scope.release
+    ) {
+      const reply = node.execute(scope);
+      if (node.failure === "lost-stop" && scope.action === "stop") {
+        node.failure = null;
+        res.destroy();
+        return;
+      }
+      res.end(JSON.stringify(reply));
+      return;
+    }
+    if (
       scope.nodeId !== approval.nodeId ||
       scope.hostId !== approval.hostId ||
       scope.ownerId !== approval.ownerId

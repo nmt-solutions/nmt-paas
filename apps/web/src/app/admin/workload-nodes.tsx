@@ -71,7 +71,7 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
             )}
           </details>
         </div>
-        {!node.revoked && (
+        {!node.revoked && !node.retiring && (
           <div className="flex flex-wrap gap-2">
             {!node.draining && (
               <Button

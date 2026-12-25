@@ -38,7 +38,8 @@ service first. They cannot enforce the drain. Use the existing
    provision the machine on the strength of this status. **Resume** requires
    zero reservations and the current inventory revision. Select **Check
    again** for a fresh signed preflight before admitting work. No stale check
-   can reopen capacity.
+   can reopen capacity. Starting [worker retirement](worker-retirement.md)
+   permanently withdraws resume and reserves revocation for verified cleanup.
 
 **Revoke** permanently disables the identity. It also discards the authority
 to acknowledge outstanding stops. Isolate the host, close its private tunnel
