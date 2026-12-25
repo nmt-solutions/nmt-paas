@@ -12,12 +12,17 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { database, type Transaction } from "@repo/database";
-import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
+import {
+  decodeExecution,
+  isTaskWorkload,
+  type ExecutionCommand,
+} from "@repo/api-sdk/node-execution";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   FrontendConfiguration as config,
   ProjectServices,
   SecretAccessEvents,
+  ResourceStarts as starts,
   SecurityAudit,
   ServiceSecrets as secrets,
   ServiceSecretVersions as versions,
@@ -295,6 +300,8 @@ const accessActions = {
   update: "Secret updated",
   verify: "Secret checked",
   build: "Build secret accessed",
+  runtime: "Runtime secret accessed",
+  job: "Job secret accessed",
   bind: "Secret access changed",
   rotate: "Secret key rotated",
   revoke: "Secret revoked",
@@ -306,7 +313,11 @@ async function audit(
   scope: Scope,
   action: typeof SecretAccessEvents.$inferInsert.action,
   secret?: Secret,
-  actor: "Owner" | "Build worker" | "Database broker" = "Owner",
+  actor:
+    | "Owner"
+    | "Build worker"
+    | "Database broker"
+    | "Runtime controller" = "Owner",
 ) {
   const { ownerId, projectId, serviceId, environmentId } = scope;
   const target = { projectId, serviceId, environmentId };
@@ -1010,7 +1021,15 @@ export const manageSecret = Effect.fnUntraced(function* (
   });
 });
 
-export async function buildInputs(tx: Transaction, scope: Scope) {
+export function buildInputs(tx: Transaction, scope: Scope) {
+  return boundInputs(tx, scope, "build");
+}
+
+async function boundInputs(
+  tx: Transaction,
+  scope: Scope,
+  consumer: PrivateConsumer,
+) {
   return tx
     .select({ id: secrets.id, version: secrets.version })
     .from(secrets)
@@ -1025,7 +1044,7 @@ export async function buildInputs(tx: Transaction, scope: Scope) {
       and(
         owned(scope),
         isNull(secrets.revokedAt),
-        eq(versions.consumer, "build"),
+        eq(versions.consumer, consumer),
       ),
     )
     .orderBy(secrets.id)
@@ -1034,22 +1053,90 @@ export async function buildInputs(tx: Transaction, scope: Scope) {
 
 // Only the private broker has a current execution claim. Commit the complete
 // audit before releasing any byte, then recheck each exact binding and custody.
+type ReceiveInputs<A> = (
+  inputs: ReadonlyMap<string, Buffer>,
+  signal: AbortSignal,
+  verifyCustody: () => Promise<void>,
+) => Promise<A>;
+
 export const withBuildInputs = Effect.fnUntraced(function* <A>(
   scope: ExecutionCommand,
+  receive: ReceiveInputs<A>,
+) {
+  const { claimBuild } = yield* Effect.promise(
+    () => import("./publication/authority"),
+  );
+  return yield* withInputs(
+    scope,
+    "build",
+    (tx, initial) => claimBuild(tx, scope, initial),
+    receive,
+  );
+});
+
+// The peer identity comes from the private transport. A copied command,
+// an already-running guest or a later generation grants no read capability.
+export const withGuestInputs = Effect.fnUntraced(function* (
+  input: ExecutionCommand,
+  peerPublicKey: string,
   receive: (
     inputs: ReadonlyMap<string, Buffer>,
     signal: AbortSignal,
-    verifyCustody: () => Promise<void>,
-  ) => Promise<A>,
+  ) => Promise<void>,
+) {
+  const scope = yield* Effect.try({
+    try: () => decodeExecution(input),
+    catch: () => new SecretError({ status: 404 }),
+  });
+  const consumer = isTaskWorkload(scope.workload) ? "job" : "runtime";
+  const { authorizeGuest } = yield* Effect.promise(
+    () => import("./publication/image-broker"),
+  );
+  return yield* withInputs(
+    scope,
+    consumer,
+    async (tx, initial) => {
+      const { run } = await authorizeGuest(tx, scope, peerPublicKey);
+      if (initial) {
+        // Consume the handoff in the same commit as the audit, including
+        // an empty set. A lost delivery requires a fresh execution.
+        const issued = await tx
+          .update(starts)
+          .set({ execution: { ...run, guestInputsIssued: true } })
+          .where(
+            and(
+              eq(starts.ownerId, scope.ownerId),
+              eq(starts.requestId, scope.requestId),
+              sql`${starts.execution}->'guestInputsIssued' is null`,
+            ),
+          )
+          .returning({ id: starts.requestId });
+        if (issued.length !== 1) throw new SecretError({ status: 409 });
+      } else if (!run.guestInputsIssued) throw new SecretError({ status: 409 });
+      return boundInputs(tx, scope, consumer);
+    },
+    async (inputs, signal, verify) => {
+      await verify();
+      signal.throwIfAborted();
+      await receive(inputs, signal);
+    },
+  );
+});
+
+const withInputs = Effect.fnUntraced(function* <A>(
+  scope: ExecutionCommand,
+  consumer: PrivateConsumer,
+  claim: (
+    tx: Transaction,
+    initial: boolean,
+  ) => Promise<readonly { id: string; version: number }[]>,
+  receive: ReceiveInputs<A>,
 ) {
   const custody = yield* SecretCustody;
   const root = yield* SecretRoot;
   const material = new Map<string, Redacted.Redacted<Buffer>>();
   const checks: (() => Promise<void>)[] = [];
-  // Keep the private execution authorizer out of ordinary owner verification.
-  const { claimBuild } = yield* Effect.promise(
-    () => import("./publication/authority"),
-  );
+  let audited: string | undefined;
   return yield* joinedRequest({
     try: async (signal) => {
       async function access(initial: boolean) {
@@ -1061,10 +1148,15 @@ export const withBuildInputs = Effect.fnUntraced(function* <A>(
           );
           if (
             current.environmentId !== scope.environmentId ||
-            !allowedConsumers(kind).includes("build")
+            !allowedConsumers(kind).includes(consumer)
           )
             throw new SecretError({ status: 404 });
-          const inputs = await claimBuild(tx, scope, initial);
+          const inputs = await claim(tx, initial);
+          const identity = JSON.stringify(
+            inputs.map((item) => [item.id, item.version]),
+          );
+          if (initial) audited = identity;
+          else if (audited !== identity) throw new SecretError({ status: 409 });
           for (const item of inputs) {
             const { secret, ciphertext } = await currentVersion(
               tx,
@@ -1072,10 +1164,20 @@ export const withBuildInputs = Effect.fnUntraced(function* <A>(
               item,
               custody,
             );
-            if (secret.consumer !== "build" || !Schema.is(name)(secret.name))
+            if (
+              secret.consumer !== consumer ||
+              !Schema.is(name)(secret.name) ||
+              material.has(secret.name)
+            )
               throw new SecretError({ status: 409 });
             if (initial) {
-              await audit(tx, current, "build", secret, "Build worker");
+              await audit(
+                tx,
+                current,
+                consumer,
+                secret,
+                consumer === "build" ? "Build worker" : "Runtime controller",
+              );
             } else {
               material.set(secret.name, recover(secret, root, ciphertext));
               // Independent custody can advance before the application

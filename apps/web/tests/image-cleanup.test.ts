@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { generateKeyPairSync, randomUUID, createHash, sign } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
+import * as Redacted from "effect/Redacted";
 import { testNode } from "../../../tests/preflight-fixture";
 import { deliverRun, machine } from "./task-machine.fixture";
 import { db, published, stageJobRelease } from "./task-submission-fixture";
@@ -154,6 +155,71 @@ async function fixture() {
   const plan = () => Effect.runPromise(imageCleanup(operator));
   return { operator, job, build, plan };
 }
+
+test("only the enrolled pending guest receives the Job binding once and buffers are erased", async (t) => {
+  const { job, build } = await fixture();
+  const node = await machine(t);
+  const { SecretChecks, SecretRoot, manageSecret, withGuestInputs } =
+    await import("../src/services/scoped-secrets");
+  const { SecretCustody } = await import("../src/services/secret-custody");
+  const roots = {
+    legacy: Redacted.make("1".repeat(64)),
+    service: Redacted.make("2".repeat(64)),
+  };
+  for (const name of ["ONLY_JOB", "UNBOUND"]) {
+    await Effect.runPromise(
+      manageSecret(job.target, job.ownerId, {
+        action: "create",
+        environmentId: job.target.environmentId,
+        name,
+        value: Redacted.make("synthetic-" + name),
+        consumer: name === "ONLY_JOB" ? "job" : undefined,
+      }).pipe(
+        Effect.provideService(SecretRoot, roots),
+        Effect.provide(SecretCustody.layer),
+        Effect.provide(SecretChecks.layer),
+      ),
+    );
+  }
+  const current = await build(digest("c"));
+  await current.publish();
+  let calls = 0;
+  node.beforeStartReply = async () => {
+    const [guest] = node.vms.values();
+    const { bootId, credentialId, ...command } = guest!;
+    assert.ok(bootId && credentialId);
+    let retained: Buffer | undefined;
+    const deliver = (key: string, generation = command.generation) =>
+      Effect.runPromise(
+        withGuestInputs({ ...command, generation }, key, async (inputs) => {
+          calls++;
+          assert.deepEqual([...inputs.keys()], ["ONLY_JOB"]);
+          retained = inputs.get("ONLY_JOB");
+          assert.equal(retained?.toString(), "synthetic-ONLY_JOB");
+          const events = await db.query(
+            'select * from "SecretAccessEvents" where "serviceId"=$1 and action=$2',
+            [job.target.serviceId, "job"],
+          );
+          assert.equal(events.rowCount, 1);
+          assert.doesNotMatch(
+            JSON.stringify(events.rows),
+            /synthetic|ONLY_JOB/,
+          );
+        }).pipe(
+          Effect.provideService(SecretRoot, roots),
+          Effect.provide(SecretCustody.layer),
+        ),
+      );
+    await assert.rejects(deliver("0".repeat(64)));
+    await assert.rejects(deliver(node.publicKey, command.generation + 1));
+    await deliver(node.publicKey);
+    assert.ok(retained && retained.every((byte) => byte === 0));
+    await assert.rejects(deliver(node.publicKey));
+  };
+  const run = await Effect.runPromise(submitTask(job.ownerId, job.input));
+  await deliverRun(run.id);
+  assert.equal(calls, 1);
+});
 
 test("a drain during handoff denies a second image read and withholds the task input", async (t) => {
   const { job, build } = await fixture();

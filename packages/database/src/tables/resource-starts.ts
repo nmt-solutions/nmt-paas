@@ -136,6 +136,7 @@ export type Execution = {
     | "cancelled";
   buildGrant?: string;
   taskGrant?: string;
+  guestInputsIssued?: boolean;
   taskGraceUntil?: number;
   taskStopUnconfirmed?: boolean;
   taskVerifier?: string;

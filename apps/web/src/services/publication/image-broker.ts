@@ -8,7 +8,7 @@ import {
   isTaskWorkload,
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
-import { database } from "@repo/database";
+import { database, type Transaction } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,
@@ -28,7 +28,11 @@ import { readPin } from "../task-release-pins";
 import { verifiedPublication } from "./evidence";
 import { imagePartition, pullManifest, registryClient } from "./registry";
 
-async function authorize(command: ExecutionCommand, peerPublicKey: string) {
+export async function authorizeGuest(
+  tx: Transaction,
+  command: ExecutionCommand,
+  peerPublicKey: string,
+) {
   const {
     ownerId,
     projectId,
@@ -46,111 +50,110 @@ async function authorize(command: ExecutionCommand, peerPublicKey: string) {
   )
     throw new ProjectUnavailable();
   const image = release.image;
-  return database.transaction(async (tx) => {
-    const project = await lockProject(tx, ownerId, projectId);
-    if (project.environmentId !== environmentId) throw new ProjectUnavailable();
-    const [service] = await tx
-      .select()
-      .from(ProjectServices)
-      .where(
-        and(
-          eq(ProjectServices.id, serviceId),
-          eq(ProjectServices.projectId, projectId),
-          eq(ProjectServices.createdBy, ownerId),
-          isNull(ProjectServices.retirement),
-        ),
-      )
-      .for("share");
-    const [claim] = await tx
-      .select({ row: starts, node: nodes })
-      .from(starts)
-      .innerJoin(nodes, eq(nodes.id, starts.nodeId))
-      .where(
-        and(
-          eq(starts.ownerId, ownerId),
-          eq(starts.requestId, requestId),
-          eq(starts.state, "recovery"),
-          isNull(nodes.revokedAt),
-          isNull(nodes.drainingAt),
-          sql`clock_timestamp() < to_timestamp(${Math.min(command.expiresAt, command.leaseExpiresAt)}::double precision/1000)`,
-        ),
-      )
-      .for("share");
-    const run = claim?.row.execution;
+
+  const project = await lockProject(tx, ownerId, projectId);
+  if (project.environmentId !== environmentId) throw new ProjectUnavailable();
+  const [service] = await tx
+    .select()
+    .from(ProjectServices)
+    .where(
+      and(
+        eq(ProjectServices.id, serviceId),
+        eq(ProjectServices.projectId, projectId),
+        eq(ProjectServices.createdBy, ownerId),
+        isNull(ProjectServices.retirement),
+      ),
+    )
+    .for("share");
+  const [claim] = await tx
+    .select({ row: starts, node: nodes })
+    .from(starts)
+    .innerJoin(nodes, eq(nodes.id, starts.nodeId))
+    .where(
+      and(
+        eq(starts.ownerId, ownerId),
+        eq(starts.requestId, requestId),
+        eq(starts.state, "recovery"),
+        isNull(nodes.revokedAt),
+        isNull(nodes.drainingAt),
+        sql`clock_timestamp() < to_timestamp(${Math.min(command.expiresAt, command.leaseExpiresAt)}::double precision/1000)`,
+      ),
+    )
+    .for("share");
+  const run = claim?.row.execution;
+  if (
+    !service ||
+    !claim?.node.enrolledAt ||
+    claim.node.publicKey !== peerPublicKey ||
+    !run?.pending ||
+    run.issuedNodeId !== claim.node.id ||
+    !matchesAssignment(claim.row, run) ||
+    claim.row.nodeRevision === null ||
+    claim.node.revision < claim.row.nodeRevision ||
+    run.stopRequested ||
+    run.state !== "unknown" ||
+    !isDeepStrictEqual(
+      command,
+      executionCommand(claim.row, run, claim.node, "start"),
+    )
+  )
+    throw new ProjectUnavailable();
+  if (isTaskWorkload(workload)) {
     if (
-      !service ||
-      !claim?.node.enrolledAt ||
-      claim.node.publicKey !== peerPublicKey ||
-      !run?.pending ||
-      run.issuedNodeId !== claim.node.id ||
-      !matchesAssignment(claim.row, run) ||
-      claim.row.nodeRevision === null ||
-      claim.node.revision < claim.row.nodeRevision ||
-      run.stopRequested ||
-      run.state !== "unknown" ||
-      !isDeepStrictEqual(
-        command,
-        executionCommand(claim.row, run, claim.node, "start"),
-      )
+      !tasksEnabled ||
+      service.kind !== "job" ||
+      run.taskGrant !== buildGrant(command) ||
+      run.taskOutcome
     )
       throw new ProjectUnavailable();
-    if (isTaskWorkload(workload)) {
-      if (
-        !tasksEnabled ||
-        service.kind !== "job" ||
-        run.taskGrant !== buildGrant(command) ||
-        run.taskOutcome
-      )
-        throw new ProjectUnavailable();
-      const attempt = await activeTaskAttempt(tx, ownerId, requestId);
-      if (
-        !attempt ||
-        Boolean(attempt.hookNumber) !== (workload === "customer-hook-attempt")
-      )
-        throw new ProjectUnavailable();
-      const target = {
-        ownerId,
-        projectId,
-        environmentId,
-        serviceId,
-        runId: attempt.runId,
-      };
-      const pin = await readPin(tx, target);
-      if (!pin || pin.releaseId !== release.id || pin.image !== image)
-        throw new ProjectUnavailable();
-      await requirePublishedBuild(tx, target, pin);
-    } else {
-      if (
-        (workload !== "frontend" && workload !== "backend") ||
-        service.kind !== workload
-      )
-        throw new ProjectUnavailable();
-      await validateRelease(tx, claim.row, service);
-    }
-    const [origin] = await tx
-      .select({ build: starts, node: nodes })
-      .from(starts)
-      .innerJoin(nodes, eq(starts.nodeId, nodes.id))
-      .where(
-        and(
-          eq(starts.ownerId, ownerId),
-          eq(starts.serviceId, serviceId),
-          eq(starts.projectId, projectId),
-          eq(starts.environmentId, environmentId),
-          eq(starts.requestId, release.id),
-          eq(starts.workload, "build"),
-        ),
-      )
-      .for("share");
+    const attempt = await activeTaskAttempt(tx, ownerId, requestId);
     if (
-      !origin ||
-      origin.build.release?.imageCleanup ||
-      !verifiedPublication(origin.build, origin.node) ||
-      origin.build.execution?.publication?.image !== image
+      !attempt ||
+      Boolean(attempt.hookNumber) !== (workload === "customer-hook-attempt")
     )
       throw new ProjectUnavailable();
-    return { image, limit: origin.build.execution.publication.bytes };
-  });
+    const target = {
+      ownerId,
+      projectId,
+      environmentId,
+      serviceId,
+      runId: attempt.runId,
+    };
+    const pin = await readPin(tx, target);
+    if (!pin || pin.releaseId !== release.id || pin.image !== image)
+      throw new ProjectUnavailable();
+    await requirePublishedBuild(tx, target, pin);
+  } else {
+    if (
+      (workload !== "frontend" && workload !== "backend") ||
+      service.kind !== workload
+    )
+      throw new ProjectUnavailable();
+    await validateRelease(tx, claim.row, service);
+  }
+  const [origin] = await tx
+    .select({ build: starts, node: nodes })
+    .from(starts)
+    .innerJoin(nodes, eq(starts.nodeId, nodes.id))
+    .where(
+      and(
+        eq(starts.ownerId, ownerId),
+        eq(starts.serviceId, serviceId),
+        eq(starts.projectId, projectId),
+        eq(starts.environmentId, environmentId),
+        eq(starts.requestId, release.id),
+        eq(starts.workload, "build"),
+      ),
+    )
+    .for("share");
+  if (
+    !origin ||
+    origin.build.release?.imageCleanup ||
+    !verifiedPublication(origin.build, origin.node) ||
+    origin.build.execution?.publication?.image !== image
+  )
+    throw new ProjectUnavailable();
+  return { image, limit: origin.build.execution.publication.bytes, run };
 }
 
 // Only the private bridge supplies the authenticated peer key. Never take
@@ -166,7 +169,9 @@ export function imageBroker(adapters: {
       return yield* Effect.tryPromise({
         try: async (signal) => {
           const command = decodeExecution(input);
-          const { image, limit } = await authorize(command, peerPublicKey);
+          const { image, limit } = await database.transaction((tx) =>
+            authorizeGuest(tx, command, peerPublicKey),
+          );
           const partition = imagePartition(command);
           const remaining =
             Math.min(command.expiresAt, command.leaseExpiresAt) -
@@ -189,7 +194,9 @@ export function imageBroker(adapters: {
             image,
             limit,
           );
-          await authorize(command, peerPublicKey);
+          await database.transaction((tx) =>
+            authorizeGuest(tx, command, peerPublicKey),
+          );
           deadline.throwIfAborted();
           return content;
         },
