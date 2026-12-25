@@ -52,8 +52,10 @@ access again. Denial closes the stream. Closing the page interrupts the
 stream, although a database query already in flight may finish.
 
 The run log includes at most 32 recent platform events from the current
-attempt window. Events age individually under the approved 7, 14 or 30 day
-log limits. The console never forwards guest output, exception messages,
+attempt window. Each attempt's log expires 7, 14 or 30 days after its
+confirmed stop. Other run events age individually. A [storage warning or
+output summary](task-data-retention.md) can appear alongside the outcome.
+The console never forwards guest output, exception messages,
 credentials, task input, checkpoint progress or results in this stream.
 Checkpoint and result disclosures use separate owner checks on demand.
 

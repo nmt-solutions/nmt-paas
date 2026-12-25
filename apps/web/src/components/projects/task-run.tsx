@@ -130,6 +130,11 @@ function RunDetails({ run }: { run: TaskInspection }) {
       </div>
       <div className="grid min-w-0 gap-2 border-t pt-4">
         <h2 className="text-base font-semibold">Run log</h2>
+        {run.expiredLogs && (
+          <p className="text-xs text-muted-foreground">
+            Earlier attempt logs expired.
+          </p>
+        )}
         <div
           role="log"
           aria-label="Run log"

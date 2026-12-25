@@ -10,6 +10,7 @@ import { ArtifactStore, artifactsEnabled } from "./artifact-store";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import { dispatchTask } from "./bounded-executions";
 import { DefinitionUnavailable } from "./project-definitions";
+import { catalog } from "./platform-catalog";
 import { tasksEnabled } from "./task-attempt";
 import { sweepSchedules } from "./task-schedules";
 
@@ -21,24 +22,46 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
     const batch = yield* Effect.tryPromise({
       try: () =>
         database.transaction(async (tx) => {
+          // Stop time belongs to one execution. In particular, collecting
+          // an old attempt log must not collect a waiting run's progress.
+          const { free, starter, pro } = catalog.plans;
+          await tx.execute(sql`
+            UPDATE "ResourceStarts" SET execution=execution-'taskLog'
+            WHERE ("ownerId","requestId") IN (
+              SELECT s."ownerId",s."requestId" FROM "ResourceStarts" s
+              JOIN "TaskAttempts" a USING ("ownerId","requestId")
+              WHERE s.state='released' AND s.execution->'taskLog' IS NOT NULL
+                AND a."finishedAt" + interval '24 hours' * CASE s.plan
+                  WHEN 'Free' THEN ${free.logRetentionDays}::int
+                  WHEN 'Starter' THEN ${starter.logRetentionDays}::int
+                  WHEN 'Pro' THEN ${pro.logRetentionDays}::int
+                END <= statement_timestamp()
+              ORDER BY a."finishedAt" LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+            )
+          `);
           // Expire the customer values together. The acceptance row, key
           // and release pin have a separate, longer lifetime.
           await tx.execute(sql`
           WITH expired AS (
             SELECT r."ownerId",r."runId" FROM "TaskRuns" r
             LEFT JOIN "TaskResults" t USING ("ownerId","runId")
-            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t."runId" IS NOT NULL OR EXISTS (
+            WHERE r.state='terminal' AND (r.payload IS NOT NULL OR t.result IS NOT NULL OR EXISTS (
               SELECT 1 FROM "TaskCheckpoints" c
               WHERE c."ownerId"=r."ownerId" AND c."runId"=r."runId"
             ))
               AND r."terminalAt" + r."retentionDays" * interval '24 hours' <= clock_timestamp()
             ORDER BY r."terminalAt" LIMIT 100 FOR UPDATE OF r SKIP LOCKED
           ), collected AS (
-            DELETE FROM "TaskResults" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
-            RETURNING "artifactId","ownerId","runId"
+            DELETE FROM "TaskResults" WHERE result IS NOT NULL
+              AND ("ownerId","runId") IN (SELECT * FROM expired)
           ), retired AS (
-            UPDATE "Artifacts" a SET state='removing' FROM collected c
-            WHERE a.id=c."artifactId" AND a."ownerId"=c."ownerId" AND a."runId"=c."runId"
+            -- Keep the private receipt. It contains no customer value and
+            -- prevents a delayed writer from ever reusing this result slot.
+            UPDATE "Artifacts" a SET state='removing'
+            FROM "TaskResults" t JOIN expired USING ("ownerId","runId")
+            WHERE a.id=t."artifactId" AND a.state='ready'
+              AND a."ownerId"=t."ownerId" AND a."runId"=t."runId"
+              AND a."executionId"=t."executionId" AND a.generation=t.generation
           ), progress AS (
             DELETE FROM "TaskCheckpoints" WHERE ("ownerId","runId") IN (SELECT * FROM expired)
           )
@@ -132,7 +155,7 @@ export const publishTaskNotifications = Effect.fn("publishTaskNotifications")(
   },
 );
 
-// An expired receipt retires its own object in the same transaction.
+// An expired run retires its own object in the same transaction.
 // Keep the bytes charged until storage confirms removal. Abandoned guest
 // writes cannot publish after their deadline or replace a pinned result.
 export const collectExpiredResults = Effect.fn("collectExpiredResults")(
@@ -151,7 +174,16 @@ export const collectExpiredResults = Effect.fn("collectExpiredResults")(
             where a."runId" is not null and (
               a.state='removing' or
               (a.state='uploading' and a."expiresAt" <= clock_timestamp())
-            ) and not exists (select 1 from "TaskResults" t where t."artifactId"=a.id)
+            ) and not exists (
+              select 1 from "TaskResults" t
+              join "TaskRuns" r using ("ownerId","runId")
+              where t."artifactId"=a.id and (
+                a.state <> 'removing' or r.state <> 'terminal' or r.payload is not null
+                or r."terminalAt" + r."retentionDays" * interval '24 hours' > clock_timestamp()
+                or (r."ownerId",r."runId",r."projectId",r."environmentId",r."serviceId",t."executionId",t.generation)
+                  is distinct from (a."ownerId",a."runId",a."projectId",a."environmentId",a."serviceId",a."executionId",a.generation)
+              )
+            )
             order by random() limit 10 for update skip locked
           )`,
           )

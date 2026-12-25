@@ -765,7 +765,7 @@ function DeploymentLogPanel({
             appId,
             deploymentId,
             limit: DEPLOYMENT_LOG_PAGE_SIZE,
-            ...(initial
+            ...(initial || !cursor.following
               ? { before: cursor.before, after: cursor.after }
               : { after: newest }),
           },
@@ -773,7 +773,11 @@ function DeploymentLogPanel({
         );
         if (controller.signal.aborted) return;
         setError(undefined);
-        if (initial) {
+        if (result.notice === "expired") {
+          setPage({ ...result, hasOlder: false, hasNewer: false });
+          return;
+        }
+        if (initial || !cursor.following) {
           setPage({
             ...result,
             hasOlder: cursor.after !== undefined || result.hasMore,
@@ -795,14 +799,15 @@ function DeploymentLogPanel({
               hasNewer: false,
             };
           });
+        } else if (result.notice) {
+          setPage((current) => ({ ...current, notice: result.notice }));
         }
         newest = result.newestCursor ?? newest;
-        // Older windows are stable. Following requests only IDs after the last read.
-        if (cursor.following)
-          timer = setTimeout(
-            () => void read(false),
-            result.hasMore && !initial ? 0 : 2_500,
-          );
+        // A previously opened page can also expire or lose access.
+        timer = setTimeout(
+          () => void read(false),
+          cursor.following && result.hasMore && !initial ? 0 : 2_500,
+        );
       } catch {
         if (!controller.signal.aborted) {
           setPage({
@@ -828,6 +833,9 @@ function DeploymentLogPanel({
     };
   }, [appId, deploymentId, client, cursor]);
   const notice = [
+    page.notice === "storage" ? "Output truncated. Storage full." : "",
+    page.notice === "rate" ? "Output truncated at the per-second limit." : "",
+    page.notice === "execution" ? "Output truncated at the build limit." : "",
     cursor.following && page.hasOlder
       ? "Earlier records omitted. Select Older logs to view them."
       : "",
@@ -841,6 +849,7 @@ function DeploymentLogPanel({
     <LogPanel
       appId={appId}
       title="Deployment logs"
+      empty={page.notice === "expired" ? "Deployment logs expired." : undefined}
       icon={<FileText className="size-4" />}
       logs={page.logs.map((log) => ({
         ...log,

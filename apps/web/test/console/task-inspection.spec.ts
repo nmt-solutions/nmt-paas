@@ -44,10 +44,18 @@ test("the owner follows one run across a broken connection, reload and review", 
         id: "sync",
         retry: {safe: true, maxAdditionalAttempts: 1},
         run(input, { checkpoint, waitFor }) {
-          if (!checkpoint) return waitFor(2, { page: 2 });
+          if (!checkpoint) {
+            console.error("Private guest output", "é".repeat(50000));
+            return waitFor(2, { page: 2 });
+          }
           return { rows: checkpoint.page * 21 };
         },
-        onCancel: { run() { throw new Error("Private guest output"); } }
+        onCancel: {
+          run() {
+            console.log("Private hook output");
+            throw new Error("Private guest output");
+          }
+        }
       });`,
   };
   const dialog = page.getByRole("dialog");
@@ -162,6 +170,8 @@ test("the owner follows one run across a broken connection, reload and review", 
   const log = detail.getByRole("log");
   await expect(log).toContainText("Attempt 1 started", { timeout: 35000 });
   await expect(log).toContainText("Checkpoint saved", { timeout: 35000 });
+  await expect(log).toContainText("Output truncated at 100000 bytes");
+  await expect(log).not.toContainText("Private guest output");
   await expect(log).toContainText("Attempt 2 succeeded", { timeout: 45000 });
   await expect(log).not.toContainText("Private input");
   await expect(detail).toContainText(deadline);
@@ -211,6 +221,21 @@ test("the owner follows one run across a broken connection, reload and review", 
   await button("Submit run").click();
   await expect(runs.locator(":scope > li")).toHaveCount(2);
   const nextId = await runs.locator("code").first().innerText();
+  // An unresolved batch of sibling uploads fills the account. A new
+  // submission must fail, but the accepted run can still be cancelled
+  // and its bounded hook can finish without storing output.
+  await db.exec(`
+    INSERT INTO "Artifacts" ("ownerId","projectId","serviceId","environmentId",
+      "requestId",name,bytes,sha256,"expiresAt",state)
+    SELECT p."userId",p.id,s.id,p."productionEnvironmentId",gen_random_uuid(),
+      'report',8000000,repeat('a',64),now(),'unknown'
+    FROM "Projects" p JOIN "ProjectServices" s ON s."projectId"=p.id
+    CROSS JOIN generate_series(1,250) WHERE p.id=501 AND s.name='Ledger'
+  `);
+  await button("New run").click();
+  await button("Submit run").click();
+  await expect(dialog).toContainText("Storage limit reached");
+  await expect(runs.locator(":scope > li")).toHaveCount(2);
   const prior = await history(page, id);
   expect((await prior.json()).result.data.json).toHaveLength(2);
   const next = await history(page, nextId);
@@ -224,11 +249,14 @@ test("the owner follows one run across a broken connection, reload and review", 
     timeout: 45000,
   });
   await expect(log).toContainText("Hook attempt 1 failed");
+  await expect(log).toContainText("Log skipped · Storage full");
+  await expect(detail).not.toContainText("Private hook output");
   await expect(detail).not.toContainText("Private guest output");
   expect(host.workload.vms.size).toBe(0);
   expect(host.releases.assigned.size).toBe(3);
   await page.reload();
   await expect(detail).toContainText("sync · Cancelled");
+  await expect(log).toContainText("Log skipped · Storage full");
   await expect(detail).toContainText("Cancellation hook · Failed");
   await expect(detail).toContainText("Hook retries off");
   await detail.getByText("Hook history").click();

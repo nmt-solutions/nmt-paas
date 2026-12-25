@@ -58,7 +58,9 @@ export function writeOwnedDeployment<A>(
           or(activeDeploymentScope(userId), recorded),
         ),
       )
-      .for(purpose === "status" || purpose === "cleanup" ? "update" : "share");
+      // A log write can also pin retention or record truncation. Acquire
+      // the write lock first to avoid two concurrent lock upgrades.
+      .for(purpose === "publication" ? "share" : "update");
     if (!deployment) throw new Error("Deployment not found");
     return write(tx);
   });

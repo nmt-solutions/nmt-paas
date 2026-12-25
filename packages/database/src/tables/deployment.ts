@@ -10,7 +10,7 @@ import {
   boolean,
 } from "drizzle-orm/pg-core";
 import { DeploymentStatus, AppEnv } from "../enums";
-import { ResourceStatus, timestampDefault } from "../common";
+import { ResourceStatus, timestamp, timestampDefault } from "../common";
 import { Apps } from "./apps";
 
 export type DeploymentCleanupArtifact = {
@@ -42,6 +42,9 @@ export const Deployments = pgTable(
     status: DeploymentStatus("status").notNull().default("queued"),
     // Start can succeed before confirmation and replacement cleanup finish.
     executionComplete: boolean().notNull().default(false),
+    logNotice: text({ enum: ["storage", "rate", "execution"] }),
+    logRetentionDays: integer(),
+    logExpiresAt: timestamp("logExpiresAt"),
     cleanup: jsonb("cleanup").$type<DeploymentCleanup>(),
     env: AppEnv("env").notNull(),
     userId: text("userId").notNull(),

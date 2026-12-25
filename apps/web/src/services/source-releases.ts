@@ -565,7 +565,10 @@ async function serviceLog(
     .limit(10);
   return guests.flatMap((row) => {
     const { release, plan, requestId, createdAt } = row.item;
-    if (!release?.port || row.ageDays >= planTerms(plan).logRetentionDays)
+    if (
+      !release?.port ||
+      (!active(row) && row.ageDays >= planTerms(plan).logRetentionDays)
+    )
       return [];
     return [
       {
@@ -1883,6 +1886,10 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             build: row.item.workload === "build",
           } as const;
         }
+        const buildLogExpired =
+          !!build &&
+          !active(build) &&
+          build.ageDays >= planTerms(build.item.plan).logRetentionDays;
         const job =
           confirmed && service.kind === "job"
             ? {
@@ -1935,10 +1942,8 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
               }
             : null,
           serviceLog: await serviceLog(tx, target, service),
-          log:
-            build && build.ageDays < planTerms(build.item.plan).logRetentionDays
-              ? logFor(build.item)
-              : [],
+          buildLogExpired,
+          log: build && !buildLogExpired ? logFor(build.item) : [],
           controls: [
             control(build),
             ...apps.filter((row) => row.item.release).map(control),

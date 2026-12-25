@@ -935,6 +935,7 @@ test("a delivery resumes its committed image when the worker stopped before runt
 });
 
 test("a fresh executor registers structured secrets before reading an adopted runtime without rebuilding", async (t) => {
+  const workerOutput = t.mock.method(process.stdout, "write");
   const fixture = await deploymentFixture({
     source: {
       rootDirectory: "/app",
@@ -979,6 +980,10 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   const logs = await waitForOutput(offset);
   assert.match(logs, /recovered output \[REDACTED\]/);
   assert.doesNotMatch(logs, /merge-16-adoption-secret/);
+  const diagnostics = workerOutput.mock.calls
+    .map((call) => String(call.arguments[0]))
+    .join("");
+  assert.doesNotMatch(diagnostics, /recovered output|fixture output/);
   assert.equal(fixture.images.get("ghcr.io/fixture/42:42"), image);
   assert.deepEqual(image?.environment, []);
   assert.ok(

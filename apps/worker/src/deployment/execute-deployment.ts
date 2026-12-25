@@ -251,10 +251,6 @@ export const createDeploymentExecutor = ({
 
       return this.queue;
     }
-
-    flush(): Promise<void> {
-      return this.queue;
-    }
   }
 
   const getRootDirectory = (rootDirectory: string) => {
@@ -320,25 +316,27 @@ export const createDeploymentExecutor = ({
 
       const logQueue = new DeploymentLogQueue(deploymentId, userId);
 
-      const consume = async (logStream: PassThrough) => {
+      // The demultiplexer does not wait for either destination. Pause the
+      // shared source until all messages in this chunk reach bounded history.
+      // Never copy workload output into the worker's own diagnostics.
+      let pending = 0;
+      const save = (message: string) => {
+        if (!message.trim()) return;
+        stream.pause();
+        pending++;
+        void logQueue.add(message).finally(() => {
+          pending--;
+          if (!pending) stream.resume();
+        });
+      };
+
+      const consume = (logStream: PassThrough) => {
         const output = new DiagnosticOutput();
         logStream.on("data", (chunk: Buffer) => {
-          const log = output.write(chunk);
-
-          if (!log.trim()) {
-            return;
-          }
-
-          process.stdout.write(log);
-
-          void logQueue.add(log);
+          save(output.write(chunk));
         });
         logStream.on("end", () => {
-          const remaining = output.end();
-          if (remaining) {
-            process.stdout.write(remaining);
-            void logQueue.add(remaining);
-          }
+          save(output.end());
         });
 
         logStream.on("error", (error) => {
@@ -349,7 +347,8 @@ export const createDeploymentExecutor = ({
         });
       };
 
-      await Promise.all([consume(stdout), consume(stderr)]);
+      consume(stdout);
+      consume(stderr);
 
       stream.on("error", (error) => {
         console.error(

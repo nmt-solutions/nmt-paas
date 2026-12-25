@@ -27,6 +27,14 @@ async function guest(t, input = {}) {
       onCancel: {run() {throw Error("private")}},
     });
     export const other = task({id: "other", run(){throw Error("private")}});
+    export const noisy = task({
+      id: "noisy",
+      run({ extra }) {
+        process.stdout.write("é".repeat(50000));
+        if (extra) console.error("Private input");
+        return 42;
+      }
+    });
     export const batch = task({
       id: "batch",
       run({ name }, { checkpoint, waitFor }) {
@@ -69,6 +77,20 @@ async function guest(t, input = {}) {
 
 test("the guest calls only the selected task export with the accepted JSON", async (t) => {
   assert.equal(await guest(t), '{"message":"Hello, Asha!"}');
+});
+
+test("the guest bounds both streams together and returns only a safe byte summary with the result", async (t) => {
+  const job = {
+    id: "noisy",
+    exportName: "noisy",
+    logRate: 100000,
+    logBytes: 10000000,
+  };
+  assert.equal(await guest(t, job), "log:100000:0:42");
+  assert.equal(
+    await guest(t, { ...job, payload: { extra: true } }),
+    "log:100000:1:42",
+  );
 });
 
 test("the guest invokes only the assigned hook and returns no customer output", async (t) => {
