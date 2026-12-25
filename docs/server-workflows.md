@@ -166,12 +166,12 @@ sequentially with no other test or build running.
 | Setup diagnostics with simulated Docker                                       |          4 |
 | Database selection                                                            |          5 |
 | Worker repository, environment, diagnostics, failures and recovery            |         28 |
-| Web workflow, route and adapter tests excluding dispatch, auth and retirement |        398 |
+| Web workflow, route and adapter tests excluding dispatch, auth and retirement |        399 |
 | Web dispatch, auth and retirement                                             | 11, 59, 21 |
 | Chromium console across 64 files                                              |        166 |
-| Chromium PostgreSQL across 16 files                                           |         14 |
+| Chromium PostgreSQL across 16 files                                           |         16 |
 
-All 671 Node tests passed without skips. Chromium ran the console in 11
+All 672 Node tests passed across runs without skips. Chromium ran the console in 11
 batches of at most six files. The image cleanup test first stopped in
 setup because `.next/oci-server.mjs` was missing. It passed after
 `test/prepare-registry.mjs` verified and bundled the pinned fixture.
@@ -181,28 +181,25 @@ server component caller. No console cases were skipped or left unrun.
 Four batches of four PostgreSQL files ran with no skips or omissions.
 The history case initially timed out waiting for the key withdrawal
 message at `history.spec.ts:251`. It passed alone with the same deadline.
-Two cases failed both in the batch and in separate one-file runs. Both
-failures reproduced with the original files and rebuilt packages from
-`cc6093cc2423a1c8ff8d065fec4f3249640078bd`.
+The point-in-time restore and upgrade cases also failed on the previous
+integration commit `cc6093cc2423a1c8ff8d065fec4f3249640078bd`. Both
+expected the stopped writer to account for the entire month's usage.
+The replacement had already reported running time during inspection.
 
-- `test/postgres/restore-time.spec.ts:140` expected 0.0015284027777777778
-  CU-hours and observed 0.0016408333333333333 on the isolated run.
-  The first base comparison stopped earlier waiting for “Restore paused”
-  at line 82. The second reached the same usage mismatch at line 140.
-- `test/postgres/upgrade.spec.ts:113` expected 0.0012808333333333333
-  CU-hours and observed 0.001469861111111111 on the isolated run.
+The synthetic peer now saves the exact cumulative duration it signs for
+each running writer. Both cases check that the original and replacement
+have distinct execution IDs and positive durations. They compare the
+account total with the original writer's final duration plus the latest
+replacement report, each at 250 milli-CU. Repeated inspections must not
+double-count elapsed time. Billing and activation settings are unchanged.
+Both cases passed together on the integration branch, including the
+remaining SQL, retention, restart and credential revocation checks.
 
-Both assertions use the stopped writer's duration as the entire monthly
-usage. The synthetic peer in `test/console/postgres-fixture.ts` also signs
-elapsed time during inspection of the replacement. `bounded-executions.ts`
-records both observations by execution ID. In separate diagnostic runs,
-the account totals exactly matched the two signed durations at 250 milli-CU.
-Restore reported 25,854 ms plus 2,246 ms and upgrade reported 18,745 ms
-plus 2,854 ms. The original tests stop before their final SQL and retention
-checks. Separate disposable copies ran those remaining checks in a
-`finally` block and reached the end, including the upgrade restart and
-credential revocation. Both still failed on the original usage assertion.
-The checked-in assertions, billing logic and activation settings are unchanged.
+Closing the browser during a PostgreSQL request could also log a server
+error. The route now returns an empty, private 499 response only when the
+request was aborted and the only cause was interruption. A disconnect
+cannot confirm a write or imply rollback. The added route test reproduces
+the disconnect and checks that malformed requests still return 400.
 
 The table counts each case once. The nine affected repository, execution,
 publication, cleanup and eligibility suites passed again after moving clone

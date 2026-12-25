@@ -3,7 +3,7 @@ import {
   signingKey,
 } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
@@ -569,6 +569,29 @@ test("project polling excludes a retired child while preserving its active sibli
     (await caller.app.get({ appId: sibling.id })).appName,
     "Active sibling",
   );
+});
+
+test("a disconnected PostgreSQL request ends without acknowledging the command or raising a server error", async () => {
+  const { POST } =
+    await import("../src/app/api/projects/[projectId]/services/[serviceId]/postgres/route");
+  const serviceId = randomUUID();
+  const params = Promise.resolve({ projectId: "1", serviceId });
+  const url = `http://web.test/api/projects/1/services/${serviceId}/postgres`;
+  const controller = new AbortController();
+  const request = new Request(url, {
+    method: "POST",
+    body: JSON.stringify({ action: "read" }),
+    signal: controller.signal,
+  });
+  const pending = POST(request, { params });
+  controller.abort();
+  const response = await pending;
+  assert.equal(response.status, 499);
+  assert.equal(response.body, null);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+
+  const incomplete = new Request(url, { method: "POST", body: "{}" });
+  assert.equal((await POST(incomplete, { params })).status, 400);
 });
 
 test("latest-success and runtime logs enforce active ancestry and keep the host credential server-side", async () => {

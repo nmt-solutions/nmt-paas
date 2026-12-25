@@ -59,8 +59,25 @@ export async function provision(
   await client.query("CREATE TABLE records (id integer PRIMARY KEY)");
   await client.query("INSERT INTO records VALUES (1)");
 
+  async function expectWriterUsage(replacementId: string) {
+    expect(replacementId).not.toBe(executionId);
+    // Both writers use 0.25 CU. Inspections report cumulative runtime, so
+    // only the latest signed duration for the live replacement counts.
+    const stoppedMs = host.workload.durations.get(executionId)!;
+    const replacementMs = sql.reportedRunningMs(replacementId)!;
+    expect(stoppedMs).toBeGreaterThan(0);
+    expect(replacementMs).toBeGreaterThan(0);
+    const charged = 250 * (stoppedMs + replacementMs);
+    const usage = await page.request.get(origin + "/api/trpc/account.plan");
+    expect(usage.ok()).toBe(true);
+    expect((await usage.json()).result.data.json.usedCuHours).toBe(
+      charged / 3_600_000_000,
+    );
+  }
+
   return {
     refresh,
+    expectWriterUsage,
     client,
     sql,
     guest,

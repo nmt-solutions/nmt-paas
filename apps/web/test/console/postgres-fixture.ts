@@ -182,6 +182,7 @@ export async function postgresFixture(
   let cluster: string | undefined;
   const attached = new Set<string>();
   const writers = new Map<string, ExecutionCommand>();
+  const reportedRunningMs = new Map<string, number>();
   let writer: string | undefined;
   let serviceId: string | undefined;
   let loseStart = false;
@@ -247,6 +248,8 @@ export async function postgresFixture(
       loseStart = true;
     },
     privatePort: () => ports.private,
+    reportedRunningMs: (executionId: string) =>
+      reportedRunningMs.get(executionId),
     async rotateRecoveryKey(scope: ExecutionCommand) {
       if (!bucket || writer)
         throw new Error("Expected a stopped backup fixture");
@@ -449,9 +452,10 @@ export async function postgresFixture(
       const guest = node.vms.get(scope.executionId);
       if (!guest || !receipt) return receipt;
       if (writer !== guest.executionId) return null;
-      return node.attest(scope, {
+      const runningMs = node.runningMs(scope);
+      const ready = node.attest(scope, {
         state: "running",
-        runningMs: node.runningMs(scope),
+        runningMs,
         bootId: guest.bootId,
         credentialId: guest.credentialId,
         image: pin.image,
@@ -463,6 +467,8 @@ export async function postgresFixture(
           volumeBytes: 3_150_004_224,
         },
       });
+      reportedRunningMs.set(guest.executionId, runningMs);
+      return ready;
     },
     async denied(channel: keyof typeof ports, password: string, tls = true) {
       try {

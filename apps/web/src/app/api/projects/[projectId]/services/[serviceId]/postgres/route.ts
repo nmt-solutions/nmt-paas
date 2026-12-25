@@ -1,4 +1,6 @@
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { consoleSession } from "@/services/console-session";
 import {
@@ -31,7 +33,7 @@ export async function POST(request: Request, context: Context) {
       headers: { "Cache-Control": "private, no-store" },
     });
   });
-  return Effect.runPromise(
+  const result = await Effect.runPromiseExit(
     program.pipe(
       Effect.scoped,
       Effect.provide(SecretRoot.layer),
@@ -47,4 +49,14 @@ export async function POST(request: Request, context: Context) {
     ),
     { signal: request.signal },
   );
+
+  if (Exit.isSuccess(result)) return result.value;
+  if (request.signal.aborted && Cause.hasInterruptsOnly(result.cause)) {
+    // The client left before confirmation. The command may already be saved.
+    return new Response(null, {
+      status: 499,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  }
+  throw Cause.squash(result.cause);
 }

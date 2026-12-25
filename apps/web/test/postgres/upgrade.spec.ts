@@ -26,6 +26,7 @@ test("the owner upgrades the retained database with every committed row", async 
     hardware,
     path,
     refresh,
+    expectWriterUsage,
   } = await provision(page, db, host, origin, "18.4");
   expect((await client.query("SHOW server_version_num")).rows).toEqual([
     { server_version_num: "180004" },
@@ -107,12 +108,7 @@ test("the owner upgrades the retained database with every committed row", async 
   expect(current.cpuMillicores).toBe(guest.cpuMillicores);
   expect((await command({ action: "read" })).status()).toBe(404);
   expect((await command(submission)).status()).toBe(404);
-  const usage = await page.request.get(origin + "/api/trpc/account.plan");
-  const charged = 250 * host.workload.durations.get(guest.executionId)!;
-  expect(charged).toBeGreaterThan(0);
-  expect((await usage.json()).result.data.json.usedCuHours).toBe(
-    charged / 3_600_000_000,
-  );
+  await expectWriterUsage(current.executionId);
   const upgraded = await sql.client("private", password);
   expect((await upgraded.query("SHOW server_version_num")).rows).toEqual([
     { server_version_num: "180006" },

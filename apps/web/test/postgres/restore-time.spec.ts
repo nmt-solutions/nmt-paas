@@ -26,6 +26,7 @@ test("restore stops at the exact selected UTC time", async ({
     command,
     backups,
     refresh,
+    expectWriterUsage,
   } = await provision(page, db, host, origin);
   await client.query("SELECT pg_sleep(0.03)");
   const { rows } = await client.query("SELECT clock_timestamp() AS instant");
@@ -134,12 +135,7 @@ test("restore stops at the exact selected UTC time", async ({
     timeout: 30_000,
   });
   expect([...host.workload.vms.keys()]).toEqual([target.executionId]);
-  const usage = await page.request.get(origin + "/api/trpc/account.plan");
-  const charged = 250 * host.workload.durations.get(guest.executionId)!;
-  expect(charged).toBeGreaterThan(0);
-  expect((await usage.json()).result.data.json.usedCuHours).toBe(
-    charged / 3600000000,
-  );
+  await expectWriterUsage(target.executionId);
   await page.reload();
   await hardware.click();
   await expect(dialog.getByText("Restored to " + instant)).toBeVisible();
