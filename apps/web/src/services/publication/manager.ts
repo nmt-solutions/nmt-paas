@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -302,6 +303,7 @@ export function releaseManager(adapters: ManagementAdapters) {
   );
 
   const build = Effect.fnUntraced(function* (input: ExecutionCommand) {
+    const clock = yield* Clock.Clock;
     const scope = yield* Effect.try(() => decodeExecution(input)).pipe(
       Effect.catch(() => Effect.succeed(null)),
     );
@@ -355,9 +357,11 @@ export function releaseManager(adapters: ManagementAdapters) {
             });
           }
           failure = "failed";
-          const deadline = AbortSignal.timeout(
-            Math.max(1, scope.expiresAt - Date.now()),
-          );
+          const remaining =
+            Math.min(scope.expiresAt, scope.leaseExpiresAt) -
+            clock.currentTimeMillisUnsafe();
+          if (remaining <= 0) throw new SourceUnavailable();
+          const deadline = AbortSignal.timeout(remaining);
           const bounded = AbortSignal.any([signal, deadline]);
           await adapters.solve({
             scope,

@@ -1,6 +1,7 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import {
   buildGrant,
   decodeExecution,
@@ -161,20 +162,19 @@ export function imageBroker(adapters: {
 }) {
   return Effect.fn("executionImage")(
     function* (input: ExecutionCommand, peerPublicKey: string) {
+      const clock = yield* Clock.Clock;
       return yield* Effect.tryPromise({
         try: async (signal) => {
           const command = decodeExecution(input);
           const { image, limit } = await authorize(command, peerPublicKey);
           const partition = imagePartition(command);
+          const remaining =
+            Math.min(command.expiresAt, command.leaseExpiresAt) -
+            clock.currentTimeMillisUnsafe();
+          if (remaining <= 0) throw new ProjectUnavailable();
           const deadline = AbortSignal.any([
             signal,
-            AbortSignal.timeout(
-              Math.max(
-                1,
-                Math.min(command.expiresAt, command.leaseExpiresAt) -
-                  Date.now(),
-              ),
-            ),
+            AbortSignal.timeout(remaining),
           ]);
           const bearer = await adapters.pullBearer(
             "nmt-solutions/service-" + partition,

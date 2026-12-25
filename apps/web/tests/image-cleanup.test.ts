@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateKeyPairSync, randomUUID, createHash, sign } from "node:crypto";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import { testNode } from "../../../tests/preflight-fixture";
 import { deliverRun, machine } from "./task-machine.fixture";
 import { db, published, stageJobRelease } from "./task-submission-fixture";
@@ -176,6 +177,23 @@ test("a drain during handoff denies a second image read and withholds the task i
     const [guest] = node.vms.values();
     const { bootId, credentialId, ...command } = guest!;
     assert.ok(bootId && credentialId);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        yield* pull(command, node.publicKey).pipe(
+          Effect.provideService(Clock.Clock, {
+            currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+            currentTimeNanos: clock.currentTimeNanos,
+            monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: clock.monotonicTimeNanos,
+            sleep: (duration) => clock.sleep(duration),
+            currentTimeMillisUnsafe: () => command.leaseExpiresAt,
+            currentTimeMillis: Effect.succeed(command.leaseExpiresAt),
+          }),
+        );
+      }),
+    );
+    assert.equal(reads.length, 0);
     await Effect.runPromise(pull(command, node.publicKey));
     await Effect.runPromise(
       manageNode(command.operatorId, {
