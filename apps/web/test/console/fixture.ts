@@ -4,6 +4,7 @@ import { maasFixture } from "./maas";
 import { test as base, chromium, expect, type Page } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { QueueEvents } from "bullmq";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -74,7 +75,7 @@ export interface ConsoleFixture {
   origin: string;
   databaseURL: string;
   tasks?: Awaited<ReturnType<typeof taskRedis>>["queue"];
-  crashTaskReplica: (runId: string) => Promise<void>;
+  crashTaskReplica: (runId: string) => Promise<{ name: string; data: string }>;
   disconnectRun: (runId: string) => Promise<void>;
   restart: (options?: { crashWithAdmissionClosed: true }) => Promise<string>;
   activation: { publicWorkloads: boolean };
@@ -127,6 +128,7 @@ type ConsoleWorker = {
     | "taskInspection"
     | "jobCompatibility"
     | "linkedApi"
+    | "serviceCombinations"
     | "taskRetries"
     | "taskCheckpoints"
     | "taskCancellation"
@@ -212,6 +214,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskInspection" ||
             suite === "jobCompatibility" ||
             suite === "linkedApi" ||
+            suite === "serviceCombinations" ||
             suite === "taskRetries" ||
             suite === "taskCheckpoints" ||
             suite === "taskCancellation" ||
@@ -367,6 +370,7 @@ export const test = base.extend<object, ConsoleWorker>({
               suite === "replacement" ||
               suite === "suspension" ||
               suite === "linkedApi" ||
+              suite === "serviceCombinations" ||
               suite === "lifecycle" ||
               suite === "retirement"
             )
@@ -586,6 +590,7 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "taskInspection" ||
           suite === "jobCompatibility" ||
           suite === "linkedApi" ||
+          suite === "serviceCombinations" ||
           suite === "taskRetries" ||
           suite === "taskCheckpoints" ||
           suite === "taskCancellation" ||
@@ -625,22 +630,36 @@ export const test = base.extend<object, ConsoleWorker>({
                   upgrade,
                 )
             : host.releases.connect.bind(host.releases);
+          const brokerSettings = (postgres: boolean) => ({
+            ...(postgres && {
+              NODE_SIGNING_KEY: signingKey,
+              API_BASE_URL: `http://127.0.0.1:${address.port}`,
+            }),
+            DEV_DATABASE_URL: management?.url ?? databaseURL,
+            PROD_DATABASE_URL: management?.url ?? databaseURL,
+            ...(management && {
+              CONTROL_AUTHORITY_DATABASE_URL: management.authority,
+            }),
+            BASE_DOMAIN: "example.invalid",
+            ENV_ENCRYPTION_KEY: encryptionKey,
+            SERVICE_SECRET_KEY: serviceKey,
+            SECRET_AUTHORITY_DATABASE_URL: custodyURL!,
+          });
+          // The mixed project uses both private peers against the same
+          // console and custody databases. Neither can stand in for the other.
+          if (suite === "serviceCombinations") {
+            cleanup.defer(
+              await host.setupPostgres(
+                dir,
+                brokerSettings(true),
+                false,
+                600,
+                false,
+              ),
+            );
+          }
           const connectBroker = () =>
-            connect(dir, {
-              ...(postgresSuite && {
-                NODE_SIGNING_KEY: signingKey,
-                API_BASE_URL: `http://127.0.0.1:${address.port}`,
-              }),
-              DEV_DATABASE_URL: management?.url ?? databaseURL,
-              PROD_DATABASE_URL: management?.url ?? databaseURL,
-              ...(management && {
-                CONTROL_AUTHORITY_DATABASE_URL: management.authority,
-              }),
-              BASE_DOMAIN: "example.invalid",
-              ENV_ENCRYPTION_KEY: encryptionKey,
-              SERVICE_SECRET_KEY: serviceKey,
-              SECRET_AUTHORITY_DATABASE_URL: custodyURL!,
-            });
+            connect(dir, brokerSettings(postgresSuite));
           let disconnect = await connectBroker();
           cleanup.defer(() => disconnect());
           disconnectBroker = async () => {
@@ -786,6 +805,9 @@ export const test = base.extend<object, ConsoleWorker>({
               .poll(async () => !!(await redis.queue.getJob(runId)))
               .toBe(true);
             const job = await redis.queue.getJob(runId);
+            if (!job || typeof job.data !== "string") {
+              throw new Error("Task notification unavailable");
+            }
             // Deliver the same notification to a second process first.
             // Keep the original in BullMQ for the surviving console worker.
             const replica = fork(
@@ -813,19 +835,45 @@ export const test = base.extend<object, ConsoleWorker>({
             );
             const exited = once(replica, "exit");
             const deadline = setTimeout(() => replica.kill(), 45_000);
-            let crashed = false;
+            let assigned!: () => void;
+            const assignment = new Promise<void>((resolve) => {
+              assigned = resolve;
+            });
             host.releases.beforeTaskReply = async () => {
-              crashed = replica.kill("SIGKILL");
+              assigned();
               await exited;
             };
+            const events = new QueueEvents(redis.queue.name, {
+              connection: redis.connection,
+            });
             try {
-              replica.send(job!.data);
+              await events.waitUntilReady();
+              replica.send(job.data);
+              await Promise.race([
+                assignment,
+                exited.then(() => {
+                  throw new Error("Replica exited before assignment");
+                }),
+              ]);
+              // Consume the original while the other worker is awaiting
+              // the guest. Removal alone could also mean delivery failed.
+              await Promise.all([
+                job.waitUntilFinished(events, 10_000),
+                redis.queue.resume(),
+              ]);
+              await redis.queue.pause();
+              if (!replica.kill("SIGKILL")) {
+                throw new Error(
+                  "Replica exited before the duplicate completed",
+                );
+              }
               await exited;
-              if (!crashed) throw new Error("Replica exited before assignment");
+              return { name: job.name, data: job.data };
             } finally {
               clearTimeout(deadline);
               host.releases.beforeTaskReply = undefined;
               if (replica.connected) replica.kill();
+              await events.close();
             }
           },
           async restart(options) {
