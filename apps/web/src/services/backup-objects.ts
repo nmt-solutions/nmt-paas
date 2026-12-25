@@ -148,7 +148,7 @@ export function privateBackupStore(
   });
 
   async function request(
-    method: "PUT" | "GET" | "DELETE",
+    method: "PUT" | "GET" | "DELETE" | "HEAD",
     prefix: string,
     index: number,
     body?: Buffer,
@@ -167,7 +167,10 @@ export function privateBackupStore(
         if (method === "PUT") throw new UnknownUpload();
         throw new Error("Private archive unavailable");
       });
-    if (response.status !== (method === "DELETE" ? 204 : 200)) {
+    // HEAD is used only to prove absence after removal. A permission error
+    // or a still-readable part keeps the entire reservation.
+    const expected = method === "HEAD" ? 404 : method === "DELETE" ? 204 : 200;
+    if (response.status !== expected) {
       await response.body?.cancel();
       if (response.status === 507) throw new BackupSpaceFull();
       if (method === "PUT" && response.status >= 500) throw new UnknownUpload();
@@ -296,8 +299,10 @@ export function privateBackupStore(
 
     async remove(scope: ArchiveIdentity, manifest: ArchiveManifest) {
       const prefix = context(scope, manifest);
-      for (let index = 0; index < parts(manifest.length); index++)
+      for (let index = 0; index < parts(manifest.length); index++) {
         await request("DELETE", prefix, index);
+        await request("HEAD", prefix, index);
+      }
     },
   };
 }

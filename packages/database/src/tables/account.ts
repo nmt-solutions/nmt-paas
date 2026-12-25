@@ -30,6 +30,28 @@ export const UserAccounts = pgTable(
   ],
 );
 
+// Keep past usage after retirement. A replacement or a second domain for the
+// same service instance shares its rate with any other open response.
+export const PublicTransfers = pgTable(
+  "PublicTransfers",
+  {
+    ownerId: text()
+      .notNull()
+      .references(() => UserAccounts.ownerId),
+    monthStart: date().notNull(),
+    serviceId: uuid().notNull(),
+    environmentId: uuid().notNull(),
+    bytes: bigint({ mode: "number" }).notNull(),
+    releasedAt: timestamp({ withTimezone: true }).notNull(),
+  },
+  (row) => [
+    primaryKey({
+      columns: [row.ownerId, row.monthStart, row.serviceId, row.environmentId],
+    }),
+    check("positive_transfer", sql`${row.bytes} > 0`),
+  ],
+);
+
 export const MonthlyComputeGrants = pgTable(
   "MonthlyComputeGrants",
   {

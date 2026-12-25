@@ -237,10 +237,13 @@ export const saveHardware = Effect.fn("saveHardware")(function* (
         // services. Retired definitions have no allocation of their own.
         // Retained physical volumes must be accounted for until reclaimed.
         if (service.kind !== "job") {
-          const other = await persistentBytes(tx, ownerId, input.serviceId);
+          const proposed = await persistentBytes(tx, ownerId, {
+            serviceId: input.serviceId,
+            storageBytes: hardware.storageBytes,
+          });
           if (
-            other + BigInt(hardware.storageBytes) >
-            BigInt(terms.maxPersistentDataBytes)
+            proposed > BigInt(terms.maxPersistentDataBytes) &&
+            proposed > (await persistentBytes(tx, ownerId))
           ) {
             throw new StorageLimit({
               limitBytes: terms.maxPersistentDataBytes,

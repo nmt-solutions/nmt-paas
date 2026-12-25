@@ -1,7 +1,5 @@
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool, type PoolConfig } from "pg";
-import * as schema from "./schema";
-import { relations } from "./relations";
+import { databaseFor } from "./access-layer/connection";
 import env from "./env/vars";
 
 const config: PoolConfig = {
@@ -10,8 +8,4 @@ const config: PoolConfig = {
 
 const pool = new Pool(config);
 
-export const database = drizzle({
-  client: pool,
-  schema,
-  relations,
-});
+export const database = databaseFor(pool);

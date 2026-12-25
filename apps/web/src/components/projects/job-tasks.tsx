@@ -329,7 +329,9 @@ function TaskValue({ id, checkpoint }: TaskDataTarget) {
         ? "Loading…"
         : result.isSuccess
           ? result.data
-          : `${label} unavailable`}
+          : result.error.data?.code === "TOO_MANY_REQUESTS"
+            ? result.error.message
+            : `${label} unavailable`}
     </pre>
   );
 }

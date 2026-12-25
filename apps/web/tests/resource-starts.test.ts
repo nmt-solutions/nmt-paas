@@ -667,7 +667,7 @@ test("six Free frontends leave build room but cannot overrun steady or total act
 });
 
 test("only one replacement across projects can overlap at the steady CU limit, including an uncertain guest", async () => {
-  const { service, retry, refresh, run } = await fixture();
+  const { service, retry, refresh, run, scope } = await fixture();
   const owner = randomUUID();
   await refresh({
     cpuMillicores: 24000,
@@ -718,6 +718,20 @@ test("only one replacement across projects can overlap at the steady CU limit, i
       },
     });
   }
+  // Six serving volumes and one new disk need 1,792,000,000 bytes.
+  // A single byte over the remaining allowance blocks both candidates.
+  await db.query(
+    `INSERT INTO "NodeOccupancy" ("nodeId","ownerId","dataBytes") VALUES ($1,$2,208000001)`,
+    [scope.nodeId, owner],
+  );
+  await retry();
+  for (const { app } of attempts) {
+    assert.equal((await app.read())?.reason, "storage");
+  }
+  await db.query(
+    `UPDATE "NodeOccupancy" SET "dataBytes"=208000000 WHERE "ownerId"=$1`,
+    [owner],
+  );
   await Promise.all([retry(), retry()]);
   const states = await Promise.all(attempts.map(({ app }) => app.read()));
   assert.deepEqual(states.map((state) => state?.state).sort(), [
@@ -880,7 +894,7 @@ test("a queued request loses its size on downgrade and never turns into a smalle
   assert.equal(reserved.rowCount, 0);
 });
 
-test("leaving an account wait uses the new Free pool even when the saved size stays eligible", async () => {
+test("leaving a persistent storage wait uses the new Free pool even when the saved size stays eligible", async () => {
   const { service, refresh, retry, scope } = await fixture();
   const owner = randomUUID();
   await db.query(
@@ -893,7 +907,7 @@ test("leaving an account wait uses the new Free pool even when the saved size st
     VALUES ($1,$2,12000000000)`,
     [scope.nodeId, owner],
   );
-  assert.equal((await app.start()).reason, "account");
+  assert.equal((await app.start()).reason, "storage");
   await db.query(`UPDATE "UserAccounts" SET plan='Free' WHERE "ownerId"=$1`, [
     owner,
   ]);
@@ -2110,6 +2124,32 @@ test("database snapshots racing across two projects can claim only one Free slot
   );
 });
 
+test("uncertain encrypted WAL and verified base backups share one limit apart from compute and public transfer", async (t) => {
+  const { scope, request, points } = await restorableDatabase(t);
+  const { accountPlan } = await import("../src/services/account");
+  const read = () => Effect.runPromise(accountPlan(scope.ownerId));
+  const before = await read();
+  assert.equal(before.capacity.backupBytes, 58);
+  assert.equal(before.capacity.outboundBytes, 0);
+  await db.query(
+    `INSERT INTO "PostgresWal" (id,"ownerId","projectId","serviceId","environmentId","requestId","executionId","volumeId",batch,manifest,state,bytes)
+     SELECT gen_random_uuid(),"ownerId","projectId","serviceId","environmentId","requestId","executionId","volumeId",'{}',
+       '{"bytes":7999999942}','failed',7999999942 FROM "PostgresBackups" WHERE id=$1`,
+    [points[0]],
+  );
+  const full = await read();
+  assert.equal(full.capacity.backupBytes, 8000000000);
+  assert.equal(full.capacity.backupSpaceAvailable, false);
+  assert.equal(
+    await request({ action: "snapshot", submissionId: randomUUID() }),
+    409,
+  );
+  assert.deepEqual(full.balance, before.balance);
+  assert.equal(full.capacity.persistentBytes, 1000000000);
+  assert.equal(full.capacity.objectBytes, before.capacity.objectBytes);
+  assert.equal(full.capacity.outboundBytes, 0);
+});
+
 async function restorableDatabase(t: TestContext) {
   const { scope, image, pg, node } = await runningDatabase(t);
   const { database } = await import("@repo/database");
@@ -2693,6 +2733,43 @@ test("service retirement preserves a stop already in flight until its original r
   }
   await stop;
   assert.equal((await retire()).pending, 0);
+});
+
+test("replacement retains each distinct disk across cleanup and replay", async () => {
+  const { accountPlan } = await import("../src/services/account");
+  const { run, service } = await fixture();
+  const owner = randomUUID();
+  const app = await service(owner);
+  await app.start();
+  const usage = async () =>
+    (await run(accountPlan(owner))).capacity.persistentBytes;
+  const disk = randomUUID();
+  const other = randomUUID();
+  await db.query(
+    `UPDATE "ResourceStarts" SET state='released',
+      execution=jsonb_build_object('state','stopped','retainedVolumeId',$1::text,
+        'volumeId',$1::text,'production','serving','generation',1)
+      WHERE "requestId"=$2`,
+    [disk, app.input.requestId],
+  );
+  assert.equal(await usage(), 256_000_000);
+  await db.query(
+    `INSERT INTO "ResourceStarts"
+      ("ownerId","requestId","projectId","environmentId","serviceId",workload,
+       hardware,state,deadline,plan,"nodeId","nodeRevision",allocation,execution)
+     SELECT "ownerId",gen_random_uuid(),"projectId","environmentId","serviceId",workload,
+       hardware,state,deadline,plan,"nodeId","nodeRevision",allocation,
+       jsonb_build_object('state','stopped','retainedVolumeId',$1::text,
+        'volumeId',$1::text,'production','cancelled','generation',n)
+     FROM "ResourceStarts" CROSS JOIN generate_series(2,3) n WHERE "requestId"=$2`,
+    [other, app.input.requestId],
+  );
+  assert.equal(await usage(), 512_000_000);
+  for (let index = 0; index < 5; index++) {
+    await service(owner);
+  }
+  await assert.rejects(service(owner), { _tag: "StorageLimit" });
+  assert.equal(await usage(), 1_792_000_000);
 });
 
 test("service retirement counts a detached replacement disk once against account and node storage", async () => {

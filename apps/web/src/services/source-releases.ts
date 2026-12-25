@@ -472,6 +472,8 @@ function finishedAppState(run: Start["execution"]) {
 }
 
 function waitingStatus(reason: Start["reason"]) {
+  if (reason === "storage")
+    return "Waiting for persistent storage. Release unused capacity or upgrade.";
   return reason === "allowance"
     ? "Waiting for compute allowance"
     : "Waiting for capacity";

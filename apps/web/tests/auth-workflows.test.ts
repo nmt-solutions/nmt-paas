@@ -952,8 +952,18 @@ test("domain ownership, the immediate proxy and a current ready attachment are a
   });
   t.after(() => pool.end());
   const traffic: string[] = [];
+  let finishReport: (() => void) | undefined;
   const backend = createServer((req, res) => {
     traffic.push(req.url!);
+    if (req.url === "/stream") {
+      res.write("first");
+      finishReport = () => res.end("not delivered");
+      return;
+    }
+    if (req.url === "/health") {
+      res.end(Buffer.alloc(625000, 97));
+      return;
+    }
     res.end(JSON.stringify(req.headers));
   });
   backend.listen(0, "127.0.0.1");
@@ -994,14 +1004,19 @@ test("domain ownership, the immediate proxy and a current ready attachment are a
   assert.ok(address && typeof address !== "string");
   const ingressPort = address.port;
 
-  function visit(extra: Record<string, string> = {}) {
+  function visit(
+    extra: Record<string, string> = {},
+    path = "/stock",
+    method = "GET",
+  ) {
     return new Promise<{ status: number | undefined; body: string }>(
       (resolve, reject) => {
         get(
           {
             host: "127.0.0.1",
             port: ingressPort,
-            path: "/stock",
+            path,
+            method,
             headers: {
               host: domain,
               "x-forwarded-proto": "https",
@@ -1030,6 +1045,72 @@ test("domain ownership, the immediate proxy and a current ready attachment are a
   assert.equal(headers.host, domain);
   assert.equal(headers.cookie, undefined);
   assert.equal(headers["x-forwarded-for"], undefined);
+  const before = await caller.account.plan();
+  assert.equal(before.capacity.outboundBytes, Buffer.byteLength(accepted.body));
+  // Neither the path nor caller-supplied headers grant management authority.
+  const started = performance.now();
+  const downloads = await Promise.all([
+    visit({ "x-nmt-health": "true" }, "/health"),
+    visit({ "x-nmt-private": "true" }, "/health"),
+  ]);
+  assert.ok(performance.now() - started >= 1000);
+  for (const reply of downloads) {
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.length, 625000);
+  }
+  const after = await caller.account.plan();
+  assert.equal(
+    after.capacity.outboundBytes,
+    before.capacity.outboundBytes + 1250000,
+  );
+  assert.deepEqual(after.balance, before.balance);
+  await t.test(
+    "disconnects preserve only released bytes and a full month stops new public calls",
+    async () => {
+      const stream = get({
+        host: "127.0.0.1",
+        port: ingressPort,
+        path: "/stream",
+        headers: {
+          host: domain,
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": domain,
+        },
+      });
+      const [reply] = await once(stream, "response");
+      const [chunk] = await once(reply, "data");
+      assert.equal(chunk.toString(), "first");
+      reply.destroy();
+      await once(reply, "close");
+      finishReport!();
+      assert.equal(
+        (await caller.account.plan()).capacity.outboundBytes,
+        after.capacity.outboundBytes + 5,
+      );
+      await fixtures.query(
+        `UPDATE "PublicTransfers" SET bytes=5000000000 WHERE "ownerId"=$1`,
+        [ownerId],
+      );
+      assert.equal((await visit()).status, 429);
+      assert.deepEqual(traffic, ["/stock", "/health", "/health", "/stream"]);
+      const probe = await visit({}, "/", "HEAD");
+      assert.equal(probe.status, 200);
+      assert.equal(probe.body, "");
+      assert.equal(
+        (await caller.account.plan()).capacity.outboundBytes,
+        5000000000,
+      );
+      await fixtures.query(
+        `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+        [ownerId],
+      );
+      assert.equal((await visit()).status, 200);
+      assert.equal(
+        (await caller.account.plan()).capacity.outboundBytes,
+        5000000000 + Buffer.byteLength(accepted.body),
+      );
+    },
+  );
   const removeHold = await quarantineBackend(target);
   assert.equal((await visit()).status, 404);
   await removeHold();
@@ -1068,7 +1149,14 @@ test("domain ownership, the immediate proxy and a current ready attachment are a
   ]);
   await caller.project.deleteProject({ projectId });
   assert.equal((await visit()).status, 404);
-  assert.deepEqual(traffic, ["/stock"]);
+  assert.deepEqual(traffic, [
+    "/stock",
+    "/health",
+    "/health",
+    "/stream",
+    "/",
+    "/stock",
+  ]);
 });
 
 test("concurrent private grants converge and an old tab cannot undo revocation", async () => {
@@ -1345,6 +1433,7 @@ test("private access checks current ownership, both services and production on e
     return connection.client;
   };
   const client = await open();
+  assert.equal((await caller.account.plan()).capacity.outboundBytes, 0);
   const closed = once(client, "close", { signal: AbortSignal.timeout(3000) });
   await fixtures.query(
     `UPDATE "ProjectServices" SET "createdBy" = 'private-other' WHERE id = $1`,

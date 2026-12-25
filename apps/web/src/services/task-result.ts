@@ -16,8 +16,7 @@ import {
   ProjectServices as services,
 } from "@repo/database/schema";
 import { ArtifactStore } from "./artifact-store";
-import { recordDownload } from "./artifacts";
-import { lockAccountPlan } from "./account";
+import { releaseBytes, TransferLimit } from "./public-transfer";
 import { jobApi } from "./job-api";
 import {
   inputExpired,
@@ -246,101 +245,118 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
   const checkpoint = checkpointNumber !== undefined;
   const source = checkpoint ? checkpoints : results;
   const outcome = checkpoint ? "checkpointed" : "succeeded";
-  const lookup = (verifiedId?: string) =>
-    Effect.tryPromise({
-      try: () =>
-        database.transaction(async (tx) => {
-          const key = and(
-            eq(runs.ownerId, ownerId),
-            eq(runs.runId, runId),
-            checkpoint ? undefined : eq(runs.state, "terminal"),
-          );
-          const target = await lockRunService(tx, ownerId, runId);
-          const [saved] = await tx
-            .select({
-              result: checkpoint ? checkpoints.progress : results.result,
-              artifactId: checkpoint ? sql<null>`null` : results.artifactId,
-              executionId: source.executionId,
-              generation: source.generation,
-            })
-            .from(runs)
-            .innerJoin(
-              source,
-              and(
-                eq(source.ownerId, runs.ownerId),
-                eq(source.runId, runs.runId),
-                checkpoint
-                  ? eq(checkpoints.number, checkpointNumber)
-                  : undefined,
-              ),
-            )
-            .innerJoin(
-              attempts,
-              and(
-                eq(attempts.ownerId, runs.ownerId),
-                eq(attempts.runId, runs.runId),
-                eq(attempts.outcome, outcome),
-                checkpoint
-                  ? eq(attempts.number, checkpoints.number)
-                  : undefined,
-              ),
-            )
-            .innerJoin(
-              starts,
-              and(
-                eq(starts.ownerId, runs.ownerId),
-                eq(starts.requestId, attempts.requestId),
-                eq(starts.serviceId, runs.serviceId),
-                eq(starts.projectId, runs.projectId),
-                eq(starts.environmentId, runs.environmentId),
-                eq(starts.workload, "task-attempt"),
-                eq(starts.state, "released"),
-                sql`${starts.execution}->>'taskOutcome'=${outcome}
+  type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
+  const lookup = async (tx: Tx) => {
+    const key = and(
+      eq(runs.ownerId, ownerId),
+      eq(runs.runId, runId),
+      checkpoint ? undefined : eq(runs.state, "terminal"),
+    );
+    const target = await lockRunService(tx, ownerId, runId);
+    const [saved] = await tx
+      .select({
+        result: checkpoint ? checkpoints.progress : results.result,
+        artifactId: checkpoint ? sql<null>`null` : results.artifactId,
+        executionId: source.executionId,
+        generation: source.generation,
+      })
+      .from(runs)
+      .innerJoin(
+        source,
+        and(
+          eq(source.ownerId, runs.ownerId),
+          eq(source.runId, runs.runId),
+          checkpoint ? eq(checkpoints.number, checkpointNumber) : undefined,
+        ),
+      )
+      .innerJoin(
+        attempts,
+        and(
+          eq(attempts.ownerId, runs.ownerId),
+          eq(attempts.runId, runs.runId),
+          eq(attempts.outcome, outcome),
+          checkpoint ? eq(attempts.number, checkpoints.number) : undefined,
+        ),
+      )
+      .innerJoin(
+        starts,
+        and(
+          eq(starts.ownerId, runs.ownerId),
+          eq(starts.requestId, attempts.requestId),
+          eq(starts.serviceId, runs.serviceId),
+          eq(starts.projectId, runs.projectId),
+          eq(starts.environmentId, runs.environmentId),
+          eq(starts.workload, "task-attempt"),
+          eq(starts.state, "released"),
+          sql`${starts.execution}->>'taskOutcome'=${outcome}
             and ${starts.execution}->>'executionId'=${source.executionId}::text
             and (${starts.execution}->>'generation')::int=${source.generation}`,
-              ),
-            )
-            .where(and(key, sql`not (${inputExpired})`));
-          if (!saved) throw new ProjectUnavailable();
+        ),
+      )
+      .where(and(key, sql`not (${inputExpired})`));
+    if (!saved) throw new ProjectUnavailable();
 
-          if (saved.result !== null) return saved.result;
-          if (!saved.artifactId) throw new ProjectUnavailable();
-          const [file] = await tx
-            .select()
-            .from(Artifacts)
-            .where(
-              and(
-                eq(Artifacts.id, saved.artifactId),
-                eq(Artifacts.ownerId, ownerId),
-                eq(Artifacts.runId, runId),
-                eq(Artifacts.state, "ready"),
-                eq(Artifacts.serviceId, target.serviceId),
-                eq(Artifacts.projectId, target.projectId),
-                eq(Artifacts.environmentId, target.environmentId),
-                eq(Artifacts.executionId, saved.executionId),
-                eq(Artifacts.generation, saved.generation),
-              ),
-            );
-          if (!file) throw new ProjectUnavailable();
-          if (verifiedId) {
-            if (verifiedId !== file.id) throw new ProjectUnavailable();
-            const { terms } = await lockAccountPlan(tx, ownerId);
-            await recordDownload(tx, file, terms.monthlyPublicEgressBytes);
-          }
-          return file;
-        }),
-      catch: () => new ProjectUnavailable(),
-    });
-  const saved = yield* lookup();
-  if (typeof saved === "string") return saved;
-  const data = yield* Effect.gen(function* () {
-    const store = yield* ArtifactStore;
-    return yield* Effect.tryPromise(() => store.read(saved));
-  }).pipe(
-    Effect.provide(ArtifactStore.layer),
-    Effect.mapError(() => new ProjectUnavailable()),
+    if (saved.result !== null) return { target, saved, file: null };
+    if (!saved.artifactId) throw new ProjectUnavailable();
+    const [file] = await tx
+      .select()
+      .from(Artifacts)
+      .where(
+        and(
+          eq(Artifacts.id, saved.artifactId),
+          eq(Artifacts.ownerId, ownerId),
+          eq(Artifacts.runId, runId),
+          eq(Artifacts.state, "ready"),
+          eq(Artifacts.serviceId, target.serviceId),
+          eq(Artifacts.projectId, target.projectId),
+          eq(Artifacts.environmentId, target.environmentId),
+          eq(Artifacts.executionId, saved.executionId),
+          eq(Artifacts.generation, saved.generation),
+        ),
+      );
+    if (!file) throw new ProjectUnavailable();
+    return { target, saved, file };
+  };
+
+  const { target, saved, file } = yield* Effect.tryPromise({
+    try: () => database.transaction(lookup),
+    catch: () => new ProjectUnavailable(),
+  });
+  let data = saved.result;
+  if (file) {
+    const content = yield* Effect.gen(function* () {
+      const store = yield* ArtifactStore;
+      return yield* Effect.tryPromise(() => store.read(file));
+    }).pipe(
+      Effect.provide(ArtifactStore.layer),
+      Effect.mapError(() => new ProjectUnavailable()),
+    );
+    data = content.toString("utf8");
+  }
+  if (data === null) return yield* new ProjectUnavailable();
+
+  // tRPC returns the whole JSON value at once. Charge the UTF-8 customer
+  // payload once, with fresh authority after storage I/O and any rate wait.
+  async function authorize(tx: Tx) {
+    const current = await lookup(tx);
+    if (
+      current.saved.executionId !== saved.executionId ||
+      current.saved.generation !== saved.generation ||
+      current.saved.result !== saved.result ||
+      current.file?.id !== file?.id
+    ) {
+      throw new ProjectUnavailable();
+    }
+  }
+  yield* releaseBytes(
+    database,
+    target,
+    authorize,
+    Buffer.byteLength(data),
+  ).pipe(
+    Effect.mapError((error) =>
+      error instanceof TransferLimit ? error : new ProjectUnavailable(),
+    ),
   );
-  // Recheck the exact released attempt and retention after storage I/O.
-  yield* lookup(saved.id);
-  return data.toString("utf8");
+  return data;
 });

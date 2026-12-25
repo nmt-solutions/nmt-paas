@@ -84,8 +84,10 @@ function message(status: number) {
     return "This upload is pending. Check its status before trying again.";
   if (status === 410) return "Access expired. Try again.";
   if (status === 413) return "Choose a file between 1 byte and 8 MiB.";
-  if (status === 429) return "Monthly transfer limit reached.";
-  if (status === 507) return "Artifact storage is full.";
+  if (status === 429)
+    return "Monthly transfer limit reached. Upgrade or wait for the UTC reset.";
+  if (status === 507)
+    return "Artifact storage is full. Free up space or upgrade your plan.";
   if (status === 422) return "The file changed. Choose it again.";
   if (status === 400) return "Check the file name and try again.";
   if (status === 401 || status === 403 || status === 404)

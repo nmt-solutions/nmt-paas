@@ -321,7 +321,9 @@ export const ResourceStarts = pgTable(
         "recovery",
       ],
     }).notNull(),
-    reason: text({ enum: ["account", "host", "allowance", "size", "source"] }),
+    reason: text({
+      enum: ["account", "host", "allowance", "size", "source", "storage"],
+    }),
     createdAt: timestamp({ withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),

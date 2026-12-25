@@ -28,7 +28,7 @@ const { publishTaskNotifications } =
 test("only the live guest publishes a verified result, available after confirmed cleanup", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
-  const { ownerId, input } = await published();
+  const { ownerId, input, target } = await published();
   const run = await Effect.runPromise(submitTask(ownerId, input));
   const { dispatchTask, reconcileExecutions } =
     await import("../src/services/bounded-executions");
@@ -61,6 +61,21 @@ test("only the live guest publishes a verified result, available after confirmed
   await assert.rejects(submit(command.generation));
   await Effect.runPromise(reconcileExecutions());
   await Effect.runPromise(reconcileExecutions());
+  assert.equal(await read(), '{"total":17}');
+  // Previously served public responses leave room for just one more result.
+  await db.query(
+    `INSERT INTO "PublicTransfers" ("ownerId","serviceId","environmentId","monthStart",bytes,"releasedAt")
+    VALUES ($1,$2,$3,date_trunc('month',now() at time zone 'UTC')::date,4999999976,now())
+    ON CONFLICT ("ownerId","monthStart","serviceId","environmentId")
+    DO UPDATE SET bytes="PublicTransfers".bytes+4999999976`,
+    [ownerId, target.serviceId, target.environmentId],
+  );
+  assert.equal(await read(), '{"total":17}');
+  await assert.rejects(read(), { _tag: "TransferLimit" });
+  await db.query(
+    `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+    [ownerId],
+  );
   assert.equal(await read(), '{"total":17}');
   await assert.rejects(
     Effect.runPromise(readTaskResult("another-owner", run.id)),
@@ -439,6 +454,35 @@ test("a digest mismatch or expired upload cannot publish, and a read grant canno
   assert.equal(bucket.objects.size, before);
   const good = await issue();
   await transfer(good.token, "abc");
+
+  // Removal after a verified read must still invalidate the one-shot grant.
+  const revoked = await issue();
+  await transfer(revoked.token, "abc");
+  const read = await issue(revoked.id);
+  const { privateArtifacts } = await import("../src/services/artifact-objects");
+  const store = privateArtifacts(bucket.settings);
+  const request = new Request("http://127.0.0.1/", {
+    headers: { authorization: "Bearer " + read.token },
+  });
+  await assert.rejects(
+    Effect.runPromise(
+      transferArtifact(scope, request).pipe(
+        Effect.provideService(ArtifactStore, {
+          ...store,
+          async read(file) {
+            const data = await store.read(file);
+            await store.remove(file);
+            await db.query(
+              `UPDATE "Artifacts" SET state='removed' WHERE id=$1`,
+              [file.id],
+            );
+            return data;
+          },
+        }),
+      ),
+    ),
+    { status: 410 },
+  );
   await db.query(
     `INSERT INTO "ArtifactTransfers" ("ownerId","artifactId","monthStart",bytes)
     SELECT $1,$2,date_trunc('month',now() at time zone 'UTC')::date::text,n

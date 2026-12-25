@@ -5,6 +5,9 @@ import { TLSSocket } from "node:tls";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Pool } from "pg";
+import { databaseFor } from "@repo/database/access-layer/connection";
+import { sql } from "@repo/database/drizzle-orm";
+import { chunkBytes, releaseBytes, TransferLimit } from "./public-transfer";
 import { customDomain, type DomainPolicy } from "./domain-policy";
 import type { productionTarget } from "./production";
 
@@ -75,8 +78,11 @@ function matchesGuest(target: HostedTarget, serving: ServingGuest) {
   );
 }
 
+type Database = ReturnType<typeof databaseFor>;
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
 function routeFor(
-  pool: Pool,
+  db: Database,
   activation: { publicWorkloads: boolean },
   policy: IngressPolicy,
   targets: readonly HostedTarget[],
@@ -88,20 +94,9 @@ function routeFor(
     policy.verification &&
     policy.routing &&
     customDomain(name, policy) === name;
-  return Effect.fnUntraced(function* () {
-    if (!enabled()) return yield* new NoRoute();
-    const { rows } = yield* Effect.tryPromise({
-      try: () =>
-        pool.query<{
-          id: string;
-          ownerId: string;
-          projectId: number;
-          environmentId: string;
-          serviceId: string;
-          kind: "frontend" | "backend";
-          managed: boolean;
-        }>(
-          `
+  // Reuse exactly the same proof, recovery and ownership checks before
+  // dialing and when locking the binding for a response debit.
+  const binding = sql`
         SELECT d.id, d."ownerId", d."projectId", d."environmentId", d."serviceId", s.kind,
           (s.source IS NOT NULL OR EXISTS (
             SELECT 1 FROM "ResourceStarts" r
@@ -114,7 +109,7 @@ function routeFor(
         JOIN "ProjectServices" s ON s.id=d."serviceId" AND s."projectId"=p.id
           AND s.retirement IS NULL
           AND s."createdBy"=d."ownerId" AND s.kind IN ('frontend','backend')
-        WHERE n.domain=$1 AND d.attempt IS NULL AND d.failure IS NULL
+        WHERE n.domain=${name} AND d.attempt IS NULL AND d.failure IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM "ResourceStarts" r
             WHERE r."serviceId"=s.id AND r.workload=s.kind::text
@@ -123,10 +118,19 @@ function routeFor(
                 OR r."projectId"<>d."projectId" OR r."environmentId"<>d."environmentId")
           )
           AND n."verifiedAt" <= statement_timestamp()
-          AND n."verifiedAt" > statement_timestamp() - $2 * interval '1 hour'
-      `,
-          [name, policy.proofHours],
-        ),
+          AND n."verifiedAt" > statement_timestamp() - ${policy.proofHours} * interval '1 hour'`;
+  type Binding = Pick<
+    HostedTarget,
+    "ownerId" | "projectId" | "environmentId" | "serviceId"
+  > & {
+    id: string;
+    kind: "frontend" | "backend";
+    managed: boolean;
+  };
+  return Effect.fnUntraced(function* () {
+    if (!enabled()) return yield* new NoRoute();
+    const { rows } = yield* Effect.tryPromise({
+      try: () => db.execute<Binding>(binding),
       catch: () => new NoRoute(),
     }).pipe(Effect.timeout("1 second"));
     const row = rows[0];
@@ -137,7 +141,10 @@ function routeFor(
     let serving: ServingGuest | null = null;
     if (row.managed) {
       if (!production) return yield* new NoRoute();
-      serving = yield* production(row).pipe(Effect.timeout("1 second"));
+      serving = yield* production(row).pipe(
+        Effect.timeout("1 second"),
+        Effect.mapError(() => new NoRoute()),
+      );
       if (!serving || !enabled()) return yield* new NoRoute();
     }
     const matches = targets.filter(
@@ -153,11 +160,64 @@ function routeFor(
     );
     const target = matches[0];
     if (!target || matches.length !== 1) return yield* new NoRoute();
-    return { target, id: row.id };
+    const authorize = async (tx: Tx) => {
+      const locked = await tx.execute<Binding>(
+        sql`${binding} for share of p, s, n, d`,
+      );
+      const current = locked.rows[0];
+      if (
+        !enabled() ||
+        !current ||
+        current.id !== row.id ||
+        current.managed !== row.managed ||
+        current.ownerId !== target.ownerId ||
+        current.projectId !== target.projectId ||
+        current.serviceId !== target.serviceId ||
+        current.environmentId !== target.environmentId ||
+        target.signal.aborted
+      ) {
+        throw new NoRoute();
+      }
+    };
+    return { target, id: row.id, authorize };
   });
 }
 
+async function deliver(
+  db: Database,
+  target: HostedTarget,
+  authorize: (tx: Tx) => Promise<void>,
+  reply: IncomingMessage,
+  response: ServerResponse,
+  signal: AbortSignal,
+) {
+  response.statusCode = reply.statusCode ?? 502;
+  response.setHeader(
+    "content-type",
+    reply.headers["content-type"] ?? "application/octet-stream",
+  );
+  response.setHeader("X-Content-Type-Options", "nosniff");
+
+  // Never trust a guest length for the debit. Stop on a partial stream
+  // instead of appending a platform error to a customer response.
+  for await (const data of reply) {
+    for (let offset = 0; offset < data.length; offset += chunkBytes) {
+      const part = data.subarray(offset, offset + chunkBytes);
+      await Effect.runPromise(
+        releaseBytes(db, target, authorize, part.length),
+        { signal },
+      );
+      signal.throwIfAborted();
+      if (!response.write(part)) await once(response, "drain", { signal });
+    }
+  }
+  response.end();
+}
+
 function send(
+  db: Database,
+  target: HostedTarget,
+  authorize: (tx: Tx) => Promise<void>,
   client: IncomingMessage,
   response: ServerResponse,
   name: string,
@@ -190,15 +250,10 @@ function send(
         createConnection: () => socket,
       },
       (reply) => {
-        reply.once("error", reject);
-        response.statusCode = reply.statusCode ?? 502;
-        response.setHeader(
-          "content-type",
-          reply.headers["content-type"] ?? "application/octet-stream",
-        );
-        response.setHeader("X-Content-Type-Options", "nosniff");
         response.once("finish", resolve);
-        reply.pipe(response);
+        void deliver(db, target, authorize, reply, response, signal).catch(
+          reject,
+        );
       },
     );
     upstream.once("error", reject);
@@ -207,12 +262,18 @@ function send(
 }
 
 const forward = Effect.fn("forwardHostedRequest")(function* (
+  db: Database,
   check: ReturnType<typeof routeFor>,
   client: IncomingMessage,
   response: ServerResponse,
   name: string,
 ) {
-  const { target, id } = yield* check();
+  const { target, id, authorize } = yield* check();
+  // HEAD (including the platform TLS probe) has no response body. For all
+  // other calls, refuse a spent month before triggering guest side effects.
+  if (client.method !== "HEAD") {
+    yield* releaseBytes(db, target, authorize, 0, 1);
+  }
   const socket = yield* Effect.acquireRelease(
     Effect.try({ try: () => target.open(), catch: () => new NoRoute() }),
     (socket) => Effect.sync(() => socket.destroy()),
@@ -232,13 +293,16 @@ const forward = Effect.fn("forwardHostedRequest")(function* (
   const transfer = Effect.tryPromise({
     try: (signal) =>
       send(
+        db,
+        target,
+        authorize,
         client,
         response,
         name,
         socket,
         AbortSignal.any([signal, target.signal]),
       ),
-    catch: () => new NoRoute(),
+    catch: (cause) => (cause instanceof TransferLimit ? cause : new NoRoute()),
   });
   const monitor = Effect.gen(function* () {
     while (true) {
@@ -256,6 +320,7 @@ export function hostedIngress(
   targets: readonly HostedTarget[],
   production?: ProductionLookup,
 ) {
+  const db = databaseFor(pool);
   return (client: IncomingMessage, response: ServerResponse) => {
     response.setHeader("Cache-Control", "no-store");
     const deny = () => {
@@ -275,8 +340,18 @@ export function hostedIngress(
     }
     const closed = new AbortController();
     response.once("close", () => closed.abort());
-    const check = routeFor(pool, activation, policy, targets, name, production);
-    const task = forward(check, client, response, name);
+    const check = routeFor(db, activation, policy, targets, name, production);
+    const task = forward(db, check, client, response, name).pipe(
+      Effect.catchTag("TransferLimit", () =>
+        Effect.sync(() => {
+          if (response.headersSent) response.destroy();
+          else
+            response
+              .writeHead(429, { "Content-Type": "text/plain; charset=utf-8" })
+              .end("Monthly transfer limit reached. Try again next month.");
+        }),
+      ),
+    );
     void Effect.runPromiseExit(Effect.scoped(task), {
       signal: closed.signal,
     }).then((exit) => {

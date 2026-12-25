@@ -48,6 +48,14 @@ export async function hostedFixture(
         return;
       }
       accepted.push(request.url!);
+      if (request.url === "/favicon.ico") {
+        response.writeHead(204).end();
+        return;
+      }
+      if (request.url === "/report") {
+        response.end(Buffer.alloc(1250000, 65));
+        return;
+      }
       response.setHeader("content-type", "text/plain");
       response.end(
         `Inventory on ${request.headers.host} via ${request.headers["x-forwarded-proto"]}`,
