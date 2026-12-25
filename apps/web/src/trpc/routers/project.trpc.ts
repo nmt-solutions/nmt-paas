@@ -78,6 +78,7 @@ import {
 } from "@/services/service-hardware";
 import {
   ProjectDefinitions,
+  ProjectId,
   CreationLimit,
   AddServices,
   NewProject,
@@ -92,13 +93,13 @@ import {
   SourceUnavailable,
 } from "@/services/production-source";
 import {
-  retireProject,
+  retireProjectEffect,
   projectRetirementStatus,
-  retiredProjects,
+  listRetiredProjects,
 } from "../../services/project-retirement";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
 import { releaseErrors } from "../release-errors.mjs";
-import z from "zod";
+import { runRetirement } from "@/services/apps";
 import type { TransferLimit } from "../../services/public-transfer";
 
 function definitionError(
@@ -209,6 +210,9 @@ function definitionError(
   });
 }
 
+const projectSelection = Schema.toStandardSchemaV1(
+  Schema.Struct({ projectId: ProjectId }),
+);
 const strict = { parseOptions: { onExcessProperty: "error" } } as const;
 
 function save(
@@ -251,11 +255,12 @@ export const projectRouter = createTRPCRouter({
 
   retireService: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ServiceRetirement, strict))
-    .mutation(({ ctx, input }) =>
+    .mutation(({ ctx, input, signal }) =>
       Effect.runPromise(
         retireService(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
+        { signal },
       ),
     ),
 
@@ -475,27 +480,29 @@ export const projectRouter = createTRPCRouter({
 
   controlService: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ServiceCommand, strict))
-    .mutation(({ ctx, input }) =>
+    .mutation(({ ctx, input, signal }) =>
       Effect.runPromise(
         controlService(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
+        { signal },
       ),
     ),
 
   controlRelease: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ReleaseControl, strict))
-    .mutation(({ ctx, input }) =>
+    .mutation(({ ctx, input, signal }) =>
       Effect.runPromise(
         controlRelease(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
+        { signal },
       ),
     ),
 
   requestRelease: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ReleaseRequest, strict))
-    .mutation(({ ctx, input }) => {
+    .mutation(({ ctx, input, signal }) => {
       if (!releasesEnabled) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -506,6 +513,7 @@ export const projectRouter = createTRPCRouter({
         requestRelease(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
+        { signal },
       );
     }),
 
@@ -528,7 +536,7 @@ export const projectRouter = createTRPCRouter({
 
   checkExecution: authenticatedProcedure
     .input(Schema.toStandardSchemaV1(ExecutionRequest, strict))
-    .mutation(({ ctx, input }) => {
+    .mutation(({ ctx, input, signal }) => {
       if (input.action === "start" && !activation.publicWorkloads) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -539,6 +547,7 @@ export const projectRouter = createTRPCRouter({
         checkExecution(ctx.userInfo.user.id, input).pipe(
           Effect.mapError(definitionError),
         ),
+        { signal },
       );
     }),
 
@@ -591,19 +600,27 @@ export const projectRouter = createTRPCRouter({
     ),
   ),
 
-  retired: authenticatedProcedure.query(({ ctx }) =>
-    retiredProjects(ctx.userInfo.user.id),
+  retired: authenticatedProcedure.query(({ ctx, signal }) =>
+    runRetirement(listRetiredProjects(ctx.userInfo.user.id), "project", signal),
   ),
 
   retirementStatus: authenticatedProcedure
-    .input(z.object({ projectId: z.number().int().positive() }))
-    .query(({ ctx, input }) =>
-      projectRetirementStatus(input.projectId, ctx.userInfo.user.id),
+    .input(projectSelection)
+    .query(({ ctx, input, signal }) =>
+      runRetirement(
+        projectRetirementStatus(input.projectId, ctx.userInfo.user.id),
+        "project",
+        signal,
+      ),
     ),
 
   deleteProject: authenticatedProcedure
-    .input(z.object({ projectId: z.number().int().positive() }))
-    .mutation(async ({ ctx, input }) => {
-      return retireProject(input.projectId, ctx.userInfo.user.id);
-    }),
+    .input(projectSelection)
+    .mutation(({ ctx, input, signal }) =>
+      runRetirement(
+        retireProjectEffect(input.projectId, ctx.userInfo.user.id),
+        "project",
+        signal,
+      ),
+    ),
 });

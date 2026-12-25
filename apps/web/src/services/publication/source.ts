@@ -53,7 +53,10 @@ export async function fetchCommit(
         }),
       },
     );
-    if (grant.status !== 201) throw unavailable();
+    if (grant.status !== 201) {
+      await grant.body?.cancel();
+      throw unavailable();
+    }
     const authority = token(await grant.json());
     const [authorized] = authority.repositories;
     if (
@@ -73,6 +76,7 @@ export async function fetchCommit(
       },
     );
     const location = response.headers.get("location");
+    await response.body?.cancel();
     if (response.status !== 302 || !location) throw unavailable();
     const url = new URL(location);
     if (
@@ -84,7 +88,10 @@ export async function fetchCommit(
     )
       throw unavailable();
     const download = await request(url, options);
-    if (download.status !== 200 || !download.body) throw unavailable();
+    if (download.status !== 200 || !download.body) {
+      await download.body?.cancel();
+      throw unavailable();
+    }
     const chunks: Buffer[] = [];
     let size = 0;
     const reader = download.body.getReader();
@@ -98,7 +105,11 @@ export async function fetchCommit(
       }
       return Buffer.concat(chunks);
     } finally {
-      await reader.cancel();
+      try {
+        await reader.cancel();
+      } finally {
+        reader.releaseLock();
+      }
     }
   } catch {
     throw unavailable();

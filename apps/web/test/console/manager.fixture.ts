@@ -243,7 +243,10 @@ const manager = implementation.releaseManager({
 });
 
 process.send!("ready");
-process.on("disconnect", () => process.exit(0));
+process.once("disconnect", async () => {
+  await Effect.runPromise(manager.close);
+  process.exit(0);
+});
 process.on(
   "message",
   async (

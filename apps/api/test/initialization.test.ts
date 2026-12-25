@@ -4,6 +4,7 @@ import {
 } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import express from "express";
 import { retirementDockerFixture } from "./fixtures/retirement-docker.js";
@@ -66,9 +67,11 @@ async function isolatedHost(t: TestContext) {
     action: string,
     body: unknown = scope,
     key = "initialization-fixture",
+    signal?: AbortSignal,
   ) =>
     fetch(`http://127.0.0.1:${address.port}/${action}`, {
       method: "POST",
+      signal,
       headers: {
         Authorization:
           key === "initialization-fixture"
@@ -189,3 +192,28 @@ test("a malformed daemon inventory cannot confirm removal or authorize host writ
     true,
   );
 });
+
+test(
+  "disconnect during approved cleanup releases the inspection and leaves artifacts intact",
+  { timeout: 10000 },
+  async (t) => {
+    const host = await isolatedHost(t);
+    const controller = new AbortController();
+    const opened = new Promise<void>((resolve) => {
+      host.heldInspections.set(runtime, resolve);
+    });
+    const request = host.send("remove", scope, undefined, controller.signal);
+    await opened;
+    controller.abort();
+    await assert.rejects(request, { name: "AbortError" });
+    for (let i = 0; i < 100 && host.heldInspections.has(runtime); i++) {
+      await delay(10);
+    }
+    assert.equal(host.heldInspections.size, 0);
+    const report = await host.send("inspect");
+    assert.deepEqual(
+      (await report.json()).remaining.sort(),
+      [runtime, builder, image].sort(),
+    );
+  },
+);

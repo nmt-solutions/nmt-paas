@@ -85,6 +85,30 @@ test("a provider error leaves the saved status intact and permits a clean reconn
   await expect.poll(() => consoleApp.host.subscriptions.size).toBe(0);
 });
 
+test("a runtime failure releases the subscription even if the host never sends its final frame", async ({
+  page,
+  consoleApp,
+}) => {
+  await signIn(page, consoleApp.origin);
+  const runtime = page.getByRole("region", { name: "Application logs" });
+  await expect(runtime).toContainText("Listening on port 8080", {
+    timeout: 30_000,
+  });
+  for (const stream of consoleApp.host.subscriptions) {
+    stream.write('event: error\ndata: {"message":"private failure"}\n\n');
+  }
+  await expect(runtime.getByRole("alert")).toHaveText(
+    "Failed to read runtime logs.",
+  );
+  await expect.poll(() => consoleApp.host.subscriptions.size).toBe(0);
+  await expect(page.locator("body")).not.toContainText("private failure");
+  await page.getByRole("button", { name: "Reconnect" }).click();
+  await expect(runtime).toContainText(/Live.*deployment #11/);
+  await expect(runtime).toContainText("Listening on port 8080");
+  await page.reload();
+  await expect(page.getByText("Commit abcde123")).toBeVisible();
+});
+
 test("revoking project access closes a live subscription even when the browser stops polling", async ({
   page,
   consoleApp,
@@ -177,6 +201,8 @@ test("build log expiry clears an open history without interrupting the running a
     `UPDATE "Deployments" SET "logNotice"='storage' WHERE id=11`,
   );
   await expect(history).toContainText("Output truncated. Storage full.");
+  await page.getByRole("button", { name: "Older logs" }).click();
+  await expect(history).toContainText(/Build step 1\b/);
   await consoleApp.db.exec(
     `UPDATE "Deployments" SET "logExpiresAt"=now() WHERE id=11`,
   );

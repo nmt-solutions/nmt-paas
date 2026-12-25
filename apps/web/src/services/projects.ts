@@ -5,15 +5,17 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import {
   getActiveApp,
+  getUserApp,
   getAppByRepoId,
   hasUserAppForRepo,
 } from "@repo/database/access-layer/apps.dal";
 import { InstallationChanged } from "@repo/database/access-layer/github.dal";
 import {
-  admitDeployment,
+  admitDeploymentEffect,
   type Submission,
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { createProjectImport } from "@repo/database/access-layer/project-import.dal";
+import { DeploymentHost } from "./cp-api-client";
 import { encrypt } from "./env-vars";
 import { Github, type GithubInstallation } from "./github";
 import {
@@ -97,6 +99,8 @@ const imports = {
   load: loadSubmission,
   application: (repoId: number, userId: string) =>
     operation(() => getAppByRepoId(repoId, userId)),
+  app: (appId: number, userId: string) =>
+    operation(() => getUserApp(appId, userId)),
   previouslyLinked: (repoId: number, userId: string) =>
     operation(() => hasUserAppForRepo(repoId, userId)),
   active: (appId: number, userId: string) =>
@@ -109,17 +113,17 @@ const imports = {
       catch: setupError,
     }).pipe(Effect.uninterruptible),
   admit: (
-    input: Parameters<typeof admitDeployment>[0],
+    input: Parameters<typeof admitDeploymentEffect>[0],
     submission: Submission,
     installationId: number,
   ) =>
-    Effect.tryPromise({
-      try: () => admitDeployment(input, submission, installationId),
-      catch: (cause) =>
+    admitDeploymentEffect(input, submission, installationId).pipe(
+      Effect.mapError((cause) =>
         cause instanceof InstallationChanged
           ? missingRepository()
           : admissionError(cause),
-    }).pipe(Effect.uninterruptible),
+      ),
+    ),
 };
 
 export class ProjectImports extends Context.Service<
@@ -329,9 +333,49 @@ export const deployRepository = Effect.fn("deployRepository")(function* (
   return yield* store.dispatch(submission);
 });
 
-export const importLayer = Layer.merge(ProjectImports.layer, Github.layer);
+export const importLayer = Layer.mergeAll(
+  ProjectImports.layer,
+  Github.layer,
+  DeploymentHost.layer,
+);
 
-// Existing app.redeploy still owns its previous-branch and replay decisions.
+export const redeploy = Effect.fn("redeploy")(function* (
+  userId: string,
+  appId: number,
+  submissionId?: string,
+) {
+  const store = yield* ProjectImports;
+  const app = yield* store.app(appId, userId);
+  if (!app) return yield* missingApp();
+  const submission = yield* Effect.try({
+    try: () =>
+      deploymentSubmission(userId, submissionId, {
+        operation: "redeploy",
+        appId,
+      }),
+    catch: (cause) => admissionError(cause),
+  });
+  // A committed replay is independent of the current head and installation.
+  if (!(yield* store.existing(submission))) {
+    const previous = [...app.deployments].sort((a, b) => b.id - a.id)[0];
+    if (!previous) {
+      return yield* new SubmissionError({
+        code: "BAD_REQUEST",
+        message: "This app has no previous deployment to redeploy.",
+      });
+    }
+    yield* deployLinked({
+      submission,
+      userId,
+      appId,
+      repoId: app.repoId,
+      branch: previous.branch,
+    });
+  }
+  return yield* store.dispatch(submission);
+});
+
+// Promise adapter for linked application admission.
 export function redeployApp(params: LinkedApp) {
   return Effect.runPromise(
     deployLinked(params).pipe(

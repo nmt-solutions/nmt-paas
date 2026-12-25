@@ -27,6 +27,9 @@ const hostRequests: string[] = [];
 const cleanupFailures: Record<string, string> = {};
 const lostRetirementAcknowledgements = new Set<string>();
 let beforeRuntimeRemoval: ((id: string) => Promise<void>) | undefined;
+let pausedRetirement:
+  | { path: string; opened: () => void; closed: () => void }
+  | undefined;
 const dockerFixture = await deploymentFixture({
   failRemove: cleanupFailures,
   beforeRemove: async (id) => {
@@ -41,6 +44,11 @@ const host = createServer((request, response) => {
   assert.ok(request.headers.authorization?.startsWith("NMT "));
   hostRequests.push(`${request.method} ${request.url}`);
   if (request.url?.startsWith("/apps/")) {
+    if (pausedRetirement?.path === request.url) {
+      response.once("close", pausedRetirement.closed);
+      pausedRetirement.opened();
+      return;
+    }
     if (lostRetirementAcknowledgements.has(request.url))
       response.end = () => {
         response.destroy();
@@ -249,6 +257,42 @@ async function resourceFixture(
     deploymentId: deployment.id,
   };
 }
+
+test(
+  "cancelling committed retirement closes the host request and leaves a retryable outcome",
+  { timeout: 15000 },
+  async () => {
+    const userId = "cancel-owner";
+    const { appId, deploymentId } = await resourceFixture(userId);
+    await seedRuntime(appId, deploymentId);
+    const controller = new AbortController();
+    const caller = appRouter.createCaller(
+      { userInfo: ownerInfo(userId) },
+      { signal: controller.signal },
+    );
+    const opened = gate();
+    const closed = gate();
+    pausedRetirement = {
+      path: `/apps/${appId}/retire`,
+      opened: opened.resolve,
+      closed: closed.resolve,
+    };
+    try {
+      const request = caller.app.delete({ appId });
+      await opened.promise;
+      controller.abort();
+      await assert.rejects(request);
+      await closed.promise;
+      const saved = await owner(userId).app.retirementStatus({ appId });
+      assert.equal(saved.resourceStatus, "inactive");
+      assert.equal(saved.retirement?.status, "pending");
+    } finally {
+      pausedRetirement = undefined;
+    }
+    const retry = await owner(userId).app.delete({ appId });
+    assert.equal(retry.retirement?.status, "complete");
+  },
+);
 
 test("app retirement preserves a foreign deployment and its domain", async () => {
   const own = await resourceFixture("retiring-owner");
@@ -1737,10 +1781,10 @@ test("a visibility write failure rolls retirement back before host cleanup", asy
   );
   const before = hostRequests.length;
   try {
-    await assert.rejects(
-      caller.app.delete({ appId: resource.appId }),
-      /Failed query/,
-    );
+    await assert.rejects(caller.app.delete({ appId: resource.appId }), {
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Unable to retire app. Check its status before retrying.",
+    });
   } finally {
     await fixtures.query(
       `DROP TRIGGER reject_retirement ON "AppDomains"; DROP FUNCTION reject_retirement()`,

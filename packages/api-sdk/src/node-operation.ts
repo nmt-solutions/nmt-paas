@@ -7,7 +7,7 @@ import {
   NodeOperation,
   NodeResult,
 } from "./models/node-operation.js";
-import { nodePost, nodeRequest } from "./node-request.js";
+import { nodeCommand, nodePost, nodeRequest } from "./node-request.js";
 
 // No transport failure or unrelated receipt establishes runtime state.
 export const operateRuntime = Effect.fn("operateRuntime")(
@@ -15,10 +15,9 @@ export const operateRuntime = Effect.fn("operateRuntime")(
     const command = yield* Schema.decodeUnknownEffect(NodeOperation)(input, {
       onExcessProperty: "error",
     });
-    const response = yield* Effect.tryPromise(async (signal) =>
+    const response = yield* nodeCommand(async (signal) =>
       axios.request<unknown>({
-        ...(await nodePost("/node/operations", command)),
-        signal,
+        ...(await nodePost("/node/operations", command, signal)),
         maxContentLength: 4096,
       }),
     );
@@ -40,7 +39,7 @@ export const operateRuntime = Effect.fn("operateRuntime")(
 // Contract discovery never advertises hardware or verified capacity.
 export const nodeCapabilities = Effect.fn("nodeCapabilities")(
   function* () {
-    const response = yield* Effect.tryPromise(async (signal) => {
+    const response = yield* nodeCommand(async (signal) => {
       const { url, headers } = await nodeRequest(
         "/node/capabilities",
         undefined,

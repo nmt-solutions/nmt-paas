@@ -871,7 +871,7 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
       cause instanceof StartInProgress
         ? cause
         : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 // Resolve the actual installation and exact branch commit outside locks. Only the

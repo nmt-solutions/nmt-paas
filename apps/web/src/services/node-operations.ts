@@ -1,7 +1,7 @@
 import "server-only";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
-import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
+import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
 import { activeDeploymentScope } from "@repo/database/access-layer/app-eligibility";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
@@ -19,7 +19,7 @@ function persist<A>(query: () => PromiseLike<A>) {
   return Effect.tryPromise({
     try: query,
     catch: () => new InitializationUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 }
 
 // An approval authorizes cleanup separately. Only the actual owner may
@@ -183,19 +183,12 @@ export const controlRuntime = Effect.fn("controlRuntime")(function* (
   selection: RuntimeSelection,
   ownerId: string,
 ) {
-  const store = yield* TargetStore;
   const { appId } = yield* findRuntime(selection, ownerId);
 
   // Re-read authority after waiting. The same session lock serializes
   // retirement without keeping a database transaction open during node I/O.
-  const operation = applyOperation(selection, ownerId, appId).pipe(
-    Effect.provideService(TargetStore, store),
-  );
-  yield* Effect.tryPromise({
-    try: (signal) =>
-      withAppLifecycleLock(appId, () =>
-        Effect.runPromise(operation, { signal }),
-      ),
-    catch: () => new InitializationUnavailable(),
-  });
+  yield* withAppLifecycle(
+    appId,
+    applyOperation(selection, ownerId, appId),
+  ).pipe(Effect.mapError(() => new InitializationUnavailable()));
 });

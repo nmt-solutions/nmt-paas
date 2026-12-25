@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import axios from "axios";
-import { contextPost, workloadPost } from "./node-request.js";
+import { contextPost, nodeCommand, workloadPost } from "./node-request.js";
 
 const uuid = Schema.String.check(Schema.isUUID());
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
@@ -146,7 +146,7 @@ export const prepareBuildContext = Effect.fn("prepareBuildContext")(
       { ...request, challenge },
       strict,
     );
-    const response = yield* Effect.tryPromise(async (signal) =>
+    const response = yield* nodeCommand(async (signal) =>
       axios.request<unknown>({
         ...(await contextPost(body, signal)),
         signal,
@@ -319,7 +319,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     ];
     if (new Set(identities).size !== identities.length) return null;
     const pin = yield* Schema.decodeUnknownEffect(hex)(publicKey);
-    const response = yield* Effect.tryPromise(async (signal) =>
+    const response = yield* nodeCommand(async (signal) =>
       axios.request<unknown>({
         ...(await workloadPost("/node/executions", scope, publicKey, signal)),
         ...(scope.action === "stop" && serviceImage

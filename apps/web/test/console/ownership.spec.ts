@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { runtimeId } from "./providers";
 import { openConsole, signIn, test } from "./fixture";
 
 test.setTimeout(120_000);
@@ -236,5 +237,56 @@ test("an open retirement report disappears when the app changes owners", async (
     );
   } finally {
     await db.exec(`DELETE FROM "Apps" WHERE id = 9041`);
+  }
+});
+
+test("retirement retries incomplete cleanup after reload and preserves sibling runtimes", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  await db.exec(`
+    INSERT INTO "Apps" (id, "appName", "projectId", "gitProvider", "repoId", "createdBy")
+    VALUES (9042, 'shipping', 1, 'github', 9042, 'user_owner');
+    INSERT INTO "Deployments" (id, "appId", "repoId", branch, commit, status, env, "userId", "createdBy")
+    VALUES (9042, 9042, 9042, 'main', 'abcde123', 'success', 'production', 'user_owner', 'user_owner');
+  `);
+  const runtime = host.runtime;
+  const id = runtime.seed(9042, 9042);
+  runtime.failures.add(id);
+  const running = async () =>
+    (await runtime.docker.listContainers({ all: true }))
+      .filter((item) => item.State === "running")
+      .map((item) => item.Id);
+  try {
+    await openConsole(page, origin);
+    await page.goto(`${origin}/projects/1/apps/9042`);
+    const remove = page.getByRole("button", { name: "Delete app" });
+    await remove.click();
+    await remove.last().click();
+    const retry = page.getByRole("button", { name: "Retry cleanup" });
+    await expect(retry).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "shipping retired" }),
+    ).toBeVisible();
+    expect(await running()).toContain(id);
+    runtime.failures.delete(id);
+    await retry.click();
+    const complete = page
+      .getByText("Owned runtime cleanup complete.", { exact: true })
+      .first();
+    await expect(complete).toBeVisible();
+    await page.reload();
+    await expect(complete).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(
+      runtime.docker.getContainer(id).inspect(),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(await running()).toContain(runtimeId);
+  } finally {
+    runtime.failures.delete(id);
+    await db.exec(
+      `DELETE FROM "Deployments" WHERE id = 9042; DELETE FROM "Apps" WHERE id = 9042`,
+    );
   }
 });

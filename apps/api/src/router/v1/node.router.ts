@@ -1,5 +1,7 @@
 import { Router } from "express";
 import type Docker from "dockerode";
+import { RuntimeHost } from "../../docker/runtime.js";
+import { runHostRequest } from "../../models/host-request.js";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { NodeOperation } from "@repo/api-sdk/models/node-operation";
@@ -28,12 +30,10 @@ const Runtime = Schema.Struct({
 // The local daemon must already approve the immutable test container.
 // There is no create, pull, exec, update or caller-selected runtime path.
 const inspect = Effect.fn("inspectTestRuntime")(function* (
-  docker: Docker,
   command: NodeOperation,
 ) {
-  const daemon = yield* Schema.decodeUnknownEffect(Daemon)(
-    yield* Effect.tryPromise(() => docker.info()),
-  );
+  const host = yield* RuntimeHost;
+  const daemon = yield* Schema.decodeUnknownEffect(Daemon)(yield* host.info());
   if (
     daemon.ID !== command.hostId ||
     !daemon.Labels.includes(
@@ -42,9 +42,7 @@ const inspect = Effect.fn("inspectTestRuntime")(function* (
   )
     return "denied" as const;
   const details = yield* Schema.decodeUnknownEffect(Runtime)(
-    yield* Effect.tryPromise(() =>
-      docker.getContainer(command.runtimeId).inspect(),
-    ),
+    yield* host.inspect(command.runtimeId),
   );
   const labels = details.Config.Labels;
   if (
@@ -66,21 +64,19 @@ const inspect = Effect.fn("inspectTestRuntime")(function* (
 });
 
 const operate = Effect.fn("operateTestRuntime")(
-  function* (docker: Docker, command: NodeOperation) {
-    const before = yield* inspect(docker, command);
+  function* (command: NodeOperation) {
+    const before = yield* inspect(command);
     if (
       command.action === "inspect" ||
       before === "denied" ||
       before === "unknown"
     )
       return before;
-    const container = docker.getContainer(command.runtimeId);
+    const host = yield* RuntimeHost;
     const desired = command.action === "start" ? "running" : "stopped";
     if (before === desired) return before;
-    yield* Effect.tryPromise(() =>
-      command.action === "start" ? container.start() : container.stop({ t: 5 }),
-    );
-    const after = yield* inspect(docker, command);
+    yield* host[command.action](command.runtimeId);
+    const after = yield* inspect(command);
     return after === desired ? after : ("unknown" as const);
   },
   Effect.timeout("12 seconds"),
@@ -104,7 +100,11 @@ export function nodeRouter(docker: Docker) {
       res.sendStatus(400);
       return;
     }
-    const state = await Effect.runPromise(operate(docker, command.value));
+    const state = await runHostRequest(
+      res,
+      operate(command.value).pipe(Effect.provide(RuntimeHost.layer(docker))),
+    );
+    if (state === undefined) return;
     if (state === "unknown") {
       res.sendStatus(503);
       return;

@@ -4,6 +4,11 @@
   "license": "ISC",
   "main": "./dist/index.js",
   "exports": {
+    "./joined-request": {
+      "types": "./dist/joined-request.d.ts",
+      "import": "./dist/joined-request.js",
+      "default": "./dist/joined-request.js"
+    },
     "./node-bootstrap": {
       "types": "./dist/node-bootstrap.d.ts",
       "import": "./dist/node-bootstrap.js",

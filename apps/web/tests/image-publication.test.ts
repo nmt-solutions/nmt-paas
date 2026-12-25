@@ -72,6 +72,22 @@ test("sealed job metadata rejects paths outside tasks, caller grants and escaped
   assert.deepEqual((await inspect(report)).discovery, { tasks: [task] });
 });
 
+test("a cancelled scan never opens a sealed release", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nmt-cancelled-scan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const accepted = await scanRelease(
+    "image",
+    root,
+    AbortSignal.abort(),
+    async () => {
+      await writeFile(join(root, "opened"), "");
+      return "";
+    },
+  );
+  assert.equal(accepted, false);
+  assert.deepEqual(await readdir(root), []);
+});
+
 test("source extraction selects one directory and rejects ambiguous or escaping entries before writing", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nmt-source-"));
   t.after(() => rm(root, { recursive: true, force: true }));

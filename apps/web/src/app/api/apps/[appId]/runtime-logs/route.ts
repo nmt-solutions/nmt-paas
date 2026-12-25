@@ -6,12 +6,15 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { checkSession, consoleSession } from "@/services/console-session";
+import {
+  checkSession,
+  ConsoleIdentity,
+  readConsoleSession,
+} from "@/services/console-session";
 import { encodeRuntimeLogEvent } from "@repo/api-sdk/runtime-logs";
 import {
   DeploymentReads,
   InspectionNotFound,
-  InspectionUnavailable,
   latestRuntime,
 } from "@/services/deployment-inspection";
 import {
@@ -37,10 +40,9 @@ export async function GET(
 ) {
   const { appId } = await params;
   const response = Effect.gen(function* () {
-    const session = yield* Effect.tryPromise({
-      try: consoleSession,
-      catch: () => new InspectionUnavailable(),
-    });
+    const session = yield* readConsoleSession.pipe(
+      Effect.provide(ConsoleIdentity.layer),
+    );
     if (!session) return new Response("Log in again.", { status: 401 });
     const { user } = session;
 

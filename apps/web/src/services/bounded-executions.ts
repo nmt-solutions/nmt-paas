@@ -1686,7 +1686,7 @@ function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
       cause instanceof ReviewChanged
         ? cause
         : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 }
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claim>>>;

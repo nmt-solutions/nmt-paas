@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { database } from "..";
 import { Apps, FrameworkConfig } from "../schema";
 import {
@@ -56,6 +56,12 @@ export const getUserApp = async (
       ...appSettings(userId),
       deployments: {
         where: activeDeploymentEligibility(userId),
+        // The app poll can invalidate a historical window without fetching
+        // its records again. Use the same database clock as the log reader.
+        extras: {
+          logsExpired: (deployment) =>
+            sql<boolean>`coalesce(${deployment.logExpiresAt} <= statement_timestamp(), false)`,
+        },
         with: {
           dispatch: {
             where: { userId },

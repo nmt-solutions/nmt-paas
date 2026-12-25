@@ -1,11 +1,12 @@
 import { Router } from "express";
-import queueDeployment, {
-  queuePublication,
+import {
+  queueHandler,
+  type DeploymentQueue,
 } from "../../controllers/v1/deployments/queue-deployment.js";
 
-const deploymentsRouter = Router();
-
-deploymentsRouter.post("/queue", queueDeployment);
-deploymentsRouter.post("/publication", queuePublication);
-
-export default deploymentsRouter;
+export default function deploymentsRouter(queue: DeploymentQueue["Service"]) {
+  const router = Router();
+  router.post("/queue", queueHandler(queue, false));
+  router.post("/publication", queueHandler(queue, true));
+  return router;
+}

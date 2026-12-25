@@ -76,6 +76,13 @@ before(async () => {
     dockerEvents.emit(`open:${id}`);
     if (id === "2") return; // Docker has not returned its response headers yet.
     res.writeHead(200, { "Content-Type": "application/vnd.docker.raw-stream" });
+    if (id === "12") {
+      const header = Buffer.alloc(8);
+      header[0] = 1;
+      header.writeUInt32BE(1_048_576, 4);
+      res.write(header);
+      return;
+    }
     if (id === "11") {
       res.end(frame("x".repeat(1_048_577)));
       return;
@@ -294,4 +301,22 @@ test("a log subscription closes before forwarding an oversized frame", async () 
   const events = await response.text();
   assert.match(events, /event: error/);
   assert.ok(events.length < 512);
+});
+
+test("a frame exceeding the remaining allowance closes the host connection before its payload arrives", async () => {
+  const closed = once(dockerEvents, "close:12");
+  const url = apiUrl + "/api/v1/logs/stream/1/12";
+  const response = await fetch(url, {
+    headers: { Authorization: await authorize(url, "", "GET") },
+    signal: AbortSignal.timeout(3000),
+  });
+  try {
+    await within(closed);
+    assert.match(
+      await response.text(),
+      /event: end\ndata: \{"reason":"error"\}/,
+    );
+  } finally {
+    if (!response.bodyUsed) await response.body?.cancel();
+  }
 });

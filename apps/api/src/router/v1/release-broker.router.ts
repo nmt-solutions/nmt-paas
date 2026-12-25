@@ -1,4 +1,8 @@
 import { Router } from "express";
+import * as Effect from "effect/Effect";
+import * as Data from "effect/Data";
+import { joinedRequest } from "@repo/api-sdk/joined-request";
+import { runHostRequest } from "../../models/host-request.js";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { BuildContext } from "@repo/api-sdk/node-execution";
@@ -6,7 +10,12 @@ import { nodeAuth } from "../../controllers/v1/authentication/node-auth.js";
 
 type Prepare = (
   request: typeof BuildContext.Type,
+  signal: AbortSignal,
 ) => Promise<{ signature: string } | null>;
+class BrokerUnavailable extends Data.TaggedError("BrokerUnavailable") {}
+const signature = Schema.is(
+  Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{86}$/)),
+);
 const decode = Schema.decodeUnknownOption(BuildContext, {
   onExcessProperty: "error",
 });
@@ -24,16 +33,24 @@ export function releaseBrokerRouter(verificationKey: string, prepare: Prepare) {
       res.status(400).end();
       return;
     }
-    try {
-      const proof = await prepare(input.value);
-      if (!proof || !/^[a-zA-Z0-9_-]{86}$/.test(proof.signature)) {
-        res.status(403).end();
-        return;
-      }
-      res.json({ signature: proof.signature });
-    } catch {
+    const result = await runHostRequest(
+      res,
+      joinedRequest({
+        try: (signal) => prepare(input.value, signal),
+        catch: () => new BrokerUnavailable(),
+      }).pipe(Effect.timeout("12 seconds"), Effect.result),
+    );
+    if (!result) return;
+    if (result._tag === "Failure") {
       res.status(503).end();
+      return;
     }
+    const proof = result.success;
+    if (!proof || !signature(proof.signature)) {
+      res.status(403).end();
+      return;
+    }
+    res.json({ signature: proof.signature });
   });
   return router;
 }

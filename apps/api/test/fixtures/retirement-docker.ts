@@ -21,6 +21,7 @@ export async function retirementDockerFixture() {
   const failures = new Set<string>();
   const changedOwnership = new Set<string>();
   const disappear = new Set<string>();
+  const heldInspections = new Map<string, () => void>();
   const server = createServer((request, response) => {
     const url = new URL(request.url!, "http://docker");
     const send = (code: number, body?: unknown) => {
@@ -69,6 +70,12 @@ export async function retirementDockerFixture() {
     const id = match[1]!;
     const container = containers.get(id);
     if (!container) return send(404, { message: "No such container" });
+    const held = heldInspections.get(id);
+    if (request.method === "GET" && match[2] && held) {
+      held();
+      response.once("close", () => heldInspections.delete(id));
+      return;
+    }
     if (request.method === "GET" && match[2])
       return send(200, {
         Id: id,
@@ -125,6 +132,7 @@ export async function retirementDockerFixture() {
     failures,
     changedOwnership,
     disappear,
+    heldInspections,
     seed(
       appId: number,
       deploymentId: number,
