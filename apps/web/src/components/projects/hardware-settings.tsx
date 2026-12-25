@@ -31,6 +31,17 @@ export const selectStyle =
 
 export { sizeLabel };
 
+type StartStatus = inferRouterOutputs<AppRouter>["project"]["startStatus"];
+
+export function reservationStatus(start: NonNullable<StartStatus>) {
+  if (start.exhausted) return "Compute allowance exhausted";
+  if (start.state === "reserved") return "Hardware reserved";
+  if (start.reason === "allowance") return "Waiting for compute allowance";
+  if (start.reason === "storage") return "Waiting for persistent storage";
+  if (start.reason === "account") return "Waiting for account capacity";
+  return "Waiting for capacity";
+}
+
 export function HardwareSettings({ projectId, service }: HardwareProps) {
   const [open, setOpen] = useState(false);
   const [hook, setHook] = useState(false);
@@ -348,7 +359,7 @@ function StartControls({
   allowCheck: boolean;
   target: { projectId: number; serviceId: string; hook: boolean };
   selection: ServiceHardware;
-  start: inferRouterOutputs<AppRouter>["project"]["startStatus"];
+  start: StartStatus;
   refresh: () => Promise<void>;
 }) {
   const trpc = useTRPC();
@@ -448,20 +459,7 @@ function StartControls({
         ) : active ? (
           <>
             <div>
-              <p role="status">
-                {start.exhausted
-                  ? "Compute allowance exhausted"
-                  : start.state === "reserved"
-                    ? "Hardware reserved"
-                    : start.reason === "allowance"
-                      ? "Waiting for compute allowance"
-                      : start.reason === "storage"
-                        ? "Waiting for persistent storage"
-                        : start.reason === "account"
-                          ? "Waiting for account capacity"
-                          : "Waiting for capacity"}{" "}
-                · Not running
-              </p>
+              <p role="status">{reservationStatus(start)} · Not running</p>
               {start.state === "waiting" && (
                 <p className="text-xs text-muted-foreground">
                   {start.reason === "host" && (

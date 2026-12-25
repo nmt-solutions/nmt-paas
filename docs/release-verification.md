@@ -6,9 +6,10 @@ closed. Intermittent failures in checkpoint resumption and point-in-time
 restore remain unexplained. Hardware, provider and independent review
 gates [remain open](#outstanding-release-evidence).
 
-The [Story 74 drills](operational-readiness.md) add five separate projects
+The [Story 74 drills](operational-readiness.md) and the
+[Story 75 rehearsal](first-customer-rehearsal.md) add separate projects
 to the same runner. The nine batches below select the original 62 cases.
-An unfiltered listing also includes the administrator and recovery drills.
+An unfiltered listing includes the later projects as well.
 
 ## Approved boundaries
 

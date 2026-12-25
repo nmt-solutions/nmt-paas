@@ -129,6 +129,7 @@ type ConsoleWorker = {
     | "jobCompatibility"
     | "linkedApi"
     | "serviceCombinations"
+    | "firstCustomer"
     | "taskRetries"
     | "taskCheckpoints"
     | "taskCancellation"
@@ -200,6 +201,8 @@ export const test = base.extend<object, ConsoleWorker>({
         suite === "postgresRestoreFailure" ||
         suite === "postgresRestoreTime" ||
         upgrade;
+      const mixedProject =
+        suite === "serviceCombinations" || suite === "firstCustomer";
       const capacitySuite = postgresSuite || suite === "provisioning";
       const integrations = capacitySuite
         ? "capacity"
@@ -214,7 +217,7 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "taskInspection" ||
             suite === "jobCompatibility" ||
             suite === "linkedApi" ||
-            suite === "serviceCombinations" ||
+            mixedProject ||
             suite === "taskRetries" ||
             suite === "taskCheckpoints" ||
             suite === "taskCancellation" ||
@@ -294,6 +297,7 @@ export const test = base.extend<object, ConsoleWorker>({
         }
         const payments =
           journey === "controlRecovery" ||
+          suite === "firstCustomer" ||
           suite === "payments" ||
           journey === "renewalGrace"
             ? await razorpayFixture()
@@ -370,7 +374,7 @@ export const test = base.extend<object, ConsoleWorker>({
               suite === "replacement" ||
               suite === "suspension" ||
               suite === "linkedApi" ||
-              suite === "serviceCombinations" ||
+              mixedProject ||
               suite === "lifecycle" ||
               suite === "retirement"
             )
@@ -590,7 +594,7 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "taskInspection" ||
           suite === "jobCompatibility" ||
           suite === "linkedApi" ||
-          suite === "serviceCombinations" ||
+          mixedProject ||
           suite === "taskRetries" ||
           suite === "taskCheckpoints" ||
           suite === "taskCancellation" ||
@@ -647,7 +651,7 @@ export const test = base.extend<object, ConsoleWorker>({
           });
           // The mixed project uses both private peers against the same
           // console and custody databases. Neither can stand in for the other.
-          if (suite === "serviceCombinations") {
+          if (mixedProject) {
             cleanup.defer(
               await host.setupPostgres(
                 dir,

@@ -51,11 +51,7 @@ const ProjectsPage = () => {
     trpc.project.appStatuses.queryOptions(undefined, {
       enabled:
         projects?.some((project) =>
-          project.services.some(
-            (service) =>
-              service.source &&
-              (service.kind === "frontend" || service.kind === "backend"),
-          ),
+          project.services.some((service) => service.source),
         ) ?? false,
       retry: false,
       gcTime: 0,
