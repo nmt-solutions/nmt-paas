@@ -2115,12 +2115,21 @@ export function confirmedStopReport(
   row: Start,
   node: typeof nodes.$inferSelect,
 ) {
+  if (row.execution?.runningMs === undefined) return false;
+  return confirmedCleanupReport(row, node);
+}
+
+// Diagnostic VM checks have signed cleanup but no metered duration.
+export function confirmedCleanupReport(
+  row: Start,
+  node: typeof nodes.$inferSelect,
+) {
   const run = row.execution;
   if (
     !run?.cleanupReceipt ||
     !run.confirmedAt ||
     run.pending ||
-    run.runningMs === undefined ||
+    ((row.release || run.postgres) && run.runningMs === undefined) ||
     row.nodeId !== node.id ||
     !matchesAssignment(row, run)
   )

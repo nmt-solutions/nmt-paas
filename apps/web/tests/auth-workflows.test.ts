@@ -2172,6 +2172,38 @@ test("provisioning policy needs the verified pool operator and a current revisio
   assert.equal(saved?.budgetPaise, 5000);
 });
 
+test("worker retirement requires a recently verified administrator and refuses browser-supplied evidence", async () => {
+  const operator = owner("pool-owner", ["admin"], true).admin;
+  for (const action of ["retire", "check", "release", "reconcile"] as const) {
+    const selection = {
+      id: crypto.randomUUID(),
+      revision: 1,
+      nodeRevision: 2,
+      attempt: 0,
+      action,
+    };
+    await assert.rejects(owner("pool-owner").admin.retireWorker(selection), {
+      code: "FORBIDDEN",
+    });
+    await assert.rejects(
+      owner("pool-owner", ["admin"]).admin.retireWorker(selection),
+      { code: "PRECONDITION_REQUIRED" },
+    );
+    for (const extra of [
+      { stage: "released" },
+      { sanitized: true },
+      { nodeId: crypto.randomUUID() },
+      { endpoint: "http://127.0.0.1:1" },
+      { costPaise: 0 },
+      { attempt: -1 },
+    ]) {
+      await assert.rejects(operator.retireWorker({ ...selection, ...extra }), {
+        code: "BAD_REQUEST",
+      });
+    }
+  }
+});
+
 test("existing host and MAAS operations require recent operator verification and reject infrastructure inputs", async () => {
   const input = {
     id: crypto.randomUUID(),

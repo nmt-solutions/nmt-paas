@@ -172,7 +172,7 @@ async function provisioningFixture(costPaise = 1250) {
     save: (input: typeof edit) => setup.run(savePool(operatorId, input)),
     policy: async () => (await setup.run(listPools(operatorId)))[0]!,
     plans: () => setup.run(provisioningHandoff(operatorId, id)),
-    restart: (expected: unknown) => {
+    restart: (expected: unknown, retirement?: string) => {
       const result = spawnSync(
         process.execPath,
         [
@@ -188,6 +188,7 @@ async function provisioningFixture(costPaise = 1250) {
             poolId: id,
             evidence: setup.evidence,
             expected,
+            retirement,
           }),
           timeout: 45000,
           windowsHide: true,
@@ -288,6 +289,333 @@ async function plannedMaas(t: TestContext) {
       ),
   };
 }
+
+async function enrolledWorker(t: TestContext) {
+  const setup = await plannedMaas(t);
+  const { host, plan, pool, state, review } = setup;
+  await setup.provision(0);
+  state.status = "Deployed";
+  await setup.provision(1);
+  assert.equal((await setup.status()).state, "enrolled");
+  const { retireWorker } = await import("../src/services/worker-retirement");
+  const { MaasReview } = await import("../src/services/maas");
+  const input = {
+    id: plan.id,
+    revision: 1,
+    attempt: 0,
+    nodeRevision: 1,
+    action: "retire" as const,
+  };
+  const session = { verified: true };
+  const submit = (
+    selection: Parameters<typeof retireWorker>[1],
+    operatorId = pool.operatorId,
+    approval: unknown = review,
+  ) =>
+    pool.run(
+      retireWorker(
+        operatorId,
+        selection,
+        Effect.sync(() => session.verified),
+      ).pipe(Effect.provideService(MaasReview, approval)),
+    );
+  const progress = async () => (await setup.status()).retirement;
+  return {
+    ...setup,
+    submit,
+    input,
+    progress,
+    session,
+    nodeId: host.approval.nodeId,
+  };
+}
+
+test("retirement requires current, independent approval and durably prohibits resuming or revoking the cleanup identity", async (t) => {
+  const { pool, nodeId, input, submit, progress, nodes, review, owner, host } =
+    await enrolledWorker(t);
+  await assert.rejects(submit(input, randomUUID()));
+  await assert.rejects(submit({ ...input, revision: 0 }));
+  await assert.rejects(submit({ ...input, nodeRevision: 0 }));
+  for (const change of [
+    { role: "sample" },
+    { role: "controller" },
+    { role: "database" },
+    { diskSerial: randomUUID() },
+    { witness: review.api },
+  ]) {
+    await assert.rejects(
+      submit(input, pool.operatorId, {
+        ...review,
+        retirement: { ...review.retirement, ...change },
+      }),
+    );
+  }
+  await assert.rejects(submit(input, pool.operatorId, {}));
+  assert.equal((await nodes())[0]?.draining, false);
+  const results = await Promise.allSettled([submit(input), submit(input)]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal((await progress())?.stage, "draining");
+  const { manageNode } = await import("../src/services/node-enrollment");
+  for (const action of ["resume", "check", "revoke"] as const) {
+    await assert.rejects(
+      pool.run(
+        manageNode(pool.operatorId, { id: nodeId, revision: 2, action }),
+      ),
+    );
+  }
+  // A stale replica must not be able to clear the drain or discard the ledger.
+  await assert.rejects(
+    db.query('UPDATE "WorkloadNodes" SET "drainingAt"=null WHERE id=$1', [
+      nodeId,
+    ]),
+    /retirement/i,
+  );
+  await assert.rejects(
+    db.query('DELETE FROM "WorkerRetirements" WHERE "nodeId"=$1', [nodeId]),
+    /retirement/i,
+  );
+  await pool.retry();
+  assert.equal((await owner.read())?.state, "waiting");
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal(host.cleaned, false);
+  await owner.cancel();
+});
+
+test("worker retirement leaves protected machines, backups, database history and occupied disks alone", async (t) => {
+  const { state, nodeId, owner, input, submit, pool, nodes, host, disk } =
+    await enrolledWorker(t);
+  for (const role of ["controller", "sample", "persistent-database"]) {
+    state.role = role;
+    await assert.rejects(submit(input));
+  }
+  state.role = "disposable-ephemeral-worker";
+  state.protectedData = true;
+  await assert.rejects(submit(input));
+  state.protectedData = false;
+  await db.query(
+    'INSERT INTO "NodeOccupancy" ("ownerId","nodeId","dataBytes") VALUES ($1,$2,4096)',
+    [owner.ownerId, nodeId],
+  );
+  await assert.rejects(submit(input));
+  await db.query('DELETE FROM "NodeOccupancy" WHERE "nodeId"=$1', [nodeId]);
+  await db.query(
+    `UPDATE "ResourceStarts" SET workload='database',state='released',"nodeId"=$2
+    WHERE "requestId"=$1`,
+    [owner.input.requestId, nodeId],
+  );
+  await assert.rejects(submit(input));
+  assert.equal((await nodes())[0]?.draining, false);
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal(host.cleaned, false);
+  assert.equal(disk.includes("disposable-canary"), true);
+});
+
+test("worker retirement cannot lose an issued assignment even when the guest has disappeared and the fence passes", async (t) => {
+  const { pool, input, submit, state, host, owner, nodes } =
+    await enrolledWorker(t);
+  const { checkExecution, reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  await pool.retry();
+  await pool.run(
+    checkExecution(owner.ownerId, { ...owner.input, action: "start" }),
+  );
+  assert.equal(host.node.vms.size, 1);
+  await submit(input);
+  host.node.failure = "lost-stop";
+  await pool.run(reconcileExecutions("cleanupOnly"));
+  assert.equal(host.node.vms.size, 0);
+  assert.equal((await nodes())[0]?.reservations, 1);
+  state.fenced = true;
+  // Model a partial recovery of the disposable ledger, losing the guest
+  // record. A fresh, otherwise valid machine report cannot fill that gap.
+  await db.query(
+    `UPDATE "ResourceStarts" SET execution=null,state='released',"nodeId"=null
+    WHERE "requestId"=$1`,
+    [owner.input.requestId],
+  );
+  await assert.rejects(submit({ ...input, nodeRevision: 2, action: "check" }));
+  assert.equal(host.cleaned, false);
+  assert.equal((await nodes())[0]?.revoked, false);
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+});
+
+test("worker retirement preserves price and capacity across restart, contention, ambiguous release and exact rejection", async (t) => {
+  const { pool, input, submit, progress, state, disk, owner, plan, nodes } =
+    await enrolledWorker(t);
+  await submit(input);
+  state.fenced = true;
+  const check = { ...input, nodeRevision: 2, action: "check" as const };
+  const checks = await Promise.allSettled([submit(check), submit(check)]);
+  assert.equal(checks.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal((await progress())?.stage, "revoked");
+  assert.equal((await nodes())[0]?.revoked, true);
+  disk.fill(0);
+  const release = {
+    ...input,
+    nodeRevision: 3,
+    attempt: 1,
+    action: "release" as const,
+  };
+  state.reject = true;
+  const winners = await Promise.allSettled([submit(release), submit(release)]);
+  assert.equal(winners.filter((item) => item.status === "fulfilled").length, 1);
+  const rejected = state.rejectedCommand;
+  assert.ok(rejected);
+  assert.equal((await progress())?.stage, "releasing");
+  state.reject = false;
+  const reconcile = { ...release, attempt: 2, action: "reconcile" as const };
+  // Ready without a correlated receipt cannot release a node slot.
+  state.status = "Ready";
+  state.owner = null;
+  state.allocation = null;
+  state.deployment = null;
+  await submit(reconcile);
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  pool.restart([], (await progress())!.id);
+  state.status = "Deployed";
+  state.owner = "pool-operator";
+  state.allocation = plan.id;
+  state.deployment = plan.id;
+  state.rejectedProof = randomUUID();
+  await submit({ ...reconcile, attempt: 3 });
+  assert.equal(state.releaseCommand, null);
+  assert.equal(state.prematureRetry, false);
+  state.rejectedProof = rejected;
+  const retry = { ...reconcile, attempt: 4 };
+  await Promise.allSettled([submit(retry), submit(retry), submit(retry)]);
+  assert.equal((await progress())?.stage, "released");
+  assert.notEqual(state.releaseCommand, rejected);
+  assert.equal(state.status, "Ready");
+  assert.equal(state.duplicate, false);
+  await assert.rejects(submit(retry));
+  await assert.rejects(
+    db.query(
+      'UPDATE "WorkerRetirements" SET stage=\'draining\' WHERE "operationId"=$1',
+      [plan.id],
+    ),
+    /retirement/i,
+  );
+  assert.equal((await pool.policy()).heldNodes, 0);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  await owner.cancel();
+  const next = await pool.service(randomUUID());
+  await next.start();
+  assert.deepEqual(await pool.plans(), []);
+  await pool.save({
+    ...pool.edit,
+    revision: 1,
+    maxNodes: 1,
+    budgetPaise: 2500,
+  });
+  await pool.retry();
+  const [other] = await pool.plans();
+  assert.ok(other);
+  assert.notEqual(other.hostId, plan.hostId);
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 2500);
+  await next.cancel();
+});
+
+test("worker retirement rejects delayed authority, stale proofs and a disk switched during the independent scan", async (t) => {
+  const {
+    input,
+    submit,
+    state,
+    host,
+    pool,
+    disk,
+    owner,
+    progress,
+    machine,
+    session,
+  } = await enrolledWorker(t);
+  await submit(input);
+  const check = { ...input, action: "check" as const, nodeRevision: 2 };
+  state.fenced = true;
+  const duringScan = async (
+    selection: Parameters<typeof submit>[0],
+    change: () => Promise<void>,
+  ) => {
+    let resume!: () => void;
+    state.pauseWitness = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const seen = new Promise<void>((resolve) => {
+      state.observed = resolve;
+    });
+    const pending = submit(selection);
+    try {
+      await Promise.race([seen, pending]);
+      await change();
+    } finally {
+      resume();
+      state.pauseWitness = undefined;
+      state.observed = undefined;
+      await pending;
+    }
+  };
+  await duringScan(check, () =>
+    pool.save({ ...pool.edit, revision: 1, maxNodes: 1, budgetPaise: 1250 }),
+  );
+  assert.equal(host.cleaned, false);
+  assert.equal((await progress())?.stage, "draining");
+  await assert.rejects(submit({ ...check, attempt: 1 }));
+  // A crashed worker's delayed proof cannot displace its successor.
+  await duringScan({ ...check, revision: 2, attempt: 1 }, async () => {
+    await db.query(
+      `UPDATE "WorkerRetirements" SET "checkingAt"=clock_timestamp()-interval '61 seconds'
+      WHERE "operationId"=$1`,
+      [input.id],
+    );
+    state.staleChallenge = true;
+    state.pauseWitness = undefined;
+    await submit({ ...check, revision: 2, attempt: 2 });
+  });
+  assert.equal(host.cleaned, false);
+  assert.equal((await progress())?.stage, "draining");
+  state.staleChallenge = false;
+  await submit({ ...check, revision: 2, attempt: 3 });
+  assert.equal(host.cleaned, true);
+  disk.fill(0);
+  const release = {
+    ...input,
+    action: "release" as const,
+    revision: 2,
+    nodeRevision: 3,
+    attempt: 4,
+  };
+  state.truncated = true;
+  await submit(release);
+  assert.equal((await progress())?.problem, "disk");
+  state.truncated = false;
+  const fence = state.fenceId;
+  state.fenceId = randomUUID();
+  await submit({ ...release, attempt: 5 });
+  assert.equal(state.releaseCommand, null);
+  state.fenceId = fence;
+  await duringScan({ ...release, attempt: 6 }, async () => {
+    state.serial = randomUUID();
+  });
+  assert.equal(state.releaseCommand, null);
+  assert.equal((await pool.policy()).heldNodes, 1);
+  state.serial = machine.diskSerial;
+  // The operator must be able to remove the retired manager's private
+  // routing and signing material before the independent disk check.
+  delete process.env.WORKLOAD_NODE_CONNECTIONS;
+  await duringScan({ ...release, attempt: 7 }, async () => {
+    session.verified = false;
+  });
+  assert.equal(state.releaseCommand, null);
+  assert.equal((await progress())?.stage, "revoked");
+  session.verified = true;
+  await submit({ ...release, attempt: 8 });
+  assert.equal((await progress())?.stage, "released");
+  await owner.cancel();
+});
 
 test("MAAS credentials alone cannot authorize a controller and only the reviewed private route can hold one paid slot across restart", async (t) => {
   const {

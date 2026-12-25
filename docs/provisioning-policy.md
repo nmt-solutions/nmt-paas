@@ -83,7 +83,9 @@ the failed P18 erase target. Its disk remains quarantined.
   and disabling the pool cannot clear uncertainty. Enrolled and cleaned
   operations retain their commitments and leave the handoff. The
   [MAAS adapter](maas-worker.md) adds allocation and deployment checks to
-  this claim. Verified retirement remains separate under #112.
+  this claim. Only a completed [ephemeral worker retirement](worker-retirement.md)
+  returns an enrolled slot. The original price continues to count against
+  the approved budget. The machine and its enrollment stay excluded.
 
 ## Disposable verification
 

@@ -11,9 +11,14 @@ import {
 import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
 import { adminProcedure, createTRPCRouter } from "../init";
+import { hasVerification } from "@/services/admin-verification";
 import { RegistryCleaner } from "@/services/registry-cleaner";
 import { listPools, savePool, PoolEdit } from "@/services/provisioning";
 import { HostSelection, manageExistingHost } from "@/services/existing-host";
+import {
+  retireWorker,
+  RetirementSelection,
+} from "@/services/worker-retirement";
 import {
   imageCleanup,
   removeImage,
@@ -50,6 +55,30 @@ function run<A>(
 }
 
 export const adminRouter = createTRPCRouter({
+  retireWorker: adminProcedure
+    .input(
+      Schema.toStandardSchemaV1(RetirementSelection, {
+        parseOptions: { onExcessProperty: "error" },
+      }),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        retireWorker(
+          ctx.userInfo.user.id,
+          input,
+          hasVerification(ctx.userInfo),
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "Reload and check retirement approval.",
+              }),
+          ),
+        ),
+        { signal },
+      ),
+    ),
   manageExistingHost: adminProcedure
     .input(
       Schema.toStandardSchemaV1(HostSelection, {

@@ -34,6 +34,20 @@ function planningStatus(pool: Pool) {
 type Host = Pool["existingHosts"][number];
 
 function hostStatus(host: Host) {
+  const progress = host.retirement;
+  if (progress) {
+    if (progress.stage === "released") return "Released";
+    if (progress.checking) return "Checking retirement…";
+    if (progress.problem === "disk") return "Quarantined · Disk check failed";
+    if (progress.stage === "releasing") return "Release unconfirmed";
+    if (progress.problem === "reservations") return "Verify outstanding stops";
+    if (progress.problem === "data") return "Retained data · Review required";
+    if (progress.problem === "evidence")
+      return "Check machine and fencing evidence";
+    if (progress.problem === "identity") return "Identity removal unconfirmed";
+    if (progress.stage === "revoked") return "Quarantined · Identity revoked";
+    return "Waiting for fencing";
+  }
   if (host.revoked) return "Revoked";
   if (host.draining) return "Drain requested";
   if (host.state === "cleaned")
@@ -54,6 +68,112 @@ function hostStatus(host: Host) {
   }
   if (host.state === "uncertain") return "Outcome unknown";
   return host.eligible ? "Ready to add" : "Unavailable";
+}
+
+function Retirement({ host, pool }: { host: Host; pool: Pool }) {
+  const trpc = useTRPC();
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState<number>();
+  const operation = useMutation({
+    ...trpc.admin.retireWorker.mutationOptions(),
+    onSettled: async () => {
+      setConfirm(undefined);
+      await Promise.all([
+        client.invalidateQueries(trpc.admin.provisioningPools.queryFilter()),
+        client.invalidateQueries(trpc.admin.nodes.queryFilter()),
+      ]);
+    },
+  });
+  const selection = operation.variables;
+  const nodeRevision = host.nodeRevision;
+  if (host.retirement?.stage === "released")
+    return (
+      <details className="text-muted-foreground">
+        <summary className="cursor-pointer text-primary">
+          Retirement evidence
+        </summary>
+        <p>Fence verified · Identity revoked</p>
+        <p>Node {host.nodeId}</p>
+        <p>
+          {host.retirement.verifiedBytes?.toLocaleString("en-IN")} bytes
+          verified
+        </p>
+        <p>
+          Released {host.retirement.releasedAt?.toLocaleString()} · Cost
+          retained
+        </p>
+      </details>
+    );
+  if (!host.canRetire || nodeRevision === null) return null;
+  const progress = host.retirement;
+  const release = progress?.stage === "revoked";
+  const reconcile = progress?.stage === "releasing";
+  return (
+    <div className="space-y-2">
+      {progress ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={operation.isPending || !!progress.checking}
+          onClick={() =>
+            operation.mutate({
+              id: host.id,
+              revision: pool.revision,
+              nodeRevision,
+              attempt: progress.attempt,
+              action: release ? "release" : reconcile ? "reconcile" : "check",
+            })
+          }
+        >
+          {release
+            ? "Verify and release"
+            : reconcile
+              ? "Check release"
+              : "Check retirement"}
+        </Button>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={operation.isPending}
+          onClick={() => setConfirm(nodeRevision)}
+        >
+          Retire {host.name}
+        </Button>
+      )}
+      <ConfirmDialog
+        open={confirm === nodeRevision}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(undefined);
+        }}
+        title={`Retire ${host.name}?`}
+        description={`Stop work and permanently block starts on node ${host.nodeId}. Release requires verified fencing, identity removal and disk sanitization.`}
+        confirmLabel="Drain and retire"
+        pending={operation.isPending}
+        onConfirm={() =>
+          operation.mutate({
+            id: host.id,
+            revision: pool.revision,
+            nodeRevision,
+            attempt: 0,
+            action: "retire",
+          })
+        }
+      />
+      {selection && operation.error?.data?.code === "PRECONDITION_REQUIRED" ? (
+        <VerifyIdentity
+          onCancel={operation.reset}
+          onVerified={() => operation.mutate(selection)}
+        />
+      ) : (
+        operation.isError && (
+          <p role="alert">
+            Reload and check retirement approval and retained data.
+          </p>
+        )
+      )}
+    </div>
+  );
 }
 
 function ExistingHost({ pool, host }: { pool: Pool; host: Host }) {
@@ -137,6 +257,7 @@ function ExistingHost({ pool, host }: { pool: Pool; host: Host }) {
           </div>
         )}
       </div>
+      <Retirement host={host} pool={pool} />
       {selection && operation.error?.data?.code === "PRECONDITION_REQUIRED" ? (
         <VerifyIdentity
           onCancel={operation.reset}

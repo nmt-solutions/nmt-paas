@@ -9,7 +9,7 @@ test.use({
 });
 test.setTimeout(150_000);
 
-test("a verified operator recovers lost MAAS allocation and deployment replies before one worker serves the waiting request", async ({
+test("an operator recovers lost MAAS and stop replies, then verifies fencing and the full disk before releasing one ephemeral worker", async ({
   page,
   browser,
   consoleApp: { db, host, origin, existingHosts, maas },
@@ -123,6 +123,85 @@ test("a verified operator recovers lost MAAS allocation and deployment replies b
     });
     await expect(nodes).toContainText("1 reservation");
     expect(candidate.operation).toBe(state.allocation);
+    await dialog.getByRole("button", { name: "Start VM check" }).click();
+    await expect(dialog).toContainText("VM running");
+    expect(candidate.node.vms.size).toBe(1);
+    candidate.node.failure = "lost-stop";
+    await pool
+      .getByRole("button", { name: "Retire Elm" })
+      .click({ timeout: 8000 });
+    await expect(operator.getByRole("dialog")).toContainText(nodeId);
+    await operator.getByRole("button", { name: "Drain and retire" }).click();
+    await expect(pool).toContainText("Waiting for fencing");
+    await operator.reload();
+    await expect(pool).toContainText("Waiting for fencing");
+    await expect.poll(() => candidate.node.vms.size).toBe(0);
+    await expect(nodes).toContainText("1 reservation");
+    const advance = pool.getByRole("button", { name: "Check retirement" });
+    await advance.click({ timeout: 8000 });
+    await expect(pool).toContainText("Verify outstanding stops");
+    expect(candidate.cleaned).toBe(false);
+    const recovery = operator.getByRole("region", {
+      name: "Execution recovery",
+    });
+    await recovery
+      .getByRole("button", { name: "Stop and verify" })
+      .click({ timeout: 40000 });
+    await expect(nodes).toContainText("Drained", { timeout: 15000 });
+    await expect(nodes.getByRole("button", { name: "Resume" })).toHaveCount(0);
+    await expect(nodes.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+    await expect(dialog).toContainText("VM stopped", { timeout: 15000 });
+    await advance.click();
+    await expect(pool).toContainText("Check machine and fencing evidence");
+    expect(candidate.cleaned).toBe(false);
+    state.fenced = true;
+    candidate.loseCleanup = true;
+    await advance.click();
+    await expect(pool).toContainText("Identity removal unconfirmed");
+    expect(candidate.cleaned).toBe(true);
+    await operator.reload();
+    await expect(pool).toContainText("Identity removal unconfirmed");
+    await advance.click();
+    await expect(nodes).toContainText("Revoked");
+    await expect(pool).toContainText("Quarantined");
+    await expect(pool).toContainText(
+      "1 of 1 slots used · 0 planned · ₹12.50 held",
+    );
+    const release = pool.getByRole("button", { name: "Verify and release" });
+    await release.click({ timeout: 8000 });
+    await expect(pool).toContainText("Disk check failed");
+    await operator.reload();
+    await expect(pool).toContainText("Disk check failed");
+    expect(state.status).toBe("Deployed");
+    expect(state.releaseCommand).toBeNull();
+    expect(maas!.disk.includes("disposable-canary")).toBe(true);
+    maas!.disk.fill(0);
+    state.loseRelease = true;
+    await release.click();
+    await expect(pool).toContainText("Release unconfirmed");
+    expect(state.status).toBe("Ready");
+    expect(state.owner).toBeNull();
+    const command = state.releaseCommand;
+    expect(command).toBeTruthy();
+    await operator.reload();
+    await expect(pool).toContainText(
+      "1 of 1 slots used · 0 planned · ₹12.50 held",
+    );
+    await pool.getByRole("button", { name: "Check release" }).click();
+    await expect(pool).toContainText("Elm · Released");
+    await operator.reload();
+    await expect(pool).toContainText(
+      "0 of 1 slots used · 0 planned · ₹12.50 held",
+    );
+    await pool.getByText("Retirement evidence").click();
+    await expect(pool).toContainText("4,096 bytes verified");
+    await expect(pool).toContainText("Fence verified · Identity revoked");
+    expect(state.releaseCommand).toBe(command);
+    await expect(nodes).toContainText("Revoked");
+    await expect(release).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Request start" }).click();
+    await expect(dialog).toContainText("Waiting for capacity");
+    expect(candidate.node.vms.size).toBe(0);
     expect(state.duplicate || candidate.duplicate).toBe(false);
     expect(state.exposed).toBe(false);
     expect(

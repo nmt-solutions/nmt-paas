@@ -50,6 +50,20 @@ const Review = Schema.Struct({
   ),
   api: peer,
   access: peer,
+  retirement: Schema.optional(
+    Schema.Struct({
+      role: Schema.Literal("disposable-ephemeral-worker"),
+      hostId: Schema.NonEmptyString,
+      nodeId: uuid,
+      systemId: name,
+      hardwareUuid: uuid,
+      diskSerial: uuid,
+      diskBytes: Schema.Int.check(
+        Schema.isBetween({ minimum: 1, maximum: 1048576 }),
+      ),
+      witness: peer,
+    }),
+  ),
 });
 export const MaasReview = Context.Reference<unknown>(
   "web/services/MaasReview",
@@ -82,11 +96,35 @@ export function approvedMaasRoute(
 
 type Route = typeof Review.Type;
 
+// Enrollment alone never permits retirement. Only a separately reviewed
+// synthetic worker with an independent disk witness can enter this path.
+export function retirementRoute(host: Host, review: unknown) {
+  if (!host.maasControllerId) return;
+  const route = approvedMaasRoute(host.poolId, host.maasControllerId, review);
+  const pin = route?.retirement;
+  if (
+    !route ||
+    !pin ||
+    pin.hostId !== host.hostId ||
+    pin.nodeId !== host.nodeId ||
+    pin.systemId !== host.maasSystemId ||
+    pin.hardwareUuid !== host.maasHardwareUuid ||
+    pin.diskSerial !== host.maasDiskSerial ||
+    [route.api, route.access].some(
+      (peer) =>
+        peer.port === pin.witness.port ||
+        peer.certificate.trim() === pin.witness.certificate.trim(),
+    )
+  )
+    return;
+  return { ...route, retirement: pin };
+}
+
 // The TLS authority is per peer. Use literal loopback, no DNS, proxy,
 // redirects or pooled connections. No upstream diagnostics escape this boundary.
 function exchange<A>(
   endpoint: typeof peer.Type,
-  servername: "access.invalid" | "maas.invalid",
+  servername: "access.invalid" | "maas.invalid" | "witness.invalid",
   path: string,
   headers: Record<string, string>,
   schema: Schema.Codec<A, unknown>,
@@ -138,7 +176,14 @@ function exchange<A>(
     });
   return Effect.tryPromise(receive).pipe(
     Effect.timeout("4 seconds"),
-    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(schema))),
+    Effect.flatMap(
+      Schema.decodeUnknownEffect(
+        Schema.fromJsonString(schema),
+        servername === "witness.invalid"
+          ? { onExcessProperty: "error" }
+          : undefined,
+      ),
+    ),
     Effect.mapError(() => new InventoryUnavailable()),
   );
 }
@@ -159,6 +204,83 @@ const Access = Schema.Struct({
   allocation: Schema.NullOr(uuid),
   deployment: Schema.NullOr(uuid),
   rejectedCommand: Schema.NullOr(uuid),
+});
+
+const Scan = Schema.Struct({
+  id: uuid,
+  bytesRead: Schema.Int,
+  nonzeroBytes: Schema.Int,
+  canaryPresent: Schema.Boolean,
+  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+});
+
+const observation = {
+  challenge: uuid,
+  retirementId: uuid,
+  operationId: uuid,
+  operatorId: Schema.NonEmptyString,
+  poolId: uuid,
+  nodeId: uuid,
+  hostId: Schema.NonEmptyString,
+  publicKey: Schema.NonEmptyString,
+  controllerId: name,
+  systemId: name,
+  hardwareUuid: uuid,
+  diskSerial: uuid,
+  diskBytes: Schema.Int,
+  diskCount: Schema.Literal(1),
+  role: Schema.Literal("disposable-ephemeral-worker"),
+  protectedData: Schema.Literal(false),
+  guestsStopped: Schema.Boolean,
+  writersDetached: Schema.Boolean,
+  startsFenced: Schema.Boolean,
+  fenceId: uuid,
+  identityRemoved: Schema.Boolean,
+  scan: Schema.NullOr(Scan),
+  releaseCommand: Schema.NullOr(uuid),
+  releaseOperation: Schema.NullOr(uuid),
+  releasedRetirement: Schema.NullOr(uuid),
+};
+const Observation = Schema.Struct(observation);
+export const Fence = Schema.Struct({
+  ...observation,
+  guestsStopped: Schema.Literal(true),
+  writersDetached: Schema.Literal(true),
+  startsFenced: Schema.Literal(true),
+});
+
+export const inspectRetirement = Effect.fn("inspectRetirement")(function* (
+  route: NonNullable<ReturnType<typeof retirementRoute>>,
+  host: Host,
+  operatorId: string,
+  operationId: string,
+  retirementId: string,
+) {
+  const challenge = randomUUID();
+  const proof = yield* exchange(
+    route.retirement.witness,
+    "witness.invalid",
+    "/v1/retirement/" + retirementId,
+    { "NMT-Challenge": challenge },
+    Observation,
+  );
+  if (
+    proof.challenge !== challenge ||
+    proof.retirementId !== retirementId ||
+    proof.operationId !== operationId ||
+    proof.operatorId !== operatorId ||
+    proof.poolId !== host.poolId ||
+    proof.nodeId !== host.nodeId ||
+    proof.hostId !== host.hostId ||
+    proof.publicKey !== host.publicKey ||
+    proof.controllerId !== host.maasControllerId ||
+    proof.systemId !== host.maasSystemId ||
+    proof.hardwareUuid !== host.maasHardwareUuid ||
+    proof.diskSerial !== host.maasDiskSerial ||
+    proof.diskBytes !== route.retirement.diskBytes
+  )
+    return yield* new InventoryUnavailable();
+  return proof;
 });
 const Version = Schema.Struct({
   version: Schema.Literal("3.7.5"),
@@ -346,6 +468,23 @@ export function maasWorker(
   }
   return {
     inspect,
+    // Only the separately approved disposable identity has a release
+    // contract. A controller response alone never settles the commitment.
+    release: (retirementId: string, command: string) => {
+      if (!retirementRoute(host, route)) return Effect.succeed(false);
+      const form = new URLSearchParams({
+        comment: [operationId, command, retirementId].join(" "),
+      });
+      return api(machinePath + "?op=release", Machine, form).pipe(
+        Effect.map(
+          (machine) =>
+            matchesMachine(machine) &&
+            machine.owner === null &&
+            machine.status_name === "Ready",
+        ),
+        Effect.catch(() => Effect.succeed(false)),
+      );
+    },
     allocate: (command: string) =>
       send("machines/?op=allocate", command, {
         system_id: systemId,

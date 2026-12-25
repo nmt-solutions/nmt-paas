@@ -4,6 +4,7 @@ import {
   check,
   foreignKey,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -11,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { ResourceStarts } from "./resource-starts";
+import { WorkloadNodes } from "./workload-nodes";
 
 // Inventory and price are registered out of band. The console can only
 // change policy on a pool already assigned to its operator.
@@ -165,6 +167,54 @@ export const ProvisioningOperations = pgTable(
     check(
       "machine_state",
       sql`${operation.state} in ('pending','uncertain','enrolled','cleaned')`,
+    ),
+  ],
+);
+
+// Retirement is separate from the immutable, paid enrollment. Neither the
+// host identity nor its original price becomes available for reuse.
+export const WorkerRetirements = pgTable(
+  "WorkerRetirements",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    operationId: uuid()
+      .notNull()
+      .unique()
+      .references(() => ProvisioningOperations.id),
+    nodeId: uuid()
+      .notNull()
+      .unique()
+      .references(() => WorkloadNodes.id),
+    approval: text().notNull(),
+    startedAt: timestamp({ withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    attempt: integer().notNull().default(0),
+    checkingAt: timestamp({ withTimezone: true }),
+    stage: text({
+      enum: ["draining", "fenced", "revoked", "releasing", "released"],
+    })
+      .notNull()
+      .default("draining"),
+    problem: text({
+      enum: ["reservations", "data", "evidence", "identity", "disk", "outcome"],
+    }),
+    fence: jsonb(),
+    sanitization: jsonb(),
+    commandId: uuid().unique(),
+    release: jsonb(),
+    releasedAt: timestamp({ withTimezone: true }),
+  },
+  (item) => [
+    check(
+      "retirement_progress",
+      sql`
+      ${item.attempt} >= 0 and ${item.stage} in ('draining','fenced','revoked','releasing','released')
+      and (${item.fence} is not null) = (${item.stage} <> 'draining')
+      and (${item.sanitization} is not null) = (${item.stage} in ('releasing','released'))
+      and (${item.commandId} is not null) = (${item.sanitization} is not null)
+      and (${item.release} is not null) = (${item.stage} = 'released')
+      and (${item.releasedAt} is not null) = (${item.release} is not null)`,
     ),
   ],
 );

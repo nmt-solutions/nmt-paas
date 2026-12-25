@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type ServerOptions } from "node:https";
 import type { RequestListener } from "node:http";
@@ -48,6 +48,8 @@ export async function maasFixture(
   const pool = "ephemeral";
   const keys = Array.from({ length: 3 }, () => randomBytes(24).toString("hex"));
   const used = new Set<string>();
+  const disk = Buffer.alloc(4096);
+  disk.write("disposable-canary");
   const state = {
     status: "Ready",
     owner: null as string | null,
@@ -71,6 +73,19 @@ export async function maasFixture(
     rejectedCommand: null as string | null,
     rejectedProof: null as string | null,
     prematureRetry: false,
+    fenced: false,
+    fenceId: randomUUID(),
+    loseRelease: false,
+    releaseCommand: null as string | null,
+    releaseOperation: null as string | null,
+    releasedRetirement: null as string | null,
+    scanId: randomUUID(),
+    role: "disposable-ephemeral-worker",
+    protectedData: false,
+    staleChallenge: false,
+    truncated: false,
+    pauseWitness: undefined as Promise<void> | undefined,
+    observed: undefined as (() => void) | undefined,
   };
   // Separate, read-only private access evidence. No BMC commands or MAAS token.
   const access = await peer("access.invalid", (request, response) => {
@@ -101,6 +116,54 @@ export async function maasFixture(
         rejectedCommand: state.rejectedProof,
       }),
     );
+  });
+
+  const witness = await peer("witness.invalid", async (request, response) => {
+    if (
+      request.headers.authorization ||
+      request.method !== "GET" ||
+      !request.url?.startsWith("/v1/retirement/")
+    ) {
+      response.writeHead(403).end();
+      return;
+    }
+    const report = JSON.stringify({
+      challenge: state.staleChallenge
+        ? randomUUID()
+        : request.headers["nmt-challenge"],
+      retirementId: request.url.split("/").at(-1),
+      operationId: candidate.operation,
+      operatorId: approval.ownerId,
+      poolId: approval.poolId,
+      nodeId: approval.nodeId,
+      hostId: approval.hostId,
+      publicKey: candidate.node.publicKey,
+      ...machine,
+      role: state.role,
+      diskBytes: disk.length,
+      diskCount: 1,
+      protectedData: state.protectedData,
+      guestsStopped: candidate.node.vms.size === 0,
+      writersDetached: true,
+      startsFenced: state.fenced,
+      fenceId: state.fenceId,
+      identityRemoved: candidate.cleaned,
+      scan: candidate.cleaned
+        ? {
+            id: state.scanId,
+            bytesRead: state.truncated ? disk.length - 1 : disk.length,
+            nonzeroBytes: disk.filter((value) => value !== 0).length,
+            canaryPresent: disk.includes("disposable-canary"),
+            sha256: createHash("sha256").update(disk).digest("hex"),
+          }
+        : null,
+      releaseCommand: state.releaseCommand,
+      releaseOperation: state.releaseOperation,
+      releasedRetirement: state.releasedRetirement,
+    });
+    state.observed?.();
+    await state.pauseWitness;
+    response.end(report);
   });
 
   // This peer implements the observed 3.7.5 API. No agent_name in inventory.
@@ -180,7 +243,8 @@ export async function maasFixture(
     const form = new URLSearchParams(await text(request));
     // The access peer models an independent command audit. Inventory
     // does not echo agent_name, even if the optional hint was submitted.
-    const [operation, command] = form.get("comment")?.split(" ") ?? [];
+    const [operation, command, retirement] =
+      form.get("comment")?.split(" ") ?? [];
     if (
       !operation ||
       !command ||
@@ -198,7 +262,33 @@ export async function maasFixture(
       response.destroy();
       return;
     }
-    if (
+    if (path === "machines/" + systemId + "/?op=release") {
+      if (state.releaseCommand) state.duplicate = true;
+      if (
+        !retirement ||
+        state.status !== "Deployed" ||
+        state.deployment !== operation ||
+        state.owner !== account ||
+        !candidate.cleaned ||
+        !state.fenced ||
+        candidate.node.vms.size ||
+        disk.some((value) => value !== 0)
+      ) {
+        response.writeHead(409).end();
+        return;
+      }
+      state.releaseCommand = command;
+      state.releasedRetirement = retirement;
+      state.releaseOperation = operation;
+      state.status = "Ready";
+      state.owner = null;
+      state.deployment = null;
+      state.allocation = null;
+      if (state.loseRelease) {
+        response.destroy();
+        return;
+      }
+    } else if (
       path === "machines/?op=allocate" &&
       form.get("system_id") === systemId &&
       form.get("pool") === pool
@@ -251,11 +341,13 @@ export async function maasFixture(
     response.end(JSON.stringify(inventory()));
   }).catch((error) => {
     access.close();
+    witness.close();
     throw error;
   });
   return {
     state,
     machine,
+    disk,
     credential: keys.join(":"),
     checkLogs(stream: NodeJS.ReadableStream | null) {
       if (!stream) throw new Error("Missing console output stream");
@@ -282,10 +374,21 @@ export async function maasFixture(
       networkPeer,
       api: api.route,
       access: access.route,
+      retirement: {
+        role: "disposable-ephemeral-worker",
+        hostId: approval.hostId,
+        nodeId: approval.nodeId,
+        systemId,
+        hardwareUuid,
+        diskSerial,
+        diskBytes: disk.length,
+        witness: witness.route,
+      },
     },
     close() {
       api.close();
       access.close();
+      witness.close();
     },
   };
 }

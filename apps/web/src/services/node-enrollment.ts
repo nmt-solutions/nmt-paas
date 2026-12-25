@@ -12,6 +12,7 @@ import {
 } from "@repo/database/drizzle-orm";
 import {
   WorkloadNodes as nodes,
+  WorkerRetirements as retirements,
   ResourceStarts as starts,
 } from "@repo/database/schema";
 import {
@@ -164,13 +165,20 @@ const reservations = sql<number>`(
 export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
   const items = yield* persist(() =>
     database
-      .select({ node: nodes, checking: pending, current: fresh, reservations })
+      .select({
+        node: nodes,
+        checking: pending,
+        current: fresh,
+        reservations,
+        retiring: sql<boolean>`${retirements.id} is not null`,
+      })
       .from(nodes)
+      .leftJoin(retirements, eq(retirements.nodeId, nodes.id))
       .where(eq(nodes.ownerId, ownerId))
       .orderBy(nodes.name, nodes.id),
   );
   const result = [];
-  for (const { node, checking, current, reservations } of items) {
+  for (const { node, checking, current, reservations, retiring } of items) {
     const { id, name, revision, challenge, action } = node;
     const item = {
       id,
@@ -182,6 +190,7 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       checking: !!checking,
       checkedAt: node.finishedAt,
       reservations,
+      retiring,
     };
     if (node.revokedAt) {
       result.push({ ...item, status: "Revoked", capacity: null });
@@ -240,6 +249,7 @@ export const manageNode = Effect.fn("manageNode")(function* (
     eq(nodes.id, id),
     eq(nodes.ownerId, ownerId),
     isNull(nodes.revokedAt),
+    sql`not exists (select 1 from ${retirements} where ${retirements.nodeId} = ${nodes.id})`,
   );
   // The identity never changes. Revocation wins even when a new check
   // has started since the operator opened the confirmation.

@@ -57,7 +57,9 @@ update the operation stage, command ID and blocked status.
    normal allocator handles placement under the original account limits.
    Check **Workload nodes** for reservations, drain and revocation. The
    operation and node share one slot and one fixed-price commitment.
-   There is no purchase, refund, power, release or erase action here.
+   Only separately approved disposable workers support the
+   [retirement rehearsal](worker-retirement.md). Provisioning cannot
+   reclaim a machine, erase a disk or refund a cost.
 
 ## Boundaries and recovery
 
