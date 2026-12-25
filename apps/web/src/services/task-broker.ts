@@ -3,7 +3,6 @@ import { joinedRequest } from "@repo/api-sdk/joined-request";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
-import { serialize } from "@nmt/jobs";
 import {
   buildGrant,
   isTaskWorkload,
@@ -37,7 +36,11 @@ import {
   requirePublishedBuild,
 } from "./task-attempt";
 import { readPin, pinRelease } from "./task-release-pins";
-import { guestProgress, saveCheckpoint } from "./task-checkpoints";
+import {
+  decodeTaskJson,
+  guestProgress,
+  saveCheckpoint,
+} from "./task-checkpoints";
 import {
   checkTaskStorage,
   fitsTaskStorage,
@@ -285,12 +288,8 @@ const stageResult = Effect.fn("stageResult")(function* (
           maxResultBytes,
           maxArtifactAndTaskObjectBytes,
         } = await authorizeOutput(tx, guest, evidence, output);
-        if (
-          attempt.hookNumber ||
-          data.length > maxResultBytes ||
-          serialize(JSON.parse(result), maxResultBytes) !== result
-        )
-          throw new ProjectUnavailable();
+        if (attempt.hookNumber) throw new ProjectUnavailable();
+        decodeTaskJson(result, maxResultBytes);
         await checkTaskStorage(
           tx,
           run.ownerId,
@@ -387,11 +386,7 @@ export const submitTaskResult = Effect.fn("submitTaskResult")(function* (
           );
         } else if (result) {
           const bytes = Buffer.byteLength(result);
-          if (
-            bytes > maxResultBytes ||
-            serialize(JSON.parse(result), maxResultBytes) !== result
-          )
-            throw new ProjectUnavailable();
+          decodeTaskJson(result, maxResultBytes);
           await checkTaskStorage(
             tx,
             run.ownerId,

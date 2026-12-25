@@ -1789,6 +1789,39 @@ test("a Pro task retry policy cannot replay an interrupted cancellation hook", a
   assert.equal(node.vms.size, 0);
 });
 
+test("owner inspection refuses a damaged, noncanonical persisted checkpoint", async (t) => {
+  const node = await machine(t);
+  const task = await startGuest(node, undefined);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { readTaskResult } = await import("../src/services/task-result");
+  // Simulate a torn import at the disposable storage boundary. The SDK
+  // never emits duplicate keys, even when JSON.parse accepts the string.
+  await db.query(`
+    CREATE FUNCTION damage_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        NEW.progress = '{"page":1,"page":2}';
+        RETURN NEW;
+      END $$;
+    CREATE TRIGGER damage BEFORE INSERT ON "TaskCheckpoints"
+      FOR EACH ROW EXECUTE FUNCTION damage_checkpoint()`);
+  try {
+    await task.report('wait:60:{"page":1}');
+  } finally {
+    await db.query(
+      'DROP TRIGGER damage ON "TaskCheckpoints"; DROP FUNCTION damage_checkpoint()',
+    );
+  }
+  await Effect.runPromise(reconcileExecutions());
+  assert.equal((await task.status()).status, "waiting");
+  await assert.rejects(
+    Effect.runPromise(
+      readTaskResult(task.job.ownerId, task.command.requestId, 1),
+    ),
+    { _tag: "ProjectUnavailable" },
+  );
+});
+
 test("a signed stop releases a durable wait once and the pinned guest resumes after loss of the outbox", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);

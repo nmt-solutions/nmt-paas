@@ -27,6 +27,7 @@ import {
 } from "./job-releases";
 import { ProjectUnavailable } from "./project-definitions";
 import { planTerms } from "./platform-catalog";
+import { decodeTaskJson } from "./task-checkpoints";
 import { jobCompatibility } from "./source-releases";
 import { lockRunService, type RunTarget } from "./task-release-pins";
 
@@ -257,6 +258,7 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
     const [saved] = await tx
       .select({
         result: checkpoint ? checkpoints.progress : results.result,
+        plan: starts.plan,
         artifactId: checkpoint ? sql<null>`null` : results.artifactId,
         executionId: source.executionId,
         generation: source.generation,
@@ -297,7 +299,11 @@ export const readTaskResult = Effect.fn("readTaskResult")(function* (
       .where(and(key, sql`not (${inputExpired})`));
     if (!saved) throw new ProjectUnavailable();
 
-    if (saved.result !== null) return { target, saved, file: null };
+    if (saved.result !== null) {
+      if (checkpoint)
+        decodeTaskJson(saved.result, planTerms(saved.plan).maxCheckpointBytes);
+      return { target, saved, file: null };
+    }
     if (!saved.artifactId) throw new ProjectUnavailable();
     const [file] = await tx
       .select()
