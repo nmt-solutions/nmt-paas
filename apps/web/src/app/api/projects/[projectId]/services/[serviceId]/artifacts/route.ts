@@ -59,7 +59,7 @@ async function handle(request: Request, context: Context) {
       Effect.provide(ArtifactStore.layer),
     );
     if (!data) return deny(204);
-    return new Response(new Uint8Array(data), {
+    return new Response(data.body, {
       headers: {
         ...headers,
         "Content-Type": "application/octet-stream",

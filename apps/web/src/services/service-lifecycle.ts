@@ -14,7 +14,7 @@ import { ProjectId } from "./project-definitions";
 const uuid = Schema.String.check(Schema.isUUID());
 export class ResizeUnavailable extends Schema.TaggedError<ResizeUnavailable>()(
   "ResizeUnavailable",
-  { reason: Schema.Literals(["host", "account", "allowance"]) },
+  { reason: Schema.Literals(["host", "account", "allowance", "storage"]) },
 ) {}
 
 const serviceTarget = {

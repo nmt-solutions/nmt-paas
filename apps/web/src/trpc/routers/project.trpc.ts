@@ -99,6 +99,7 @@ import {
 } from "../../services/project-retirement";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
 import z from "zod";
+import type { TransferLimit } from "../../services/public-transfer";
 
 function definitionError(
   error:
@@ -112,10 +113,18 @@ function definitionError(
     | ResizeUnavailable
     | StartInProgress
     | StorageLimit
+    | TransferLimit
     | ReviewChanged
     | SourceChanged
     | SourceUnavailable,
 ) {
+  if (error._tag === "TransferLimit") {
+    return new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message:
+        "Monthly transfer limit reached. Upgrade or wait for the UTC reset.",
+    });
+  }
   if (error._tag === "SourceChanged") {
     return new TRPCError({
       code: "CONFLICT",
@@ -161,6 +170,8 @@ function definitionError(
   if (error._tag === "ResizeUnavailable") {
     const reasons = {
       host: "Not enough host capacity. Try again later.",
+      storage:
+        "Not enough persistent storage. Release unused capacity or upgrade.",
       account:
         "Not enough account capacity. Stop another service or choose a smaller size.",
       allowance:

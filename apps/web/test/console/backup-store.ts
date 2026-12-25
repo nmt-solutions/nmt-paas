@@ -101,6 +101,8 @@ export async function backupBucket() {
         return;
       }
       res.writeHead(failure.delete || 204).end();
+    } else if (req.method === "HEAD") {
+      res.writeHead(failure.get || (objects.has(path) ? 200 : 404)).end();
     } else if (req.method === "GET" && !failure.get && objects.has(path)) {
       res
         .writeHead(200, { "Content-Length": objects.get(path)!.length })

@@ -112,6 +112,54 @@ test("a production backend can correct a failed TXT check and revoke the binding
   expect((await visitor.goto(site + "renewed"))?.status()).toBe(200);
   expect(accepted).toContain("/renewed");
 
+  // Prior usage leaves exactly one report. Public customer data still
+  // counts when the path or request headers look like a health probe.
+  await db.query(
+    `UPDATE "PublicTransfers" SET bytes=4998750000 WHERE "serviceId"=$1`,
+    [serviceId],
+  );
+  const measured = await visitor.evaluate(async () => {
+    const started = performance.now();
+    const response = await fetch("/report", {
+      headers: { "x-nmt-health": "true" },
+    });
+    const body = await response.arrayBuffer();
+    return { bytes: body.byteLength, elapsed: performance.now() - started };
+  });
+  expect(measured.bytes).toBe(1250000);
+  expect(measured.elapsed).toBeGreaterThanOrEqual(1000);
+  expect((await visitor.goto(site + "health"))?.status()).toBe(429);
+  await expect(visitor.locator("body")).toContainText(
+    "Monthly transfer limit reached",
+  );
+  const account = await page.context().newPage();
+  await account.setViewportSize({ width: 375, height: 812 });
+  await account.goto(origin + "/account");
+  const limits = account.getByRole("region", { name: "Shared limits" });
+  await expect(limits).toContainText(
+    "5,000,000,000 bytes of 5 GB outbound per month",
+  );
+  await account.reload();
+  await expect(limits).toContainText("Monthly transfer limit reached");
+  await expect(account.getByText("0 of 200 CU-hours used")).toBeVisible();
+  await expect(account.getByText(/Compute is paused/)).toHaveCount(0);
+  expect(
+    await account.evaluate(() => document.documentElement.scrollWidth),
+  ).toBe(375);
+  // Move only the fixture's usage into the prior UTC month.
+  await db.query(
+    `UPDATE "PublicTransfers" SET "monthStart"="monthStart"-interval '1 month' WHERE "serviceId"=$1`,
+    [serviceId],
+  );
+  expect((await visitor.goto(site + "recovered"))?.status()).toBe(200);
+  await expect(visitor.locator("body")).toHaveText(
+    "Inventory on shop.customer.test via https",
+  );
+  await account.reload();
+  await expect(limits).toContainText("41 bytes of 5 GB outbound per month");
+  await expect(limits).not.toContainText("Monthly transfer limit reached");
+  await account.close();
+
   records!.clear();
   await dialog.getByRole("button", { name: "Recheck" }).click();
   await expect(dialog.getByRole("status")).toHaveText("Verification failed");

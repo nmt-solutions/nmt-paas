@@ -78,12 +78,12 @@ export function sourceOf(target: DatabaseScope, volumeId: string): Source {
 }
 
 // Claims and reservations hold the account row lock. Count every byte,
-// including retired services and uncertain uploads. List only this volume.
-export async function inventory(tx: Tx, source: Source, plan: string) {
+// including retired services and uncertain uploads.
+export async function backupUsage(tx: Tx, ownerId: string) {
   const [usage] = await tx
     .select({
       bytes: sql<number>`coalesce(sum(${backups.bytes}),0) +
-        (select coalesce(sum(${wal.bytes}),0) from ${wal} where ${wal.ownerId}=${source.ownerId})`.mapWith(
+        (select coalesce(sum(${wal.bytes}),0) from ${wal} where ${wal.ownerId}=${ownerId})`.mapWith(
         Number,
       ),
       snapshots:
@@ -95,8 +95,13 @@ export async function inventory(tx: Tx, source: Source, plan: string) {
       ),
     })
     .from(backups)
-    .where(eq(backups.ownerId, source.ownerId));
+    .where(eq(backups.ownerId, ownerId));
   if (!usage) throw new SecretError({ status: 503 });
+  return usage;
+}
+
+export async function inventory(tx: Tx, source: Source, plan: string) {
+  const usage = await backupUsage(tx, source.ownerId);
   const owned = and(
     eq(backups.ownerId, source.ownerId),
     eq(backups.projectId, source.projectId),

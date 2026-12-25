@@ -146,6 +146,10 @@ test("a multi-object archive requires private signatures, the exact owner, every
   assert.ok(body.equals(await readFile(output)));
   await store.remove({ ...scope, serviceId: randomUUID() }, manifest);
   assert.equal(bucket.objects.size, entries.length);
+  // A success response without removal must not release encrypted bytes.
+  bucket.failure.delete = 204;
+  await assert.rejects(store.remove(scope, manifest));
+  bucket.failure.delete = 0;
   await store.remove(scope, manifest);
   assert.equal(bucket.objects.size, 0);
 });

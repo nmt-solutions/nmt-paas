@@ -155,9 +155,11 @@ export function WaitingStarts({
               {workloadNames[item.workload]} ·{" "}
               {item.reason === "allowance"
                 ? "Waiting for compute allowance"
-                : item.reason === "account"
-                  ? "Waiting for account capacity"
-                  : "Waiting for available hardware"}
+                : item.reason === "storage"
+                  ? "Waiting for persistent storage"
+                  : item.reason === "account"
+                    ? "Waiting for account capacity"
+                    : "Waiting for available hardware"}
             </p>
             <p className="text-muted-foreground">
               Wait ends{" "}
@@ -175,6 +177,10 @@ export function WaitingStarts({
       )}
     </section>
   );
+}
+
+function bytes(amount: number) {
+  return `${amount.toLocaleString("en-GB")} ${amount === 1 ? "byte" : "bytes"}`;
 }
 
 function Limit({ amount, label }: { amount?: string | number; label: string }) {
@@ -253,6 +259,24 @@ export function SharedLimits({
             <HardDrive className="size-4 text-primary" aria-hidden="true" />
             Storage
           </h4>
+          {allocation.persistentBytes >= limits.maxPersistentDataBytes && (
+            <p role="status" className="my-2 text-warning">
+              Persistent storage is full. Release unused capacity or upgrade
+              before adding a disk.
+            </p>
+          )}
+          {allocation.objectBytes >= limits.maxArtifactAndTaskObjectBytes && (
+            <p role="status" className="my-2 text-warning">
+              Artifact storage is full. Wait for cleanup or upgrade to save more
+              files and task data.
+            </p>
+          )}
+          {!allocation.backupSpaceAvailable && (
+            <p role="status" className="my-2 text-warning">
+              Backup storage is full. Upgrade to resume backups. Existing
+              restore points keep their expiry dates.
+            </p>
+          )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
             <Limit
               amount={capacity(allocation.persistentBytes)}
@@ -263,9 +287,13 @@ export function SharedLimits({
               label={`${capacity(limits.maxActiveScratchBytes)} temporary storage`}
             />
             <Limit
+              amount={bytes(allocation.objectBytes)}
               label={`${capacity(limits.maxArtifactAndTaskObjectBytes)} artifacts and task data`}
             />
-            <Limit label={`${capacity(limits.maxBackupObjectBytes)} backups`} />
+            <Limit
+              amount={bytes(allocation.backupBytes)}
+              label={`${capacity(limits.maxBackupObjectBytes)} backups`}
+            />
           </ul>
           <p className="mt-2 text-muted-foreground">
             Persistent data includes selected storage and retained volumes.
@@ -276,8 +304,16 @@ export function SharedLimits({
             <Network className="size-4 text-primary" aria-hidden="true" />
             Transfer limits
           </h4>
+          {allocation.outboundBytes >= limits.monthlyPublicEgressBytes && (
+            <p role="status" className="my-2 text-warning">
+              Monthly transfer limit reached. Public responses and downloads
+              resume at the next UTC reset or when you upgrade. Compute is
+              separate.
+            </p>
+          )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
             <Limit
+              amount={bytes(allocation.outboundBytes)}
               label={`${capacity(limits.monthlyPublicEgressBytes)} outbound per month`}
             />
             <Limit

@@ -12,10 +12,12 @@ test.setTimeout(150000);
 
 test("an owner uploads the full 8 MiB and downloads the same bytes after reload", async ({
   page,
-  consoleApp: { origin, artifacts, db },
+  consoleApp: { origin, artifacts, db, host },
 }) => {
+  host.identity.id = "reports_owner";
   await db.exec(
-    `INSERT INTO "ProjectServices" ("projectId",kind,name,"createdBy") VALUES (1,'backend','Reports','user_owner')`,
+    `INSERT INTO "Projects" (id,name,"userId","createdBy") VALUES (106,'Reports','reports_owner','reports_owner');
+    INSERT INTO "ProjectServices" ("projectId",kind,name,"createdBy") VALUES (106,'backend','Reports','reports_owner')`,
   );
   await openConsole(page, origin);
   await page.goto(origin + "/projects");
@@ -42,13 +44,26 @@ test("an owner uploads the full 8 MiB and downloads the same bytes after reload"
   const download = dialog.getByRole("button", { name: "Download report.txt" });
   await expect(download).toBeInViewport({ ratio: 1 });
   const waiting = page.waitForEvent("download");
+  const started = performance.now();
   await download.click();
   const saved = await waiting;
+  // 8 MiB is 67,108,864 bits. Free permits 10 million bits per second.
+  expect(performance.now() - started).toBeGreaterThanOrEqual(6710);
   expect(saved.suggestedFilename()).toBe("report.txt");
   expect((await readFile(await saved.path())).equals(data)).toBe(true);
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
+  await page.goto(origin + "/account");
+  const limits = page.getByRole("region", { name: "Shared limits" });
+  await expect(limits).toContainText(
+    "8,388,608 bytes of 2 GB artifacts and task data",
+  );
+  await expect(limits).toContainText("0 bytes of 8 GB backups");
+  await expect(limits).toContainText(
+    "8,388,608 bytes of 5 GB outbound per month",
+  );
+  host.identity.id = "user_owner";
 });
 
 test("a lost verification leaves a recoverable upload, never a second copy", async ({
@@ -220,4 +235,101 @@ test("retry after losing the gateway response preserves one verified file", asyn
     dialog.getByRole("button", { name: "Download orders.csv" }),
   ).toHaveCount(1);
   expect(artifacts!.objects.size).toBe(initial + 1);
+});
+
+test("full object storage preserves reads and a full transfer month preserves writes", async ({
+  page,
+  consoleApp: { origin, db, host },
+}) => {
+  host.identity.id = "storage_owner";
+  await db.exec(`
+    INSERT INTO "UserAccounts" ("ownerId",plan) VALUES ('storage_owner','Free');
+    INSERT INTO "Projects" (id,name,"userId","createdBy")
+      VALUES (107,'History','storage_owner','storage_owner'), (108,'Store','storage_owner','storage_owner');
+    INSERT INTO "ProjectServices" ("projectId",kind,name,"createdBy")
+      VALUES (107,'job','Earlier','storage_owner'), (108,'backend','Orders','storage_owner');
+    INSERT INTO "Artifacts" ("ownerId","projectId","environmentId","serviceId","requestId",name,bytes,sha256,"expiresAt",state)
+      SELECT 'storage_owner',107,p."productionEnvironmentId",s.id,gen_random_uuid(),'prior',n,repeat('a',64),now(),'removing'
+      FROM "ProjectServices" s JOIN "Projects" p ON p.id=s."projectId"
+      CROSS JOIN (SELECT 16000000 AS n FROM generate_series(1,124) UNION ALL SELECT 15999997) held
+      WHERE p.id=107;
+    WITH service AS (
+      INSERT INTO "ProjectServices" ("projectId",kind,name,"createdBy")
+        VALUES (107,'database','Ledger','storage_owner') RETURNING id
+    ), prior AS (
+      INSERT INTO "ResourceStarts"
+        ("ownerId","requestId","projectId","environmentId","serviceId",workload,hardware,state,deadline,plan)
+      SELECT p."userId",gen_random_uuid(),p.id,p."productionEnvironmentId",s.id,'database','{}','released',now(),'Free'
+      FROM "Projects" p CROSS JOIN service s WHERE p.id=107 RETURNING *
+    )
+    INSERT INTO "PostgresBackups"
+      ("ownerId","projectId","environmentId","serviceId","requestId","executionId","volumeId",
+       kind,state,"createdAt","expiresAt",bytes,manifest)
+    SELECT "ownerId","projectId","environmentId","serviceId","requestId",gen_random_uuid(),gen_random_uuid(),
+      'scheduled','removing',1,2,8000000000,'{"bytes":8000000000}'
+    FROM prior;
+  `);
+  await openConsole(page, origin);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const open = async () => {
+    await page.goto(origin + "/projects");
+    await page.getByRole("button", { name: "Artifacts for Orders" }).click();
+  };
+  const dialog = page.getByRole("dialog");
+  const upload = async (name: string) => {
+    await dialog.getByLabel("Choose file").setInputFiles({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from("€"),
+    });
+    await dialog.getByRole("button", { name: "Upload", exact: true }).click();
+  };
+  await open();
+  await upload("last.txt");
+  const download = dialog.getByRole("button", { name: "Download last.txt" });
+  await expect(download).toBeEnabled();
+  await upload("extra.txt");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Artifact storage is full",
+  );
+  const waiting = page.waitForEvent("download");
+  await download.click();
+  expect(await readFile(await (await waiting).path(), "utf8")).toBe("€");
+  await page.goto(origin + "/account");
+  const limits = page.getByRole("region", { name: "Shared limits" });
+  await expect(limits).toContainText(
+    "2,000,000,000 bytes of 2 GB artifacts and task data",
+  );
+  await expect(limits).toContainText("Artifact storage is full");
+  await expect(limits).toContainText("8,000,000,000 bytes of 8 GB backups");
+  await expect(limits).toContainText("Backup storage is full");
+  await expect(limits).toContainText("3 bytes of 5 GB outbound per month");
+  // Collection confirms the old objects absent. Existing transfer receipts
+  // for this owner fill the month, including prior gateway downloads.
+  await db.exec(`
+    UPDATE "Artifacts" SET state='removed' WHERE "projectId"=107;
+    UPDATE "PostgresBackups" SET state='expired',bytes=0 WHERE "projectId"=107;
+    INSERT INTO "ArtifactTransfers" ("ownerId","artifactId","monthStart",bytes)
+      SELECT "ownerId",id,date_trunc('month',now() at time zone 'UTC')::date::text,n
+      FROM "Artifacts" CROSS JOIN (VALUES (2000000000),(2000000000),(999999997)) prior(n)
+      WHERE "projectId"=108;
+  `);
+  await open();
+  await download.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Monthly transfer limit reached",
+  );
+  await upload("extra.txt");
+  await expect(
+    dialog.getByRole("button", { name: "Download extra.txt" }),
+  ).toBeEnabled();
+  await page.goto(origin + "/account");
+  await expect(limits).toContainText("6 bytes of 2 GB artifacts and task data");
+  await expect(limits).toContainText("0 bytes of 8 GB backups");
+  await expect(limits).not.toContainText("Backup storage is full");
+  await expect(limits).toContainText(
+    "5,000,000,000 bytes of 5 GB outbound per month",
+  );
+  await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible();
+  host.identity.id = "user_owner";
 });

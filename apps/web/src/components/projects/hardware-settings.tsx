@@ -448,9 +448,11 @@ function StartControls({
                     ? "Hardware reserved"
                     : start.reason === "allowance"
                       ? "Waiting for compute allowance"
-                      : start.reason === "account"
-                        ? "Waiting for account capacity"
-                        : "Waiting for capacity"}{" "}
+                      : start.reason === "storage"
+                        ? "Waiting for persistent storage"
+                        : start.reason === "account"
+                          ? "Waiting for account capacity"
+                          : "Waiting for capacity"}{" "}
                 · Not running
               </p>
               {start.state === "waiting" && (

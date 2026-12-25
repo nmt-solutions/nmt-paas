@@ -103,6 +103,25 @@ test("a job release lets running work finish and holds queued starts across rest
   await expect(queued).toContainText(deadline);
   await expect(queued).toContainText("Compatibility review needed");
   await expect(dialog).toContainText("Version 2 was published");
+  // A spent month hides new downloads without changing the run, its
+  // retained private result, or the independent compatibility decision.
+  await db.query(
+    `INSERT INTO "PublicTransfers"
+    ("ownerId","monthStart","serviceId","environmentId",bytes,"releasedAt")
+    SELECT "userId",date_trunc('month',now() at time zone 'UTC')::date,$1,
+      "productionEnvironmentId",5000000000,now() FROM "Projects" WHERE id=501`,
+    [serviceId],
+  );
+  await active.getByText("Result", { exact: true }).click();
+  await expect(
+    active.getByRole("region", { name: "Task result" }),
+  ).toContainText("Monthly transfer limit reached");
+  await expect(queued).toContainText("Compatibility review needed");
+  await active.getByText("Result", { exact: true }).click();
+  await db.query(
+    `UPDATE "PublicTransfers" SET "monthStart"="monthStart"-interval '1 month' WHERE "serviceId"=$1`,
+    [serviceId],
+  );
   await active.getByText("Result", { exact: true }).click();
   await expect(
     active.getByRole("region", { name: "Task result" }),

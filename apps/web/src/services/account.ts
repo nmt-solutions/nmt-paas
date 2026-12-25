@@ -3,6 +3,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
+import { retainedObjectBytes } from "@repo/database/access-layer/object-storage";
+import { backupUsage } from "./postgres-backups";
+import { backupPolicy } from "./postgres-backup-policy";
+import { outboundBytes } from "./public-transfer";
 import { and, eq, lte, sql } from "@repo/database/drizzle-orm";
 import {
   ComputeExtensions as extensions,
@@ -411,6 +415,9 @@ function currentGrant(ownerId: string, evidence: unknown) {
       evidence,
     );
     const persistent = Number(await persistentBytes(tx, ownerId));
+    const objects = Number(await retainedObjectBytes(tx, ownerId));
+    const backups = await backupUsage(tx, ownerId);
+    const outbound = await outboundBytes(tx, ownerId, monthStart);
     const waiting = await waitingStarts(tx, ownerId);
     const queue = await queueUsage(tx, ownerId);
     if (!queue) {
@@ -439,6 +446,11 @@ function currentGrant(ownerId: string, evidence: unknown) {
         attempts: allocation.attempts,
         scratchBytes: allocation.scratch,
         persistentBytes: persistent,
+        objectBytes: objects,
+        backupBytes: backups.bytes,
+        backupSpaceAvailable: backupPolicy(account.plan, backups.now, backups)
+          .canCapture,
+        outboundBytes: outbound,
         waiting,
         queueSlots: queue.count,
         queueBytes: queue.bytes,

@@ -386,13 +386,41 @@ export async function assessCapacity(
       ? { ...request, hardware: resize }
       : request;
   if (!accountFits(heldByOwner, largest)) return "account" as const;
-  if (
-    ["frontend", "backend", "database"].includes(request.workload) &&
-    (await persistentBytes(tx, request.ownerId)) +
-      BigInt(restore ? request.hardware.storageBytes : 0) >
-      BigInt(terms.maxPersistentDataBytes)
-  ) {
-    return "account" as const;
+  // Only new disks require additional usable capacity. A downgrade must
+  // not prevent renewing a sibling's lease or remounting its retained data.
+  const newAllocation =
+    !request.execution &&
+    !request.release?.resume &&
+    (workload === "frontend" ||
+      workload === "backend" ||
+      workload === "database");
+  if (restore || newAllocation) {
+    const total = await persistentBytes(tx, request.ownerId, {
+      requestId: request.requestId,
+    });
+    const requested =
+      total + BigInt(restore ? request.hardware.storageBytes : 0);
+    if (requested > BigInt(terms.maxPersistentDataBytes)) {
+      if (restore || workload !== "database") return "storage" as const;
+      const [disk] = await tx
+        .select({ id: starts.requestId })
+        .from(starts)
+        .where(
+          and(
+            eq(starts.ownerId, request.ownerId),
+            eq(starts.projectId, request.projectId),
+            eq(starts.environmentId, request.environmentId),
+            eq(starts.serviceId, request.serviceId),
+            eq(starts.workload, "database"),
+            eq(starts.state, "released"),
+            sql`(${starts.hardware}->>'storageBytes')::bigint=${request.hardware.storageBytes}`,
+            sql`${starts.execution}->>'retainedVolumeId'=${starts.execution}->>'volumeId'`,
+            sql`${starts.execution}->>'postgresDataRemoved' is distinct from 'true'`,
+          ),
+        )
+        .limit(1);
+      if (!disk) return "storage" as const;
+    }
   }
   if (!node) return "host" as const;
   const verified = Effect.runSync(inspectNode(node));
@@ -450,12 +478,7 @@ export async function assessCapacity(
         eq(starts.nodeId, node.id),
         eq(starts.state, "released"),
         sql`${starts.execution}->>'postgresDataRemoved' is distinct from 'true'`,
-        sql`${volumeId} is not null and (
-          ${starts.workload}='database' or ${starts.execution}->>'production'='serving' or exists (
-            select 1 from ${ProjectServices}
-            where ${ProjectServices.id}=${starts.serviceId}
-              and ${ProjectServices.retirement} is not null
-          ))`,
+        sql`${volumeId} is not null`,
         sql`not exists (select 1 from "ResourceStarts" active
       where active."nodeId"=${node.id} and active.state in ('reserved','recovery')
         and (active.release->'resume'->>'volumeId'=${volumeId}
@@ -536,7 +559,9 @@ export async function reserve(
   );
   if (typeof result === "string") {
     const state =
-      result === "account" || result === "host" ? "waiting" : "rejected";
+      result === "account" || result === "host" || result === "storage"
+        ? "waiting"
+        : "rejected";
     return outcome(tx, request, state, result);
   }
   const { node, allocation } = result;
