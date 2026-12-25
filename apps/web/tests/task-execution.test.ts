@@ -616,6 +616,33 @@ test("a funded upgrade renews an active task without repeating its assignment or
   assert.equal(stopped.logBytes, task.command.logBytes);
 });
 
+test("a downgrade still fences the issued paid task and cannot repeat its guest assignment", async (t) => {
+  const node = await machine(t);
+  const { ownerId, input } = await published();
+  await db.query(
+    `UPDATE "UserAccounts" SET plan='Starter' WHERE "ownerId"=$1`,
+    [ownerId],
+  );
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { recentTaskRuns } = await import("../src/services/job-releases");
+  const { database } = await import("@repo/database");
+  const run = await Effect.runPromise(submitTask(ownerId, input));
+  const replay = await deliverRun(run.id);
+  assert.equal(node.vms.size, 1);
+  await db.query(`UPDATE "UserAccounts" SET plan='Free' WHERE "ownerId"=$1`, [
+    ownerId,
+  ]);
+  await Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  await replay();
+  const [saved] = await database.transaction((tx) =>
+    recentTaskRuns(tx, { ownerId, ...input }),
+  );
+  assert.equal(saved?.status, "interrupted");
+  assert.equal(node.vms.size, 0);
+  assert.equal(node.tickets.length, 1);
+});
+
 test("exhaustion fences active tasks and holds only declared safe retries after cleanup", async (t) => {
   await using redis = await taskRedis();
   const node = await machine(t);
