@@ -156,7 +156,6 @@ export function releaseManager(adapters: ManagementAdapters) {
       source: ServiceSource;
       archive: string;
       job?: JobBuild;
-      expiry: Fiber.Fiber<void>;
     }
   >();
   const staging = new Map<string, Promise<void>>();
@@ -168,6 +167,7 @@ export function releaseManager(adapters: ManagementAdapters) {
     source: ServiceSource,
     installationId: number,
     signal: AbortSignal,
+    schedule: (expiry: Effect.Effect<void>) => void,
   ) {
     const id = contextKey(target);
     const directory = await mkdtemp(join(adapters.directory, "stage-"));
@@ -220,14 +220,8 @@ export function releaseManager(adapters: ManagementAdapters) {
           ),
         );
       });
-      const expiry = await Effect.runPromise(
-        Effect.sleep("60 seconds").pipe(
-          Effect.ensuring(expire),
-          Effect.forkIn(lifetime, { startImmediately: true }),
-        ),
-      );
-      signal.throwIfAborted();
-      contexts.set(id, { directory, source, archive, expiry, job });
+      contexts.set(id, { directory, source, archive, job });
+      schedule(Effect.sleep("60 seconds").pipe(Effect.ensuring(expire)));
     } catch {
       await discard(directory);
       await database.transaction(async (tx) => {
@@ -240,6 +234,7 @@ export function releaseManager(adapters: ManagementAdapters) {
 
   const context = Effect.fnUntraced(
     function* (request: typeof BuildContext.Type) {
+      let expiry: Effect.Effect<void> | undefined;
       return yield* joinedRequest({
         try: async (signal) => {
           const { ownerId, projectId, serviceId, environmentId, challenge } =
@@ -284,6 +279,9 @@ export function releaseManager(adapters: ManagementAdapters) {
                 source,
                 release.installationId,
                 signal,
+                (timer) => {
+                  expiry = timer;
+                },
               ).finally(() => staging.delete(id));
               staging.set(id, work);
             }
@@ -297,7 +295,18 @@ export function releaseManager(adapters: ManagementAdapters) {
           };
         },
         catch: () => new SourceUnavailable(),
-      });
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            // The last interruption may race a completed stage. The staging
+            // fiber owns the timer even if the signed response was lost.
+            if (!expiry) return Effect.void;
+            return Effect.forkIn(expiry, lifetime, {
+              startImmediately: true,
+            }).pipe(Effect.asVoid);
+          }),
+        ),
+      );
     },
     Effect.catch(() => Effect.succeed(null)),
   );
@@ -330,7 +339,6 @@ export function releaseManager(adapters: ManagementAdapters) {
         if (contexts.get(id) !== staged) throw new SourceUnavailable();
         delivered = true;
         contexts.delete(id);
-        await Effect.runPromise(Fiber.interrupt(staged.expiry));
         const { directory, source } = staged;
         const canary = Buffer.from(randomBytes(32).toString("hex"));
         const context = join(directory, "context");

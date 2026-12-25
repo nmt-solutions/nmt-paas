@@ -1,8 +1,9 @@
-import { Router } from "express";
+import { createServer } from "node:http";
+import express, { Router } from "express";
 import * as Effect from "effect/Effect";
 import * as Data from "effect/Data";
 import { joinedRequest } from "@repo/api-sdk/joined-request";
-import { runHostRequest } from "../../models/host-request.js";
+import { hostRequests, runHostRequest } from "../../models/host-request.js";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { BuildContext } from "@repo/api-sdk/node-execution";
@@ -53,4 +54,31 @@ export function releaseBrokerRouter(verificationKey: string, prepare: Prepare) {
     res.json({ signature: proof.signature });
   });
   return router;
+}
+
+// This listener has its own challenge store and no workload or console routes.
+// Drain all in-flight staging operations before releasing their context scope.
+export function releaseBrokerServer(verificationKey: string, prepare: Prepare) {
+  const requests = hostRequests();
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(requests.register);
+  app.use(releaseBrokerRouter(verificationKey, prepare));
+  app.use((_request, response) => {
+    response.status(404).end();
+  });
+  const deny: express.ErrorRequestHandler = (
+    _error,
+    _request,
+    response,
+    _next,
+  ) => {
+    response.status(400).end();
+  };
+  app.use(deny);
+  const server = createServer(
+    { headersTimeout: 5000, requestTimeout: 15000 },
+    app,
+  );
+  return { server, drain: requests.drain };
 }

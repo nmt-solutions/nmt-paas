@@ -127,6 +127,7 @@ export async function currentBuild(
 
   return {
     service,
+    publicKey: node.publicKey,
     plan: row.plan,
     source: service.source,
     release,

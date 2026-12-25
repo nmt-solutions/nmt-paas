@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { verify } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { archive } from "../test/release-archive";
 import { generateKeyPairSync, randomUUID, createHash, sign } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -576,4 +582,148 @@ test("a signed execution still counts toward storage if its provenance is missin
     database.transaction((tx) => checkTaskStorage(tx, job.ownerId, 0, 255)),
     { reason: "objects" },
   );
+});
+
+test("the private listener stages only the signed selection, consumes the challenge and closes the stage", async (t) => {
+  const { job } = await fixture();
+  const { planTerms } = await import("../src/services/plan-terms");
+  const { startReleaseBroker } =
+    await import("../src/services/publication/private-broker");
+  const client = generateKeyPairSync("ed25519");
+  const source = generateKeyPairSync("ed25519");
+  const previous = releases.sourcePublicKey;
+  releases.sourcePublicKey = source.publicKey
+    .export({ format: "der", type: "spki" })
+    .subarray(-32)
+    .toString("hex");
+  const directory = await mkdtemp(join(tmpdir(), "nmt-private-"));
+  t.after(async () => {
+    releases.sourcePublicKey = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const commands = {
+    installCommand: "npm ci",
+    buildCommand: "npm run build",
+    startCommand: "npm start",
+  };
+  const {
+    rows: [service],
+  } = await db.query(
+    'update "ProjectServices" set source=source || $1 where id=$2 returning source',
+    [commands, job.target.serviceId],
+  );
+  const terms = planTerms("Free");
+  const release = {
+    id: job.releaseId,
+    repoId: service.source.repoId,
+    commit: service.source.commit,
+    sourceDigest: createHash("sha256")
+      .update(JSON.stringify([service.source, null]))
+      .digest("hex"),
+    archiveLimit: terms.maxOciArchiveBytes,
+    unpackedLimit: terms.maxUnpackedImageBytes,
+  };
+  await db.query(
+    `update "ResourceStarts" set "nodeRevision"=0,execution=null, state='reserved', deadline=now()+interval '5 min', release=$1 where "requestId"=$2`,
+    [
+      {
+        ...release,
+        installationId: 456,
+        buildOnly: true,
+        buildInputs: [],
+        provenance: { outcome: "selected" },
+      },
+      job.releaseId,
+    ],
+  );
+  const deny = async () => {
+    throw new Error("Unexpected adapter");
+  };
+  const broker = await startReleaseBroker({
+    verificationKey: client.publicKey
+      .export({ type: "spki", format: "der" })
+      .toString("base64"),
+    directory,
+    sourceKey: source.privateKey,
+    publisherKey: publisher.privateKey,
+    baseImage: "node@sha256:" + "1".repeat(64),
+    githubAppJwt: async () => "fixture",
+    registryBearer: deny,
+    pullBearer: deny,
+    solve: deny,
+    async request(input) {
+      const url = new URL(String(input));
+      if (url.pathname === "/app/installations/456/access_tokens")
+        return Response.json(
+          {
+            token: "fixture",
+            permissions: { contents: "read" },
+            repositories: [{ id: 4567, full_name: "studio/storefront" }],
+          },
+          { status: 201 },
+        );
+      if (url.pathname === "/repos/studio/storefront/tarball/" + release.commit)
+        return Response.redirect(
+          "https://codeload.github.com/studio/storefront/legacy.tar.gz/" +
+            release.commit,
+        );
+      if (url.hostname !== "codeload.github.com") return deny();
+      const bytes = await archive([
+        { name: "repo/index", content: "selected" },
+      ]);
+      return new Response(new Uint8Array(gzipSync(bytes)));
+    },
+    async runScanner() {
+      return JSON.stringify({
+        SchemaVersion: 2,
+        Results: [
+          { Target: "fixture", Packages: [{ Name: "sample", Version: "1" }] },
+        ],
+      });
+    },
+  });
+  t.after(() => broker.close());
+  const url = broker.origin + "/releases/context";
+  const request = {
+    ownerId: job.ownerId,
+    ...job.target,
+    release,
+    installationId: 456,
+    rootDirectory: ".",
+    ...commands,
+    challenge: randomUUID(),
+  };
+  const body = JSON.stringify(request);
+  const challenge = await fetch(url, { method: "HEAD" });
+  const id = challenge.headers.get("NMT-Challenge");
+  const signature = sign(
+    null,
+    Buffer.from(["nmt-v1", id, "POST", "/releases/context", body].join("\n")),
+    client.privateKey,
+  );
+  const post = (content: string) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: "NMT " + id + "." + signature.toString("base64url"),
+        "content-type": "application/json",
+      },
+      body: content,
+    });
+  assert.equal((await post(body.replace("npm ci", "wrong"))).status, 401);
+  const response = await post(body);
+  assert.equal(response.status, 200);
+  const proof = await response.json();
+  assert.ok(
+    verify(
+      null,
+      Buffer.from("nmt-build-context-v1\n" + body),
+      source.publicKey,
+      Buffer.from(proof.signature, "base64url"),
+    ),
+  );
+  assert.equal((await post(body)).status, 401);
+  assert.equal((await readdir(directory)).length, 1);
+  await broker.close();
+  assert.deepEqual(await readdir(directory), []);
 });
