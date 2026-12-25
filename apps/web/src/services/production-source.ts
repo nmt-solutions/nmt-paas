@@ -3,12 +3,12 @@ import { isDeepStrictEqual } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
-import { and, desc, eq, isNull, ne } from "@repo/database/drizzle-orm";
 import {
-  GithubAppInstallations,
-  Projects,
-  ProjectServices,
-} from "@repo/database/schema";
+  InstallationChanged,
+  lockUserInstallation,
+} from "@repo/database/access-layer/github.dal";
+import { and, eq, isNull, ne } from "@repo/database/drizzle-orm";
+import { Projects, ProjectServices } from "@repo/database/schema";
 import {
   DefinitionUnavailable,
   lockProject,
@@ -70,66 +70,65 @@ export class SourceChanged extends Schema.TaggedError<SourceChanged>()(
 export const commitId = Schema.String.check(
   Schema.isPattern(/^(?!0{40})[a-f0-9]{40}$/),
 );
-const decodeBranch = Schema.decodeUnknownSync(
+const decodeBranch = Schema.decodeUnknownEffect(
   Schema.Struct({ name: branchName, commit: Schema.Struct({ sha: commitId }) }),
 );
 
-export async function resolveSource(userId: string, input: SourceInput) {
-  // Listing or retiring a project does not require GitHub configuration.
-  const { installationRepositories } = await import("./github");
-  // An installation token may also read public repositories outside the installation.
-  const { octokit, installationId, repositories, verifiedApp } =
-    await installationRepositories(userId);
-  const repository = repositories.find((item) => item.id === input.repoId);
-  if (!repository) {
-    throw new SourceUnavailable();
-  }
+const readSource = Effect.fn("readSource")(
+  function* (userId: string, input: SourceInput) {
+    // Keep the provider lazy for project and worker callers without GitHub configuration.
+    const { Github } = yield* Effect.tryPromise(() => import("./github"));
+    const resolve = Effect.gen(function* () {
+      const provider = yield* Github;
+      const installation = yield* provider.repositories(userId);
+      const repository = installation.repositories.find(
+        (item) => item.id === input.repoId,
+      );
+      if (!repository) {
+        return yield* new SourceUnavailable();
+      }
 
-  const owner = repository.owner.login;
-  const repo = repository.name;
-  const branch = input.branch ?? repository.default_branch;
+      const owner = repository.owner.login;
+      const repo = repository.name;
+      const branch = input.branch ?? repository.default_branch;
 
-  const response = await octokit.request(
-    "GET /repos/{owner}/{repo}/branches/{branch}",
-    {
-      owner,
-      repo,
-      branch,
-    },
-  );
-  const head = decodeBranch(response.data);
-  if (head.name !== branch) {
-    throw new SourceUnavailable();
-  }
+      const response = yield* installation.branch(owner, repo, branch);
+      const head = yield* decodeBranch(response.data);
+      if (head.name !== branch) {
+        return yield* new SourceUnavailable();
+      }
 
-  const commit = await octokit.request(
-    "GET /repos/{owner}/{repo}/commits/{ref}",
-    {
-      owner,
-      repo,
-      ref: head.commit.sha,
-    },
-  );
-  if (commit.data.sha !== head.commit.sha) {
-    throw new SourceUnavailable();
-  }
+      const commit = yield* installation.commit(owner, repo, head.commit.sha);
+      if (commit.data?.sha !== head.commit.sha) {
+        return yield* new SourceUnavailable();
+      }
 
-  return {
-    verifiedApp,
-    installationId,
-    source: {
-      repoId: repository.id,
-      repository: owner + "/" + repo,
-      branch: input.branch,
-      resolvedBranch: head.name,
-      commit: head.commit.sha,
-      rootDirectory: input.rootDirectory,
-      installCommand: input.installCommand,
-      buildCommand: input.buildCommand,
-      startCommand: input.startCommand,
-      ...(input.port !== undefined && { port: input.port }),
-    },
-  };
+      return {
+        verifiedApp: installation.verifiedApp,
+        installationId: installation.installationId,
+        source: {
+          repoId: repository.id,
+          repository: owner + "/" + repo,
+          branch: input.branch,
+          resolvedBranch: head.name,
+          commit: head.commit.sha,
+          rootDirectory: input.rootDirectory,
+          installCommand: input.installCommand,
+          buildCommand: input.buildCommand,
+          startCommand: input.startCommand,
+          ...(input.port !== undefined && { port: input.port }),
+        },
+      };
+    });
+    return yield* resolve.pipe(Effect.provide(Github.layer));
+  },
+  Effect.timeout("15 seconds"),
+  Effect.mapError(() => new SourceUnavailable()),
+);
+
+// The release coordinators still accept a Promise-returning resolver.
+export function resolveSource(userId: string, input: SourceInput) {
+  return Effect.runPromise(readSource(userId, input));
 }
 
 export const saveProductionSource = Effect.fn("saveProductionSource")(
@@ -167,39 +166,16 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
 
     // Keep GitHub requests outside the transaction. Both ownership and the
     // owner's current GitHub connection can change while they are in flight.
-    const resolved = yield* Effect.tryPromise({
-      try: () =>
-        resolveSource(userId, {
-          ...input,
-          port: input.port ?? owned.source?.port,
-        }),
-      catch: () => new SourceUnavailable(),
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: "15 seconds",
-        orElse: () => Effect.fail(new SourceUnavailable()),
-      }),
-    );
+    const resolved = yield* readSource(userId, {
+      ...input,
+      port: input.port ?? owned.source?.port,
+    });
 
     return yield* Effect.tryPromise({
       try: () =>
         database.transaction(async (tx) => {
           await lockProject(tx, userId, input.projectId);
-          const [connection] = await tx
-            .select({ installationId: GithubAppInstallations.installationId })
-            .from(GithubAppInstallations)
-            .where(
-              and(
-                eq(GithubAppInstallations.userId, userId),
-                eq(GithubAppInstallations.resourceStatus, "active"),
-              ),
-            )
-            .orderBy(desc(GithubAppInstallations.id))
-            .limit(1)
-            .for("share");
-          if (connection?.installationId !== resolved.installationId) {
-            throw new SourceUnavailable();
-          }
+          await lockUserInstallation(tx, userId, resolved.installationId);
 
           // A push can advance the desired commit while the current source
           // stays pinned to an active build. Check both under the same lock.
@@ -231,7 +207,9 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
         cause instanceof SourceChanged ||
         cause instanceof SourceUnavailable
           ? cause
-          : new DefinitionUnavailable(),
-    });
+          : cause instanceof InstallationChanged
+            ? new SourceUnavailable()
+            : new DefinitionUnavailable(),
+    }).pipe(Effect.uninterruptible);
   },
 );

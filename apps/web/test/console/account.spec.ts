@@ -244,8 +244,14 @@ test("the signed-in owner alone can read their plan and usage", async ({
     timeout: 15_000,
   });
 
+  // Sign out through the console so outstanding Account requests cannot
+  // race the next navigation with an expired-session redirect.
+  await page.getByRole("button", { name: /Console Owner/ }).click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  expect((await page.request.get(url)).status()).toBe(401);
+
   // The provider uses the same email for both owners.
-  await page.context().clearCookies();
   host.identity.id = "user_second";
   await openConsole(page, origin);
   const denied = await page.request.get(url, {

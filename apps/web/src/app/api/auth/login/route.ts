@@ -1,21 +1,12 @@
 import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
 import settings from "@/config/session.json";
-import {
-  cookieOptions,
-  identityRequest,
-  workos,
-} from "@/services/console-session";
+import { cookieOptions, ConsoleIdentity } from "@/services/console-session";
 
-export const GET = async () => {
-  const login = identityRequest(() =>
-    workos().userManagement.getAuthorizationUrlWithPKCE({
-      provider: "authkit",
-      redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!,
-    }),
-  );
+export function GET(request: Request) {
   return Effect.runPromise(
-    login.pipe(
+    ConsoleIdentity.use((identity) => identity.login).pipe(
+      Effect.provide(ConsoleIdentity.layer),
       Effect.match({
         onFailure: () =>
           new NextResponse("Sign-in is unavailable. Try again.", {
@@ -31,5 +22,6 @@ export const GET = async () => {
         },
       }),
     ),
+    { signal: request.signal },
   );
-};
+}

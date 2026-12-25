@@ -3,33 +3,33 @@ import { NextResponse } from "next/server";
 import { verificationCookie } from "@/services/admin-verification";
 import { auditIdentity } from "@/services/security-audit";
 import {
-  consoleSession,
+  ConsoleIdentity,
+  readConsoleSession,
   cookieOptions,
-  identityRequest,
   sessionCookie,
-  workos,
 } from "@/services/console-session";
 
-export async function POST() {
-  const session = await consoleSession();
-  const revoked =
-    session &&
-    (await Effect.runPromise(
-      identityRequest(() =>
-        workos().userManagement.revokeSession({ sessionId: session.sessionId }),
-      ).pipe(Effect.isSuccess),
-    ));
-  // Never keep a local session alive because recording the remote result failed.
-  if (session) {
-    await Effect.runPromise(
-      auditIdentity(
-        session.user.id,
-        revoked ? "Session revoked" : "Revocation unconfirmed",
-      ).pipe(
-        Effect.catch(() => Effect.logWarning("Session audit unavailable.")),
-      ),
-    );
+const logout = Effect.gen(function* () {
+  const session = yield* readConsoleSession;
+  if (!session) {
+    return false;
   }
+  const identity = yield* ConsoleIdentity;
+  const revoked = yield* Effect.isSuccess(identity.revoke(session.sessionId));
+
+  // Clearing local access does not depend on the audit store being available.
+  yield* auditIdentity(
+    session.user.id,
+    revoked ? "Session revoked" : "Revocation unconfirmed",
+  ).pipe(Effect.catch(() => Effect.logWarning("Session audit unavailable.")));
+  return revoked;
+});
+
+export async function POST() {
+  // Finish an explicit revocation even if the browser navigates away.
+  const revoked = await Effect.runPromise(
+    logout.pipe(Effect.provide(ConsoleIdentity.layer)),
+  );
   const response = revoked
     ? NextResponse.redirect(
         new URL("/", process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI),

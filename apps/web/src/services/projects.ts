@@ -1,222 +1,342 @@
-import { tryCatch } from "@/utils/try-catch";
-import { getActiveApp } from "@repo/database/access-layer/apps.dal";
+import "server-only";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import {
+  getActiveApp,
+  getAppByRepoId,
+  hasUserAppForRepo,
+} from "@repo/database/access-layer/apps.dal";
+import { InstallationChanged } from "@repo/database/access-layer/github.dal";
 import {
   admitDeployment,
   type Submission,
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { createProjectImport } from "@repo/database/access-layer/project-import.dal";
-import { TRPCError } from "@trpc/server";
-import { Octokit } from "octokit";
 import { encrypt } from "./env-vars";
-import { getUserGithubOctokit, installationRepositories } from "./github";
-import { admissionError } from "./deployment-dispatch";
+import { Github, type GithubInstallation } from "./github";
+import {
+  admissionError,
+  deploymentError,
+  SubmissionError,
+  deploymentSubmission,
+  handOffSubmission,
+  loadSubmission,
+  matchSubmission,
+} from "./deployment-dispatch";
 import { checkServiceCreations, CreationLimit } from "./project-definitions";
+import { commitId } from "./production-source";
 
-export const deployProject = async (params: {
-  octokit?: Octokit;
-  userId: string;
-  repoId: number;
-  owner: string;
-  repo: string;
-  branch: string;
-  appId: number;
-  submission: Submission;
-}) => {
-  const { appId, userId, owner, repoId, repo, branch } = params;
+const framework = Schema.Struct({
+  framework: Schema.NonEmptyString,
+  rootDirectory: Schema.NonEmptyString,
+  installCommand: Schema.NonEmptyString,
+  buildCommand: Schema.NonEmptyString,
+  startCommand: Schema.NonEmptyString,
+  outputDirectory: Schema.NonEmptyString,
+  port: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
 
-  const requireActiveApp = async () => {
-    const app = await getActiveApp(appId, userId);
-    if (!app || app.repoId !== repoId) {
-      throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
-    }
-  };
-  await requireActiveApp();
+export const DeploymentRequest = Schema.Struct({
+  submissionId: Schema.optional(Schema.String.check(Schema.isUUID())),
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
+  repo: Schema.NonEmptyString,
+  owner: Schema.NonEmptyString,
+  branch: Schema.optional(Schema.Trim.check(Schema.isMinLength(1))),
+  projectName: Schema.optional(
+    Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
+  ),
+  frameworkConfig: Schema.optional(framework),
+  envVars: Schema.optional(
+    Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.String })),
+  ),
+});
+type DeploymentRequest = typeof DeploymentRequest.Type;
 
-  const octokit =
-    params.octokit ?? (await getUserGithubOctokit(userId)).octokit;
+const linkedRepository = Schema.Struct({
+  id: Schema.Int,
+  name: Schema.NonEmptyString,
+  owner: Schema.Struct({ id: Schema.Int, login: Schema.NonEmptyString }),
+});
+const head = Schema.Struct({ sha: commitId });
+const missingApp = () =>
+  new SubmissionError({ code: "NOT_FOUND", message: "App not found" });
+const missingRepository = () =>
+  new SubmissionError({ code: "BAD_REQUEST", message: "Repository not found" });
+const commitUnavailable = () =>
+  new SubmissionError({
+    code: "BAD_GATEWAY",
+    message: "Unable to get repository commit",
+  });
 
-  const { data: commitsData, error: commitsError } = await tryCatch(
-    octokit.request("GET /repos/{owner}/{repo}/commits/{ref}", {
-      owner,
-      repo,
-      ref: branch,
-    }),
-  );
-
-  if (commitsError) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: "Unable to get repository commit",
+function setupError(cause: unknown) {
+  if (cause instanceof InstallationChanged) return missingRepository();
+  if (cause instanceof CreationLimit) {
+    return new SubmissionError({
+      code: "TOO_MANY_REQUESTS",
+      message: cause.message,
     });
   }
-
-  const commit = commitsData.data;
-
-  // Repository access can outlive the app's eligibility. Recheck before admission.
-  await requireActiveApp();
-  const { data: deployment, error: admissionFailure } = await tryCatch(
-    admitDeployment(
-      {
-        appId,
-        branch: branch,
-        commit: commit.sha,
-        createdBy: userId,
-        userId,
-        repoId,
-        env: "production",
-      },
-      params.submission,
-    ),
+  return admissionError(
+    cause,
+    "Unable to initialize project. Check your projects before retrying.",
   );
+}
 
-  if (admissionFailure) throw admissionError(admissionFailure);
+function operation<A>(call: () => PromiseLike<A>) {
+  return Effect.tryPromise({
+    try: call,
+    catch: (cause) => admissionError(cause),
+  });
+}
 
-  if (!deployment) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Unable to create a deployment",
-    });
-  }
-
-  return deployment;
+const imports = {
+  existing: matchSubmission,
+  dispatch: handOffSubmission,
+  load: loadSubmission,
+  application: (repoId: number, userId: string) =>
+    operation(() => getAppByRepoId(repoId, userId)),
+  previouslyLinked: (repoId: number, userId: string) =>
+    operation(() => hasUserAppForRepo(repoId, userId)),
+  active: (appId: number, userId: string) =>
+    operation(() => getActiveApp(appId, userId)),
+  // Once Drizzle enters a transaction, wait for commit or rollback and release
+  // before ending the request. A lost HTTP response can replay the same ID.
+  create: (input: Parameters<typeof createProjectImport>[0]) =>
+    Effect.tryPromise({
+      try: () => createProjectImport(input),
+      catch: setupError,
+    }).pipe(Effect.uninterruptible),
+  admit: (
+    input: Parameters<typeof admitDeployment>[0],
+    submission: Submission,
+    installationId: number,
+  ) =>
+    Effect.tryPromise({
+      try: () => admitDeployment(input, submission, installationId),
+      catch: (cause) =>
+        cause instanceof InstallationChanged
+          ? missingRepository()
+          : admissionError(cause),
+    }).pipe(Effect.uninterruptible),
 };
 
-/** Queue a new production deployment using the repository already linked to an app. */
-export const redeployApp = async ({
-  userId,
-  appId,
-  repoId,
-  branch,
-  submission,
-}: {
+export class ProjectImports extends Context.Service<
+  ProjectImports,
+  typeof imports
+>()("web/services/ProjectImports") {
+  static readonly layer = Layer.succeed(ProjectImports, imports);
+}
+
+type LinkedApp = {
   userId: string;
   appId: number;
   repoId: number;
   branch: string;
   submission: Submission;
-}) => {
-  const { octokit } = await getUserGithubOctokit(userId);
-  const { data: repository, error } = await tryCatch(
-    octokit.request("GET /repositories/{repository_id}", {
-      repository_id: repoId,
-    }),
-  );
+};
 
-  if (error || !repository.data.owner?.login) {
-    throw new TRPCError({
+const deployLinked = Effect.fn("deployLinked")(function* (
+  params: LinkedApp,
+  selection?: DeploymentRequest,
+) {
+  const store = yield* ProjectImports;
+  const provider = yield* Github;
+  const { userId, repoId, appId, branch, submission } = params;
+  const active = yield* store.active(appId, userId);
+  if (!active || active.repoId !== repoId) {
+    return yield* missingApp();
+  }
+
+  const installation = yield* provider.forOwner(userId);
+  const denied = () =>
+    new SubmissionError({
       code: "BAD_GATEWAY",
       message: "Unable to access the connected GitHub repository.",
     });
+  const response = yield* installation
+    .linked(repoId)
+    .pipe(Effect.mapError(denied));
+  const repository = yield* Schema.decodeUnknownEffect(linkedRepository)(
+    response.data,
+  ).pipe(Effect.mapError(denied));
+  if (
+    repository.id !== repoId ||
+    repository.owner.id !== installation.user.id ||
+    (selection && !matchesSelection(repository, selection))
+  ) {
+    return yield* missingRepository();
   }
 
-  return deployProject({
-    octokit,
-    userId,
-    appId,
-    repoId,
-    owner: repository.data.owner.login,
-    repo: repository.data.name,
-    branch,
+  const commit = yield* resolveCommit(installation, repository, branch);
+  const current = yield* store.active(appId, userId);
+  if (!current || current.repoId !== repoId) {
+    return yield* missingApp();
+  }
+
+  return yield* store.admit(
+    {
+      appId,
+      branch,
+      commit,
+      createdBy: userId,
+      userId,
+      repoId,
+      env: "production",
+    },
     submission,
-  });
-};
-
-export const initializeNewProjectAndDeploy = async ({
-  userId,
-  repoId,
-  owner,
-  repo,
-  projectName,
-  branch,
-  envVars,
-  frameworkConfig,
-  submission,
-}: {
-  userId: string;
-  repoId: number;
-  owner: string;
-  repo: string;
-  projectName?: string;
-  branch?: string;
-  envVars: { key: string; value: string }[];
-  frameworkConfig: {
-    framework: string;
-    rootDirectory: string;
-    installCommand: string;
-    buildCommand: string;
-    startCommand: string;
-    outputDirectory: string;
-    port: number;
-  };
-  submission: Submission;
-}) => {
-  // A public repository can be readable without belonging to this installation.
-  // Bind the ID we persist to the same owner and name used to resolve the commit.
-  const { data: installation } = await tryCatch(
-    installationRepositories(userId),
+    installation.installationId,
   );
-  const repository = installation?.repositories.find(
-    (item) =>
-      item.id === repoId &&
-      item.owner.login.toLowerCase() === owner.toLowerCase() &&
-      item.name.toLowerCase() === repo.toLowerCase(),
-  );
+});
 
-  if (!installation || !repository) {
-    throw new TRPCError({
+function matchesSelection(
+  repository: typeof linkedRepository.Type,
+  input: DeploymentRequest,
+) {
+  return (
+    repository.id === input.repoId &&
+    repository.owner.login.toLowerCase() === input.owner.toLowerCase() &&
+    repository.name.toLowerCase() === input.repo.toLowerCase()
+  );
+}
+
+const resolveCommit = Effect.fn("resolveCommit")(function* (
+  installation: GithubInstallation,
+  repository: typeof linkedRepository.Type,
+  branch: string,
+) {
+  const response = yield* installation
+    .commit(repository.owner.login, repository.name, branch)
+    .pipe(Effect.mapError(commitUnavailable));
+  const commit = yield* Schema.decodeUnknownEffect(head)(response.data).pipe(
+    Effect.mapError(commitUnavailable),
+  );
+  return commit.sha;
+});
+
+const firstImport = Effect.fn("firstImport")(function* (
+  submission: Submission,
+  input: DeploymentRequest,
+) {
+  const store = yield* ProjectImports;
+  const provider = yield* Github;
+  const { userId } = submission;
+  if (yield* store.previouslyLinked(input.repoId, userId)) {
+    return yield* missingApp();
+  }
+  if (!input.frameworkConfig) {
+    return yield* new SubmissionError({
       code: "BAD_REQUEST",
-      message: "Repository not found",
+      message: "Framework configuration is required for first time deployment",
     });
   }
 
-  const selectedBranch = branch ?? repository.default_branch;
-  const { data: commitsData, error: commitsError } = await tryCatch(
-    installation.octokit.request("GET /repos/{owner}/{repo}/commits/{ref}", {
-      owner: repository.owner.login,
-      repo: repository.name,
-      ref: selectedBranch,
-    }),
+  // A public repository can be readable without belonging to this installation.
+  const installation = yield* provider
+    .repositories(userId)
+    .pipe(Effect.mapError(missingRepository));
+  const repository = installation.repositories.find((item) =>
+    matchesSelection(item, input),
   );
-  if (commitsError) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: "Unable to get repository commit",
-    });
+  if (!repository) {
+    return yield* missingRepository();
   }
+  const branch = input.branch ?? repository.default_branch;
+  const commit = yield* resolveCommit(installation, repository, branch);
+  const envVars = yield* Effect.try({
+    try: () =>
+      (input.envVars ?? []).map(({ key, value }) => ({
+        key,
+        encryptedValue: encrypt(value),
+      })),
+    catch: setupError,
+  });
+  yield* store.create({
+    checkServiceCreations,
+    submission,
+    userId,
+    installationId: installation.installationId,
+    repoId: repository.id,
+    projectName:
+      input.projectName ?? `${repository.name.toLowerCase()}-project`,
+    appName: repository.name.toLowerCase().replace(" ", "-"),
+    branch,
+    commit,
+    frameworkConfig: input.frameworkConfig,
+    envVars,
+  });
+});
 
-  const { data: initialized, error: setupError } = await tryCatch(
-    // Keep the established encrypted format; plaintext never enters persistence.
-    Promise.resolve().then(() =>
-      createProjectImport({
-        checkServiceCreations,
-        submission,
-        userId,
-        repoId: repository.id,
-        projectName: projectName ?? `${repository.name.toLowerCase()}-project`,
-        appName: repository.name.toLowerCase().replace(" ", "-"),
-        branch: selectedBranch,
-        commit: commitsData.data.sha,
-        frameworkConfig,
-        envVars: envVars.map(({ key, value }) => ({
-          key,
-          encryptedValue: encrypt(value),
-        })),
+export const deployRepository = Effect.fn("deployRepository")(function* (
+  userId: string,
+  input: DeploymentRequest,
+) {
+  const store = yield* ProjectImports;
+  // Keep the legacy field order and default values in the persisted request HMAC.
+  const {
+    submissionId,
+    repoId,
+    repo,
+    owner,
+    branch,
+    projectName,
+    frameworkConfig,
+    envVars = [],
+  } = input;
+  const request = {
+    repoId,
+    repo,
+    owner,
+    branch,
+    projectName,
+    frameworkConfig,
+    envVars,
+  };
+  const submission = yield* Effect.try({
+    try: () =>
+      deploymentSubmission(userId, submissionId, {
+        operation: "deploy",
+        ...request,
       }),
-    ),
-  );
-  if (setupError) {
-    if (setupError instanceof CreationLimit) {
-      throw new TRPCError({
-        code: "TOO_MANY_REQUESTS",
-        message: setupError.message,
+    catch: (cause) => admissionError(cause),
+  });
+  if (yield* store.existing(submission)) {
+    return yield* store.dispatch(submission);
+  }
+
+  const app = yield* store.application(input.repoId, userId);
+  if (app) {
+    if (!input.branch) {
+      return yield* new SubmissionError({
+        code: "BAD_REQUEST",
+        message: "Branch is required",
       });
     }
-    // Database errors can include SQL parameters and encrypted configuration.
-    throw admissionError(
-      setupError,
-      "Unable to initialize project. Check your projects before retrying.",
+    yield* deployLinked(
+      {
+        submission,
+        userId,
+        repoId: input.repoId,
+        branch: input.branch,
+        appId: app.id,
+      },
+      input,
     );
+  } else {
+    yield* firstImport(submission, input);
   }
+  return yield* store.dispatch(submission);
+});
 
-  return initialized;
-};
+export const importLayer = Layer.merge(ProjectImports.layer, Github.layer);
+
+// Existing app.redeploy still owns its previous-branch and replay decisions.
+export function redeployApp(params: LinkedApp) {
+  return Effect.runPromise(
+    deployLinked(params).pipe(
+      Effect.provide(importLayer),
+      Effect.mapError(deploymentError),
+    ),
+  );
+}

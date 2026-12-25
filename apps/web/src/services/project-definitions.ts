@@ -1,4 +1,7 @@
 import "server-only";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import { getUserProjects } from "@repo/database/access-layer/project.dal";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
@@ -145,7 +148,7 @@ async function insertProject(tx: Transaction, userId: string, name: string) {
   return project;
 }
 
-export const saveDefinitions = Effect.fn("saveDefinitions")(function* (
+const saveDefinitions = Effect.fn("saveDefinitions")(function* (
   userId: string,
   input: typeof NewProject.Type | typeof AddServices.Type,
 ) {
@@ -185,5 +188,21 @@ export const saveDefinitions = Effect.fn("saveDefinitions")(function* (
       cause instanceof CreationLimit
         ? cause
         : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
+
+const definitions = {
+  save: saveDefinitions,
+  list: (userId: string) =>
+    Effect.tryPromise({
+      try: () => getUserProjects(userId),
+      catch: () => new DefinitionUnavailable(),
+    }),
+};
+
+export class ProjectDefinitions extends Context.Service<
+  ProjectDefinitions,
+  typeof definitions
+>()("web/services/ProjectDefinitions") {
+  static readonly layer = Layer.succeed(ProjectDefinitions, definitions);
+}

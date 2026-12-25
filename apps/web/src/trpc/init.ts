@@ -1,5 +1,8 @@
 import { initTRPC, TRPCError } from "@trpc/server";
-import { consoleSession } from "@/services/console-session";
+import {
+  ConsoleIdentity,
+  readConsoleSession,
+} from "@/services/console-session";
 import { hasVerification } from "@/services/admin-verification";
 import * as Effect from "effect/Effect";
 import superjson from "superjson";
@@ -10,15 +13,18 @@ import superjson from "superjson";
  * API route handler (where you pass the request headers).
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-export const createTRPCContext = async (_opts: { headers: Headers }) => {
-  const userInfo = (await consoleSession()) ?? { user: null };
-  if (userInfo.user && userInfo.permissions?.includes("admin")) {
-    return {
-      userInfo,
-      verified: await Effect.runPromise(hasVerification(userInfo)),
-    };
-  }
-  return { userInfo };
+export const createTRPCContext = (_opts: { headers: Headers }) => {
+  const context = Effect.gen(function* () {
+    const userInfo = (yield* readConsoleSession) ?? { user: null };
+    if (userInfo.user && userInfo.permissions?.includes("admin")) {
+      return {
+        userInfo,
+        verified: yield* hasVerification(userInfo),
+      };
+    }
+    return { userInfo };
+  });
+  return Effect.runPromise(context.pipe(Effect.provide(ConsoleIdentity.layer)));
 };
 
 // Avoid exporting the entire t-object

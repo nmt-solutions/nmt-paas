@@ -37,6 +37,7 @@ test("the console keeps source pushes closed while release checks are pending", 
 
 test.afterEach(({ consoleApp: { host } }) => {
   host.identity.mfa = true;
+  host.identity.duplicateLoginCode = false;
   host.identity.unavailable = false;
   host.identity.hasAuthenticator = true;
   host.identity.tokenAgeSeconds = 0;
@@ -85,6 +86,31 @@ test("administrator writes require the console origin and JSON, even with an act
   );
   expect(direct.status()).toBe(428);
   expect(await direct.text()).toContain("Verify your identity to continue.");
+});
+
+test("an ambiguous sign-in callback consumes the verifier and allows a fresh login", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.duplicateLoginCode = true;
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in" }).click();
+  await expect(page.getByText("Sign-in failed. Try again.")).toBeVisible({
+    timeout: 15_000,
+  });
+  expect(new URL(page.url()).search).toBe("");
+  const names = (await page.context().cookies(origin)).map(
+    (cookie) => cookie.name,
+  );
+  expect(names.some((name) => name.startsWith("__Host-nmt-login-"))).toBe(
+    false,
+  );
+  expect(names).not.toContain("__Host-nmt-session");
+  host.identity.duplicateLoginCode = false;
+  await page.getByRole("link", { name: "Log in" }).click();
+  await expect(page.getByRole("link", { name: "Open console" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Open console" })).toBeVisible();
 });
 
 test("identity provider failure leaves a clean sign-in page with a retry", async ({

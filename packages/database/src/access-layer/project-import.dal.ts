@@ -8,6 +8,7 @@ import {
   Projects,
 } from "../schema";
 import { createProductionDomain } from "./app-domains.dal";
+import { lockUserInstallation } from "./github.dal";
 import {
   AdmissionDenied,
   lockDeploymentSubmission,
@@ -25,6 +26,7 @@ export const createProjectImport = (params: {
     count: number,
   ) => Promise<void>;
   userId: string;
+  installationId: number;
   repoId: number;
   projectName: string;
   appName: string;
@@ -47,6 +49,7 @@ export const createProjectImport = (params: {
     const existing = await lockDeploymentSubmission(tx, params.submission);
     if (existing) return existing;
     const { userId, repoId } = params;
+    await lockUserInstallation(tx, userId, params.installationId);
     await params.checkServiceCreations(tx, userId, 1);
 
     const [project] = await tx

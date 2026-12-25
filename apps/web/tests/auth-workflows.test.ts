@@ -82,6 +82,7 @@ const sourceRepository = {
   default_branch: "trunk",
 };
 let beforeCommitResponse: (() => Promise<void>) | undefined;
+let installationAppId = 123;
 
 mock.method(
   globalThis,
@@ -106,11 +107,18 @@ mock.method(
           error_description: "fixture-oauth-secret must not escape",
         });
       }
+      const paginated =
+        body.code === "paginated-code" || body.code === "foreign-page";
       return json({
-        access_token:
-          body.code === "paginated-code" ? "ghu_paginated" : "ghu_fixture",
+        access_token: paginated ? "ghu_" + body.code : "ghu_fixture",
         token_type: "bearer",
         scope: "",
+      });
+    }
+    if (url.hostname === "foreign-page.invalid") {
+      return json({
+        total_count: 1,
+        installations: [{ id: 456, app_id: 123, suspended_at: null }],
       });
     }
     assert.equal(
@@ -120,7 +128,20 @@ mock.method(
     );
     if (url.pathname === "/user/installations") {
       const token = new Headers(init?.headers).get("authorization");
-      if (token === "token ghu_paginated" && !url.searchParams.has("page")) {
+      if (token === "token ghu_foreign-page") {
+        return json(
+          { total_count: 1, installations: [] },
+          {
+            headers: {
+              link: '<https://foreign-page.invalid/user/installations?page=2>; rel="next"',
+            },
+          },
+        );
+      }
+      if (
+        token === "token ghu_paginated-code" &&
+        !url.searchParams.has("page")
+      ) {
         return json(
           {
             total_count: 2,
@@ -134,7 +155,7 @@ mock.method(
         );
       }
       assert.ok(
-        token === "token ghu_fixture" || token === "token ghu_paginated",
+        token === "token ghu_fixture" || token === "token ghu_paginated-code",
       );
       return json({
         total_count: 1,
@@ -153,7 +174,7 @@ mock.method(
     if (/^\/app\/installations\/\d+$/.test(url.pathname)) {
       return json({
         id: Number(url.pathname.split("/").at(-1)),
-        app_id: 123,
+        app_id: installationAppId,
         account: url.pathname.endsWith("/462")
           ? { id: 101, login: "different-installation" }
           : { id: 99, login: "fixture-owner" },
@@ -2003,6 +2024,61 @@ test("GitHub access verification follows installation pagination", async () => {
     installationId: "456",
     state,
     code: "paginated-code",
+  });
+  assert.deepEqual(await caller.github.getGithubConnected(), {
+    connected: true,
+  });
+});
+
+test("a foreign pagination link cannot authorize a GitHub installation", async () => {
+  const caller = owner("foreign-page");
+  const state = new URL(
+    (await caller.github.connectGithub()).url,
+  ).searchParams.get("state");
+  assert.ok(state);
+  await assert.rejects(
+    caller.github.verifyGithubInstall({
+      installationId: "456",
+      state,
+      code: "foreign-page",
+    }),
+    {
+      code: "BAD_GATEWAY",
+      message:
+        "Unable to verify GitHub authorization. Start Connect Github again.",
+    },
+  );
+  assert.deepEqual(await caller.github.getGithubConnected(), {
+    connected: false,
+  });
+});
+
+test("a GitHub callback cannot link an installation whose app differs from the authorized app", async () => {
+  const caller = owner("changed-installation-app");
+  const state = new URL(
+    (await caller.github.connectGithub()).url,
+  ).searchParams.get("state");
+  assert.ok(state);
+  installationAppId = 999;
+  try {
+    await assert.rejects(
+      caller.github.verifyGithubInstall({
+        installationId: "456",
+        state,
+        code: "valid-code",
+      }),
+      { code: "FORBIDDEN" },
+    );
+  } finally {
+    installationAppId = 123;
+  }
+  assert.deepEqual(await caller.github.getGithubConnected(), {
+    connected: false,
+  });
+  await caller.github.verifyGithubInstall({
+    installationId: "456",
+    state,
+    code: "new-code",
   });
   assert.deepEqual(await caller.github.getGithubConnected(), {
     connected: true,

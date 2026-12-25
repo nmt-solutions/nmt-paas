@@ -21,7 +21,7 @@ export function mockSession(currentUser: () => string | null) {
               authenticated: true,
               user: { id: currentUser() },
               sessionId: "fixture-session",
-              accessToken: await new SignJWT()
+              accessToken: await new SignJWT({ sid: "fixture-session" })
                 .setProtectedHeader({ alg: "HS256" })
                 .setSubject(currentUser() ?? "")
                 .setIssuedAt()

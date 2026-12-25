@@ -93,20 +93,23 @@ mock.method(
       );
     if (url.pathname === "/app/installations/456")
       return json({
+        id: 456,
+        app_id: 123,
         account: { id: 99, login: "fixture-owner" },
         suspended_by: null,
       });
     if (url.pathname.includes("/commits/")) {
       await beforeCommitResponse?.();
-      return json({ sha: "fresh-fixture-commit" });
+      return json({ sha: "f".repeat(40) });
     }
     if (
       url.pathname.startsWith("/repos/") ||
       url.pathname.startsWith("/repositories/")
     )
       return json({
+        id: Number(url.pathname.split("/").at(-1)),
         name: "fixture",
-        owner: { login: "fixture-owner" },
+        owner: { id: 99, login: "fixture-owner" },
         html_url: "https://github.com/fixture-owner/fixture",
         default_branch: "release",
       });
@@ -687,7 +690,7 @@ test("repository-based admission cannot recreate a retired app or bypass an inac
       (await caller.app.get({ appId: resource.appId })).deployments.some(
         (deployment) =>
           deployment.id === accepted.deploymentId &&
-          deployment.commit === "fresh-fixture-commit",
+          deployment.commit === "f".repeat(40),
       ),
       true,
     );
