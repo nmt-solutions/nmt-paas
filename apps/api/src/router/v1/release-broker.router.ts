@@ -71,8 +71,12 @@ export function releaseBrokerServer(verificationKey: string, prepare: Prepare) {
     _error,
     _request,
     response,
-    _next,
+    next,
   ) => {
+    if (response.headersSent) {
+      next(new Error("Private request failed"));
+      return;
+    }
     response.status(400).end();
   };
   app.use(deny);

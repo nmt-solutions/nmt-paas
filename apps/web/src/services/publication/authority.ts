@@ -5,7 +5,7 @@ import {
   type ExecutionCommand,
 } from "@repo/api-sdk/node-execution";
 import settings from "../../config/releases.json";
-import { database, type Transaction as Tx } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,

@@ -1,7 +1,7 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
-import { database, type Transaction as Tx } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import { and, desc, eq, sql } from "@repo/database/drizzle-orm";
 import {
   ProjectServices,

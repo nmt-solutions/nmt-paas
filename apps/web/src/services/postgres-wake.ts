@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { Socket } from "node:net";
 import { connect, TLSSocket, type SecureContext } from "node:tls";
 import * as Redacted from "effect/Redacted";
-import { database, type Transaction as Tx } from "@repo/database";
+import type { Transaction as Tx } from "@repo/database";
 import type { DatabaseScope } from "./postgres";
 import { SecretError, type SecretCustody } from "./secret-custody";
 import { postgresPassword, type SecretRoot } from "./scoped-secrets";
