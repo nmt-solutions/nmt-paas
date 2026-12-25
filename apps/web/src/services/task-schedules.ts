@@ -211,7 +211,7 @@ export const saveSchedule = Effect.fn("saveSchedule")(function* (
         return saved;
       }),
     catch: failure,
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 export const removeSchedule = Effect.fn("removeSchedule")(function* (
@@ -237,7 +237,7 @@ export const removeSchedule = Effect.fn("removeSchedule")(function* (
         return { id: removed.id };
       }),
     catch: failure,
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 type Schedule = typeof schedules.$inferSelect;
@@ -401,7 +401,7 @@ export const sweepSchedules = Effect.fn("sweepSchedules")(function* () {
           Effect.tryPromise({
             try: () => processSchedule(candidate),
             catch: failure,
-          }),
+          }).pipe(Effect.uninterruptible),
         ),
       { concurrency: 4 },
     );

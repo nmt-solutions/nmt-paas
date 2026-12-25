@@ -3,7 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import axios from "axios";
-import { bootstrapConnection, bootstrapPost } from "./node-request.js";
+import {
+  nodeCommand,
+  bootstrapConnection,
+  bootstrapPost,
+} from "./node-request.js";
 
 const uuid = Schema.String.check(Schema.isUUID());
 const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
@@ -44,7 +48,7 @@ export function hasBootstrapRoute(publicKey: string, endpoint: string) {
 export const exchangeBootstrap = Effect.fn("exchangeBootstrap")(
   function* (input: typeof Scope.Type, publicKey: string, endpoint: string) {
     const scope = yield* Schema.decodeUnknownEffect(Scope)(input, strict);
-    const response = yield* Effect.tryPromise(async (signal) =>
+    const response = yield* nodeCommand(async (signal) =>
       axios.request<unknown>({
         ...(await bootstrapPost(scope, publicKey, endpoint, signal)),
         signal,

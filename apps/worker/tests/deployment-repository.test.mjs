@@ -56,9 +56,11 @@ test(
       ENV_ENCRYPTION_KEY: "11".repeat(32),
     });
     let repositoryDenied = false;
+    let returnedId = 123;
     let installationUnavailable = false;
     mock.module("octokit", {
       namedExports: {
+        Octokit: { defaults: () => class {} },
         App: class {
           async getInstallationOctokit(installationId) {
             assert.equal(installationId, 81);
@@ -80,7 +82,7 @@ test(
                   }
                   return {
                     data: {
-                      id: 123,
+                      id: returnedId,
                       clone_url:
                         "https://github.com/moved-org/renamed-repository.git",
                     },
@@ -170,6 +172,21 @@ test(
         .returning();
       return deployment;
     };
+
+    await t.test(
+      "a repository reply for another ID supplies no clone grant",
+      async () => {
+        returnedId = 456;
+        try {
+          await assert.rejects(
+            getCloneSource(userId, 123),
+            /Unable to access GitHub repository/,
+          );
+        } finally {
+          returnedId = 123;
+        }
+      },
+    );
 
     await t.test("a clone source supplies credentials only once", async () => {
       const source = await getCloneSource(userId, 123);

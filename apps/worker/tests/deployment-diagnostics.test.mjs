@@ -78,12 +78,14 @@ test(
             super();
             processJob = processor;
           }
+          async close() {}
         },
       },
     });
     mock.module("ioredis", { defaultExport: class {} });
     mock.module("octokit", {
       namedExports: {
+        Octokit: { defaults: () => class {} },
         App: class {
           async getInstallationOctokit() {
             return {
@@ -91,6 +93,7 @@ test(
                 data:
                   route === "GET /repositories/{repository_id}"
                     ? {
+                        id: 1,
                         clone_url:
                           "https://github.com/fixture-owner/fixture-app.git",
                       }
@@ -112,7 +115,7 @@ test(
           "Local build/start must not authenticate with a registry",
         );
       },
-      pull: (_image, callback) => callback(null, Readable.from([])),
+      pull: async () => Readable.from([]),
       listContainers: async () => [],
       getContainer: (id) => builders.get(id),
       getImage: () => ({
@@ -253,7 +256,16 @@ test(
     t.mock.method(console, "error", (...args) => output.push(format(...args)));
     // Deliver through the production BullMQ callback; only vendor boundaries
     // (queue, Docker and GitHub) are deterministic. Persistence is PostgreSQL.
-    await import("../src/workers/deployment.worker.ts");
+    const { startDeploymentWorker } =
+      await import("../src/workers/deployment.worker.ts");
+    const consumer = await startDeploymentWorker();
+    t.after(consumer.close);
+    await assert.rejects(
+      processJob({
+        data: { userId: "fixture-user", deploymentId, operation: "cleanup" },
+      }),
+      /Invalid deployment delivery/,
+    );
     let failure;
     await assert.rejects(
       processJob({ data: { userId: "fixture-user", deploymentId } }),

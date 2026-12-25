@@ -46,7 +46,9 @@ type Database = Provisioner["Service"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 function persist<A>(query: () => PromiseLike<A>) {
-  return Effect.tryPromise({ try: query, catch: () => new Unavailable() });
+  return Effect.tryPromise({ try: query, catch: () => new Unavailable() }).pipe(
+    Effect.uninterruptible,
+  );
 }
 
 async function target(
@@ -395,92 +397,113 @@ const checkRetirement = Effect.fn("checkRetirement")(function* (
   verify: Effect.Effect<boolean>,
 ) {
   const locked = (tx: Transaction) => target(tx, operatorId, input, review);
-  const claim = yield* persist(() =>
-    database.transaction(async (tx) => {
-      const current = await locked(tx);
-      const { node, retirement } = current;
-      if (
-        !retirement ||
-        retirement.attempt !== input.attempt ||
-        retirement.stage === "released"
-      )
-        throw new Unavailable();
-      const action =
-        retirement.stage === "revoked"
-          ? "release"
-          : retirement.stage === "releasing"
-            ? "reconcile"
-            : "check";
-      if (input.action !== action || !!node.revokedAt !== (action !== "check"))
-        throw new Unavailable();
-      const problem = await blocker(tx, node);
-      const [saved] = await tx
-        .update(retirements)
-        .set({
-          attempt: input.attempt + 1,
-          checkingAt: problem ? null : sql`clock_timestamp()`,
-          problem,
-        })
-        .where(
-          and(
-            eq(retirements.id, retirement.id),
-            sql`(${retirements.checkingAt} is null or ${retirements.checkingAt}<clock_timestamp()-interval '60 seconds')`,
-          ),
-        )
-        .returning();
-      if (!saved) throw new Unavailable();
-      return { current, saved };
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const claim = yield* persist(() =>
+        database.transaction(async (tx) => {
+          const current = await locked(tx);
+          const { node, retirement } = current;
+          if (
+            !retirement ||
+            retirement.attempt !== input.attempt ||
+            retirement.stage === "released"
+          )
+            throw new Unavailable();
+          const action =
+            retirement.stage === "revoked"
+              ? "release"
+              : retirement.stage === "releasing"
+                ? "reconcile"
+                : "check";
+          if (
+            input.action !== action ||
+            !!node.revokedAt !== (action !== "check")
+          )
+            throw new Unavailable();
+          const problem = await blocker(tx, node);
+          const [saved] = await tx
+            .update(retirements)
+            .set({
+              attempt: input.attempt + 1,
+              checkingAt: problem ? null : sql`clock_timestamp()`,
+              problem,
+            })
+            .where(
+              and(
+                eq(retirements.id, retirement.id),
+                sql`(${retirements.checkingAt} is null or ${retirements.checkingAt}<clock_timestamp()-interval '60 seconds')`,
+              ),
+            )
+            .returning();
+          if (!saved) throw new Unavailable();
+          return { current, saved };
+        }),
+      );
+      if (claim.saved.problem) return;
+      const advance: Advance = Effect.fnUntraced(function* (
+        stage: Retirement["stage"],
+        changes: Partial<typeof retirements.$inferInsert>,
+      ) {
+        // Verification can expire during the independent inventory checks.
+        if (!(yield* verify)) return yield* new Unavailable();
+        yield* persist(() =>
+          database.transaction(async (tx) => {
+            const { node, retirement } = await locked(tx);
+            if (
+              !retirement ||
+              !!node.revokedAt !== !!claim.current.node.revokedAt ||
+              (await blocker(tx, node))
+            )
+              throw new Unavailable();
+            const [updated] = await tx
+              .update(retirements)
+              .set({
+                ...changes,
+                releasedAt:
+                  changes.stage === "released"
+                    ? sql`clock_timestamp()`
+                    : undefined,
+              })
+              .where(and(claimId(input), eq(retirements.stage, stage)))
+              .returning({ id: retirements.id });
+            if (!updated) throw new Unavailable();
+            if (changes.stage === "revoked") {
+              await tx
+                .update(nodes)
+                .set({
+                  revokedAt: sql`clock_timestamp()`,
+                  revision: node.revision + 1,
+                })
+                .where(eq(nodes.id, node.id));
+            }
+          }),
+        );
+      });
+      const problem = yield* restore(
+        reconcile(claim.current, claim.saved, advance),
+      ).pipe(
+        // A release may have reached the controller. Keep its durable stage and
+        // make this attempt available for a fresh inventory check.
+        Effect.onInterrupt(() =>
+          persist(() =>
+            database
+              .update(retirements)
+              .set({ checkingAt: null })
+              .where(claimId(input)),
+          ).pipe(Effect.ignore),
+        ),
+        Effect.catch(() => Effect.succeed("evidence" as const)),
+      );
+      if (problem) {
+        yield* persist(() =>
+          database
+            .update(retirements)
+            .set({ problem, checkingAt: null })
+            .where(claimId(input)),
+        );
+      }
     }),
   );
-  if (claim.saved.problem) return;
-  const advance: Advance = Effect.fnUntraced(function* (
-    stage: Retirement["stage"],
-    changes: Partial<typeof retirements.$inferInsert>,
-  ) {
-    // Verification can expire during the independent inventory checks.
-    if (!(yield* verify)) return yield* new Unavailable();
-    yield* persist(() =>
-      database.transaction(async (tx) => {
-        const { node, retirement } = await locked(tx);
-        if (
-          !retirement ||
-          !!node.revokedAt !== !!claim.current.node.revokedAt ||
-          (await blocker(tx, node))
-        )
-          throw new Unavailable();
-        const [updated] = await tx
-          .update(retirements)
-          .set({
-            ...changes,
-            releasedAt:
-              changes.stage === "released" ? sql`clock_timestamp()` : undefined,
-          })
-          .where(and(claimId(input), eq(retirements.stage, stage)))
-          .returning({ id: retirements.id });
-        if (!updated) throw new Unavailable();
-        if (changes.stage === "revoked") {
-          await tx
-            .update(nodes)
-            .set({
-              revokedAt: sql`clock_timestamp()`,
-              revision: node.revision + 1,
-            })
-            .where(eq(nodes.id, node.id));
-        }
-      }),
-    );
-  });
-  const problem = yield* reconcile(claim.current, claim.saved, advance).pipe(
-    Effect.catch(() => Effect.succeed("evidence" as const)),
-  );
-  if (problem) {
-    yield* persist(() =>
-      database
-        .update(retirements)
-        .set({ problem, checkingAt: null })
-        .where(claimId(input)),
-    );
-  }
 });
 
 export const retireWorker = Effect.fn("retireWorker")(

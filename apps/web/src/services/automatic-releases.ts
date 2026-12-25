@@ -15,11 +15,7 @@ import {
 } from "@repo/database/schema";
 import { lockAccountPlan } from "./account";
 import { platformHardware } from "./hardware-profiles";
-import {
-  commitId,
-  resolveSource,
-  SourceUnavailable,
-} from "./production-source";
+import { commitId, readSource } from "./production-source";
 import { DefinitionUnavailable, lockProject } from "./project-definitions";
 import { buildInputs } from "./scoped-secrets";
 import { reserve } from "./resource-starts";
@@ -216,10 +212,11 @@ const verifyService = Effect.fn("verifyService")(function* (
   if (snapshot.kind !== "job" && !snapshot.hardware) return;
   const { createdBy: ownerId, projectId, id: serviceId } = snapshot;
   const scope = { ownerId, projectId, serviceId, environmentId };
-  const verified = yield* Effect.tryPromise({
-    try: () => resolveSource(ownerId, { ...source, projectId, serviceId }),
-    catch: () => new SourceUnavailable(),
-  }).pipe(Effect.timeout("15 seconds"));
+  const verified = yield* readSource(ownerId, {
+    ...source,
+    projectId,
+    serviceId,
+  });
   if (
     !verified.verifiedApp ||
     verified.installationId !== event.installation.id ||
@@ -318,7 +315,7 @@ const verifyService = Effect.fn("verifyService")(function* (
         );
       }),
     catch: () => new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 async function admitNext(tx: Tx, pending: Start, evidence: unknown) {
@@ -445,7 +442,7 @@ export const admitQueuedPushes = Effect.fn("admitQueuedPushes")(function* () {
       Effect.tryPromise({
         try: () => database.transaction((tx) => admitNext(tx, item, evidence)),
         catch: () => new DefinitionUnavailable(),
-      }).pipe(Effect.ignore),
+      }).pipe(Effect.uninterruptible, Effect.ignore),
     { concurrency: 4, discard: true },
   );
 });

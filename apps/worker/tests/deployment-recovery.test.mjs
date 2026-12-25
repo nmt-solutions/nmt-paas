@@ -48,7 +48,7 @@ test(
     server.stdin.end(redisConfiguration(port, password));
     let launchError;
     let worker;
-    let redis;
+    let closeWorker;
     let queue;
     let events;
     let output = "";
@@ -60,8 +60,7 @@ test(
         output = (output + chunk).slice(-4000);
       });
     t.after(async () => {
-      await worker?.close(true);
-      redis?.disconnect();
+      await closeWorker?.();
       await events?.close();
       await queue?.close();
       if (server.exitCode === null && !launchError) {
@@ -203,13 +202,17 @@ test(
     });
     mock.module("octokit", {
       namedExports: {
+        Octokit: { defaults: () => class {} },
         App: class {
           async getInstallationOctokit() {
             return {
               request: async (route) => ({
                 data:
                   route === "GET /repositories/{repository_id}"
-                    ? { clone_url: "https://github.com/fixture/repo.git" }
+                    ? {
+                        id: 123,
+                        clone_url: "https://github.com/fixture/repo.git",
+                      }
                     : { account: { login: "fixture" } },
               }),
               auth: async () => ({ token: "fixture-clone-token" }),
@@ -220,11 +223,31 @@ test(
     });
     // This is the production registration and processor, with actual BullMQ/Redis.
     // Only Docker and GitHub are deterministic service boundaries.
-    ({ worker } = await import("../src/workers/deployment.worker.ts"));
-    ({ redis } = await import("@repo/redis"));
+    const { startDeploymentWorker } =
+      await import("../src/workers/deployment.worker.ts");
+    ({ worker, close: closeWorker } = await startDeploymentWorker());
     const workerErrors = [];
     worker.on("error", (error) => workerErrors.push(error));
     await worker.waitUntilReady();
+
+    await t.test(
+      "a queue delivery cannot select the operator cleanup command",
+      async () => {
+        const job = await queue.add(
+          "deployment-queue",
+          {
+            deploymentId,
+            userId,
+            operation: "cleanup",
+          },
+          { attempts: 1 },
+        );
+        await assert.rejects(
+          job.waitUntilFinished(events, 10000),
+          /Invalid deployment delivery/,
+        );
+      },
+    );
 
     const { admitDeployment, claimPendingDispatches, finishDispatch } =
       await import("@repo/database/access-layer/deployment-dispatch.dal");
@@ -521,5 +544,55 @@ test(
         ["previous", "unrelated"],
       );
     });
+    await t.test(
+      "shutdown cancels a waiting app lock and a new consumer runs the original generation",
+      async (t) => {
+        const fixture = await deploymentFixture();
+        t.after(fixture.close);
+        docker = fixture.docker;
+        const current = await admit(49);
+        const owner = await fixtureDb.connect();
+        try {
+          await owner.query("SELECT pg_advisory_lock(2121, 7)");
+          const job = await queue.add("deployment-queue", {
+            userId,
+            deploymentId: current.id,
+          });
+          const waiting = async () => {
+            const result = await fixtureDb.query(`
+            SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+              AND classid=2121 AND objid=7
+              AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+          `);
+            return result.rowCount;
+          };
+          for (let poll = 0; poll < 200 && !(await waiting()); poll++) {
+            await delay(25);
+          }
+          assert.equal(await waiting(), 1);
+          await closeWorker();
+          assert.equal(await waiting(), 0);
+          assert.equal(await job.getState(), "failed");
+          assert.deepEqual(await readHistoryLogs(7, current.id, userId), []);
+          assert.deepEqual(
+            (await docker.listContainers({ all: true }))
+              .map(({ Id }) => Id)
+              .sort(),
+            ["previous", "unrelated"],
+          );
+        } finally {
+          owner.release(true);
+        }
+        ({ worker, close: closeWorker } = await startDeploymentWorker());
+        await worker.waitUntilReady();
+        await deliver(current.id);
+        const app = await getUserApp(7, userId);
+        assert.equal(app.desiredGeneration, current.generation);
+        assert.equal(
+          app.deployments.find(({ id }) => id === current.id).status,
+          "success",
+        );
+      },
+    );
   },
 );

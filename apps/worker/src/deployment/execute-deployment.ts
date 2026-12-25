@@ -1,4 +1,10 @@
-import { PassThrough } from "node:stream";
+import { addAbortSignal, PassThrough, type Readable } from "node:stream";
+import { finished } from "node:stream/promises";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
+import { appCoordinator, failure, step } from "./operations.js";
 import { publishImage } from "./publish-image.js";
 import { cloneRepository } from "./docker-command-adapter.js";
 import type Docker from "dockerode";
@@ -24,7 +30,7 @@ export type DeploymentRequest = {
 export type DeploymentScope = Pick<
   DeploymentRequest,
   "deploymentId" | "userId"
->;
+> & { signal?: AbortSignal };
 
 class DeploymentNotFoundError extends Error {
   constructor() {
@@ -79,6 +85,7 @@ export type PublicationRecord = {
 };
 
 export type DeploymentExecutionDependencies = {
+  withAppLifecycle?: typeof import("@repo/database/access-layer/lifecycle").withAppLifecycle;
   withAppLifecycleLock?: <T>(
     appId: number,
     operation: () => Promise<T>,
@@ -138,6 +145,7 @@ export type DeploymentExecutionDependencies = {
   getCloneSource: (
     userId: string,
     repositoryId: number,
+    signal?: AbortSignal,
   ) => Promise<{ url: string; authorization: () => Buffer }>;
   registerLegacyDiagnostics: (
     projectId: number,
@@ -162,7 +170,8 @@ type DeploymentContainer = {
  * readiness check. Replacement retirement is awaited; publication is background.
  */
 export const createDeploymentExecutor = ({
-  withAppLifecycleLock = async (_appId, operation) => operation(),
+  withAppLifecycle,
+  withAppLifecycleLock,
   getDeployment,
   getRecordedDeploymentCleanup = getDeployment,
   saveDeploymentCleanup,
@@ -183,35 +192,11 @@ export const createDeploymentExecutor = ({
   const deploymentContainerName = (deploymentId: number) =>
     `deployment-${deploymentId}`;
 
-  const deploymentLocks = new Map<number, Promise<void>>();
-
-  const withAppLock = async <T>(
-    appId: number,
-    operation: () => Promise<T>,
-  ): Promise<T> => {
-    const previous = deploymentLocks.get(appId) ?? Promise.resolve();
-
-    let release!: () => void;
-
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-
-    const tail = previous.then(() => current);
-    deploymentLocks.set(appId, tail);
-
-    await previous;
-
-    try {
-      return await operation();
-    } finally {
-      release();
-
-      if (deploymentLocks.get(appId) === tail) {
-        deploymentLocks.delete(appId);
-      }
-    }
-  };
+  const lifetime = Scope.makeUnsafe("parallel");
+  const withAppLock = appCoordinator({
+    withAppLifecycle,
+    withAppLifecycleLock,
+  });
 
   /**
    * Serializes deployment log writes.
@@ -226,6 +211,10 @@ export const createDeploymentExecutor = ({
       private readonly deploymentId: number,
       private readonly createdBy: string,
     ) {}
+
+    drain() {
+      return this.queue;
+    }
 
     add(message: string): Promise<void> {
       const value = redactDiagnostic(message);
@@ -295,30 +284,28 @@ export const createDeploymentExecutor = ({
     });
   };
 
-  const streamDeploymentLogs = async (
+  const streamDeploymentLogs = (
     docker: Docker,
-    container: import("dockerode").Container,
+    container: Docker.Container,
     deploymentId: number,
     userId: string,
-  ) => {
-    try {
-      const stream = await container.logs({
+  ) =>
+    step(async (signal) => {
+      const stream = (await container.logs({
+        abortSignal: signal,
         follow: true,
         stdout: true,
         stderr: true,
         timestamps: true,
-      });
-
+      })) as Readable;
+      const logQueue = new DeploymentLogQueue(deploymentId, userId);
       const stdout = new PassThrough();
       const stderr = new PassThrough();
+      const output = new DiagnosticOutput();
+      const errors = new DiagnosticOutput();
 
-      docker.modem.demuxStream(stream, stdout, stderr);
-
-      const logQueue = new DeploymentLogQueue(deploymentId, userId);
-
-      // The demultiplexer does not wait for either destination. Pause the
-      // shared source until all messages in this chunk reach bounded history.
-      // Never copy workload output into the worker's own diagnostics.
+      // Docker demultiplexes synchronously and does not honor destination
+      // backpressure. Pause until the last write for this chunk has settled.
       let pending = 0;
       const save = (message: string) => {
         if (!message.trim()) return;
@@ -326,89 +313,95 @@ export const createDeploymentExecutor = ({
         pending++;
         void logQueue.add(message).finally(() => {
           pending--;
-          if (!pending) stream.resume();
+          if (!pending && !stream.destroyed) stream.resume();
         });
       };
 
-      const consume = (logStream: PassThrough) => {
-        const output = new DiagnosticOutput();
-        logStream.on("data", (chunk: Buffer) => {
-          save(output.write(chunk));
-        });
-        logStream.on("end", () => {
-          save(output.end());
-        });
-
-        logStream.on("error", (error) => {
+      try {
+        const done = finished(stream, { cleanup: true });
+        addAbortSignal(signal, stream);
+        stdout.on("data", (chunk: Buffer) => save(output.write(chunk)));
+        stderr.on("data", (chunk: Buffer) => save(errors.write(chunk)));
+        docker.modem.demuxStream(stream, stdout, stderr);
+        await done;
+        save(output.end());
+        save(errors.end());
+      } finally {
+        stream.destroy();
+        stdout.destroy();
+        stderr.destroy();
+        await logQueue.drain();
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
           console.error(
-            `Deployment log stream error for ${deploymentId}:`,
+            `Docker log stream error for ${deploymentId}:`,
             safeDiagnosticError(error),
           );
-        });
-      };
+        }),
+      ),
+    );
 
-      consume(stdout);
-      consume(stderr);
+  const publish = Effect.fn("publishDeployment")(function* (
+    deploymentId: number,
+    userId: string,
+  ) {
+    const image = yield* step(() => getPublication(deploymentId, userId));
+    if (!image) return yield* failure(new Error("Publication not found"));
+    if (image.status === "published") return;
 
-      stream.on("error", (error) => {
-        console.error(
-          `Docker log stream error for ${deploymentId}:`,
-          safeDiagnosticError(error),
-        );
-      });
-    } catch (error) {
-      console.error(
-        `Failed to attach deployment logs for ${deploymentId}:`,
-        safeDiagnosticError(error),
+    function persist(status: "publishing" | "published") {
+      return step(() =>
+        updatePublication(deploymentId, { status, lastError: null }, userId),
+      ).pipe(
+        Effect.mapError(() =>
+          failure(
+            new Error(
+              "Registry publication outcome could not be saved. Retry publication to confirm the recorded image.",
+            ),
+          ),
+        ),
       );
     }
-  };
 
-  const publish = async (deploymentId: number, userId: string) => {
-    const publication = await getPublication(deploymentId, userId);
-    if (!publication) throw new Error("Publication not found");
-    if (publication.status === "published") return;
-    let pushing = false;
-    try {
-      await updatePublication(
-        deploymentId,
-        { status: "publishing", lastError: null },
-        userId,
-      );
-      pushing = true;
-      await publishImage(await getDocker(), publication, registry);
-      pushing = false;
-      await updatePublication(
-        deploymentId,
-        { status: "published", lastError: null },
-        userId,
-      );
-    } catch (failure) {
-      const diagnostic = safeDiagnosticError(
-        failure,
-        "Registry publication failed",
-      );
-      const error = pushing
-        ? diagnostic
-        : new Error(
-            "Registry publication outcome could not be saved. Retry publication to confirm the recorded image.",
-          );
-      try {
-        await updatePublication(
-          deploymentId,
-          { status: "failed", lastError: error.message.slice(0, 2000) },
-          userId,
-        );
-      } catch (persistenceError) {
-        console.error(
-          "Unable to save publication outcome:",
-          safeDiagnosticError(persistenceError),
-        );
-      }
-      console.error(diagnostic);
-      throw error;
-    }
-  };
+    const send = Effect.gen(function* () {
+      const docker = yield* step(getDocker);
+      yield* step((signal) => publishImage(docker, image, registry, signal));
+    }).pipe(
+      Effect.mapError((error) =>
+        failure(safeDiagnosticError(error, "Registry publication failed")),
+      ),
+    );
+
+    // On interruption leave publishing unconfirmed. Only a verified manifest
+    // can advance the saved record, even if a layer upload already succeeded.
+    yield* persist("publishing").pipe(
+      Effect.andThen(send),
+      Effect.andThen(persist("published")),
+      Effect.tapError((error) =>
+        step(() =>
+          updatePublication(
+            deploymentId,
+            { status: "failed", lastError: error.message.slice(0, 2000) },
+            userId,
+          ),
+        ).pipe(
+          Effect.catch((persistenceError) =>
+            Effect.sync(() => {
+              console.error(
+                "Unable to save publication outcome:",
+                safeDiagnosticError(persistenceError),
+              );
+            }),
+          ),
+          Effect.andThen(
+            Effect.sync(() => console.error(safeDiagnosticError(error))),
+          ),
+        ),
+      ),
+    );
+  });
 
   const notFound = (error: unknown) =>
     typeof error === "object" &&
@@ -608,18 +601,14 @@ export const createDeploymentExecutor = ({
     return cleanup;
   };
 
-  const deploy = async (
+  const deploy = Effect.fn("deploy")(function* (
     userId: string,
     deploymentId: number,
-    deployment: DeploymentSnapshot | undefined,
-    onRuntimeStarted: () => void,
-  ) => {
-    if (!deployment) {
-      throw new DeploymentNotFoundError();
-    }
-
+    deployment: DeploymentSnapshot,
+    outcome: { started: boolean; unconfirmed: boolean },
+  ) {
     if (!deployment.app) {
-      throw new Error("Application not found");
+      return yield* failure(new Error("Application not found"));
     }
 
     const matches = deployment.app.appDomains.filter(
@@ -628,7 +617,7 @@ export const createDeploymentExecutor = ({
     const appDomain = matches[0]?.domain;
 
     if (!appDomain) {
-      throw new Error("App Domain Not Found");
+      return yield* failure(new Error("App Domain Not Found"));
     }
 
     // Imports have one generated name under a platform zone. A custom
@@ -644,13 +633,13 @@ export const createDeploymentExecutor = ({
         /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
       )
     ) {
-      throw new Error("Invalid application domain");
+      return yield* failure(new Error("Invalid application domain"));
     }
 
     const frameworkConfig = deployment.app.frameworkConfig;
 
     if (!frameworkConfig) {
-      throw new Error("Framework configuration not found");
+      return yield* failure(new Error("Framework configuration not found"));
     }
 
     const appName = deployment.app?.appName ?? "application";
@@ -663,7 +652,7 @@ export const createDeploymentExecutor = ({
 
     const githubUserName = registry.username.toLowerCase();
 
-    const docker = await getDocker();
+    const docker = yield* step(getDocker);
 
     const imageName = `ghcr.io/${githubUserName}/${deploymentId}:${deploymentId}`;
 
@@ -675,13 +664,28 @@ export const createDeploymentExecutor = ({
 
     // Once a start is recorded, recovery may confirm it and finish cleanup.
     // A stopped or missing replacement needs a new owner operation.
-    let deploymentContainerStarted = deployment.status === "success";
+    const start = (container: Docker.Container) =>
+      step(async (signal) => {
+        try {
+          await container.start({ abortSignal: signal });
+        } catch (error) {
+          // A transport loss can follow acceptance. Keep the exact runtime,
+          // image and previous service until inspection can resolve the start.
+          if (typeof error !== "object" || !error || !("statusCode" in error)) {
+            outcome.unconfirmed = true;
+            throw new Error(
+              "Runtime start unconfirmed. Retry this deployment to inspect the recorded container.",
+            );
+          }
+          throw safeDiagnosticError(error, "Start application");
+        }
+        outcome.started = true;
+      });
     // Numeric imports predate service bindings. An old image or runtime may
     // still print a project value, so redact it without granting it to code.
-    await registerLegacyDiagnostics(
-      deployment.app.projectId,
-      deployment.env,
-      userId,
+    const projectId = deployment.app.projectId;
+    yield* step(() =>
+      registerLegacyDiagnostics(projectId, deployment.env, userId),
     );
 
     const finishRuntime = async (container: Docker.Container) => {
@@ -748,222 +752,203 @@ export const createDeploymentExecutor = ({
         { id: deploymentId, status: "success", executionComplete: true },
         userId,
       );
-      void Promise.allSettled([
-        streamDeploymentLogs(docker, container, deploymentId, userId),
-        withAppLock(deployment.appId, () =>
-          withAppLifecycleLock(deployment.appId, async () => {
-            const current = await getDeployment(deploymentId, userId);
-            if (!current) throw new Error("Publication not found");
-            return publish(deploymentId, userId);
-          }),
-        ),
-      ]);
+      return { docker, container };
     };
 
-    try {
-      const artifacts = await docker.listContainers({ all: true });
-      const builder = artifacts.find(
-        (container) =>
-          container.Names.includes(`/builder-${deploymentId}`) &&
-          container.Labels?.["nmt.deployment-id"] === String(deploymentId) &&
-          container.Labels?.["nmt.artifact"] === "builder",
-      );
-      if (builder) builderContainer = docker.getContainer(builder.Id);
-      const existing = artifacts.find((container) =>
-        container.Names.includes(`/${deploymentContainerName(deploymentId)}`),
-      );
-      if (existing) {
-        if (
-          existing.Labels?.["nmt.deployment-id"] !== String(deploymentId) ||
-          existing.Labels?.["nmt.app-id"] !== String(deployment.appId)
-        ) {
-          throw new Error("Runtime name belongs to an unidentified deployment");
+    yield* Effect.addFinalizer(() =>
+      step(async () => {
+        /*
+         * Before replacement start, release only this attempt's acquired handles.
+         * After start, retain recoverable artifacts even if persistence fails.
+         */
+        if (!outcome.started && !outcome.unconfirmed) {
+          const targets: DeploymentCleanupArtifact[] = [];
+          if (deploymentContainer)
+            targets.push({
+              id: deploymentContainer.id,
+              kind: "runtime",
+              labels: {
+                "nmt.app-id": String(deployment.appId),
+                "nmt.deployment-id": String(deploymentId),
+                "nmt.artifact": "runtime",
+              },
+              status: "pending",
+            });
+          if (builderContainer)
+            targets.push({
+              id: builderContainer.id,
+              kind: "builder",
+              labels: {
+                "nmt.deployment-id": String(deploymentId),
+                "nmt.artifact": "builder",
+              },
+              status: "pending",
+            });
+          if (committedImageId)
+            targets.push({
+              id: committedImageId,
+              kind: "image",
+              labels: {
+                "nmt.deployment-id": String(deploymentId),
+                "nmt.artifact": "image",
+              },
+              status: "pending",
+            });
+          if (targets.length)
+            await cleanupArtifacts(
+              docker,
+              deployment,
+              deploymentId,
+              userId,
+              targets,
+            );
         }
-        const container = docker.getContainer(existing.Id);
-        // A failed inspection does not transfer cleanup ownership of a runtime
-        // that may already be serving traffic.
-        const details = await container.inspect();
-        if (deploymentContainerStarted && !details.State.Running) {
-          throw new Error("Recorded runtime is no longer running");
-        }
-        deploymentContainer = container;
-        committedImageId = details.Image;
-        if (!details.State.Running) await deploymentContainer.start();
-        deploymentContainerStarted = true;
-        onRuntimeStarted();
-        await finishRuntime(deploymentContainer);
-        return;
+      }).pipe(
+        Effect.catch(() => Effect.logWarning("Deployment cleanup pending.")),
+      ),
+    );
+
+    const artifacts = yield* step(() => docker.listContainers({ all: true }));
+    const builder = artifacts.find(
+      (container) =>
+        container.Names.includes(`/builder-${deploymentId}`) &&
+        container.Labels?.["nmt.deployment-id"] === String(deploymentId) &&
+        container.Labels?.["nmt.artifact"] === "builder",
+    );
+    if (builder) builderContainer = docker.getContainer(builder.Id);
+    const existing = artifacts.find((container) =>
+      container.Names.includes(`/${deploymentContainerName(deploymentId)}`),
+    );
+    if (existing) {
+      if (
+        existing.Labels?.["nmt.deployment-id"] !== String(deploymentId) ||
+        existing.Labels?.["nmt.app-id"] !== String(deployment.appId)
+      ) {
+        return yield* failure(
+          new Error("Runtime name belongs to an unidentified deployment"),
+        );
       }
-      if (deploymentContainerStarted) {
-        throw new Error("Recorded runtime is missing");
+      const container = docker.getContainer(existing.Id);
+      // A failed inspection does not transfer cleanup ownership of a runtime
+      // that may already be serving traffic.
+      const details = yield* step(() => container.inspect());
+      if (outcome.started && !details.State.Running) {
+        return yield* failure(
+          new Error("Recorded runtime is no longer running"),
+        );
       }
+      deploymentContainer = container;
+      committedImageId = details.Image;
+      if (!details.State.Running) yield* start(container);
+      outcome.started = true;
+      return yield* step(() => finishRuntime(container));
+    }
+    if (outcome.started) {
+      return yield* failure(new Error("Recorded runtime is missing"));
+    }
+    const image = yield* step(async () => {
       try {
-        const image = await docker.getImage(imageName).inspect();
-        if (
-          image.Config?.Labels?.["nmt.deployment-id"] !==
-            String(deploymentId) ||
-          image.Config?.Labels?.["nmt.artifact"] !== "image"
-        ) {
-          throw new Error("Image name belongs to an unidentified deployment");
-        }
-        committedImageId = image.Id;
+        return await docker.getImage(imageName).inspect();
       } catch (error) {
-        if (
-          !(
-            typeof error === "object" &&
-            error !== null &&
-            "statusCode" in error &&
-            error.statusCode === 404
-          )
-        )
-          throw error;
+        if (!notFound(error)) throw error;
       }
-      if (!committedImageId) {
-        // A partial build is not a reusable filesystem. Rebuild from the recorded
-        // revision, removing only the builder identified as this deployment's.
-        if (builderContainer) {
-          await builderContainer.remove({ force: true });
-          builderContainer = undefined;
-        }
-        builderContainer = await createBuilderContainer(scope, (container) => {
-          // Own the handle before builder start or preparation can fail.
+    });
+    if (image) {
+      if (
+        image.Config?.Labels?.["nmt.deployment-id"] !== String(deploymentId) ||
+        image.Config?.Labels?.["nmt.artifact"] !== "image"
+      ) {
+        return yield* failure(
+          new Error("Image name belongs to an unidentified deployment"),
+        );
+      }
+      committedImageId = image.Id;
+    }
+    if (!committedImageId) {
+      // A partial build is not a reusable filesystem. Rebuild from the recorded
+      // revision, removing only the builder identified as this deployment's.
+      if (builderContainer) {
+        const partial = builderContainer;
+        yield* step(() => partial.remove({ force: true }));
+        builderContainer = undefined;
+      }
+
+      const acquired = yield* step((signal) =>
+        createBuilderContainer({ ...scope, signal }, (container) => {
+          // Own the handle even if preparation never returns successfully.
           builderContainer = container;
-        });
-
-        /*
-         * Clone.
-         */
-        await updateDeployment(
-          {
-            id: deploymentId,
-            status: "cloning",
-          },
-          userId,
+        }),
+      );
+      builderContainer = acquired;
+      const log = (message: string) =>
+        step(() =>
+          createDeploymentLogs({
+            deploymentId,
+            message,
+            createdBy: userId,
+          }),
+        );
+      const stage = (status: DeploymentStatus) =>
+        step(() => updateDeployment({ id: deploymentId, status }, userId));
+      const run = (
+        command: string[],
+        directory: string | undefined,
+        label: string,
+      ) =>
+        step((signal) =>
+          executeCommand(
+            acquired,
+            command,
+            { ...scope, signal },
+            directory,
+            label,
+          ),
         );
 
-        await createDeploymentLogs({
-          deploymentId,
-          message: `Cloning repository for ${appName}...`,
-          createdBy: userId,
-        });
+      yield* stage("cloning");
+      yield* log(`Cloning repository for ${appName}...`);
+      const source = yield* step((signal) =>
+        getCloneSource(userId, deployment.repoId, signal),
+      );
+      yield* step((signal) =>
+        cloneRepository(executeCommand, acquired, { ...scope, signal }, source),
+      );
+      yield* log(`${appName} repository cloned successfully.`);
+      yield* run(
+        ["sh", "-c", `git checkout --detach ${deployment.commit}`],
+        undefined,
+        "Checkout commit",
+      );
+      yield* log(
+        `Checked out commit ${deployment.commit.slice(0, 12)} from ${deployment.branch}`,
+      );
 
-        console.log(`Cloning repository for ${appName}...`);
+      const rootDirectory = getRootDirectory(frameworkConfig.rootDirectory);
+      yield* stage("installing");
+      yield* log("Installing project dependencies...");
+      yield* run(
+        ["sh", "-c", installCommand],
+        rootDirectory,
+        "Install dependencies",
+      );
+      yield* log("Project dependencies installed successfully.");
 
-        const source = await getCloneSource(userId, deployment.repoId);
-        await cloneRepository(executeCommand, builderContainer, scope, source);
-
-        await createDeploymentLogs({
-          deploymentId,
-          message: `${appName} repository cloned successfully.`,
-          createdBy: userId,
-        });
-
-        /*
-         * Checkout exact deployment commit.
-         */
-        await executeCommand(
-          builderContainer,
-          ["sh", "-c", `git checkout --detach ${deployment.commit}`],
-          scope,
-          undefined,
-          "Checkout commit",
-        );
-
-        await createDeploymentLogs({
-          deploymentId,
-          message: `Checked out commit ${deployment.commit.slice(0, 12)} from ${deployment.branch}`,
-          createdBy: userId,
-        });
-
-        /*
-         * Resolve project directory.
-         */
-        const rootDirectory = getRootDirectory(frameworkConfig.rootDirectory);
-
-        /*
-         * Install.
-         */
-        await updateDeployment(
-          {
-            id: deploymentId,
-            status: "installing",
-          },
-          userId,
-        );
-
-        await createDeploymentLogs({
-          deploymentId,
-          message: "Installing project dependencies...",
-          createdBy: userId,
-        });
-
-        console.log(`Installing project dependencies...`);
-
-        await executeCommand(
-          builderContainer,
-          ["sh", "-c", installCommand],
-          scope,
-          rootDirectory,
-          "Install dependencies",
-        );
-
-        await createDeploymentLogs({
-          deploymentId,
-          message: "Project dependencies installed successfully.",
-          createdBy: userId,
-        });
-
-        /*
-         * Build.
-         */
-        await updateDeployment(
-          {
-            id: deploymentId,
-            status: "building",
-          },
-          userId,
-        );
-
-        await createDeploymentLogs({
-          deploymentId,
-          message: "Building application...",
-          createdBy: userId,
-        });
-
-        console.log(`Building application...`);
-
-        await executeCommand(
-          builderContainer,
-          ["sh", "-c", buildCommand],
-          scope,
-          rootDirectory,
-          "Build application",
-        );
-
-        await createDeploymentLogs({
-          deploymentId,
-          message: "Application built successfully.",
-          createdBy: userId,
-        });
-
-        // Clone URLs and reflogs can retain installation credentials. Remove
-        // repository metadata only after tools have finished building from it.
-        // A failed removal must prevent committing or starting this image.
-        await executeCommand(
-          builderContainer,
-          ["rm", "-rf", "--", "/app/.git"],
-          scope,
-          "/app",
-          "Remove build credentials",
-        );
-
-        /*
-         * Commit the builder container into a deployable image.
-         *
-         * JSON.stringify prevents quotes inside startCommand
-         * from breaking the generated CMD instruction.
-         */
-        const committedImage = await builderContainer.commit({
+      yield* stage("building");
+      yield* log("Building application...");
+      yield* run(
+        ["sh", "-c", buildCommand],
+        rootDirectory,
+        "Build application",
+      );
+      yield* log("Application built successfully.");
+      // Never commit clone credentials, even if earlier commands succeeded.
+      yield* run(
+        ["rm", "-rf", "--", "/app/.git"],
+        "/app",
+        "Remove build credentials",
+      );
+      yield* step(async () => {
+        const committedImage = await acquired.commit({
           repo: `ghcr.io/${githubUserName}/${deploymentId}`,
           tag: deploymentId.toString(),
           changes: [
@@ -974,29 +959,20 @@ export const createDeploymentExecutor = ({
         });
 
         committedImageId = committedImage.Id;
-
-        console.log(`Application image created: ${imageName}`);
-      }
-
-      /*
-       * Create the new deployment container FIRST.
-       */
-      await updateDeployment(
-        {
-          id: deploymentId,
-          status: "starting",
-        },
-        userId,
-      );
-
-      await createDeploymentLogs({
+      });
+    }
+    yield* step(() =>
+      updateDeployment({ id: deploymentId, status: "starting" }, userId),
+    );
+    yield* step(() =>
+      createDeploymentLogs({
         deploymentId,
         message: "Starting application...",
         createdBy: userId,
-      });
+      }),
+    );
 
-      console.log(`Starting application...`);
-
+    const replacement = yield* step(async () => {
       deploymentContainer = await docker.createContainer({
         name: deploymentContainerName(deploymentId),
 
@@ -1034,225 +1010,184 @@ export const createDeploymentExecutor = ({
         },
       });
 
-      /*
-       * Start the new container before touching the old one.
-       */
-      try {
-        await deploymentContainer.start();
-      } catch (error) {
-        throw safeDiagnosticError(error, "Start application");
-      }
+      return deploymentContainer;
+    });
+    yield* start(replacement);
+    return yield* step(() => finishRuntime(replacement));
+  }, Effect.scoped);
 
-      deploymentContainerStarted = true;
-      onRuntimeStarted();
+  const publication = (appId: number, deploymentId: number, userId: string) =>
+    withAppLock(
+      appId,
+      Effect.gen(function* () {
+        const current = yield* step(() => getDeployment(deploymentId, userId));
+        if (!current || current.appId !== appId)
+          return yield* failure(new Error("Publication not found"));
+        yield* publish(deploymentId, userId);
+      }),
+    );
 
-      console.log(`Deployment container ${deploymentId} started.`);
-
-      /*
-       * Start acceptance is the success boundary. Persist the outcome and
-       * retire prior runtimes before releasing coordination for this app.
-       */
-      await finishRuntime(deploymentContainer);
-
-      /*
-       * deploy() can return now.
-       */
-      return;
-    } finally {
-      /*
-       * Before replacement start, release only this attempt's acquired handles.
-       * After start, retain recoverable artifacts even if persistence fails.
-       */
-      if (!deploymentContainerStarted) {
-        const targets: DeploymentCleanupArtifact[] = [];
-        if (deploymentContainer)
-          targets.push({
-            id: deploymentContainer.id,
-            kind: "runtime",
-            labels: {
-              "nmt.app-id": String(deployment.appId),
-              "nmt.deployment-id": String(deploymentId),
-              "nmt.artifact": "runtime",
-            },
-            status: "pending",
-          });
-        if (builderContainer)
-          targets.push({
-            id: builderContainer.id,
-            kind: "builder",
-            labels: {
-              "nmt.deployment-id": String(deploymentId),
-              "nmt.artifact": "builder",
-            },
-            status: "pending",
-          });
-        if (committedImageId)
-          targets.push({
-            id: committedImageId,
-            kind: "image",
-            labels: {
-              "nmt.deployment-id": String(deploymentId),
-              "nmt.artifact": "image",
-            },
-            status: "pending",
-          });
-        if (targets.length)
-          await cleanupArtifacts(
-            docker,
-            deployment,
-            deploymentId,
-            userId,
-            targets,
-          );
-      }
-    }
-  };
-
-  return async ({
+  const program = Effect.fn("executeDeployment")(function* ({
     userId,
     deploymentId,
     action,
     operation,
-  }: DeploymentRequest): Promise<DeploymentCleanup | void> =>
-    withDeploymentDiagnostics(async () => {
-      registerDiagnosticSecrets(registry.password);
+  }: DeploymentRequest) {
+    registerDiagnosticSecrets(registry.password);
 
-      if (operation === "cleanup") {
-        // Only the OS-authorized operator selects this operation. Read again
-        // under the same lifecycle lock as execution/retirement before Docker.
-        try {
-          const recorded = await getRecordedDeploymentCleanup(
-            deploymentId,
-            userId,
+    // Only the operator command can select historical cleanup. The older
+    // action form retains its active-owner check, even with a publish flag.
+    const historical = operation === "cleanup";
+    const cleanup = historical || action === "cleanup";
+    if (!cleanup && operation === "publish") {
+      const image = yield* step(() => getPublication(deploymentId, userId));
+      const deployment = yield* step(() => getDeployment(deploymentId, userId));
+      if (!image || !deployment)
+        return yield* failure(new Error("Publication not found"));
+      return yield* publication(deployment.appId, deploymentId, userId);
+    }
+
+    const lookup = historical ? getRecordedDeploymentCleanup : getDeployment;
+    const saved = yield* step(() => lookup(deploymentId, userId));
+    if (!saved || (historical && saved.userId !== userId)) {
+      return yield* failure(
+        cleanup
+          ? new Error("Deployment not found for cleanup owner")
+          : new DeploymentNotFoundError(),
+      );
+    }
+    if (cleanup) {
+      return yield* withAppLock(
+        saved.appId,
+        Effect.gen(function* () {
+          const current = yield* step(() => lookup(deploymentId, userId));
+          if (
+            !current ||
+            current.userId !== userId ||
+            current.appId !== saved.appId ||
+            (historical && !current.cleanup)
+          )
+            return yield* failure(
+              new Error("Deployment not found for cleanup owner"),
+            );
+          if (!current.cleanup)
+            return yield* failure(
+              new Error(
+                "No recorded cleanup; recover deployment execution before retrying cleanup",
+              ),
+            );
+          return yield* step(() =>
+            recoverCleanup(current, deploymentId, userId),
           );
-          if (!recorded || recorded.userId !== userId)
-            throw new Error("Deployment not found for cleanup owner");
-          return await withAppLock(recorded.appId, () =>
-            withAppLifecycleLock(recorded.appId, async () => {
-              const current = await getRecordedDeploymentCleanup(
-                deploymentId,
-                userId,
-              );
-              if (!current || current.userId !== userId || !current.cleanup)
-                throw new Error("Deployment not found for cleanup owner");
-              return recoverCleanup(current, deploymentId, userId);
-            }),
-          );
-        } catch (failure) {
-          throw safeDiagnosticError(failure);
-        }
-      }
+        }),
+      );
+    }
 
-      if (operation === "publish" && action !== "cleanup") {
-        // Recovery has its own outcome. It never enters deployment finalization,
-        // starts a container, or retires a runtime (including a newer release).
-        const publication = await getPublication(deploymentId, userId);
-        if (!publication) throw new Error("Publication not found");
-        const deployment = await getDeployment(deploymentId, userId);
-        if (!deployment) throw new Error("Publication not found");
-        return withAppLock(deployment.appId, () =>
-          withAppLifecycleLock(deployment.appId, async () => {
-            // Eligibility can change while waiting for either app coordinator.
-            const current = await getDeployment(deploymentId, userId);
-            if (!current) throw new Error("Publication not found");
-            return publish(deploymentId, userId);
-          }),
-        );
-      }
-
-      const reportFailure = async (
-        failure: unknown,
-        runtimeStarted = false,
-      ): Promise<never> => {
-        // An ineligible delivery has no authority to mutate this deployment.
-        if (failure instanceof DeploymentNotFoundError) {
-          throw safeDiagnosticError(failure);
-        }
-        const error = safeDiagnosticError(
-          failure,
-          runtimeStarted ? "Runtime started; recovery pending" : undefined,
-        );
-        console.error(
-          `Deployment ${deploymentId} attempt requires recovery:`,
-          error,
-        );
-
-        try {
-          await updateDeployment(
-            { id: deploymentId, status: runtimeStarted ? "success" : "failed" },
-            userId,
-          );
-        } catch (statusError) {
-          console.error(
-            `Failed to save deployment ${deploymentId} outcome:`,
-            safeDiagnosticError(statusError),
-          );
-        }
-        // A rejected status write must not suppress an independently writable
-        // recovery diagnostic (and vice versa).
-        try {
-          await createDeploymentLogs({
-            deploymentId,
-            message: error.message,
-            createdBy: userId,
-          });
-        } catch (logError) {
-          console.error(
-            `Failed to save deployment ${deploymentId} diagnostic:`,
-            safeDiagnosticError(logError),
-          );
-        }
-
-        // BullMQ owns delivery acknowledgement and retry/backoff.
-        throw safeDiagnosticError(error);
-      };
-
-      let deployment: DeploymentSnapshot | undefined;
-      try {
-        deployment = await getDeployment(deploymentId, userId);
-        if (!deployment) throw new DeploymentNotFoundError();
-      } catch (failure) {
-        // Without an authoritative snapshot, neither ownership nor a previous
-        // start outcome is known. Do not overwrite persisted status on a read
-        // outage; the delivery can retry when persistence returns.
+    const reportFailure = async (
+      failure: unknown,
+      runtimeStarted = false,
+    ): Promise<never> => {
+      // An ineligible delivery has no authority to mutate this deployment.
+      if (failure instanceof DeploymentNotFoundError) {
         throw safeDiagnosticError(failure);
       }
-      const attempt = async () => {
-        if (action === "cleanup") {
-          try {
-            // Read after taking the lock so recovery never overwrites a newer
-            // attempt's ledger. This mode performs no build/start/status writes.
-            const current = await getDeployment(deploymentId, userId);
-            if (!current || current.userId !== userId)
-              throw new Error("Deployment not found for cleanup owner");
-            if (!current.cleanup)
-              throw new Error(
-                "No recorded cleanup; recover deployment execution before retrying cleanup",
-              );
-            return await recoverCleanup(current, deploymentId, userId);
-          } catch (failure) {
-            throw safeDiagnosticError(failure);
-          }
-        }
-        let runtimeStarted = deployment?.status === "success";
-        try {
-          // Recheck inside the existing app turn, before touching Docker.
-          const current = await getDeployment(deploymentId, userId);
-          if (!current || current.appId !== deployment?.appId) {
-            throw new DeploymentNotFoundError();
-          }
-          if (!current.canExecute) return;
-          deployment = current;
-          runtimeStarted ||= deployment.status === "success";
-          await deploy(userId, deploymentId, deployment, () => {
-            runtimeStarted = true;
-          });
-        } catch (failure) {
-          return reportFailure(failure, runtimeStarted);
-        }
+      const error = safeDiagnosticError(
+        failure,
+        runtimeStarted ? "Runtime started; recovery pending" : undefined,
+      );
+      console.error(
+        `Deployment ${deploymentId} attempt requires recovery:`,
+        error,
+      );
+
+      try {
+        await updateDeployment(
+          { id: deploymentId, status: runtimeStarted ? "success" : "failed" },
+          userId,
+        );
+      } catch (statusError) {
+        console.error(
+          `Failed to save deployment ${deploymentId} outcome:`,
+          safeDiagnosticError(statusError),
+        );
+      }
+      // A rejected status write must not suppress an independently writable
+      // recovery diagnostic (and vice versa).
+      try {
+        await createDeploymentLogs({
+          deploymentId,
+          message: error.message,
+          createdBy: userId,
+        });
+      } catch (logError) {
+        console.error(
+          `Failed to save deployment ${deploymentId} diagnostic:`,
+          safeDiagnosticError(logError),
+        );
+      }
+
+      // BullMQ owns delivery acknowledgement and retry/backoff.
+      throw safeDiagnosticError(error);
+    };
+
+    const attempt = Effect.gen(function* () {
+      // A failed read cannot establish current ownership or a prior start.
+      const current = yield* step(() => getDeployment(deploymentId, userId));
+      if (!current || current.appId !== saved.appId)
+        return yield* failure(new DeploymentNotFoundError());
+      if (!current.canExecute) return;
+
+      const outcome = {
+        started: saved.status === "success" || current.status === "success",
+        unconfirmed: false,
       };
-      return withAppLock(deployment.appId, () =>
-        withAppLifecycleLock(deployment!.appId, attempt),
+      const runtime = yield* deploy(
+        userId,
+        deploymentId,
+        current,
+        outcome,
+      ).pipe(
+        Effect.catch((error) =>
+          outcome.unconfirmed
+            ? Effect.fail(error)
+            : step(() => reportFailure(error, outcome.started)),
+        ),
+      );
+
+      // Start confirmation and retirement have committed. The process, not
+      // this BullMQ acknowledgement, owns the remaining independent work.
+      yield* streamDeploymentLogs(
+        runtime.docker,
+        runtime.container,
+        deploymentId,
+        userId,
+      ).pipe(Effect.forkIn(lifetime, { startImmediately: true }));
+      yield* publication(current.appId, deploymentId, userId).pipe(
+        Effect.ignore,
+        Effect.forkIn(lifetime, { startImmediately: true }),
       );
     });
+    yield* withAppLock(saved.appId, attempt);
+  });
+
+  function execute(request: DeploymentRequest, signal?: AbortSignal) {
+    return withDeploymentDiagnostics(() =>
+      Effect.runPromise(
+        // Closing the executor interrupts all deliveries. A caller cancelling
+        // one delivery interrupts and joins just that foreground fiber.
+        Effect.acquireUseRelease(
+          program(request).pipe(Effect.forkIn(lifetime)),
+          (delivery) => Fiber.join(delivery),
+          (delivery) => Fiber.interrupt(delivery),
+        ),
+        { signal },
+      ),
+    );
+  }
+
+  const shutdown = Scope.close(lifetime, Exit.void);
+  return Object.assign(execute, {
+    shutdown,
+    close: () => Effect.runPromise(shutdown),
+  });
 };

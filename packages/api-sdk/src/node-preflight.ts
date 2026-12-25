@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import axios from "axios";
-import { workloadPost } from "./node-request.js";
+import { nodeCommand, workloadPost } from "./node-request.js";
 
 const uuid = Schema.String.check(Schema.isUUID());
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
@@ -82,7 +82,7 @@ export const verifyPreflight = Effect.fnUntraced(
 export const requestPreflight = Effect.fn("requestPreflight")(
   function* (input: Scope, publicKey: string, approvedEndpoint?: string) {
     const scope = yield* Schema.decodeUnknownEffect(Scope)(input, strict);
-    const response = yield* Effect.tryPromise(async (signal) =>
+    const response = yield* nodeCommand(async (signal) =>
       axios.request<unknown>({
         ...(await workloadPost(
           "/node/preflight",

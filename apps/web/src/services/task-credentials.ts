@@ -89,7 +89,7 @@ export const issueTaskKey = Effect.fn("issueTaskKey")(function* (
       new PinUnavailable({
         reason: error instanceof ProjectUnavailable ? "scope" : "storage",
       }),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 // The bearer locates a possible project. Recheck the exact credential and

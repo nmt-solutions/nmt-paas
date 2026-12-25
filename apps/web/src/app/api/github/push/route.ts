@@ -1,3 +1,4 @@
+import { requestBytes } from "@/services/request-body";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -16,44 +17,28 @@ class InvalidDelivery extends Schema.TaggedError<InvalidDelivery>()(
   },
 ) {}
 
-async function signedBody(request: Request, secret: string) {
+const signedBody = Effect.fn("signedBody")(function* (
+  request: Request,
+  secret: string,
+) {
   const signature = request.headers.get("x-hub-signature-256");
   if (!signature || !/^sha256=[0-9a-f]{64}$/.test(signature))
-    throw new InvalidDelivery({ status: 401 });
-  if (!request.body) throw new InvalidDelivery({ status: 400 });
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maximumBytes) throw new InvalidDelivery({ status: 413 });
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  const body = Buffer.concat(chunks);
+    return yield* new InvalidDelivery({ status: 401 });
+  const body = yield* requestBytes(request, maximumBytes).pipe(
+    Effect.mapError(({ status }) => new InvalidDelivery({ status })),
+  );
   const expected = createHmac("sha256", secret).update(body).digest();
   if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) {
-    throw new InvalidDelivery({ status: 401 });
+    return yield* new InvalidDelivery({ status: 401 });
   }
   return body;
-}
+});
 
 const receive = Effect.fn("receivePush")(function* (request: Request) {
   if (!releasesEnabled) return 503;
   const secret = env.variables.GITHUB_APP_WEBHOOK_SECRET;
   if (!secret) return 503;
-  const body = yield* Effect.tryPromise({
-    try: () => signedBody(request, secret),
-    catch: (cause) =>
-      cause instanceof InvalidDelivery
-        ? cause
-        : new InvalidDelivery({ status: 400 }),
-  });
+  const body = yield* signedBody(request, secret);
   if (request.headers.get("x-github-event") !== "push") return 204;
   const delivery = request.headers.get("x-github-delivery");
   if (!deliveryId(delivery)) return 400;

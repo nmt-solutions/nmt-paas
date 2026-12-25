@@ -1,9 +1,9 @@
 import { ownerConnection, ownerSubmission } from "@nmt/jobs/contract";
-import { ownerTasks, OwnerTaskError } from "@nmt/jobs/owner";
+import { ownerTaskPrograms, OwnerTaskError } from "@nmt/jobs/owner";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { readConsoleInput } from "./console-input.mjs";
+import { interrupted, readConsoleInput } from "./console-input.mjs";
 
 const command = Schema.Union([
   Schema.Tuple([Schema.Literal("submit")]),
@@ -36,31 +36,26 @@ const tasks = Effect.fn("tasks")(function* (args: string[]) {
     ),
   );
   // Allow escaped JSON for the largest payload plus the launcher envelope.
-  const input = yield* Effect.tryPromise({
-    try: () => readConsoleInput(action === "submit" ? 25_000_000 : undefined),
-    catch: invalid,
-  });
+  const input = yield* readConsoleInput(
+    action === "submit" ? 25_000_000 : undefined,
+  ).pipe(Effect.mapError(invalid));
   const { origin, session, submission } = yield* Schema.decodeUnknownEffect(
     envelope,
     {
       onExcessProperty: "error",
     },
   )(input).pipe(Effect.mapError(invalid));
-  const client = ownerTasks({ origin, session });
-  const result = yield* Effect.tryPromise({
-    try: async () => {
-      if (action === "submit" && submission) return client.submit(submission);
-      if (action !== "submit" && !submission) return client[action](runId);
-      throw invalid();
-    },
-    catch: (error) => (error instanceof OwnerTaskError ? error : invalid()),
-  });
+  const client = ownerTaskPrograms({ origin, session });
+  if ((action === "submit") !== Boolean(submission)) return yield* invalid();
+  const result = yield* action === "submit"
+    ? client.submit(submission!)
+    : client[action](runId);
   yield* Console.log(JSON.stringify(result));
   return 0;
 });
 
 process.exitCode = await Effect.runPromise(
-  tasks(process.argv.slice(2)).pipe(
+  Effect.raceFirst(interrupted, tasks(process.argv.slice(2))).pipe(
     Effect.catch((error) => Console.error(error.message).pipe(Effect.as(1))),
   ),
 );

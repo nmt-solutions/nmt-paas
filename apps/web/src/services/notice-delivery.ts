@@ -1,13 +1,11 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { database } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import { OwnerNotices as notices } from "@repo/database/schema";
-import { identityRequest, workos } from "./console-session";
+import { ConsoleIdentity } from "./console-session";
 import {
   NoticesUnavailable,
   visibleNotices,
@@ -30,7 +28,7 @@ function store<A>(apply: (tx: Tx) => Promise<A>) {
   return Effect.tryPromise({
     try: () => database.transaction(apply),
     catch: () => new NoticesUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 }
 
 function message(item: Notice, from: string, to: string, link: string) {
@@ -73,9 +71,12 @@ const dispatch = Effect.fn("dispatchNotice")(function* (
   link: string,
 ) {
   const { id, ownerId } = candidate;
-  const user = yield* identityRequest(() =>
-    workos().userManagement.getUser(ownerId),
-  ).pipe(Effect.catch(() => Effect.succeed(null)));
+  const user = yield* ConsoleIdentity.use((identity) =>
+    identity.user(ownerId),
+  ).pipe(
+    Effect.provide(ConsoleIdentity.layer),
+    Effect.catch(() => Effect.succeed(null)),
+  );
   const recipient =
     user?.id === ownerId &&
     user.emailVerified === true &&
@@ -199,27 +200,3 @@ export const recoverNotices = Effect.fn("recoverNotices")(function* () {
     { concurrency: 2, discard: true },
   );
 });
-
-const runtime = globalThis as typeof globalThis & {
-  noticeWorkerStarted?: boolean;
-};
-
-export function startNoticeDelivery() {
-  if (!emailScope() || runtime.noticeWorkerStarted) return;
-  runtime.noticeWorkerStarted = true;
-  const worker = Effect.runFork(
-    recoverNotices().pipe(
-      Effect.catch(() =>
-        Effect.sync(() =>
-          console.warn(
-            "Email delivery unavailable. Saved notifications will be checked again.",
-          ),
-        ),
-      ),
-      Effect.repeat(Schedule.spaced("5 seconds")),
-    ),
-  );
-  const stop = () => Effect.runFork(Fiber.interrupt(worker));
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-}

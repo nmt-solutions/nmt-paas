@@ -54,7 +54,7 @@ test(
     server.stdin.end(redisConfiguration(port, password));
     let launchError;
     let worker;
-    let redis;
+    let closeWorker;
     let queue;
     let events;
     let output = "";
@@ -66,8 +66,7 @@ test(
         output = (output + chunk).slice(-4000);
       });
     t.after(async () => {
-      await worker?.close(true);
-      redis?.disconnect();
+      await closeWorker?.();
       await events?.close();
       await queue?.close();
       if (server.exitCode === null && !launchError) {
@@ -221,7 +220,10 @@ test(
               request: async (route) => ({
                 data:
                   route === "GET /repositories/{repository_id}"
-                    ? { clone_url: "https://github.com/fixture/repo.git" }
+                    ? {
+                        id: 123,
+                        clone_url: "https://github.com/fixture/repo.git",
+                      }
                     : { account: { login: "fixture" } },
               }),
               auth: async () => ({ token: "fixture-clone-token" }),
@@ -241,9 +243,9 @@ test(
     docker = fixture.docker;
     // This is the production registration and processor, with actual BullMQ/Redis.
     // Only Docker and GitHub are deterministic service boundaries.
-    ({ worker } =
-      await import("../../worker/src/workers/deployment.worker.ts"));
-    ({ redis } = await import("@repo/redis"));
+    const { startDeploymentWorker } =
+      await import("../../worker/src/workers/deployment.worker.ts");
+    ({ worker, close: closeWorker } = await startDeploymentWorker());
     const workerErrors = [];
     worker.on("error", (error) => workerErrors.push(error));
     await worker.waitUntilReady();
@@ -365,10 +367,9 @@ test(
         code: "NOT_FOUND",
       });
     }
-    await worker.close();
-    // Import a fresh registration/executor with the same persisted database and image.
-    ({ worker } =
-      await import("../../worker/src/workers/deployment.worker.ts?publication-restart"));
+    await closeWorker();
+    // Start a fresh registration and executor over the same durable state.
+    ({ worker, close: closeWorker } = await startDeploymentWorker());
     await worker.waitUntilReady();
     denyPublication = false;
     const administrator = caller("administrator", ["admin"], true);

@@ -291,7 +291,12 @@ export const razorpay = Effect.fn("razorpay")(function* ({
     return request.pipe(
       HttpClientRequest.prependUrl(endpoint + "/v1"),
       authorize,
-      HttpClient.execute,
+      (request) =>
+        HttpClient.HttpClient.pipe(
+          Effect.flatMap((client) =>
+            HttpClient.withScope(client).execute(request),
+          ),
+        ),
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
       Effect.provide(FetchHttpClient.layer),
@@ -299,6 +304,7 @@ export const razorpay = Effect.fn("razorpay")(function* ({
         redirect: "error",
         cache: "no-store",
       }),
+      Effect.scoped,
       Effect.timeout("5 seconds"),
       Effect.mapError(() => new PaymentUnavailable()),
     );

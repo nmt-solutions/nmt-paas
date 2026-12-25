@@ -1,5 +1,5 @@
 import "server-only";
-import { joinedRequest } from "@repo/api-sdk/joined-request";
+import { subscribeRuntimeLogs } from "@repo/api-sdk/client";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,7 +9,6 @@ import * as Stream from "effect/Stream";
 import type { RuntimeLogEvent } from "@repo/api-sdk/runtime-logs";
 import type { LogSelection } from "@repo/database/access-layer/deployment-logs.dal";
 import { DeploymentReads, InspectionNotFound } from "./deployment-inspection";
-import cpApiClient from "./cp-api-client";
 
 class LogProviderFailed extends Schema.TaggedError<LogProviderFailed>()(
   "LogProviderFailed",
@@ -41,17 +40,9 @@ export class RuntimeLogProvider extends Context.Service<
 >()("web/services/RuntimeLogProvider") {
   static readonly layer = Layer.succeed(RuntimeLogProvider, {
     subscribe: ({ appId, deploymentId }, emit) =>
-      joinedRequest({
-        try: (signal) =>
-          cpApiClient.streamRuntimeLogs(
-            appId,
-            deploymentId,
-            () => {},
-            signal,
-            emit,
-          ),
-        catch: () => new LogProviderFailed(),
-      }),
+      subscribeRuntimeLogs(appId, deploymentId, () => {}, emit).pipe(
+        Effect.mapError(() => new LogProviderFailed()),
+      ),
   });
 }
 

@@ -1,3 +1,4 @@
+import { requestBytes } from "@/services/request-body";
 import { allowanceMessage, taskFailures } from "@nmt/jobs/contract";
 import * as Effect from "effect/Effect";
 import type { InvalidTaskKey } from "@/services/task-credentials";
@@ -47,33 +48,20 @@ export const readRequest = Effect.fnUntraced(function* (
   request: Request,
   limit = catalog.plans.pro.maxPayloadBytes + 1024,
 ) {
-  const body = request.body;
-  if (!body) return yield* new SubmissionRejected({ reason: "invalid" });
-  return yield* Effect.tryPromise({
-    try: async () => {
-      const reader = body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > limit) throw new SubmissionRejected({ reason: "payload" });
-          chunks.push(value);
-        }
-      } finally {
-        await reader.cancel();
-      }
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(
-        Buffer.concat(chunks),
-      );
-      return JSON.parse(text) as unknown;
-    },
-    catch: (cause) =>
-      cause instanceof SubmissionRejected
-        ? cause
-        : new SubmissionRejected({ reason: "invalid" }),
+  const bytes = yield* requestBytes(request, limit).pipe(
+    Effect.mapError(
+      ({ status }) =>
+        new SubmissionRejected({
+          reason: status === 413 ? "payload" : "invalid",
+        }),
+    ),
+  );
+  return yield* Effect.try({
+    try: () =>
+      JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      ) as unknown,
+    catch: () => new SubmissionRejected({ reason: "invalid" }),
   });
 });
 

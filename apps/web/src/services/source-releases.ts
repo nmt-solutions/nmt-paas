@@ -45,7 +45,7 @@ import {
 } from "./job-settings";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { catalog, minimumScheduleMinutes, planTerms } from "./platform-catalog";
-import { resolveSource, SourceUnavailable } from "./production-source";
+import { readSource, SourceUnavailable } from "./production-source";
 import {
   DefinitionUnavailable,
   lockProject,
@@ -897,13 +897,11 @@ export const stageSource = Effect.fn("stageSource")(
     const source = service?.service.source;
     if (!source || selection(service.service) !== release.sourceDigest)
       return false;
-    const verified = yield* Effect.tryPromise(() =>
-      resolveSource(item.ownerId, {
-        ...source,
-        projectId: item.projectId,
-        serviceId: item.serviceId,
-      }),
-    );
+    const verified = yield* readSource(item.ownerId, {
+      ...source,
+      projectId: item.projectId,
+      serviceId: item.serviceId,
+    });
     if (
       (release.push && !verified.verifiedApp) ||
       verified.installationId !== release.installationId ||
@@ -1484,7 +1482,7 @@ export const changeJobCompatibility = Effect.fn("changeJobCompatibility")(
         cause instanceof ReviewChanged || cause instanceof ProjectUnavailable
           ? cause
           : new DefinitionUnavailable(),
-    });
+    }).pipe(Effect.uninterruptible);
   },
 );
 
@@ -1624,7 +1622,7 @@ export const changeApiDependency = Effect.fn("changeApiDependency")(function* (
       cause instanceof ReviewChanged || cause instanceof ProjectUnavailable
         ? cause
         : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 export const changeTaskSettings = Effect.fn("changeTaskSettings")(function* (
@@ -1678,7 +1676,7 @@ export const changeTaskSettings = Effect.fn("changeTaskSettings")(function* (
       cause instanceof SizeUnavailable
         ? cause
         : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 export const releaseStatus = Effect.fn("releaseStatus")(function* (

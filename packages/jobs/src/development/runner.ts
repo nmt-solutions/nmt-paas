@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,7 +74,9 @@ const workspace = Effect.fnUntraced(function* () {
         ),
       ),
   );
-  return yield* Effect.tryPromise(() => snapshot(directory));
+  return yield* Effect.tryPromise(() => snapshot(directory)).pipe(
+    Effect.uninterruptible,
+  );
 });
 
 const guest = Effect.fnUntraced(function* (
@@ -88,7 +89,7 @@ const guest = Effect.fnUntraced(function* (
   const response = join(space.cwd, "." + randomUUID());
   yield* Effect.tryPromise(() =>
     writeFile(request, JSON.stringify(input), { flag: "wx", mode: 0o600 }),
-  );
+  ).pipe(Effect.uninterruptible);
   const child = yield* Effect.acquireRelease(
     Effect.try(() => {
       const processHandle = spawn(
@@ -110,19 +111,28 @@ const guest = Effect.fnUntraced(function* (
           killSignal: "SIGKILL",
         },
       );
-      const exited = once(processHandle, "close");
+      // The close event follows spawn errors and stdio teardown. Do not let
+      // an early error release the workspace while the child still owns it.
+      const exited = new Promise<number | null>((resolve) => {
+        processHandle.on("error", () => {});
+        processHandle.once("close", resolve);
+      });
       return { processHandle, exited };
     }),
     ({ processHandle, exited }) =>
       Effect.promise(async () => {
-        processHandle.kill("SIGKILL");
-        await exited.catch(() => {});
+        if (
+          processHandle.exitCode === null &&
+          processHandle.signalCode === null
+        )
+          processHandle.kill("SIGKILL");
+        await exited;
         await Promise.all(
           [request, response].map((path) => rm(path, { force: true })),
         );
       }),
   );
-  const [code] = yield* Effect.tryPromise(() => child.exited);
+  const code = yield* Effect.promise(() => child.exited);
   if (code !== 0)
     return yield* new LocalProblem({
       message: "The local process stopped. Check imports and time limits.",
@@ -132,7 +142,7 @@ const guest = Effect.fnUntraced(function* (
     if (!file.isFile() || file.size > limits.maxResultBytes + 128)
       throw new Error("Invalid guest response");
     return readFile(response, "utf8");
-  });
+  }).pipe(Effect.uninterruptible);
 }, Effect.scoped);
 
 const discover = Effect.fnUntraced(function* () {

@@ -9,6 +9,7 @@ import {
 } from "node:http";
 import { createInterface } from "node:readline";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Schema from "effect/Schema";
 import { taskId } from "./contract.js";
 import { serialize } from "./index.js";
@@ -145,22 +146,35 @@ const program = Effect.gen(function* () {
     response.end(JSON.stringify(jobs.status()));
   });
 
+  const runRequest = yield* FiberSet.makeRuntime();
   const server = createServer((request, response) => {
-    Effect.runFork(
+    const disconnected = new AbortController();
+    const close = () => disconnected.abort();
+    response.once("close", close);
+    runRequest(
       handle(request, response).pipe(
         Effect.catchCause(() =>
           Effect.sync(() => {
-            response.writeHead(400).end();
+            if (!response.destroyed) response.writeHead(400).end();
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            response.off("close", close);
           }),
         ),
       ),
+      { signal: disconnected.signal },
     );
   });
   yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      server.close();
-      server.closeAllConnections();
-    }),
+    Effect.promise(
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    ),
   );
   server.listen(0, "127.0.0.1");
   yield* Effect.tryPromise(() => once(server, "listening"));
@@ -171,7 +185,17 @@ const program = Effect.gen(function* () {
   console.log("Local development · " + origin);
   yield* Effect.callback<void>((resume) => {
     const lines = createInterface({ input: process.stdin });
-    const stop = () => resume(Effect.void);
+    const remove = () => {
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      lines.off("close", stop);
+      lines.off("SIGINT", stop);
+      lines.close();
+    };
+    function stop() {
+      remove();
+      resume(Effect.void);
+    }
     lines.on("line", (line) => {
       if (line === "q") stop();
       if (line === "" && pending && !approved) {
@@ -183,11 +207,7 @@ const program = Effect.gen(function* () {
     lines.once("SIGINT", stop);
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
-    return Effect.sync(() => {
-      lines.close();
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
-    });
+    return Effect.sync(remove);
   });
 });
 

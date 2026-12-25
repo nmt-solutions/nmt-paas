@@ -1,5 +1,6 @@
 import "server-only";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import {
   autoscalePostgres,
   dispatchReleases,
@@ -8,77 +9,46 @@ import {
 } from "./bounded-executions";
 import { retryWaitingStarts } from "./resource-starts";
 
-const recovery = globalThis as typeof globalThis & {
-  capacityRecoveryStarted?: boolean;
-};
+// Delay after completion so one slow pass cannot overlap its successor.
+export function repeatRecovery<A, E>(
+  pass: Effect.Effect<A, E>,
+  delayMs: number,
+  warning: string,
+) {
+  return pass.pipe(
+    Effect.catchCause(() => Effect.logWarning(warning)),
+    Effect.repeat(Schedule.spaced(delayMs)),
+    Effect.asVoid,
+  );
+}
 
-export function startCapacityRecovery({
-  publicWorkloads,
-}: {
-  publicWorkloads: boolean;
-}) {
-  if (recovery.capacityRecoveryStarted) return;
-  recovery.capacityRecoveryStarted = true;
-
-  async function check() {
-    try {
-      await Effect.runPromise(retryWaitingStarts());
-      await Effect.runPromise(restoreQuotaStops());
-    } catch {
-      console.warn(
-        "Capacity checks unavailable. Waiting requests will be retried.",
-      );
-    } finally {
-      setTimeout(() => {
-        void check();
-      }, 5000).unref();
-    }
-  }
-
-  async function dispatch() {
-    try {
-      await Effect.runPromise(dispatchReleases());
-    } catch {
-      console.warn("Release dispatch unavailable. Reservations remain held.");
-    } finally {
-      setTimeout(() => {
-        void dispatch();
-      }, 1000).unref();
-    }
-  }
-
-  async function scale() {
-    try {
-      await Effect.runPromise(autoscalePostgres());
-    } catch {
-      console.warn(
-        "Database sizing unavailable. Current sizes remain reserved.",
-      );
-    } finally {
-      setTimeout(() => void scale(), 2000).unref();
-    }
-  }
-
+export function capacityRecovery(publicWorkloads: boolean) {
+  const workers = [
+    // Quota stops and cleanup remain available with admission closed.
+    repeatRecovery(
+      reconcileExecutions(publicWorkloads ? "all" : "cleanupOnly"),
+      1000,
+      "Execution cleanup unavailable. Hardware remains held.",
+    ),
+  ];
   if (publicWorkloads) {
-    void check();
-    void dispatch();
-    void scale();
+    workers.push(
+      repeatRecovery(
+        retryWaitingStarts().pipe(Effect.andThen(restoreQuotaStops())),
+        5000,
+        "Capacity checks unavailable. Waiting requests will be retried.",
+      ),
+      repeatRecovery(
+        dispatchReleases(),
+        1000,
+        "Release dispatch unavailable. Reservations remain held.",
+      ),
+      repeatRecovery(
+        autoscalePostgres(),
+        2000,
+        "Database sizing unavailable. Current sizes remain reserved.",
+      ),
+    );
   }
-
-  // Quota stops and task cleanup remain available with admission closed.
-  // This pass never issues a start or renewal.
-  const scope = publicWorkloads ? "all" : "cleanupOnly";
-
-  async function reconcile() {
-    try {
-      await Effect.runPromise(reconcileExecutions(scope));
-    } catch {
-      console.warn("Execution cleanup unavailable. Hardware remains held.");
-    } finally {
-      setTimeout(() => {
-        void reconcile();
-      }, 1000).unref();
-    }
-  }
-  void reconcile();
+  return workers;
 }

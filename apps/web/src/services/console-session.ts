@@ -163,6 +163,8 @@ function provider(signal: AbortSignal) {
           })
           .authenticate(),
       ),
+    user: (userId: string) =>
+      identityRequest(() => sdk().userManagement.getUser(userId)),
     session: (userId: string, sessionId: string) =>
       identityRequest(async () => {
         const sessions = await sdk().userManagement.listSessions(userId, {

@@ -1,3 +1,4 @@
+import { requestBytes } from "./request-body";
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import * as DateTime from "effect/DateTime";
@@ -35,24 +36,6 @@ const event = Schema.fromJsonString(
     }),
   }),
 );
-
-async function rawBody(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new InvalidReceipt({ status: 400 });
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) return Buffer.concat(chunks);
-      size += value.byteLength;
-      if (size > 65536) throw new InvalidReceipt({ status: 413 });
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-}
 
 function verifiedEventId(
   headers: Headers,
@@ -141,13 +124,9 @@ export const acceptNoticeEvent = Effect.fn("acceptNoticeEvent")(
     const scope = emailScope();
     const secret = signingSecret();
     if (!scope || !secret) return 503;
-    const bytes = yield* Effect.tryPromise({
-      try: () => rawBody(request),
-      catch: (cause) =>
-        cause instanceof InvalidReceipt
-          ? cause
-          : new InvalidReceipt({ status: 400 }),
-    });
+    const bytes = yield* requestBytes(request, 65536).pipe(
+      Effect.mapError(({ status }) => new InvalidReceipt({ status })),
+    );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const eventId = verifiedEventId(
       request.headers,
@@ -216,7 +195,7 @@ export const acceptNoticeEvent = Effect.fn("acceptNoticeEvent")(
           return 200;
         }),
       catch: () => new InvalidReceipt({ status: 503 }),
-    });
+    }).pipe(Effect.uninterruptible);
   },
   Effect.catch((error) => Effect.succeed(error.status)),
 );

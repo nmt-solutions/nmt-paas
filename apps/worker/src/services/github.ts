@@ -1,13 +1,37 @@
-import { App } from "octokit";
+import { App, Octokit } from "octokit";
+import * as Schema from "effect/Schema";
+import * as Effect from "effect/Effect";
+import { step, failure } from "../deployment/operations.js";
 import { database } from "@repo/database";
 import env from "../env/vars.js";
 import { tryCatch } from "../utils/try-catch.js";
 import { registerDiagnosticSecrets } from "./diagnostics.js";
 
-const app = new App({
-  appId: env.variables.GITHUB_APP_ID,
-  privateKey: env.variables.GITHUB_APP_PRIVATE_KEY,
+function github(signal: AbortSignal) {
+  const client = Octokit.defaults({
+    retry: { enabled: false },
+    throttle: { enabled: false },
+    request: {
+      fetch: (input: string, init: RequestInit) => {
+        if (new URL(input).origin !== "https://api.github.com")
+          throw new Error("Unexpected repository origin");
+        return fetch(input, { ...init, redirect: "error", signal });
+      },
+    },
+    log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+  });
+  return new App({
+    appId: env.variables.GITHUB_APP_ID,
+    privateKey: env.variables.GITHUB_APP_PRIVATE_KEY,
+    Octokit: client,
+  });
+}
+
+const repository = Schema.Struct({
+  id: Schema.Int,
+  clone_url: Schema.NonEmptyString,
 });
+const credential = Schema.Struct({ token: Schema.NonEmptyString });
 
 export const getUserAppInstall = (userId: string) => {
   return database.query.GithubAppInstallations.findFirst({
@@ -39,57 +63,53 @@ export async function getUserGithubAppInstallationId(userId: string) {
   return appInstall.installationId;
 }
 
-const getUserOctokitToken = async (userId: string) => {
-  const installationId = await getUserGithubAppInstallationId(userId);
-
-  const { data: octokit, error } = await tryCatch(
-    app.getInstallationOctokit(installationId),
+const resolveClone = Effect.fn("resolveClone")(function* (
+  userId: string,
+  repositoryId: number,
+) {
+  const installationId = yield* step(() =>
+    getUserGithubAppInstallationId(userId),
   );
-
-  if (error) {
-    throw new Error(
-      "GitHub installation unavailable. Reconnect the GitHub App and check repository access.",
+  const unavailable = () =>
+    failure(
+      new Error(
+        "GitHub installation unavailable. Reconnect the GitHub App and check repository access.",
+      ),
     );
-  }
-
-  const { data: installation, error: installationError } = await tryCatch(
-    octokit.request("GET /app/installations/{installation_id}", {
+  const denied = () =>
+    failure(
+      new Error(
+        `Unable to access GitHub repository ${repositoryId} with the connected installation. Check repository access.`,
+      ),
+    );
+  // One deadline and abort signal cover authentication and both reads.
+  const { octokitToken, cloneUrl } = yield* step(async (signal) => {
+    const client = await github(signal).getInstallationOctokit(installationId);
+    await client.request("GET /app/installations/{installation_id}", {
       installation_id: installationId,
-    }),
-  );
-
-  if (installationError) {
-    throw new Error(
-      "GitHub installation unavailable. Reconnect the GitHub App and check repository access.",
+    });
+    const { token: octokitToken } = Schema.decodeUnknownSync(credential)(
+      await client.auth({ type: "installation" }),
     );
-  }
-
-  const { token } = (await octokit.auth({
-    type: "installation",
-  })) as { token: string };
-
-  return {
-    token,
-    owner: (installation.data.account as { login: string }).login,
-    octokit,
-  };
-};
-
-export const getCloneSource = async (userId: string, repositoryId: number) => {
-  const { token: octokitToken, octokit } = await getUserOctokitToken(userId);
-  registerDiagnosticSecrets(octokitToken);
-
-  const { data: repository, error } = await tryCatch(
-    octokit.request("GET /repositories/{repository_id}", {
-      repository_id: repositoryId,
-    }),
+    registerDiagnosticSecrets(octokitToken);
+    try {
+      const response = await client.request(
+        "GET /repositories/{repository_id}",
+        { repository_id: repositoryId },
+      );
+      const data = Schema.decodeUnknownSync(repository)(response.data);
+      if (data.id !== repositoryId) return null;
+      return { octokitToken, cloneUrl: new URL(data.clone_url) };
+    } catch {
+      return null;
+    }
+  }).pipe(
+    Effect.timeout("15 seconds"),
+    Effect.mapError(unavailable),
+    Effect.flatMap((source) =>
+      source ? Effect.succeed(source) : Effect.fail(denied()),
+    ),
   );
-  if (error || !repository.data.clone_url) {
-    throw new Error(
-      `Unable to access GitHub repository ${repositoryId} with the connected installation. Check repository access.`,
-    );
-  }
-  const cloneUrl = new URL(repository.data.clone_url);
   if (
     cloneUrl.origin !== "https://github.com" ||
     cloneUrl.username ||
@@ -98,7 +118,7 @@ export const getCloneSource = async (userId: string, repositoryId: number) => {
     cloneUrl.hash ||
     !/^\/[\w.-]+\/[\w.-]+\.git$/.test(cloneUrl.pathname)
   ) {
-    throw new Error("Unexpected repository location");
+    return yield* failure(new Error("Unexpected repository location"));
   }
   // Only the clone stream needs the installation token. Never put it in the
   // remote URL, command, Docker configuration or repository metadata.
@@ -115,4 +135,12 @@ export const getCloneSource = async (userId: string, repositoryId: number) => {
       return Buffer.from(basic + "\n");
     },
   };
-};
+});
+
+export function getCloneSource(
+  userId: string,
+  repositoryId: number,
+  signal?: AbortSignal,
+) {
+  return Effect.runPromise(resolveClone(userId, repositoryId), { signal });
+}

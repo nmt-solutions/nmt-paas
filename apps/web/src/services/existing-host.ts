@@ -89,7 +89,10 @@ export class Provisioner extends Context.Service<Provisioner, Database>()(
 }
 
 function persist<A>(query: () => PromiseLike<A>) {
-  return Effect.tryPromise({ try: query, catch: () => new HostUnavailable() });
+  return Effect.tryPromise({
+    try: query,
+    catch: () => new HostUnavailable(),
+  }).pipe(Effect.uninterruptible);
 }
 
 function current(input: Selection) {
@@ -220,58 +223,66 @@ export const manageExistingHost = Effect.fn("manageExistingHost")(function* (
   const evidence = yield* RuntimeEvidence;
   const cleanup = input.action === "cleanup";
   const review = yield* MaasReview;
-  const claim = yield* persist(() =>
-    authorized(
-      database,
-      operatorId,
-      input,
-      evidence,
-      true,
-      async (tx, approval) => {
-        const route = approval.maasControllerId
-          ? approvedMaasRoute(
-              approval.poolId,
-              approval.maasControllerId,
-              review,
-            )
-          : undefined;
-        if (approval.maasControllerId && !route) throw new HostUnavailable();
-        // Commit uncertainty before any network access, including inspection.
-        const [claimed] = await tx
-          .update(operations)
-          .set({
-            state: "uncertain",
-            checkingAt: sql`clock_timestamp()`,
-            attempt: input.attempt + 1,
-            cleanupRequested: cleanup,
-            preflightFailed: false,
-            maasBlocked: false,
-          })
-          .where(eq(operations.id, input.id))
-          .returning({
-            stage: operations.maasStage,
-            command: operations.maasCommandId,
-          });
-        if (!claimed) throw new HostUnavailable();
-        const worker = route
-          ? maasWorker(route, approval, operatorId, input.id)
-          : undefined;
-        return { host: approval, ...claimed, worker };
-      },
-    ),
-  );
-  yield* reconcileHost(operatorId, input, evidence, claim).pipe(
-    Effect.catchTag("InventoryUnavailable", () =>
-      persist(() =>
-        database
-          .update(operations)
-          .set({ checkingAt: null, maasBlocked: true })
-          .where(current(input)),
-      ),
-    ),
-    // A rejected recheck can make cleanup the only remaining action.
-    // Clear this attempt's busy indicator without releasing the hold.
-    Effect.onError(() => finishAttempt(database, input).pipe(Effect.ignore)),
+  // Only the successful claimant can clear this attempt's busy indicator.
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const claim = yield* persist(() =>
+        authorized(
+          database,
+          operatorId,
+          input,
+          evidence,
+          true,
+          async (tx, approval) => {
+            const route = approval.maasControllerId
+              ? approvedMaasRoute(
+                  approval.poolId,
+                  approval.maasControllerId,
+                  review,
+                )
+              : undefined;
+            if (approval.maasControllerId && !route)
+              throw new HostUnavailable();
+            // Commit uncertainty before any network access, including inspection.
+            const [claimed] = await tx
+              .update(operations)
+              .set({
+                state: "uncertain",
+                checkingAt: sql`clock_timestamp()`,
+                attempt: input.attempt + 1,
+                cleanupRequested: cleanup,
+                preflightFailed: false,
+                maasBlocked: false,
+              })
+              .where(eq(operations.id, input.id))
+              .returning({
+                stage: operations.maasStage,
+                command: operations.maasCommandId,
+              });
+            if (!claimed) throw new HostUnavailable();
+            const worker = route
+              ? maasWorker(route, approval, operatorId, input.id)
+              : undefined;
+            return { host: approval, ...claimed, worker };
+          },
+        ),
+      );
+      yield* restore(reconcileHost(operatorId, input, evidence, claim)).pipe(
+        Effect.catchTag("InventoryUnavailable", () =>
+          persist(() =>
+            database
+              .update(operations)
+              .set({ checkingAt: null, maasBlocked: true })
+              .where(current(input)),
+          ),
+        ),
+        // A rejected recheck can make cleanup the only remaining action.
+        // Clear this attempt's busy indicator without releasing the hold.
+        Effect.onError(() =>
+          finishAttempt(database, input).pipe(Effect.ignore),
+        ),
+      );
+    }),
   );
 }, Effect.provide(Provisioner.layer));
 

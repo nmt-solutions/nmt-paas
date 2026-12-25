@@ -1,3 +1,4 @@
+import { JobsTransport } from "./transport.js";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { allowanceReset, receipt, taskRefusal, trigger } from "./contract.js";
@@ -57,6 +58,7 @@ const submit = Effect.fnUntraced(function* (
   taskId: string,
   payload: unknown,
   idempotencyKey: string,
+  signal?: AbortSignal,
 ) {
   const invalid = new TriggerError({
     message: "Check the task ID, JSON input and idempotency key.",
@@ -96,25 +98,20 @@ const submit = Effect.fnUntraced(function* (
     message: "Could not confirm the run. Retry with the same idempotency key.",
     idempotencyKey,
   });
-  const response = yield* Effect.tryPromise({
-    try: () =>
-      fetch(new URL("/api/jobs/trigger", url), {
-        method: "POST",
-        body,
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + token,
-        },
-      }),
-    catch: () => uncertain,
-  });
+  const transport = yield* JobsTransport;
+  const response = yield* transport
+    .exchange(new URL("/api/jobs/trigger", url), {
+      method: "POST",
+      body,
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+    })
+    .pipe(Effect.mapError(() => uncertain));
   if (response.status !== 202) {
-    const body = yield* Effect.tryPromise(() => response.json()).pipe(
-      Effect.orElseSucceed(() => null),
-    );
-    const refusal = taskRefusal(response.status, body);
+    const refusal = taskRefusal(response.status, response.body);
     return yield* new TriggerError({
       message:
         response.status >= 500
@@ -125,11 +122,7 @@ const submit = Effect.fnUntraced(function* (
       status: response.status,
     });
   }
-  const result = yield* Effect.tryPromise({
-    try: () => response.json(),
-    catch: () => uncertain,
-  });
-  return yield* Schema.decodeUnknownEffect(receipt)(result).pipe(
+  return yield* Schema.decodeUnknownEffect(receipt)(response.body).pipe(
     Effect.mapError(() => uncertain),
   );
 });
@@ -138,9 +131,13 @@ export const tasks = {
   trigger(
     taskId: string,
     payload: unknown,
-    options?: { idempotencyKey?: string },
+    options?: { idempotencyKey?: string; signal?: AbortSignal },
   ) {
     const key = options?.idempotencyKey ?? randomUUID();
-    return Effect.runPromise(submit(taskId, payload, key));
+    return Effect.runPromise(
+      submit(taskId, payload, key, options?.signal).pipe(
+        Effect.provide(JobsTransport.layer),
+      ),
+    );
   },
 };

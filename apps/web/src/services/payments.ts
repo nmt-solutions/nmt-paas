@@ -46,7 +46,7 @@ function store<A>(run: () => Promise<A>) {
     try: run,
     catch: (cause) =>
       cause instanceof PaymentRejected ? cause : new PaymentUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 }
 
 export const beginCheckout = Effect.fn("beginCheckout")(function* (
@@ -562,26 +562,3 @@ export const recoverPayments = Effect.fn("recoverPayments")(function* () {
   yield* recoverRenewals();
   yield* recoverRenewalCharges(checkout);
 });
-
-const recovery = globalThis as typeof globalThis & {
-  paymentRecovery?: boolean;
-};
-
-export async function startPaymentRecovery() {
-  if (recovery.paymentRecovery) return;
-  const { checkout } = await Effect.runPromise(billingPolicy());
-  if (!checkout) return;
-  recovery.paymentRecovery = true;
-  async function check() {
-    try {
-      await Effect.runPromise(recoverPayments());
-    } catch {
-      console.warn(
-        "Payment checks unavailable. Saved orders will be checked again.",
-      );
-    } finally {
-      setTimeout(() => void check(), 2500).unref();
-    }
-  }
-  void check();
-}

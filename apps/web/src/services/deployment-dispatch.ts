@@ -12,7 +12,6 @@ import {
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { TRPCError } from "@trpc/server";
 import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
-import type * as Fiber from "effect/Fiber";
 import { collectExpiredDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
 import type { GithubError } from "./github";
 import { DeploymentHost } from "./cp-api-client";
@@ -246,7 +245,7 @@ const recoverPendingDispatches = Effect.fn("recoverPendingDispatches")(
   },
 );
 
-const recovery = Effect.gen(function* () {
+export const deploymentRecovery = Effect.gen(function* () {
   while (true) {
     yield* Effect.tryPromise(() => collectExpiredDeploymentLogs()).pipe(
       Effect.uninterruptible,
@@ -259,37 +258,4 @@ const recovery = Effect.gen(function* () {
     yield* recoverPendingDispatches().pipe(Effect.catch(warnDispatch));
     yield* Effect.sleep("5 seconds");
   }
-});
-
-const shutdown = Effect.callback<void>((resume) => {
-  function remove() {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-  }
-  function stop() {
-    remove();
-    resume(Effect.void);
-  }
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-  return Effect.sync(remove);
-});
-
-const recoveryGlobal = globalThis as typeof globalThis & {
-  deploymentDispatchRecovery?: Fiber.Fiber<void>;
-};
-
-export function startDeploymentDispatchRecovery() {
-  if (recoveryGlobal.deploymentDispatchRecovery) return;
-  // One process-owned root across Next reloads. Shutdown interrupts the pass
-  // and joins its child fibers and lock finalizers before retiring the root.
-  const worker = Effect.runFork(
-    Effect.raceFirst(shutdown, recovery).pipe(
-      Effect.provide(DeploymentHost.layer),
-    ),
-  );
-  recoveryGlobal.deploymentDispatchRecovery = worker;
-  worker.addObserver(() => {
-    delete recoveryGlobal.deploymentDispatchRecovery;
-  });
-}
+}).pipe(Effect.provide(DeploymentHost.layer));
