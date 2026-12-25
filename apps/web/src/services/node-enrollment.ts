@@ -29,7 +29,7 @@ export class NodeUnavailable extends Schema.TaggedError<NodeUnavailable>()(
 export const NodeSelection = Schema.Struct({
   id: Schema.String.check(Schema.isUUID()),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  action: Schema.Literals(["enroll", "check", "revoke"]),
+  action: Schema.Literals(["enroll", "check", "drain", "resume", "revoke"]),
 });
 
 function persist<A>(query: () => PromiseLike<A>) {
@@ -134,7 +134,13 @@ export const inspectNode = Effect.fnUntraced(function* (
   node: typeof nodes.$inferSelect,
 ) {
   const { id, ownerId, hostId, challenge, action } = node;
-  if (!node.enrolledAt || node.revokedAt || !challenge || !action) {
+  if (
+    !node.enrolledAt ||
+    node.revokedAt ||
+    node.drainingAt ||
+    !challenge ||
+    !action
+  ) {
     return { reason: "Preflight unconfirmed", evidence: null };
   }
   const verified = yield* verifyPreflight(
@@ -148,14 +154,14 @@ export const inspectNode = Effect.fnUntraced(function* (
   return { reason, evidence: verified && !reason ? verified.evidence : null };
 });
 
-export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
-  // Count unissued and uncertain holds alike. Never disclose a customer,
-  // project or execution identity through the operator's inventory.
-  const reservations = sql<number>`(
+// A mismatched assignment blocks both hosts, including a request to resume.
+const reservations = sql<number>`(
     select count(*) from ${starts}
     where (${starts.nodeId} = ${nodes.id} or ${starts.execution}->>'issuedNodeId' = ${nodes.id}::text)
       and ${starts.state} in ('reserved', 'recovery')
   )`.mapWith(Number);
+
+export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
   const items = yield* persist(() =>
     database
       .select({ node: nodes, checking: pending, current: fresh, reservations })
@@ -172,12 +178,21 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       revision,
       enrolled: !!node.enrolledAt,
       revoked: !!node.revokedAt,
+      draining: !!node.drainingAt,
       checking: !!checking,
       checkedAt: node.finishedAt,
       reservations,
     };
     if (node.revokedAt) {
       result.push({ ...item, status: "Revoked", capacity: null });
+      continue;
+    }
+    if (node.drainingAt) {
+      result.push({
+        ...item,
+        status: reservations ? "Draining" : "Drained",
+        capacity: null,
+      });
       continue;
     }
     if (checking) {
@@ -187,7 +202,11 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
     if (!node.enrolledAt || !challenge || !action) {
       result.push({
         ...item,
-        status: node.startedAt ? "Enrollment unconfirmed" : "Not enrolled",
+        status: node.enrolledAt
+          ? "Check required"
+          : node.startedAt
+            ? "Enrollment unconfirmed"
+            : "Not enrolled",
         capacity: null,
       });
       continue;
@@ -238,6 +257,36 @@ export const manageNode = Effect.fn("manageNode")(function* (
     if (!revoked) return yield* new NodeUnavailable();
     return;
   }
+  if (action === "drain" || action === "resume") {
+    // Invalidate the challenge as well as the advertisement. A preflight
+    // in flight before the drain must never reopen placement on resume.
+    const [changed] = yield* persist(() =>
+      database
+        .update(nodes)
+        .set({
+          drainingAt: action === "drain" ? sql`clock_timestamp()` : null,
+          revision: revision + 1,
+          startedAt: null,
+          finishedAt: null,
+          challenge: null,
+          receipt: null,
+          action: null,
+        })
+        .where(
+          and(
+            owned,
+            eq(nodes.revision, revision),
+            isNotNull(nodes.enrolledAt),
+            action === "drain"
+              ? isNull(nodes.drainingAt)
+              : and(isNotNull(nodes.drainingAt), sql`${reservations} = 0`),
+          ),
+        )
+        .returning({ id: nodes.id }),
+    );
+    if (!changed) return yield* new NodeUnavailable();
+    return;
+  }
   const [claim] = yield* persist(() =>
     database
       .update(nodes)
@@ -252,6 +301,7 @@ export const manageNode = Effect.fn("manageNode")(function* (
       .where(
         and(
           owned,
+          isNull(nodes.drainingAt),
           eq(nodes.revision, revision),
           or(isNull(nodes.startedAt), sql`not (${pending})`),
           action === "enroll"

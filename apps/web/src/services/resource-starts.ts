@@ -24,6 +24,7 @@ import {
   type ServiceHardware,
 } from "@repo/database/schema";
 import { persistentBytes } from "./account-capacity";
+import { matchesAssignment } from "./execution-identity";
 import {
   grantExhausted,
   lockAccountPlan,
@@ -120,7 +121,18 @@ export const checkStatus = {
     where ${nodes.id} = ${starts.nodeId}
       and ${nodes.revision} >= ${starts.nodeRevision}
       and coalesce(${starts.execution}->>'issuedNodeId', ${starts.nodeId}::text) = ${nodes.id}::text
-      and ${nodes.enrolledAt} is not null and ${nodes.revokedAt} is null
+      and ${nodes.enrolledAt} is not null and ${nodes.revokedAt} is null and ${nodes.drainingAt} is null
+  )`,
+};
+
+const ownerStatus = {
+  ...checkStatus,
+  observedAt: statusTime,
+  nodeStatus: sql<string | null>`(
+    select case when ${nodes.revokedAt} is not null then 'Node revoked'
+      when ${nodes.drainingAt} is not null then 'Node draining' end
+    from ${nodes} where ${nodes.id} = ${starts.nodeId}
+      and ${starts.execution}->>'issuedNodeId' = ${nodes.id}::text
   )`,
 };
 
@@ -149,7 +161,18 @@ function restoreStatus(
 }
 
 function status(
-  {
+  request: Start,
+  checkState?: {
+    expiredCheck: boolean;
+    unavailable: boolean;
+    nodeStatus?: string | null;
+    observedAt: number;
+    retainedDatabase?: boolean;
+    exhausted?: boolean;
+    saved?: ServiceHardware | null;
+  },
+) {
+  const {
     requestId,
     state,
     reason,
@@ -159,16 +182,10 @@ function status(
     release,
     workload,
     environmentId,
-  }: Start,
-  checkState?: {
-    expiredCheck: boolean;
-    unavailable: boolean;
-    observedAt: number;
-    retainedDatabase?: boolean;
-    exhausted?: boolean;
-    saved?: ServiceHardware | null;
-  },
-) {
+  } = request;
+  const assignmentChanged =
+    state === "recovery" && execution && !matchesAssignment(request, execution);
+  const unavailable = checkState?.unavailable || assignmentChanged;
   const check = execution && {
     executionId: execution.executionId,
     generation: execution.generation,
@@ -176,6 +193,9 @@ function status(
     leaseExpiresAt: execution.leaseExpiresAt,
     volumeId: execution.volumeId,
     postgres: execution.postgres?.version,
+    nodeStatus: assignmentChanged
+      ? "Assignment changed"
+      : checkState?.nodeStatus,
     resizing:
       execution.postgresResize?.hardware.milliCu ??
       (execution.postgresReplacing ? hardware.milliCu : undefined),
@@ -192,8 +212,8 @@ function status(
       !execution.postgresRestore &&
       execution.state === "running" &&
       !checkState?.expiredCheck &&
-      !checkState?.unavailable,
-    state: checkState?.unavailable
+      !unavailable,
+    state: unavailable
       ? ("unavailable" as const)
       : checkState?.expiredCheck && execution.state === "running"
         ? ("unknown" as const)
@@ -226,7 +246,7 @@ export const startStatus = Effect.fn("startStatus")(function* (
       database
         .select({
           start: starts,
-          observedAt: statusTime,
+          ...ownerStatus,
           saved: ProjectServices.hardware,
           expired: sql<boolean>`${expiredWait}`,
           exhausted: sql<boolean>`${starts.workload}='database' and ${computeExhausted}`,
@@ -236,7 +256,6 @@ export const startStatus = Effect.fn("startStatus")(function* (
             and prior."environmentId"=${starts.environmentId}
             and prior.workload='database' and prior.state='released'
             and prior.execution->>'retainedVolumeId' is not null)`,
-          ...checkStatus,
         })
         .from(starts)
         .innerJoin(Projects, eq(Projects.id, starts.projectId))
@@ -380,6 +399,7 @@ export async function assessCapacity(
         ),
         pinned ? eq(nodes.id, pinned) : undefined,
         isNull(nodes.revokedAt),
+        isNull(nodes.drainingAt),
         isNotNull(nodes.enrolledAt),
       ),
     )
@@ -729,7 +749,7 @@ const changeStart = Effect.fn("changeStart")(function* (
           eq(starts.requestId, input.requestId),
         );
         const [current] = await tx
-          .select({ start: starts, observedAt: statusTime, ...checkStatus })
+          .select({ start: starts, ...ownerStatus })
           .from(starts)
           .where(key)
           .for("update");

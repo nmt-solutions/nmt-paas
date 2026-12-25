@@ -103,6 +103,7 @@ type ConsoleWorker = {
     | "kvm"
     | "execution"
     | "recovery"
+    | "nodeRecovery"
     | "release"
     | "images"
     | "apply"
@@ -143,14 +144,18 @@ export const test = base.extend<object, ConsoleWorker>({
   consoleApp: [
     async ({ integrations: journey }, use) => {
       // Each journey needs an independent worker, owner and clock.
+      const multipleNodes =
+        journey === "placement" || journey === "nodeRecovery";
       const suite =
-        journey === "placement"
-          ? "taskExecution"
-          : journey === "appPlan" || journey === "renewalGrace"
-            ? "resize"
-            : journey === "postgresPlan"
-              ? "postgresResize"
-              : journey;
+        journey === "nodeRecovery"
+          ? "postgres"
+          : journey === "placement"
+            ? "taskExecution"
+            : journey === "appPlan" || journey === "renewalGrace"
+              ? "resize"
+              : journey === "postgresPlan"
+                ? "postgresResize"
+                : journey;
       // Apply tests have their own owner, registry and node clock.
       const upgrade =
         suite === "postgresUpgrade" || suite === "postgresUpgradeRecovery";
@@ -373,7 +378,7 @@ export const test = base.extend<object, ConsoleWorker>({
               workload: "customer-hook-attempt",
             });
           }
-          if (journey === "placement") {
+          if (multipleNodes) {
             for (const profile of [...review.profiles]) {
               const spare = structuredClone(profile);
               spare.measurements.hostId = "4".repeat(64);
@@ -466,7 +471,7 @@ export const test = base.extend<object, ConsoleWorker>({
         if (!address || typeof address === "string")
           throw new Error("No provider port");
         let connections: string | undefined;
-        if (journey === "placement") {
+        if (multipleNodes) {
           host.spareListener.listen(0, "127.0.0.1");
           await once(host.spareListener, "listening");
           cleanup.defer(async () => {

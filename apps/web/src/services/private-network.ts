@@ -69,6 +69,7 @@ function placedService(role: "source" | "target") {
     WHERE r."ownerId" = b."ownerId" AND r."projectId" = b."projectId"
       AND r."environmentId" = b."environmentId" AND r."serviceId" = ${member}.id
       AND r.state = 'recovery' AND n."enrolledAt" IS NOT NULL AND n."revokedAt" IS NULL
+      AND n."drainingAt" IS NULL
       AND n.revision >= r."nodeRevision"
       AND n.id::text = ${peer}->>'nodeId'
       AND r.execution->>'issuedNodeId' = n.id::text

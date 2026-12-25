@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 import { signingKey } from "../../../tests/node-credentials.mjs";
-import { machine } from "./task-machine.fixture";
+import { deliverRun, machine } from "./task-machine.fixture";
 import type { ReplicaRequest } from "./task-worker.fixture";
 import { taskRedis } from "../test/task-redis";
 import {
@@ -526,7 +526,7 @@ test("a late startup receipt cannot assign a cancelled task to its guest", async
 
 async function startGuest(
   node: Awaited<ReturnType<typeof machine>>,
-  redis: Awaited<ReturnType<typeof taskRedis>>,
+  redis: Awaited<ReturnType<typeof taskRedis>> | undefined,
   hooks?: { onCancel: object },
   retry?: { safe: true; maxAdditionalAttempts: number },
 ) {
@@ -537,10 +537,15 @@ async function startGuest(
   const { dispatchTask } = await import("../src/services/bounded-executions");
   const { submitTaskResult } = await import("../src/services/task-broker");
   const run = await Effect.runPromise(submitTask(ownerId, input));
-  await Effect.runPromise(publishTaskNotifications(redis.queue));
-  const notification = (await redis.queue.getJob(run.id))!.data;
-  const dispatch = () => Effect.runPromise(dispatchTask(notification));
-  await dispatch();
+  let dispatch;
+  if (redis) {
+    await Effect.runPromise(publishTaskNotifications(redis.queue));
+    const notification = (await redis.queue.getJob(run.id))!.data;
+    dispatch = () => Effect.runPromise(dispatchTask(notification));
+    await dispatch();
+  } else {
+    dispatch = await deliverRun(run.id);
+  }
   const vm = [...node.vms.values()].find((item) => item.requestId === run.id);
   assert.ok(vm);
   const { bootId, credentialId, ...command } = vm;
@@ -777,6 +782,112 @@ test("a lost task heartbeat revokes access before the next worker can request a 
   assert.equal((await task.status()).status, "interrupted");
   assert.equal(node.tickets.length, 1);
   assert.equal(node.vms.size, 0);
+});
+
+test("a stale assignment cannot accept a result or grant a retry before exact cleanup", async (t) => {
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const task = await startGuest(node, undefined, undefined, {
+    safe: true,
+    maxAdditionalAttempts: 1,
+  });
+  const { command, status, dispatch: replay } = task;
+  const report = () => task.report("42");
+  const setIssuer = (issuer: string) =>
+    db.query(
+      `UPDATE "ResourceStarts"
+    SET execution=jsonb_set(execution,'{issuedNodeId}',to_jsonb($2::text))
+    WHERE "requestId"=$1`,
+      [command.requestId, issuer],
+    );
+  await setIssuer(crypto.randomUUID());
+  await assert.rejects(report());
+  await setIssuer(command.nodeId);
+  await Effect.runPromise(
+    manageNode(command.operatorId, {
+      id: command.nodeId,
+      revision: 1,
+      action: "drain",
+    }),
+  );
+  await assert.rejects(report());
+  node.loseStop = true;
+  const sweep = () => Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  await sweep();
+  await replay();
+  assert.equal((await status()).attempts[0]?.finishedAt, null);
+  assert.equal((await status()).accessRevoked, true);
+  assert.equal(node.tickets.length, 1);
+  node.loseStop = false;
+  await Promise.all([sweep(), sweep()]);
+  const settled = await status();
+  assert.equal(settled.attempts[0]?.decision, "retry");
+  assert.equal(node.vms.size, 0);
+  const spare = await machine(t);
+  await delay(
+    Math.max(0, Date.parse(settled.attempts[0]!.retryAt!) - Date.now()) + 25,
+  );
+  // The attempt ledger alone cannot authorize another guest if the
+  // archived assignment no longer agrees with the signed cleanup.
+  await setIssuer(crypto.randomUUID());
+  const retryDelivery = await deliverRun(command.requestId);
+  assert.equal(spare.vms.size, 0);
+  assert.equal((await status()).attempts.length, 1);
+  await setIssuer(command.nodeId);
+  await retryDelivery();
+  await replay();
+  await assert.rejects(report());
+  const [retry] = spare.vms.values();
+  assert.equal(retry?.release?.id, task.job.releaseId);
+  assert.notEqual(retry?.executionId, command.executionId);
+  assert.equal(spare.vms.size, 1);
+  assert.equal((await status()).attempts.length, 2);
+  assert.deepEqual((await status()).deadline, settled.deadline);
+  // The retry budget does not reset on a new host.
+  await Effect.runPromise(
+    manageNode(retry!.operatorId, {
+      id: retry!.nodeId,
+      revision: 1,
+      action: "drain",
+    }),
+  );
+  await sweep();
+  const finished = await status();
+  assert.equal(finished.attempts[1]?.decision, "exhausted");
+  assert.equal(finished.status, "interrupted");
+  assert.equal(spare.vms.size, 0);
+});
+
+test("revocation during a drain invalidates even a signed task stop in flight", async (t) => {
+  const node = await machine(t);
+  const { reconcileExecutions } =
+    await import("../src/services/bounded-executions");
+  const { manageNode } = await import("../src/services/node-enrollment");
+  const task = await startGuest(node, undefined);
+  const { nodeId, operatorId } = task.command;
+  await Effect.runPromise(
+    manageNode(operatorId, { id: nodeId, revision: 1, action: "drain" }),
+  );
+  node.beforeStopReply = async () => {
+    await Effect.runPromise(
+      manageNode(operatorId, { id: nodeId, revision: 2, action: "revoke" }),
+    );
+  };
+  await Effect.runPromise(reconcileExecutions("cleanupOnly"));
+  assert.ok(node.lastStop);
+  assert.equal(node.vms.size, 0);
+  const spare = await machine(t);
+  await task.dispatch();
+  await Effect.runPromise(reconcileExecutions());
+  await assert.rejects(task.report("42"));
+  const held = await task.status();
+  assert.equal(held.status, "recovery");
+  assert.equal(held.accessRevoked, true);
+  assert.equal(held.attempts[0]?.finishedAt, null);
+  assert.equal(spare.vms.size, 0);
+  assert.equal(spare.tickets.length, 0);
 });
 
 test("a revoked node loses task access but cannot certify its own cleanup", async (t) => {

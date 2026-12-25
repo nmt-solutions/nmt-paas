@@ -20,17 +20,17 @@ function gigabytes(bytes: number) {
 function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
   const trpc = useTRPC();
   const client = useQueryClient();
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"drain" | "revoke" | null>(null);
   const operation = useMutation({
     ...trpc.admin.manageNode.mutationOptions(),
     onSettled: async () => {
-      setConfirm(false);
+      setConfirm(null);
       await client.invalidateQueries(trpc.admin.nodes.queryFilter());
     },
   });
   const selection = operation.variables;
   const { id, name, revision, capacity } = node;
-  const pending = selection?.action === "revoke" ? "Revoking…" : "Checking…";
+  const pending = selection?.action === "revoke" ? "Revoking…" : "Updating…";
   const unavailable =
     stale && !node.revoked && (node.checking || node.enrolled);
   const status = unavailable ? "Node status is unavailable." : node.status;
@@ -72,24 +72,46 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
           </details>
         </div>
         {!node.revoked && (
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={operation.isPending || node.checking}
-              onClick={() =>
-                operation.mutate({
-                  id,
-                  revision,
-                  action: node.enrolled ? "check" : "enroll",
-                })
-              }
-            >
-              {node.enrolled ? "Check again" : "Enroll"}
-            </Button>
+          <div className="flex flex-wrap gap-2">
+            {!node.draining && (
+              <Button
+                variant="outline"
+                disabled={operation.isPending || node.checking}
+                onClick={() =>
+                  operation.mutate({
+                    id,
+                    revision,
+                    action: node.enrolled ? "check" : "enroll",
+                  })
+                }
+              >
+                {node.enrolled ? "Check again" : "Enroll"}
+              </Button>
+            )}
+            {node.enrolled && !node.draining && (
+              <Button
+                variant="outline"
+                disabled={operation.isPending || unavailable}
+                onClick={() => setConfirm("drain")}
+              >
+                Drain
+              </Button>
+            )}
+            {node.draining && !node.reservations && !unavailable && (
+              <Button
+                variant="outline"
+                disabled={operation.isPending}
+                onClick={() =>
+                  operation.mutate({ id, revision, action: "resume" })
+                }
+              >
+                Resume
+              </Button>
+            )}
             <Button
               variant="ghost"
               disabled={operation.isPending}
-              onClick={() => setConfirm(true)}
+              onClick={() => setConfirm("revoke")}
             >
               Revoke
             </Button>
@@ -105,13 +127,21 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
         operation.isError && <p role="alert">Reload and check node status.</p>
       )}
       <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title={`Revoke ${name}?`}
-        description="This permanently removes the node’s capacity and blocks further checks. It does not stop workloads."
-        confirmLabel="Revoke node"
+        open={confirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(null);
+        }}
+        title={confirm === "drain" ? `Drain ${name}?` : `Revoke ${name}?`}
+        description={
+          confirm === "drain"
+            ? "Block new work and stop current workloads. Data stays on this node. Hardware stays reserved until each stop is confirmed."
+            : "Permanently block this node and its receipts. Running work may continue. Unconfirmed reservations will stay held."
+        }
+        confirmLabel={confirm === "drain" ? "Drain node" : "Revoke node"}
         pending={operation.isPending}
-        onConfirm={() => operation.mutate({ id, revision, action: "revoke" })}
+        onConfirm={() => {
+          if (confirm) operation.mutate({ id, revision, action: confirm });
+        }}
       />
     </div>
   );

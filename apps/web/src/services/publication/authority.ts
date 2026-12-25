@@ -17,7 +17,8 @@ import {
 import { checkTaskStorage } from "../task-submission";
 import { effectivePlan, lockAccountPlan } from "../account";
 import { lockProject } from "../project-definitions";
-import { releasePayload, validateRelease } from "../source-releases";
+import { matchesAssignment, releasePayload } from "../execution-identity";
+import { validateRelease } from "../source-releases";
 import { buildInputs } from "../scoped-secrets";
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
@@ -73,11 +74,17 @@ export async function currentBuild(
     .select()
     .from(WorkloadNodes)
     .where(
-      and(eq(WorkloadNodes.id, row.nodeId), isNull(WorkloadNodes.revokedAt)),
+      and(
+        eq(WorkloadNodes.id, row.nodeId),
+        isNull(WorkloadNodes.revokedAt),
+        isNull(WorkloadNodes.drainingAt),
+      ),
     )
     .for("share");
   if (
     !node?.enrolledAt ||
+    row.nodeRevision === null ||
+    node.revision < row.nodeRevision ||
     node.publicKey === settings.publisherPublicKey ||
     node.publicKey === settings.sourcePublicKey
   )
@@ -87,6 +94,8 @@ export async function currentBuild(
     if (
       row.state !== "recovery" ||
       !run ||
+      run.issuedNodeId !== node.id ||
+      !matchesAssignment(row, run) ||
       run.buildGrant !== buildGrant(command) ||
       run.stopRequested ||
       run.executionId !== command.executionId ||

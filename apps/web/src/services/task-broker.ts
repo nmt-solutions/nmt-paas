@@ -23,6 +23,7 @@ import { digest } from "./artifact-objects";
 import { uploadExpiry } from "./artifacts";
 import { lockAccountPlan } from "./account";
 import { verifyBudget } from "./bounded-executions";
+import { matchesAssignment } from "./execution-identity";
 import { catalog } from "./platform-catalog";
 import { ProjectUnavailable } from "./project-definitions";
 import { RuntimeEvidence } from "./service-hardware";
@@ -113,6 +114,8 @@ export async function authorizeTaskGuest(
     execution.pending ||
     execution.stopRequested ||
     execution.state !== "running" ||
+    execution.issuedNodeId !== command.nodeId ||
+    !matchesAssignment(request, execution) ||
     execution.taskOutcome ||
     execution.executionId !== command.executionId ||
     execution.generation !== command.generation ||
@@ -474,6 +477,7 @@ export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
       database
         .select({ publicKey: nodes.publicKey })
         .from(nodes)
+        .innerJoin(starts, eq(starts.nodeId, nodes.id))
         .where(
           and(
             eq(nodes.id, command.nodeId),
@@ -481,6 +485,19 @@ export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
             eq(nodes.ownerId, command.operatorId),
             eq(nodes.bundleDigest, command.bundleDigest),
             isNull(nodes.revokedAt),
+            isNull(nodes.drainingAt),
+            // Another replica may have stopped this attempt since we
+            // prepared the assignment. Never send it to a later lease.
+            eq(starts.ownerId, command.ownerId),
+            eq(starts.requestId, command.requestId),
+            eq(starts.state, "recovery"),
+            sql`${nodes.enrolledAt} is not null and ${nodes.revision} >= ${starts.nodeRevision}
+              and ${starts.execution}->>'issuedNodeId' = ${nodes.id}::text
+              and ${starts.execution}->>'taskGrant' = ${buildGrant(command)}
+              and ${starts.execution}->>'bootId' = ${guest.bootId}
+              and ${starts.execution}->>'credentialId' = ${guest.credentialId}
+              and ${starts.execution}->>'taskVerifier' is not null
+              and ${starts.execution}->>'taskOutcome' is null`,
           ),
         ),
     );

@@ -29,6 +29,7 @@ import activation from "../config/activation.json";
 import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
 import { effectivePlan, lockAccountPlan } from "./account";
+import { releasePayload } from "./execution-identity";
 import { bindJobApi, jobApi } from "./job-api";
 import {
   currentJobRelease,
@@ -872,20 +873,6 @@ export const requestRelease = Effect.fn("requestRelease")(function* (
         : new DefinitionUnavailable(),
   });
 });
-
-export function releasePayload(release: SourceRelease) {
-  return {
-    id: release.id,
-    repoId: release.repoId,
-    commit: release.commit,
-    sourceDigest: release.sourceDigest,
-    archiveLimit: release.archiveLimit,
-    unpackedLimit: release.unpackedLimit,
-    ...(release.image ? { image: release.image } : {}),
-    ...(release.port !== undefined ? { port: release.port } : {}),
-    ...(release.slot ? { slot: release.slot } : {}),
-  };
-}
 
 // Resolve the actual installation and exact branch commit outside locks. Only the
 // trusted broker stages content. Recheck local ownership and selection at claim.

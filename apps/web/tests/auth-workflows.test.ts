@@ -1248,7 +1248,17 @@ async function privateProject(ownerId: string) {
 }
 
 test("a private binding authenticates both placed guests and closes on loss of node authority", async () => {
-  const { caller, scope, grant, target } = await privateProject("private-peer");
+  await withdrawPeer("revoke");
+});
+
+test("draining a source closes its private streams before the first stop", async () => {
+  await withdrawPeer("drain");
+});
+
+async function withdrawPeer(action: "drain" | "revoke") {
+  const { caller, scope, grant, target } = await privateProject(
+    "private-peer-" + action,
+  );
   await caller.project.changeBinding(grant);
   async function place(serviceId: string, kind: "frontend" | "backend") {
     const node = testNode();
@@ -1332,14 +1342,15 @@ test("a private binding authenticates both placed guests and closes on loss of n
   backend.generation--;
   const { result, client } = await network.send();
   assert.equal(result, "ok");
-  await fixtures.query(
-    'UPDATE "WorkloadNodes" SET "revokedAt"=now() WHERE id=$1',
-    [backend.nodeId],
-  );
+  await owner("network-operator", ["admin"], true).admin.manageNode({
+    id: action === "revoke" ? backend.nodeId : source.nodeId,
+    revision: 1,
+    action,
+  });
   await once(client, "close", { signal: AbortSignal.timeout(3000) });
   assert.equal((await network.send()).result, "denied");
   assert.deepEqual(network.accepted, ["stock"]);
-});
+}
 
 test("a private connection loses verification when dual-stack readiness fails", async () => {
   const { caller, scope, grant, read, target } =
