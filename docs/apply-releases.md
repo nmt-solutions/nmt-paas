@@ -39,6 +39,9 @@ recovery. Only verified readiness establishes a running app.
 
 ## CLI contract
 
+Build the Jobs workspace package first. See [release and task clients](console-clients.md)
+for setup and where to find the IDs in the console.
+
 From the repository root, use Node 24 or later with a trusted launcher that
 supplies one JSON object on standard input. Its `origin` is the exact HTTPS
 console origin without a trailing slash. Its `session` is the sealed
@@ -59,8 +62,10 @@ cannot approve anything. Keep the same arguments for a lost reply.
 
 Exit 0 reports the recorded build reservation, including its current state.
 For example, `waiting` has no assignment and `released` means the reservation
-ended, including cancellation. Check the outcome and console for publication
-and serving status. Exit 1 indicates invalid input, refusal, expiry or an
+ended, including cancellation. Repeat the exact command to check the recorded
+request. The reply includes the console's `status` when the request is still
+the latest release and the reservation hasn't changed during the check.
+Exit 1 indicates invalid input, refusal, expiry or an
 unconfirmed request. Never infer a successful publication from an exit code.
 
 ## Authority and persistence

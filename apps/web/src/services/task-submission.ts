@@ -4,7 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { serialize } from "@nmt/jobs";
-import { trigger } from "@nmt/jobs/contract";
+import {
+  ownerSubmission as ConsoleSubmission,
+  trigger,
+} from "@nmt/jobs/contract";
 import { database } from "@repo/database";
 import { and, eq, sql } from "@repo/database/drizzle-orm";
 import {
@@ -17,11 +20,7 @@ import { retainedObjectBytes } from "@repo/database/access-layer/object-storage"
 import { queueUsage } from "./account-capacity";
 import { catalog, planTerms } from "./platform-catalog";
 import { inputExpired } from "./job-releases";
-import {
-  lockProject,
-  ProjectId,
-  ProjectUnavailable,
-} from "./project-definitions";
+import { lockProject, ProjectUnavailable } from "./project-definitions";
 import {
   pinTaskRelease,
   retryLimit,
@@ -32,13 +31,7 @@ import { authenticateBackend, InvalidTaskKey } from "./task-credentials";
 import { RuntimeEvidence } from "./service-hardware";
 import type { TaskGuest } from "./task-broker";
 
-const uuid = Schema.String.check(Schema.isUUID());
-export const ConsoleSubmission = Schema.Struct({
-  projectId: ProjectId,
-  serviceId: uuid,
-  environmentId: uuid,
-  ...trigger.fields,
-});
+export { ConsoleSubmission };
 
 function digest(text: string) {
   return createHash("sha256").update(text).digest("hex");

@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
-import { execFile } from "node:child_process";
-import { openConsole, test } from "./fixture";
+import { command } from "../../tests/owner-command.mjs";
+import { openConsole, ownerConnection, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 
 test.use({
@@ -41,25 +41,13 @@ test("the owner CLI shows the same warnings and preserves the operation on retry
   await button("Save source").click();
   await expect(dialog).toBeHidden();
 
-  const session = (await page.context().cookies(origin)).find(
-    (cookie) => cookie.name === "__Host-nmt-session",
-  )?.value;
-  function apply(id: string, ...flags: string[]) {
-    return new Promise<{ code: number; output: string }>((resolve) => {
-      const child = execFile(
-        process.execPath,
-        ["scripts/apply.ts", "605", serviceId, id, commit, ...flags],
-        { env: { NODE_ENV: "test" }, timeout: 15000, windowsHide: true },
-        (error, stdout) =>
-          resolve({ code: Number(error?.code ?? 0), output: stdout }),
-      );
-      child.stdin!.end(JSON.stringify({ origin, session }));
-    });
-  }
+  const credentials = await ownerConnection(page, origin);
+  const apply = (id: string, ...flags: string[]) =>
+    command("apply", ["605", serviceId, id, commit, ...flags], credentials);
   const first = crypto.randomUUID();
   const ordinary = await apply(first);
   expect(ordinary.code).toBe(0);
-  expect(JSON.parse(ordinary.output)).toMatchObject({
+  expect(JSON.parse(ordinary.stdout)).toMatchObject({
     requestId: first,
     commit,
     state: "waiting",
@@ -98,7 +86,7 @@ test("the owner CLI shows the same warnings and preserves the operation on retry
   const id = crypto.randomUUID();
   const prompt = await apply(id);
   expect(prompt.code).toBe(2);
-  const warning = JSON.parse(prompt.output);
+  const warning = JSON.parse(prompt.stdout);
   expect(warning).toMatchObject({
     requestId: id,
     commit,
@@ -115,7 +103,7 @@ test("the owner CLI shows the same warnings and preserves the operation on retry
   const replies = await Promise.all([submit(), submit()]);
   for (const reply of replies) {
     expect(reply.code).toBe(0);
-    expect(JSON.parse(reply.output)).toMatchObject({
+    expect(JSON.parse(reply.stdout)).toMatchObject({
       requestId: id,
       state: "waiting",
       decision: "force",
@@ -128,17 +116,29 @@ test("the owner CLI shows the same warnings and preserves the operation on retry
   await expect(dialog).toContainText("1 job release on hold");
   await button("Cancel build").click();
   await expect(dialog.getByRole("status")).toHaveText("Build cancelled");
-  expect(JSON.parse((await submit()).output).state).toBe("released");
+  expect(JSON.parse((await submit()).stdout)).toMatchObject({
+    state: "released",
+    status: "Build cancelled",
+  });
   await button("Close dialog").click();
   await button("Release Ledger").click();
   await expect(dialog).toContainText(
     "Older jobs may be incompatible with this API",
   );
-  await dialog.getByRole("checkbox", { name: "Force apply" }).check();
-  await button("Build and run").click();
-  await expect(dialog.getByRole("alert")).toContainText(
-    "This size is unavailable",
+  await expect(dialog).toContainText("Choose an available size in Hardware");
+  await expect(button("Build and run")).toHaveCount(0);
+  const args = ["605", backend, crypto.randomUUID(), commit];
+  const change = await command("apply", args, credentials);
+  expect(change.code).toBe(2);
+  const { review, warnings } = JSON.parse(change.stdout);
+  await expect(dialog).toContainText(warnings[0]);
+  const denied = await command(
+    "apply",
+    [...args, "--force", review],
+    credentials,
   );
+  expect(denied.code).toBe(1);
+  expect(denied.stderr).toContain("This size is unavailable");
   await page.reload();
   await button("Release Ledger").click();
   await expect(dialog.getByRole("status")).toHaveText("Not running");
@@ -300,13 +300,30 @@ test("force publishes a new job image without running tasks or resuming a held r
   await expect(status).toHaveText("Build cancelled");
   await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
     WHERE "ownerId"='user_capacity'`);
-  await force.check();
-  await button("Publish job image").click();
+  await expect(dialog).toContainText("Compute is paused");
+  await expect(force).toHaveCount(0);
+  const credentials = await ownerConnection(page, origin);
+  const args = ["501", serviceId, crypto.randomUUID(), "b".repeat(40)];
+  const prompt = await command("apply", args, credentials);
+  expect(prompt.code).toBe(2);
+  const denied = await command(
+    "apply",
+    [...args, "--force", JSON.parse(prompt.stdout).review],
+    credentials,
+  );
+  expect(denied.code).toBe(1);
+  expect(JSON.parse(denied.stdout)).toMatchObject({
+    state: "rejected",
+    reason: "allowance",
+  });
   await expect(status).toHaveText("Compute allowance exhausted");
   await page.reload();
   await button("Release Receipts").click();
   await expect(status).toHaveText("Compute allowance exhausted");
   await expect(dialog).toContainText("1 job release on hold");
+  // Restore allowance before checking that a stale owner's action is denied.
+  await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"=0
+    WHERE "ownerId"='user_capacity'`);
   await force.check();
   await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=501`);
   await button("Publish job image").click();

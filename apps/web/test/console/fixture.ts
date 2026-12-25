@@ -114,6 +114,8 @@ type ConsoleWorker = {
     | "jobs"
     | "jobReleases"
     | "taskSubmission"
+    | "clients"
+    | "appClients"
     | "placement"
     | "taskExecution"
     | "taskInspection"
@@ -193,6 +195,8 @@ export const test = base.extend<object, ConsoleWorker>({
             suite === "jobs" ||
             suite === "jobReleases" ||
             suite === "taskSubmission" ||
+            suite === "clients" ||
+            suite === "appClients" ||
             suite === "taskExecution" ||
             suite === "taskInspection" ||
             suite === "jobCompatibility" ||
@@ -824,6 +828,15 @@ export const test = base.extend<object, ConsoleWorker>({
     { scope: "worker", timeout: 120_000 },
   ],
 });
+
+export async function ownerConnection(page: Page, origin: string) {
+  const cookies = await page.context().cookies(origin);
+  const session = cookies.find(
+    (cookie) => cookie.name === "__Host-nmt-session",
+  );
+  if (!session) throw new Error("Expected a signed-in fixture owner");
+  return { origin, session: session.value };
+}
 
 export async function openConsole(page: Page, origin: string) {
   await page.goto(origin);

@@ -39,9 +39,15 @@ test("tasks.trigger exposes the monthly reset only for an allowance rejection", 
     idempotencyKey,
     message: "Task submission rejected.",
   });
+  response = { message: "Your task queue is full. Try again later." };
+  await assert.rejects(submit(), {
+    status: 429,
+    idempotencyKey,
+    message: "Your task queue is full. Try again later.",
+  });
 });
 
-test("tasks.trigger refuses a development credential before sending anything to a production route", async (t) => {
+test("tasks.trigger refuses a development credential or non-origin URL before sending anything", async (t) => {
   let requests = 0;
   const server = createServer((request, response) => {
     requests++;
@@ -56,6 +62,9 @@ test("tasks.trigger refuses a development credential before sending anything to 
     delete env.NMT_JOBS_TOKEN;
     server.close();
   });
+  await assert.rejects(jobs.tasks.trigger("greet", null), jobs.TriggerError);
+  env.NMT_JOBS_TOKEN = "nmt_jobs_" + randomBytes(32).toString("base64url");
+  env.NMT_JOBS_URL += "/other?redirect";
   await assert.rejects(jobs.tasks.trigger("greet", null), jobs.TriggerError);
   assert.equal(requests, 0);
 });

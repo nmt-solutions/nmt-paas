@@ -98,6 +98,7 @@ import {
   retiredProjects,
 } from "../../services/project-retirement";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
+import { releaseErrors } from "../release-errors.mjs";
 import z from "zod";
 import type { TransferLimit } from "../../services/public-transfer";
 
@@ -135,7 +136,7 @@ function definitionError(
   if (error._tag === "ReviewChanged") {
     return new TRPCError({
       code: "CONFLICT",
-      message: "Review the current release details and try again.",
+      message: releaseErrors.review,
     });
   }
   if (error._tag === "DomainUnavailable") {
@@ -154,8 +155,7 @@ function definitionError(
   if (error._tag === "StartInProgress") {
     return new TRPCError({
       code: "CONFLICT",
-      message:
-        "A start is already pending. Check Hardware before making changes.",
+      message: releaseErrors.busy,
     });
   }
   if (error._tag === "CreationLimit") {
@@ -182,21 +182,19 @@ function definitionError(
   if (error._tag === "SizeUnavailable") {
     return new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        "This size is unavailable. Reopen Hardware to check your choices.",
+      message: releaseErrors.size,
     });
   }
   if (error._tag === "SourceUnavailable") {
     return new TRPCError({
       code: "FORBIDDEN",
-      message:
-        "Couldn’t verify the repository and branch. Check GitHub access and try again.",
+      message: releaseErrors.source,
     });
   }
   if (error._tag === "ProjectUnavailable") {
     return new TRPCError({
       code: "NOT_FOUND",
-      message: "This project is unavailable.",
+      message: releaseErrors.project,
     });
   }
   if (error._tag === "ServiceConflict") {
@@ -497,7 +495,7 @@ export const projectRouter = createTRPCRouter({
       if (!releasesEnabled) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "Release checks are still pending.",
+          message: releaseErrors.checks,
         });
       }
       return Effect.runPromise(

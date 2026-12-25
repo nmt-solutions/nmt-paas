@@ -1,5 +1,11 @@
 import { expect, type Page } from "@playwright/test";
-import { flagExternalChange, openConsole, test } from "./fixture";
+import { ownerTasks } from "@nmt/jobs/owner";
+import {
+  flagExternalChange,
+  openConsole,
+  ownerConnection,
+  test,
+} from "./fixture";
 import { seed } from "./capacity-fixture";
 
 test.use({
@@ -63,6 +69,7 @@ test("the owner follows one run across a broken connection, reload and review", 
     page.getByRole("button", { name, exact: true });
   const runs = dialog.getByRole("list", { name: "Recent runs" });
   await openConsole(page, origin);
+  const owner = ownerTasks(await ownerConnection(page, origin));
   await page.goto(origin + "/projects");
   await button("Source for Reports").click();
   await dialog.getByLabel("GitHub repository").selectOption("4567");
@@ -202,6 +209,14 @@ test("the owner follows one run across a broken connection, reload and review", 
   await db.exec('DROP TRIGGER "ageInspection" ON "TaskRuns"');
   await page.reload();
   await expect(detail).toContainText("Input and result expired");
+  // Late cancellation cannot replace a successful outcome or restore data.
+  expect(await owner.cancel(id)).toMatchObject({
+    id,
+    status: "succeeded",
+    state: "terminal",
+    expired: true,
+    canCancel: false,
+  });
   await page.goto(origin + "/projects");
   await button("Release Reports").click();
   await button("Run sync").click();
@@ -265,6 +280,8 @@ test("the owner follows one run across a broken connection, reload and review", 
 
   const revoked = page.url();
   await db.exec(`UPDATE "Projects" SET "userId"='user_other' WHERE id=501`);
+  await expect(owner.status(id)).rejects.toMatchObject({ status: 404 });
+  await expect(owner.cancel(nextId)).rejects.toMatchObject({ status: 404 });
   await expect(detail).toHaveCount(0, { timeout: 10000 });
   await expect(
     page.getByText("Run unavailable. Check your access."),
@@ -280,6 +297,7 @@ test("the owner follows one run across a broken connection, reload and review", 
   for (const session of host.sessions.values()) {
     if (session.user_id === "user_capacity") session.status = "revoked";
   }
+  await expect(owner.status(nextId)).rejects.toMatchObject({ status: 401 });
   await expect(detail).toHaveCount(0, { timeout: 10000 });
   await expect(
     page.getByText("Run unavailable. Check your access."),

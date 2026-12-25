@@ -1,7 +1,9 @@
 import { expect } from "@playwright/test";
+import { ownerTasks } from "@nmt/jobs/owner";
 import {
   flagExternalChange,
   openConsole,
+  ownerConnection,
   resumeVersion,
   test,
 } from "./fixture";
@@ -44,6 +46,7 @@ test("only the owner can cancel a task run", async ({
   const latest = runs.locator(":scope > li").first();
   const cancel = latest.getByRole("button", { name: "Cancel run" });
   await openConsole(page, origin);
+  const owner = ownerTasks(await ownerConnection(page, origin));
   await page.goto(origin + "/projects");
   await button("Source for Reports").click();
   await dialog.getByLabel("GitHub repository").selectOption("4567");
@@ -157,7 +160,11 @@ test("only the owner can cancel a task run", async ({
       const [id] = host.workload.vms.keys();
       expect(host.releases.assigned.size).toBe(2);
       await expect(cancel).toBeVisible();
-      await cancel.click();
+      const running = await latest.locator("code").innerText();
+      expect(await owner.cancel(running)).toMatchObject({
+        status: "cancelling",
+        canCancel: false,
+      });
       await expect(latest).toContainText("report · Cancelling");
       await expect(cancel).toHaveCount(0);
       await expect.poll(() => stopping).toBe(true);
@@ -170,6 +177,7 @@ test("only the owner can cancel a task run", async ({
       host.tunnel.unreachable.add(id!);
       stop();
       await expect(latest).toContainText("Recovery required");
+      expect((await owner.status(running)).status).toBe("recovery");
       await expect(latest).toContainText("Hardware held");
       expect(await usage()).toBe(baseline);
       expect(host.workload.vms.size).toBe(0);

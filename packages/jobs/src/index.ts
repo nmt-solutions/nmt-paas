@@ -1,13 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
-import {
-  allowanceMessage,
-  allowanceReset,
-  receipt,
-  trigger,
-} from "./contract.js";
+import { allowanceReset, receipt, taskRefusal, trigger } from "./contract.js";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export { task, type TaskContext } from "./task.js";
@@ -88,8 +82,7 @@ const submit = Effect.fnUntraced(function* (
   const url = URL.canParse(origin) ? new URL(origin) : null;
   if (
     !url ||
-    url.username ||
-    url.password ||
+    url.origin !== origin ||
     (url.protocol !== "https:" &&
       !(
         url.protocol === "http:" &&
@@ -117,28 +110,17 @@ const submit = Effect.fnUntraced(function* (
       }),
     catch: () => uncertain,
   });
-  if (response.status === 429) {
-    // Queue and storage limits also return 429. Only a verified reset
-    // should change the error or expose an account link to callers.
-    const reset = yield* Effect.tryPromise(() => response.json()).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(allowanceReset)),
-      Effect.option,
-    );
-    if (Option.isSome(reset)) {
-      return yield* new TriggerError({
-        ...reset.value,
-        message: allowanceMessage(reset.value.resetsAt),
-        idempotencyKey,
-        status: response.status,
-      });
-    }
-  }
   if (response.status !== 202) {
+    const body = yield* Effect.tryPromise(() => response.json()).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const refusal = taskRefusal(response.status, body);
     return yield* new TriggerError({
       message:
         response.status >= 500
           ? uncertain.message
           : "Task submission rejected.",
+      ...refusal,
       idempotencyKey,
       status: response.status,
     });

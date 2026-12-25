@@ -471,14 +471,40 @@ export function ReleaseSettings({
               ) : (
                 <code className="wrap-anywhere text-xs">{data.commit}</code>
               )}
+              <details className="min-w-0 text-xs text-muted-foreground">
+                <summary className="cursor-pointer">CLI and SDK</summary>
+                <div className="mt-2 grid gap-1 wrap-anywhere">
+                  <span>
+                    Project <code aria-label="Project ID">{projectId}</code>
+                  </span>
+                  <span>
+                    Service <code aria-label="Service ID">{service.id}</code>
+                  </span>
+                  {data.registration?.target && (
+                    <span>
+                      Production{" "}
+                      <code aria-label="Environment ID">
+                        {data.registration.target.environmentId}
+                      </code>
+                    </span>
+                  )}
+                </div>
+              </details>
             </div>
+            {data.enabled && !data.busy && data.commit && needsReview && (
+              <div className="grid gap-2">
+                {warnings?.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+              </div>
+            )}
             {!data.enabled ? (
               <p>Builds are unavailable while platform checks are pending.</p>
             ) : !data.hardware ? (
               <p>
                 {data.lifecycle?.observed === "stopped"
                   ? "Your data is retained. Choose a compatible size in Hardware or renew your plan."
-                  : "Save a size in Hardware first."}
+                  : "Choose an available size in Hardware."}
               </p>
             ) : (
               !data.exhausted &&
@@ -486,26 +512,21 @@ export function ReleaseSettings({
               data.commit && (
                 <>
                   {needsReview && (
-                    <div className="grid gap-2">
-                      {warnings?.map((warning) => (
-                        <p key={warning}>{warning}</p>
-                      ))}
-                      <label className="flex items-center gap-2 font-medium">
-                        <input
-                          type="checkbox"
-                          disabled={request.isPending}
-                          checked={reviewed === data.proposal.review}
-                          onChange={(event) =>
-                            setReviewed(
-                              event.target.checked ? data.proposal.review : "",
-                            )
-                          }
-                        />
-                        {data.proposal.decision === "force"
-                          ? "Force apply"
-                          : "I reviewed this change"}
-                      </label>
-                    </div>
+                    <label className="flex items-center gap-2 font-medium">
+                      <input
+                        type="checkbox"
+                        disabled={request.isPending}
+                        checked={reviewed === data.proposal.review}
+                        onChange={(event) =>
+                          setReviewed(
+                            event.target.checked ? data.proposal.review : "",
+                          )
+                        }
+                      />
+                      {data.proposal.decision === "force"
+                        ? "Force apply"
+                        : "I reviewed this change"}
+                    </label>
                   )}
                   <div className="flex flex-wrap gap-2">
                     <Button

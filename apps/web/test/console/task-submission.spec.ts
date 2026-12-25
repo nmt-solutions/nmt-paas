@@ -1,7 +1,8 @@
 import { expect } from "@playwright/test";
 import { tasks } from "@nmt/jobs";
+import { ownerTasks } from "@nmt/jobs/owner";
 import { env } from "node:process";
-import { openConsole, test } from "./fixture";
+import { openConsole, ownerConnection, test } from "./fixture";
 import { seed } from "./capacity-fixture";
 import { pushClient } from "./push-client";
 import { localJobs } from "./local-jobs";
@@ -144,6 +145,15 @@ test("an owner submits a task and can find the queued run after reload", async (
   await expect(runs).toContainText(runId);
   await expect(runs).toContainText("greet · Paused · Version 1");
   await expect(runs).toContainText("Compatibility review needed");
+  const owner = ownerTasks(await ownerConnection(page, origin));
+  expect(await owner.status(runId)).toMatchObject({
+    id: runId,
+    version: 1,
+    state: "queued",
+    retryHold: "compatibility",
+    heldByVersion: 2,
+    canCancel: true,
+  });
   await test.step("Account includes the paused run in the shared task queue", async () => {
     const account = await page.context().newPage();
     try {
@@ -242,6 +252,31 @@ test("an owner submits a task and can find the queued run after reload", async (
       const first = await trigger();
       expect((await trigger()).id).toBe(first.id);
       await expect(runs).toContainText(first.id);
+      // Even for its own submission a backend cannot read owner status or
+      // cancel the run. Send an exact Origin to reach the session check.
+      const endpoint = origin + "/api/jobs/runs";
+      const headers = {
+        Authorization: "Bearer " + env.NMT_JOBS_TOKEN,
+        Origin: origin,
+        Accept: "application/json",
+      };
+      const denied = await fetch(endpoint + "/" + first.id, {
+        headers,
+        redirect: "error",
+      });
+      expect(denied.status).toBe(401);
+      const cancel = await fetch(endpoint, {
+        method: "DELETE",
+        redirect: "error",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ runId: first.id }),
+      });
+      expect(cancel.status).toBe(401);
+      expect(await owner.status(first.id)).toMatchObject({
+        version: 2,
+        status: "queued",
+        canCancel: true,
+      });
       await db.exec(`UPDATE "MonthlyComputeGrants" SET "usedMilliCuMs"="includedMilliCuMs"
         WHERE "ownerId"='user_capacity'`);
       expect((await trigger()).id).toBe(first.id);

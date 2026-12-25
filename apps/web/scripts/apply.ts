@@ -1,11 +1,16 @@
-import { createTRPCClient, httpLink } from "@trpc/client";
+import { ownerConnection } from "@nmt/jobs/contract";
+import { createTRPCClient, httpLink, TRPCClientError } from "@trpc/client";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import superjson from "superjson";
 import type { AppRouter } from "../src/trpc/routers/_app";
+import { releaseErrors } from "../src/trpc/release-errors.mjs";
+import { readConsoleInput } from "./console-input.mjs";
 
 const uuid = Schema.String.check(Schema.isUUID());
+const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const commitId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/));
 const target = [
   Schema.NumberFromString.check(
     Schema.isInt(),
@@ -13,39 +18,77 @@ const target = [
   ),
   uuid,
   uuid,
-  Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
+  commitId,
 ] as const;
 const command = Schema.Union([
   Schema.Tuple(target),
   Schema.Tuple([
     ...target,
     Schema.Literals(["--acknowledge", "--force"]),
-    Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+    digest,
   ]),
 ]);
 
-// The authenticated launcher supplies the origin and its sealed session
-// together. Neither an argument nor a redirect may choose a new destination.
-const connection = Schema.fromJsonString(
-  Schema.Struct({
-    origin: Schema.String.check(
-      Schema.makeFilter((value) => {
-        if (!URL.canParse(value)) return false;
-        const url = new URL(value);
-        return (
-          value === url.origin &&
-          (url.protocol === "https:" ||
-            (url.protocol === "http:" && url.hostname === "localhost"))
-        );
+const connection = Schema.fromJsonString(ownerConnection);
+
+// The console status also includes history, logs and other actions. Decode
+// only the review and receipt fields meant for the command's JSON output.
+const reviewFields = {
+  decision: Schema.Literals(["apply", "acknowledge", "force"]),
+  review: digest,
+  warnings: Schema.Array(Schema.String),
+  buildOnly: Schema.Boolean,
+};
+const operation = Schema.Struct({
+  ...reviewFields,
+  requestId: uuid,
+  commit: commitId,
+  selection: digest,
+  state: Schema.Literals([
+    "queued",
+    "waiting",
+    "reserved",
+    "expired",
+    "released",
+    "rejected",
+    "recovery",
+  ]),
+  reason: Schema.NullOr(
+    Schema.Literals([
+      "account",
+      "host",
+      "allowance",
+      "size",
+      "source",
+      "storage",
+    ]),
+  ),
+  outcome: Schema.optional(Schema.String),
+});
+const releaseStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  status: Schema.String,
+  provenance: Schema.NullOr(Schema.Struct({ releaseId: uuid })),
+  commit: Schema.optional(commitId),
+  selection: digest,
+  branch: Schema.optional(Schema.String),
+  repository: Schema.optional(Schema.String),
+  requested: Schema.NullOr(operation),
+  proposal: Schema.Struct({
+    ...reviewFields,
+    job: Schema.Boolean,
+    held: Schema.Int,
+    apiChange: Schema.optional(
+      Schema.Struct({
+        serviceId: uuid,
+        name: Schema.String,
+        releaseId: uuid,
+        commit: commitId,
+        rollback: Schema.Boolean,
       }),
     ),
-    session: Schema.NonEmptyString.check(
-      Schema.isPattern(/^[\x21-\x7e]+$/),
-      Schema.isMaxLength(16384),
-      Schema.makeFilter((value) => !value.includes(";")),
-    ),
   }),
-);
+});
 
 class ApplyError extends Schema.TaggedError<ApplyError>()("ApplyError", {
   message: Schema.String,
@@ -56,14 +99,7 @@ const connect = Effect.fn("connect")(function* () {
     message: "A console session is required on standard input.",
   });
   const input = yield* Effect.tryPromise({
-    try: async () => {
-      let input = "";
-      for await (const chunk of process.stdin.setEncoding("utf8")) {
-        input += chunk;
-        if (input.length > 20000) throw unavailable;
-      }
-      return input;
-    },
+    try: () => readConsoleInput(),
     catch: () => unavailable,
   });
   const { origin, session } = yield* Schema.decodeUnknownEffect(connection, {
@@ -100,7 +136,10 @@ const apply = Effect.fn("apply")(function* (args: string[]) {
   const client = yield* connect();
   const input = { projectId, serviceId, requestId };
   const status = yield* Effect.tryPromise({
-    try: () => client.releaseStatus.query(input),
+    try: async () =>
+      Schema.decodeUnknownSync(releaseStatus)(
+        await client.releaseStatus.query(input),
+      ),
     catch: () =>
       new ApplyError({
         message: "Cannot read the release. Check your session and service.",
@@ -108,11 +147,14 @@ const apply = Effect.fn("apply")(function* (args: string[]) {
   });
   if (!status.enabled) {
     return yield* new ApplyError({
-      message: "Release checks are still pending.",
+      message: releaseErrors.checks,
     });
   }
   const original = status.requested;
-  if (commit !== (original?.commit ?? status.commit)) {
+  if (
+    (original && original.requestId !== requestId) ||
+    commit !== (original?.commit ?? status.commit)
+  ) {
     return yield* new ApplyError({
       message: "Check the selected commit and request ID.",
     });
@@ -143,22 +185,53 @@ const apply = Effect.fn("apply")(function* (args: string[]) {
       message: "Review the current warnings for this request.",
     });
   }
-  const result = yield* Effect.tryPromise({
+  const selection = original?.selection ?? status.selection;
+  const unconfirmed = () =>
+    new ApplyError({
+      message:
+        "Release unconfirmed. Check access and retry with the same request ID.",
+    });
+  const reply = yield* Effect.tryPromise({
     try: () =>
       client.requestRelease.mutate({
         ...input,
-        selection: original?.selection ?? status.selection,
+        selection,
         buildOnly: proposal.buildOnly,
         decision,
         review: proposal.review,
       }),
-    catch: () =>
-      new ApplyError({
-        message:
-          "Release unconfirmed. Check access and retry with the same request ID.",
-      }),
+    catch: (error) => {
+      if (
+        error instanceof TRPCClientError &&
+        Object.values(releaseErrors).includes(error.message)
+      ) {
+        return new ApplyError({ message: error.message });
+      }
+      return unconfirmed();
+    },
   });
-  yield* Console.log(JSON.stringify(result));
+  const result = yield* Schema.decodeUnknownEffect(operation)(reply).pipe(
+    Effect.mapError(unconfirmed),
+  );
+  if (
+    result.requestId !== requestId ||
+    result.commit !== commit ||
+    result.selection !== selection ||
+    result.decision !== decision ||
+    result.review !== proposal.review ||
+    result.buildOnly !== proposal.buildOnly
+  ) {
+    return yield* unconfirmed();
+  }
+  // The dialog describes the latest release. Never attribute its status to
+  // a historical replay or a reservation that advanced during this request.
+  const current =
+    status.provenance?.releaseId === requestId &&
+    original?.state === result.state &&
+    original.outcome === result.outcome;
+  yield* Console.log(
+    JSON.stringify({ ...result, status: current ? status.status : undefined }),
+  );
   return result.state === "rejected" || result.state === "expired" ? 1 : 0;
 });
 
