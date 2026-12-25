@@ -45,6 +45,11 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
         <div className="space-y-1">
           <h3 className="font-semibold">{name}</h3>
           <p role="status">{operation.isPending ? pending : status}</p>
+          {node.quarantined && !node.revoked && (
+            <p className="text-muted-foreground">
+              Verify the host, guests and disks before clearing quarantine.
+            </p>
+          )}
           {capacity && !operation.isPending && !unavailable && (
             <p className="text-muted-foreground">
               Preflight · {capacity.cpuMillicores / 1000} vCPU ·{" "}
@@ -71,7 +76,7 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
             )}
           </details>
         </div>
-        {!node.revoked && !node.retiring && (
+        {!node.revoked && !node.retiring && !node.quarantined && (
           <div className="flex flex-wrap gap-2">
             {!node.draining && (
               <Button

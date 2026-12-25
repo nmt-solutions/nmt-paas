@@ -11,6 +11,7 @@ export const getDeployment = async (deploymentId: number, userId: string) => {
   const deployment = await database.query.Deployments.findFirst({
     where: {
       id: deploymentId,
+      controlFenced: false,
       userId,
       createdBy: userId,
       resourceStatus: "active",
@@ -49,6 +50,7 @@ export const getRecordedDeploymentCleanup = async (
   const record = await database.query.Deployments.findFirst({
     where: {
       id: deploymentId,
+      controlFenced: false,
       userId,
       createdBy: userId,
       app: { createdBy: userId, project: { userId, createdBy: userId } },

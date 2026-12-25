@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { PGlite } from "@electric-sql/pglite";
+
 import type { providers } from "./providers";
 
 export async function seed(
-  db: PGlite,
+  db: {
+    query: (statement: string, values: unknown[]) => Promise<unknown>;
+    exec: (statement: string) => Promise<unknown>;
+  },
   host: Awaited<ReturnType<typeof providers>>,
   cpuMillicores = 3000,
 ) {

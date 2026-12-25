@@ -12,6 +12,8 @@ class HealthUnavailable extends Schema.TaggedError<HealthUnavailable>()(
 ) {}
 
 type Health = {
+  recoveryTime: Date | null;
+  payment: string | null;
   quota: boolean;
   notification: string | null;
   backup: string | null;
@@ -27,7 +29,11 @@ export const operationalHealth = Effect.fn("operationalHealth")(function* (
   const result = yield* Effect.tryPromise({
     try: () =>
       database.execute<Health>(sql`
-      select exists (
+      select (select "recoveredAt" from "ControlPlane") as "recoveryTime",
+      (select o."quoteId" from "PaymentOrders" o join "AccountQuotes" q using ("quoteId")
+        where q."ownerId"=${principalId} and o.state='review'
+        order by o."createdAt" limit 1) as payment,
+      exists (
         select 1 from "MonthlyComputeGrants"
         where "ownerId"=${principalId} and "monthStart"=(${utcMonth})::date and ${grantExhausted}
       ) as quota,

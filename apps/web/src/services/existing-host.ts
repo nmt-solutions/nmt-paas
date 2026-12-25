@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { controlPool } from "@repo/database/access-layer/control-plane";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -74,7 +74,7 @@ export class Provisioner extends Context.Service<Provisioner, Database>()(
       const pool = yield* Effect.acquireRelease(
         Effect.try({
           try: () =>
-            new Pool({
+            controlPool({
               connectionString,
               max: 1,
               connectionTimeoutMillis: 5000,

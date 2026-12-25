@@ -214,6 +214,17 @@ export async function postgresFixture(
   return {
     sourceId,
     bucket,
+    // The workload guest and disk outlive an isolated management restore.
+    async disconnectManagement() {
+      const exited = once(manager, "exit");
+      manager.disconnect();
+      await exited;
+    },
+    reconnectManagement(url: string) {
+      env.DEV_DATABASE_URL = url;
+      env.PROD_DATABASE_URL = url;
+      manager = startManager();
+    },
     hasVolume(volumeId: string) {
       const data = join(dir, "volumes", volumeId, "data");
       return attached.has(data) && existsSync(join(data, "PG_VERSION"));

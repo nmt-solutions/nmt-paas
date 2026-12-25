@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { sealData, unsealData } from "iron-session";
 import { cookies } from "next/headers";
 import settings from "@/config/session.json";
-import { identityRequest, workos } from "./console-session";
+import { cookiePassword, identityRequest, workos } from "./console-session";
 
 export const verificationCookie = "__Host-nmt-verification";
 export const verificationSeconds = settings.verificationSeconds;
@@ -71,11 +71,11 @@ export const verifyAdministrator = Effect.fn("verifyAdministrator")(function* (
   const expiresAt = DateTime.toEpochMillis(
     DateTime.add(now, { seconds: verificationSeconds }),
   );
-  return yield* identityRequest(() =>
+  return yield* identityRequest(async () =>
     sealData(
       { userId, sessionId: session.sessionId, expiresAt },
       {
-        password: process.env.WORKOS_COOKIE_PASSWORD!,
+        password: await cookiePassword("verification"),
         ttl: verificationSeconds,
       },
     ),
@@ -88,9 +88,9 @@ export const hasVerification = Effect.fn("hasVerification")(
       verificationCookie,
     );
     if (!cookie) return false;
-    const data = yield* identityRequest(() =>
+    const data = yield* identityRequest(async () =>
       unsealData(cookie.value, {
-        password: process.env.WORKOS_COOKIE_PASSWORD!,
+        password: await cookiePassword("verification"),
       }),
     );
     const now = yield* DateTime.now;

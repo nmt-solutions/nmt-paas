@@ -26,6 +26,7 @@ export async function getPublicationDeployment(
     .where(
       and(
         eq(Deployments.id, deploymentId),
+        eq(Deployments.controlFenced, false),
         activeDeploymentScope(administrator ? Deployments.userId : userId),
       ),
     );

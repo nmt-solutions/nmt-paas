@@ -152,8 +152,8 @@ export const beginCheckout = Effect.fn("beginCheckout")(function* (
   };
 });
 
-async function readIntent(ownerId: string, quoteId: string) {
-  const [intent] = await database
+async function readIntent(ownerId: string, quoteId: string, db = database) {
+  const [intent] = await db
     .select({ quote: quotes, order: orders })
     .from(orders)
     .innerJoin(quotes, eq(quotes.quoteId, orders.quoteId))
@@ -318,8 +318,9 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
   ownerId: string,
   quoteId: string,
   expectedPayment?: string,
+  db: typeof database = database,
 ) {
-  const intent = yield* store(() => readIntent(ownerId, quoteId));
+  const intent = yield* store(() => readIntent(ownerId, quoteId, db));
   const { order, quote } = intent;
   const provider = yield* orderProvider(order);
   let orderId = order.orderId;
@@ -339,7 +340,7 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
       // A missing receipt may still be propagating. Conflicting matches
       // or a receipt still missing at expiry require financial review.
       const [held] = yield* store(() =>
-        database
+        db
           .update(orders)
           .set({ state: "review", checkAt: null })
           .where(
@@ -376,7 +377,7 @@ export const checkPayment = Effect.fn("checkPayment")(function* (
   }
 
   return yield* store(() =>
-    database.transaction(async (tx) => {
+    db.transaction(async (tx) => {
       // Recheck the current owner grant and order after the HTTP round trip.
       // The account lock serializes grants for this owner. Serialize payment
       // identity across owners too, so a conflict is recorded for review

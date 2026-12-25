@@ -6,6 +6,7 @@ import { auditIdentity } from "@/services/security-audit";
 import {
   authenticate,
   cookieOptions,
+  cookiePassword,
   identityRequest,
   sessionCookie,
   sessionLifetime,
@@ -30,13 +31,13 @@ export async function GET(request: NextRequest) {
   const codeVerifier = name && request.cookies.get(name)?.value;
   const callback = Effect.gen(function* () {
     if (!code || !codeVerifier) return yield* new SignInFailed();
-    const { sealedSession } = yield* identityRequest(() =>
+    const { sealedSession } = yield* identityRequest(async () =>
       workos().userManagement.authenticateWithCode({
         code,
         codeVerifier,
         session: {
           sealSession: true,
-          cookiePassword: process.env.WORKOS_COOKIE_PASSWORD,
+          cookiePassword: await cookiePassword("session"),
         },
       }),
     );

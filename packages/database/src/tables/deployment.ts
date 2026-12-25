@@ -41,6 +41,8 @@ export const Deployments = pgTable(
     generation: integer().notNull().default(0),
     status: DeploymentStatus("status").notNull().default("queued"),
     // Start can succeed before confirmation and replacement cleanup finish.
+    // Numeric queue identities also authorize standalone cleanup and publication.
+    controlFenced: boolean().notNull().default(false),
     executionComplete: boolean().notNull().default(false),
     logNotice: text({ enum: ["storage", "rate", "execution"] }),
     logRetentionDays: integer(),
