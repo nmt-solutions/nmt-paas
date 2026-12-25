@@ -109,6 +109,7 @@ type ConsoleWorker = {
     | "jobs"
     | "jobReleases"
     | "taskSubmission"
+    | "placement"
     | "taskExecution"
     | "taskInspection"
     | "jobCompatibility"
@@ -143,11 +144,13 @@ export const test = base.extend<object, ConsoleWorker>({
     async ({ integrations: journey }, use) => {
       // Each journey needs an independent worker, owner and clock.
       const suite =
-        journey === "appPlan" || journey === "renewalGrace"
-          ? "resize"
-          : journey === "postgresPlan"
-            ? "postgresResize"
-            : journey;
+        journey === "placement"
+          ? "taskExecution"
+          : journey === "appPlan" || journey === "renewalGrace"
+            ? "resize"
+            : journey === "postgresPlan"
+              ? "postgresResize"
+              : journey;
       // Apply tests have their own owner, registry and node clock.
       const upgrade =
         suite === "postgresUpgrade" || suite === "postgresUpgradeRecovery";
@@ -370,6 +373,14 @@ export const test = base.extend<object, ConsoleWorker>({
               workload: "customer-hook-attempt",
             });
           }
+          if (journey === "placement") {
+            for (const profile of [...review.profiles]) {
+              const spare = structuredClone(profile);
+              spare.measurements.hostId = "4".repeat(64);
+              spare.measurements.bundleDigest = "6".repeat(64);
+              review.profiles.push(spare);
+            }
+          }
           await writeFile(
             join(dir, "src/config/hardware-evidence.json"),
             JSON.stringify(review),
@@ -454,6 +465,31 @@ export const test = base.extend<object, ConsoleWorker>({
         const address = host.server.address();
         if (!address || typeof address === "string")
           throw new Error("No provider port");
+        let connections: string | undefined;
+        if (journey === "placement") {
+          host.spareListener.listen(0, "127.0.0.1");
+          await once(host.spareListener, "listening");
+          cleanup.defer(async () => {
+            host.spareListener.closeAllConnections();
+            host.spareListener.close();
+            await once(host.spareListener, "close");
+          });
+          const peer = host.spareListener.address();
+          if (!peer || typeof peer === "string")
+            throw new Error("Missing spare listener");
+          connections = JSON.stringify([
+            {
+              baseUrl: "http://127.0.0.1:" + address.port,
+              signingKey,
+              publicKey: host.workload.publicKey,
+            },
+            {
+              baseUrl: "http://127.0.0.1:" + peer.port,
+              signingKey: host.spareSigningKey,
+              publicKey: host.spare.publicKey,
+            },
+          ]);
+        }
         if (integrations === "release") {
           host.releases.registry = !!registry;
           host.releases.url = "http://127.0.0.1:" + address.port + "/result";
@@ -567,6 +603,7 @@ export const test = base.extend<object, ConsoleWorker>({
               RELEASE_BROKER_URL: `http://127.0.0.1:${address.port}`,
               RELEASE_BROKER_SIGNING_KEY: host.releases.signingKey,
             }),
+            WORKLOAD_NODE_CONNECTIONS: connections,
             NODE_SIGNING_KEY:
               integrations === "kvm"
                 ? process.env.NODE_SIGNING_KEY

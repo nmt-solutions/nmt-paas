@@ -17,10 +17,7 @@ import * as Effect from "effect/Effect";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
-import {
-  signingKey,
-  fixtureChallenge,
-} from "../../../tests/node-credentials.mjs";
+import { signingKey } from "../../../tests/node-credentials.mjs";
 import { Client } from "pg";
 import { testNode } from "../../../tests/preflight-fixture";
 import { fixtureEvidence } from "../test/hardware-evidence";
@@ -286,6 +283,66 @@ test("one owner racing tasks in different projects shares one Free slot and a si
   assert.deepEqual(rows, [
     { includedMilliCuMs: "720000000000", usedMilliCuMs: "0" },
   ]);
+});
+
+test("one PostgreSQL writer cannot pool memory across two smaller hosts", async () => {
+  const first = await fixture();
+  const second = await fixture();
+  // Each host has only 3.5 GB available, of which the Free pool gets
+  // half. A single minimum writer needs 1 GB plus the sandbox floor.
+  await first.refresh({ memoryAvailableBytes: 3_500_000_000 });
+  await second.refresh({ memoryAvailableBytes: 3_500_000_000 });
+  first.evidence.profiles.push(...second.evidence.profiles);
+  const pg = await first.service(randomUUID(), "database");
+  assert.equal((await pg.start()).reason, "host");
+  await second.refresh({ memoryAvailableBytes: 6_000_000_000 });
+  await first.retry();
+  assert.equal((await pg.read())?.state, "reserved");
+});
+
+test("one owner keeps a single Free task slot across two eligible nodes", async () => {
+  const first = await fixture();
+  const second = await fixture();
+  first.evidence.profiles.push(...second.evidence.profiles);
+  const owner = randomUUID();
+  const a = await first.service(owner, "job");
+  const b = await first.service(owner, "job");
+  const results = await Promise.all([a.start(), b.start()]);
+  assert.deepEqual(results.map((item) => item.state).sort(), [
+    "reserved",
+    "waiting",
+  ]);
+  assert.equal(
+    results.find((item) => item.state === "waiting")?.reason,
+    "account",
+  );
+});
+
+test("three owners race for two private nodes without pooling their remaining capacity", async () => {
+  const first = await fixture();
+  const second = await fixture();
+  await first.refresh({ cpuMillicores: 3000 });
+  await second.refresh({ cpuMillicores: 3000 });
+  first.evidence.profiles.push(...second.evidence.profiles);
+
+  // The Free pool on each node has 1,000m. A sandbox needs 750m.
+  const apps = [
+    await first.service(randomUUID()),
+    await first.service(randomUUID()),
+    await first.service(randomUUID()),
+  ];
+  const results = await Promise.all(apps.map((app) => app.start()));
+  assert.deepEqual(results.map((result) => result.state).sort(), [
+    "reserved",
+    "reserved",
+    "waiting",
+  ]);
+  const waiting = apps[results.findIndex((item) => item.state === "waiting")]!;
+  assert.equal((await waiting.read())?.reason, "host");
+  const held = apps[results.findIndex((item) => item.state === "reserved")]!;
+  await held.cancel();
+  await first.retry();
+  assert.equal((await waiting.read())?.state, "reserved");
 });
 
 test("racing owners fit one measured sandbox including simultaneous image and system space, and replay once", async () => {
@@ -958,7 +1015,7 @@ async function leasedService(t: TestContext) {
     send: (command: ExecutionCommand): unknown => node.execute(command),
   };
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     const command = (await json(req)) as ExecutionCommand;
     const receipt = await transport.send(command);
     if (!receipt) return res.destroy();
@@ -984,6 +1041,30 @@ async function leasedService(t: TestContext) {
   await execute("start");
   return { ...context, app, transport, execute };
 }
+
+test("a changed node assignment cannot redirect an issued stop or release either hold", async (t) => {
+  const { app, execute, node, evidence, service, scope } =
+    await leasedService(t);
+  const spare = await fixture();
+  await spare.refresh({ cpuMillicores: 3000 });
+  evidence.profiles.push(...spare.evidence.profiles);
+  await db.query(
+    'UPDATE "ResourceStarts" SET "nodeId"=$1 WHERE "requestId"=$2',
+    [spare.scope.nodeId, app.input.requestId],
+  );
+  await assert.rejects(execute("stop"), { _tag: "ProjectUnavailable" });
+  assert.equal((await app.read())?.state, "recovery");
+  assert.equal(node.vms.size, 1);
+  const other = await service(randomUUID());
+  assert.equal((await other.start()).reason, "host");
+  await other.cancel();
+  await db.query(
+    'UPDATE "ResourceStarts" SET "nodeId"=$1 WHERE "requestId"=$2',
+    [scope.nodeId, app.input.requestId],
+  );
+  await execute("stop");
+  assert.equal(node.vms.size, 0);
+});
 
 test("database status offers inspection only after a pending start finishes or expires", async (t) => {
   const { service, run, transport, refresh } = await leasedService(t);
@@ -1359,6 +1440,24 @@ test("a racing renewal cannot spend another project's unissued hold or lose the 
     reservedMilliCuMs: 0,
     availableMilliCuMs: 127_250_000,
   });
+});
+
+test("a retained PostgreSQL disk waits for its own host even with a fresh spare", async (t) => {
+  const { owner, scope, admitted, pg, checkExecution, evidence, node } =
+    await runningDatabase(t);
+  const writer = node.vms.get(scope.executionId)!;
+  await admitted(checkExecution(owner, { ...scope, action: "stop" }));
+  const spare = await fixture();
+  evidence.profiles.push(...spare.evidence.profiles);
+  await db.query(
+    `UPDATE "WorkloadNodes" SET "startedAt"=now()-interval '3 minutes',
+     "finishedAt"=now()-interval '3 minutes' WHERE id=$1`,
+    [writer.nodeId],
+  );
+  const restart = { ...pg.input, requestId: randomUUID() };
+  const result = await admitted(requestStart(owner, restart));
+  assert.equal(result.reason, "host");
+  assert.equal(result.state, "waiting");
 });
 
 test("an owner can keep a quota-stopped database off without starting another writer", async (t) => {
@@ -3122,7 +3221,7 @@ test("a committed VM handoff excludes duplicate starts, stale cancellation and r
   const started = barrier();
   const unblock = barrier();
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     const command = (await json(
       req,
     )) as import("@repo/api-sdk/node-execution").ExecutionCommand;
@@ -3149,6 +3248,12 @@ test("a committed VM handoff excludes duplicate starts, stale cancellation and r
   });
   assert.equal((await app.start()).state, "reserved");
   await assert.rejects(execute("start", randomUUID()));
+  // A partial restore can roll back a node row while leaving a valid
+  // signature and a reservation from a later preflight.
+  await db.query('UPDATE "WorkloadNodes" SET revision=0 WHERE id=$1', [
+    scope.nodeId,
+  ]);
+  await assert.rejects(execute("start"), { _tag: "SizeUnavailable" });
   await refresh({ cpuMillicores: 2000 });
   await assert.rejects(execute("start"));
   await refresh({ cpuMillicores: 3000 });
@@ -3218,7 +3323,7 @@ test("a build, task and hook each get a fresh guest only with exact storage evid
     },
   );
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     const scope = (await json(
       req,
     )) as import("@repo/api-sdk/node-execution").ExecutionCommand;

@@ -78,6 +78,11 @@ address. Keep management files and signing credentials off the workload
 machine. Replace any old full workspace environment copies and rotate
 previously shared credentials separately. Never log grant headers.
 
+For preflight, execution and task delivery, configure each
+[private node connection](private-node-placement.md#management-connections)
+separately. These routes also require a signed peer challenge. Existing
+deployment operations still use the original management connection.
+
 Supply the management connection and signing key at runtime. The console
 build needs neither. The SDK validates both before contacting the listener,
 including before it requests a challenge.

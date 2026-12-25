@@ -40,8 +40,10 @@ cleanup fields in the existing release JSON. No SQL migration is needed.
 The [publisher](image-publication.md) reserves a digest and measured bytes
 under the project and account locks before uploading. A second publication
 of the same digest cannot race a pending removal. The private execution
-bridge calls `imageBroker` with an issued start command and a repository-scoped
-pull credential supplier. The broker checks the pending execution, lease,
+bridge calls `imageBroker` with an issued start command, the authenticated
+node's public key and a repository-scoped pull credential supplier. Derive the key
+from the authenticated tunnel and keep it separate from the request body.
+The broker checks the assigned node, pending execution, lease,
 release and signed build before reading, verifies the manifest and each blob
 by digest, then checks the execution again before returning content. Keep both
 signing keys and all registry credentials out of workers, nodes and guests.

@@ -1,12 +1,11 @@
 import "server-only";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type {
   PhysicalReservation,
   ResourceStarts,
   NodeOccupancy,
 } from "@repo/database/schema";
-import { decodeEvidence } from "./hardware-profiles";
+import { approvedReports, reviewedProfiles } from "./hardware-profiles";
 import { catalog, planTerms } from "./platform-catalog";
 
 type Start = typeof ResourceStarts.$inferSelect;
@@ -143,24 +142,52 @@ export function accountFits(held: Start[], request: Start) {
   );
 }
 
-export function startDemand(request: Start, evidence: unknown) {
+export function startDemands(request: Start, evidence: unknown) {
+  const profiles = reviewedProfiles(evidence);
+  const { hardware, workload } = request;
+  const platformWork = workload === "build" || workload === "maintenance";
+  const reports = approvedReports(
+    profiles,
+    workload,
+    hardware.profileId,
+    platformWork ? undefined : hardware.storageBytes,
+  );
+  const demands = [];
+  for (const report of reports) {
+    if (
+      !report.measurements ||
+      report.cpuMillicores !== hardware.cpuMillicores ||
+      report.memoryBytes !== hardware.memoryBytes ||
+      report.storageBytes !== hardware.storageBytes
+    )
+      continue;
+    demands.push(
+      physicalDemand(
+        request,
+        profiles,
+        report.measurements,
+        report.passed.includes("P07"),
+      ),
+    );
+  }
+  return demands;
+}
+
+type Profiles = ReturnType<typeof reviewedProfiles>;
+
+function physicalDemand(
+  request: Start,
+  profiles: Profiles,
+  measurements: NonNullable<Profiles[number]["measurements"]>,
+  storageVerified: boolean,
+) {
   const terms = planTerms(request.plan);
   const { hardware, workload } = request;
-  const profiles = Option.getOrUndefined(decodeEvidence(evidence))?.profiles;
-  const report = profiles?.find(
-    (item) =>
-      item.workload === workload &&
-      item.profileId === hardware.profileId &&
-      item.storageBytes === hardware.storageBytes,
-  );
-  const measurements = report?.measurements;
-  if (!measurements) return null;
-
   const { p99 } = measurements;
   // Platform work is shared. A light profile must not lower the safety
   // reserve measured for the same node during a heavier workload mix.
   const platform = { cpuMillicores: 0, memoryBytes: 0, diskBytes: 0 };
-  for (const profile of profiles ?? []) {
+  for (const profile of profiles) {
     const sample = profile.measurements;
     if (
       sample?.hostId !== measurements.hostId ||
@@ -214,7 +241,7 @@ export function startDemand(request: Start, evidence: unknown) {
   };
 
   return {
-    storageVerified: report.passed.includes("P07"),
+    storageVerified,
     hostId: measurements.hostId,
     bundleDigest: measurements.bundleDigest,
     platform,

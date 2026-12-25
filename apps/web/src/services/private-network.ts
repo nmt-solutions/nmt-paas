@@ -1,13 +1,23 @@
 import { once } from "node:events";
 import type { Socket } from "node:net";
+import { TLSSocket } from "node:tls";
 import type { Pool } from "pg";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { catalog } from "./plan-terms";
 
 // An attachment is provisioned outside the guest. Each ingress belongs to one
 // source. The only outbound capability is a handle for one service port.
 // Never derive either identity or the handle from the incoming stream.
+type Peer = {
+  readonly nodeId: string;
+  readonly executionId: string;
+  readonly generation: number;
+  readonly bootId: string;
+};
+
 type Attachment = {
+  readonly peer?: Peer;
   readonly ownerId: string;
   readonly projectId: number;
   readonly environmentId: string;
@@ -47,6 +57,44 @@ function route(target: PrivateTarget, destination: Destination) {
   }
 }
 
+// Placement is supplied by trusted infrastructure, never by the packet.
+// Match the enrolled node and the live generation on every policy read.
+// A listening standby or an earlier boot cannot take over a service slot.
+function placedService(role: "source" | "target") {
+  const member = role === "source" ? "s" : "t";
+  const peer = role === "source" ? "$7::jsonb" : "$8::jsonb";
+  return `EXISTS (
+    SELECT 1 FROM "ResourceStarts" r
+    JOIN "WorkloadNodes" n ON n.id = r."nodeId"
+    WHERE r."ownerId" = b."ownerId" AND r."projectId" = b."projectId"
+      AND r."environmentId" = b."environmentId" AND r."serviceId" = ${member}.id
+      AND r.state = 'recovery' AND n."enrolledAt" IS NOT NULL AND n."revokedAt" IS NULL
+      AND n.revision >= r."nodeRevision"
+      AND n.id::text = ${peer}->>'nodeId'
+      AND r.execution->>'issuedNodeId' = n.id::text
+      AND r.execution->>'executionId' = ${peer}->>'executionId'
+      AND r.execution->>'generation' = ${peer}->>'generation'
+      AND r.execution->>'bootId' = ${peer}->>'bootId'
+      AND r.execution->>'state' = 'running' AND r.execution->>'stage' = 'ready'
+      AND r.execution->>'stopRequested' IS DISTINCT FROM 'true'
+      AND r.execution->>'pending' = 'false'
+      AND r.execution->>'heartbeatAt' IS NOT NULL
+      AND r.execution->>'expiresAt' IS NOT NULL AND r.execution->>'leaseExpiresAt' IS NOT NULL
+      AND least((r.execution->>'expiresAt')::bigint, (r.execution->>'leaseExpiresAt')::bigint,
+          (r.execution->>'heartbeatAt')::bigint + ${catalog.executionDefaults.leaseRenewalSeconds * 1000}) > extract(epoch FROM clock_timestamp())*1000
+      AND (
+        (r.workload = ${member}.kind::text AND r.workload IN ('frontend','backend')
+          AND r.execution->>'production' IN ('serving','verifying')
+          AND r.release->>'image' IS NOT NULL
+          ${role === "target" ? "AND r.release->>'port' = b.port::text" : ""})
+        OR (${member}.kind = 'job' AND r.workload IN ('task-attempt','customer-hook-attempt')
+          AND r.execution->>'taskGrant' IS NOT NULL AND r.execution->>'taskOutcome' IS NULL)
+        OR (${member}.kind = 'database' AND r.workload = 'database'
+          AND r.execution->>'postgresReady' = 'true')
+      )
+  )`;
+}
+
 // Recheck both definitions and their common, current parent on every lease.
 // The same predicate fences observations from a previous grant.
 const authority = `
@@ -60,10 +108,13 @@ const authority = `
       AND p."productionEnvironmentId" = b."environmentId" AND p."resourceStatus" = 'active'
       AND s.retirement IS NULL AND t.retirement IS NULL
       AND s.id = b."sourceId" AND s.kind IN ('frontend','backend','job')
-      AND NOT EXISTS (
-        SELECT 1 FROM "ResourceStarts" r
-        WHERE r."serviceId" IN (b."sourceId", b."targetId")
-          AND r.state='recovery' AND r.workload NOT IN ('build','maintenance')
+      AND (
+        ($7::jsonb IS NULL AND $8::jsonb IS NULL AND NOT EXISTS (
+          SELECT 1 FROM "ResourceStarts" r
+          WHERE r."serviceId" IN (b."sourceId", b."targetId")
+            AND r."nodeId" IS NOT NULL AND r.workload NOT IN ('build','maintenance')
+        ))
+        OR (${placedService("source")} AND ${placedService("target")})
       )
       AND t.id = b."targetId" AND (
         (t.kind = 'backend' AND b.port = 8080) OR
@@ -77,7 +128,7 @@ async function recordObservation(
   pool: Pool,
   admission: Admission,
   signal: AbortSignal,
-  values: readonly (string | number | boolean)[],
+  values: readonly (string | number | boolean | null)[],
 ) {
   const client = await pool.connect();
   let committed = false;
@@ -87,8 +138,8 @@ async function recordObservation(
     signal.throwIfAborted();
     const result = await client.query<{ version: number }>(
       `UPDATE "ServiceBindings" b
-       SET "verifiedAt" = CASE WHEN $8 THEN statement_timestamp() ELSE NULL END
-       WHERE ${authority} AND b.version = $7 RETURNING b.version`,
+       SET "verifiedAt" = CASE WHEN $10 THEN statement_timestamp() ELSE NULL END
+       WHERE ${authority} AND b.version = $9 RETURNING b.version`,
       [...values],
     );
     signal.throwIfAborted();
@@ -117,6 +168,8 @@ function policy(
     source.serviceId,
     target.serviceId,
     target.port,
+    source.peer ? JSON.stringify(source.peer) : null,
+    target.peer ? JSON.stringify(target.peer) : null,
   ];
 
   return Effect.fnUntraced(function* (
@@ -152,6 +205,24 @@ function policy(
   });
 }
 
+// The private CA issues a separate certificate to the trusted attachment
+// of each execution. Check the exact SAN even on an already trusted tunnel.
+function authenticated(socket: Socket, peer: Peer) {
+  if (
+    !(socket instanceof TLSSocket) ||
+    !socket.authorized ||
+    socket.getProtocol() !== "TLSv1.3"
+  )
+    return false;
+  const name = peer.executionId + "." + peer.nodeId + ".nmt.internal";
+  return (
+    socket.getPeerX509Certificate()?.checkHost(name, {
+      subject: "never",
+      wildcards: false,
+    }) === name
+  );
+}
+
 const connect = Effect.fnUntraced(function* (
   target: PrivateTarget,
   family: 4 | 6,
@@ -165,10 +236,12 @@ const connect = Effect.fnUntraced(function* (
   );
   socket.on("error", () => socket.destroy());
   yield* Effect.tryPromise({
-    try: (signal) => once(socket, "connect", { signal }),
+    try: (signal) =>
+      once(socket, target.peer ? "secureConnect" : "connect", { signal }),
     catch: () => new AccessDenied(),
   });
   if (
+    (target.peer && !authenticated(socket, target.peer)) ||
     socket.remoteFamily !== `IPv${family}` ||
     socket.remoteAddress?.startsWith("::ffff:")
   ) {
@@ -231,6 +304,8 @@ export function privateNetwork(
       matches.length !== 1 ||
       !target ||
       !family ||
+      Boolean(source.peer) !== Boolean(target.peer) ||
+      (source.peer && !authenticated(client, source.peer)) ||
       client.remoteFamily !== `IPv${family}` ||
       client.remoteAddress?.startsWith("::ffff:") ||
       source.signal.aborted ||

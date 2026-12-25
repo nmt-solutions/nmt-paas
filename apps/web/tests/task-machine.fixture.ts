@@ -5,10 +5,7 @@ import { createServer } from "node:http";
 import type { TestContext } from "node:test";
 import { json } from "node:stream/consumers";
 import type { ExecutionCommand } from "@repo/api-sdk/node-execution";
-import {
-  signingKey,
-  fixtureChallenge,
-} from "../../../tests/node-credentials.mjs";
+import { signingKey } from "../../../tests/node-credentials.mjs";
 import { testNode } from "../../../tests/preflight-fixture";
 import evidence from "../src/config/hardware-evidence.json";
 import { fixtureEvidence } from "../test/hardware-evidence";
@@ -62,7 +59,7 @@ export async function machine(t: TestContext) {
     ],
   );
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     if (req.url?.endsWith("/node/tasks")) {
       const { assignment } = (await json(req)) as { assignment?: string };
       if (assignment)

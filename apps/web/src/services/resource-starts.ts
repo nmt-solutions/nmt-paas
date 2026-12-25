@@ -10,6 +10,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  or,
   sql,
   type SQLWrapper,
 } from "@repo/database/drizzle-orm";
@@ -38,7 +39,7 @@ import {
   accountFits,
   nodeFits,
   resizeAllocation,
-  startDemand,
+  startDemands,
 } from "./capacity-policy";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { capacity, fresh, inspectNode } from "./node-enrollment";
@@ -117,6 +118,8 @@ export const checkStatus = {
   unavailable: sql<boolean>`${starts.state} = 'recovery' and not exists (
     select 1 from ${nodes}
     where ${nodes.id} = ${starts.nodeId}
+      and ${nodes.revision} >= ${starts.nodeRevision}
+      and coalesce(${starts.execution}->>'issuedNodeId', ${starts.nodeId}::text) = ${nodes.id}::text
       and ${nodes.enrolledAt} is not null and ${nodes.revokedAt} is null
   )`,
 };
@@ -321,41 +324,66 @@ export async function assessCapacity(
   restore?: "fence" | "target",
 ) {
   const { workload } = request;
-  const demand = startDemand(
+  const demands = startDemands(
     resize ? { ...request, hardware: resize } : request,
     evidence,
   );
-  if (!demand) {
-    return "size" as const;
-  }
-  const { hostId, bundleDigest, platform } = demand;
-  const allocation =
-    resize && request.allocation
-      ? resizeAllocation(request.allocation, demand.allocation)
-      : demand.allocation;
+  if (!demands.length) return "size" as const;
 
-  if (restore === "fence" && request.allocation) {
-    // Compute never overlaps. Both complete disks must fit until the old
-    // attachment is fenced, including each disk's protected reserve.
-    allocation.dataBytes += request.allocation.dataBytes;
-    allocation.filesystemBytes += request.allocation.filesystemBytes;
-    allocation.protectedBytes += request.allocation.protectedBytes;
+  // A committed assignment is never transferred, even if another host
+  // can run the same size. Lock in stable order across management replicas.
+  let pinned = request.nodeId ?? request.release?.resume?.nodeId;
+  if (request.release?.resume && pinned !== request.release.resume.nodeId)
+    return "host" as const;
+  if (workload === "database" || workload === "maintenance") {
+    // Match the writer used by the detach check. A failed restore still
+    // owns its original device and the incomplete target on this host.
+    const [writer] = await tx
+      .select({
+        nodeId: starts.nodeId,
+        issuedNodeId: sql<string | null>`${starts.execution}->>'issuedNodeId'`,
+        ownerId: starts.ownerId,
+        projectId: starts.projectId,
+        environmentId: starts.environmentId,
+      })
+      .from(starts)
+      .where(
+        and(
+          eq(starts.serviceId, request.serviceId),
+          eq(starts.workload, "database"),
+          isNotNull(starts.execution),
+        ),
+      )
+      .orderBy(desc(sql`(${starts.execution}->>'generation')::bigint`))
+      .limit(1);
+    if (writer) {
+      if (
+        !writer.nodeId ||
+        (writer.issuedNodeId && writer.issuedNodeId !== writer.nodeId) ||
+        writer.ownerId !== request.ownerId ||
+        writer.projectId !== request.projectId ||
+        writer.environmentId !== request.environmentId ||
+        (pinned && pinned !== writer.nodeId)
+      )
+        return "host" as const;
+      pinned = writer.nodeId;
+    }
   }
-
-  const [node] = await tx
+  const candidates = await tx
     .select()
     .from(nodes)
     .where(
       and(
-        eq(nodes.hostId, hostId),
-        request.release?.resume
-          ? eq(nodes.id, request.release.resume.nodeId)
-          : undefined,
-        eq(nodes.bundleDigest, bundleDigest),
+        inArray(
+          nodes.hostId,
+          demands.map((demand) => demand.hostId),
+        ),
+        pinned ? eq(nodes.id, pinned) : undefined,
         isNull(nodes.revokedAt),
         isNotNull(nodes.enrolledAt),
       ),
     )
+    .orderBy(nodes.id)
     .for("update");
   const [clock] = await tx
     .select({ month: utcMonth })
@@ -422,12 +450,87 @@ export async function assessCapacity(
       if (!disk) return "storage" as const;
     }
   }
-  if (!node) return "host" as const;
-  const verified = Effect.runSync(inspectNode(node));
-  if (!verified.evidence) return "host" as const;
+  let placement;
+  for (const node of candidates) {
+    const demand = demands.find(
+      (item) =>
+        item.hostId === node.hostId && item.bundleDigest === node.bundleDigest,
+    );
+    if (!demand || (request.release && !demand.storageVerified)) continue;
+    // Newer probes may renew an existing placement. Older probes cannot
+    // authorize work reserved against a more recent view of this host.
+    if (request.nodeRevision !== null && node.revision < request.nodeRevision)
+      continue;
+    const allocation = await fitOnNode(
+      tx,
+      request,
+      node,
+      demand,
+      resize,
+      restore,
+    );
+    if (!allocation) continue;
+    placement = { node, demand, allocation };
+    break;
+  }
+  if (!placement) return "host" as const;
+  const { node, demand, allocation } = placement;
 
-  const available = capacity(verified.evidence, platform);
-  if (!available) return "host" as const;
+  let remaining = 0;
+  if (workload !== "maintenance") {
+    const reserved = await reservedCompute(
+      tx,
+      request.ownerId,
+      heldByOwner,
+      clock.month,
+    );
+    remaining = grant.remaining - reserved;
+  }
+
+  return {
+    node,
+    allocation,
+    month: clock.month,
+    // A node or inventory check may finish after the last eligible instant.
+    // Recheck the UTC cutoff in the statement granting authority.
+    periodGuard: and(
+      eq(utcMonth, clock.month),
+      grant.renewalState === "provisional"
+        ? withinGrace(clock.month)
+        : undefined,
+    ),
+    requiredAllocation: demand.allocation,
+    storageVerified: demand.storageVerified,
+    remaining,
+  };
+}
+
+async function fitOnNode(
+  tx: Transaction,
+  request: Start,
+  node: typeof nodes.$inferSelect,
+  demand: ReturnType<typeof startDemands>[number],
+  resize?: ServiceHardware,
+  restore?: "fence" | "target",
+) {
+  const allocation =
+    resize && request.allocation
+      ? resizeAllocation(request.allocation, demand.allocation)
+      : demand.allocation;
+
+  if (restore === "fence" && request.allocation) {
+    // Compute never overlaps. Both complete disks must fit until the old
+    // attachment is fenced, including each disk's protected reserve.
+    allocation.dataBytes += request.allocation.dataBytes;
+    allocation.filesystemBytes += request.allocation.filesystemBytes;
+    allocation.protectedBytes += request.allocation.protectedBytes;
+  }
+
+  const verified = Effect.runSync(inspectNode(node));
+  if (!verified.evidence) return;
+
+  const available = capacity(verified.evidence, demand.platform);
+  if (!available) return;
 
   // Read in a new statement after the node lock. A competing owner's
   // transaction might have committed while this request was waiting.
@@ -444,7 +547,12 @@ export async function assessCapacity(
     .from(starts)
     .where(
       and(
-        eq(starts.nodeId, node.id),
+        // A partial restore may disagree with the original grant. Keep
+        // both hosts occupied until the assignment is reconciled.
+        or(
+          eq(starts.nodeId, node.id),
+          sql`${starts.execution}->>'issuedNodeId' = ${node.id}`,
+        ),
         sql`(${starts.ownerId},${starts.requestId}) <> (${request.ownerId},${request.requestId}::uuid)`,
         inArray(starts.state, ["reserved", "recovery"]),
       ),
@@ -499,7 +607,7 @@ export async function assessCapacity(
         : volume.current)
     )
       continue;
-    if (!volume.allocation) return "host" as const;
+    if (!volume.allocation) return;
     heldOnNode.push({
       plan: volume.plan,
       workload: volume.workload,
@@ -513,35 +621,15 @@ export async function assessCapacity(
       },
     });
   }
-  if (!nodeFits(available, request, allocation, heldOnNode, inventory))
-    return "host" as const;
+  if (!nodeFits(available, request, allocation, heldOnNode, inventory)) return;
 
-  let remaining = 0;
-  if (workload !== "maintenance") {
-    const reserved = await reservedCompute(
-      tx,
-      request.ownerId,
-      heldByOwner,
-      clock.month,
-    );
-    remaining = grant.remaining - reserved;
-  }
-
-  return {
-    node,
-    allocation,
-    month: clock.month,
-    // A node or inventory check may finish after the last eligible instant.
-    // Recheck the UTC cutoff in the statement granting authority.
-    periodGuard: and(
-      eq(utcMonth, clock.month),
-      grant.renewalState === "provisional"
-        ? withinGrace(clock.month)
-        : undefined,
-    ),
-    storageVerified: demand.storageVerified,
-    remaining,
-  };
+  // Use a fresh statement after waiting for all locks. The granting
+  // statement also checks the deadline in case it expires during admission.
+  const [current] = await tx
+    .select({ id: nodes.id })
+    .from(nodes)
+    .where(and(eq(nodes.id, node.id), fresh));
+  if (current) return allocation;
 }
 
 export async function reserve(

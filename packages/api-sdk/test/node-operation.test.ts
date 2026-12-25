@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -113,7 +114,7 @@ test("preflight accepts only a fresh receipt signed by the pinned host for that 
   };
   let reply: object = node.sign(scope);
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     assert.equal(req.url, "/api/v1/node/preflight");
     assert.ok(req.headers.authorization?.startsWith("NMT "));
     assert.deepEqual(await json(req), scope);
@@ -187,9 +188,100 @@ function taskCommand() {
   };
 }
 
+test("a task assignment can reach only its independently authenticated private node", async (t) => {
+  const previous = process.env;
+  process.env = { ...previous };
+  t.after(() => {
+    process.env = previous;
+  });
+  const received: string[] = [];
+  async function listener(name: string) {
+    const manager = generateKeyPairSync("ed25519");
+    const node = testNode();
+    const server = createServer(async (req, res) => {
+      if (node.challenge(req, res)) return;
+      received.push(name);
+      const [nonce, signature] = req.headers.authorization!.slice(4).split(".");
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part);
+      const prefix = "nmt-v1\n" + nonce + "\nPOST\n" + req.url + "\n";
+      const valid = verify(
+        null,
+        Buffer.concat([Buffer.from(prefix), ...parts]),
+        manager.publicKey,
+        Buffer.from(signature!, "base64url"),
+      );
+      res.writeHead(valid ? 204 : 403).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    return {
+      baseUrl: "http://127.0.0.1:" + address.port + "/api/v1",
+      publicKey: node.publicKey,
+      signingKey: manager.privateKey
+        .export({ type: "pkcs8", format: "der" })
+        .toString("base64"),
+    };
+  }
+  const first = await listener("first");
+  const second = await listener("second");
+  const { taskExchange } = await import("../src/node-execution");
+  const command = {
+    ...taskCommand(),
+    release: {
+      id: crypto.randomUUID(),
+      repoId: 123,
+      commit: "a".repeat(40),
+      sourceDigest: "4".repeat(64),
+      archiveLimit: 20000000000,
+      unpackedLimit: 40000000000,
+      image: "sha256:" + "5".repeat(64),
+    },
+  };
+  const send = () =>
+    Effect.runPromise(
+      taskExchange(
+        {
+          command,
+          bootId: crypto.randomUUID(),
+          credentialId: "7".repeat(64),
+          publicKey: second.publicKey,
+        },
+        { payload: "synthetic" },
+      ),
+    );
+  Object.assign(process.env, {
+    NODE_SIGNING_KEY: first.signingKey,
+    API_BASE_URL: first.baseUrl,
+    WORKLOAD_NODE_CONNECTIONS: JSON.stringify([first, second]),
+  });
+  await send();
+  assert.deepEqual(received, ["second"]);
+  for (const invalid of [
+    [first],
+    [second, second],
+    [first, { ...second, signingKey: first.signingKey }],
+    [{ ...second, baseUrl: second.baseUrl.replace("127.0.0.1", "127.1") }],
+    [{ ...second, baseUrl: first.baseUrl }],
+  ]) {
+    Object.assign(process.env, {
+      WORKLOAD_NODE_CONNECTIONS: JSON.stringify(invalid),
+    });
+    await assert.rejects(send());
+  }
+  assert.deepEqual(received, ["second"]);
+});
+
 test("the private task channel carries a full Pro input together with a full checkpoint", async (t) => {
+  const node = testNode();
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     assert.equal(req.url, "/api/v1/node/tasks");
     assert.ok(req.headers.authorization?.startsWith("NMT "));
     const { assignment } = (await json(req)) as { assignment: string };
@@ -225,7 +317,12 @@ test("the private task channel carries a full Pro input together with a full che
   };
   await Effect.runPromise(
     taskExchange(
-      { command, bootId: crypto.randomUUID(), credentialId: "7".repeat(64) },
+      {
+        command,
+        bootId: crypto.randomUUID(),
+        credentialId: "7".repeat(64),
+        publicKey: node.publicKey,
+      },
       { payload: "p".repeat(3999998), checkpoint: "c".repeat(999998) },
     ),
   );
@@ -237,7 +334,7 @@ test("execution receipts require the right node, scope, independent identities a
   const command = taskCommand();
   let reply = rogue.execute(command);
   const server = createServer(async (req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (approved.challenge(req, res)) return;
     assert.equal(req.url, "/api/v1/node/executions");
     assert.ok(req.headers.authorization?.startsWith("NMT "));
     await json(req);

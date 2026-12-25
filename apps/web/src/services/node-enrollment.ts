@@ -10,7 +10,10 @@ import {
   or,
   sql,
 } from "@repo/database/drizzle-orm";
-import { WorkloadNodes as nodes } from "@repo/database/schema";
+import {
+  WorkloadNodes as nodes,
+  ResourceStarts as starts,
+} from "@repo/database/schema";
 import {
   requestPreflight,
   verifyPreflight,
@@ -146,15 +149,22 @@ export const inspectNode = Effect.fnUntraced(function* (
 });
 
 export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
+  // Count unissued and uncertain holds alike. Never disclose a customer,
+  // project or execution identity through the operator's inventory.
+  const reservations = sql<number>`(
+    select count(*) from ${starts}
+    where (${starts.nodeId} = ${nodes.id} or ${starts.execution}->>'issuedNodeId' = ${nodes.id}::text)
+      and ${starts.state} in ('reserved', 'recovery')
+  )`.mapWith(Number);
   const items = yield* persist(() =>
     database
-      .select({ node: nodes, checking: pending, current: fresh })
+      .select({ node: nodes, checking: pending, current: fresh, reservations })
       .from(nodes)
       .where(eq(nodes.ownerId, ownerId))
       .orderBy(nodes.name, nodes.id),
   );
   const result = [];
-  for (const { node, checking, current } of items) {
+  for (const { node, checking, current, reservations } of items) {
     const { id, name, revision, challenge, action } = node;
     const item = {
       id,
@@ -164,6 +174,7 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       revoked: !!node.revokedAt,
       checking: !!checking,
       checkedAt: node.finishedAt,
+      reservations,
     };
     if (node.revokedAt) {
       result.push({ ...item, status: "Revoked", capacity: null });

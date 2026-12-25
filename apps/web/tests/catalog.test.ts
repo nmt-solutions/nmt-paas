@@ -44,7 +44,8 @@ test("PostgreSQL offers only measured fixed sizes and uninterrupted autoscaling 
     cpuMillicores: 1000 * cu,
     memoryBytes: 4_000_000_000 * cu,
   }));
-  const choices = (plan: string) => postgresSizes(plan, current!, evidence);
+  const choices = (plan: string) =>
+    postgresSizes(plan, current!, evidence, base.measurements);
   const fixed = (plan: string) => choices(plan).map((size) => size.cu);
   const maxima = (min: number) =>
     choices("Pro").find((size) => size.cu === min)?.maxima;
@@ -75,6 +76,32 @@ test("PostgreSQL offers only measured fixed sizes and uninterrupted autoscaling 
   assert.deepEqual(maxima(8), [9, 10]);
   assert.deepEqual(maxima(14), [15]);
   assert.deepEqual(fixed("Free"), [0.25, 0.5, 1]);
+});
+
+test("PostgreSQL sizes follow the writer's host and bundle regardless of report order", () => {
+  const evidence = fixtureEvidence();
+  const base = evidence.profiles.find((item) => item.profileId === "pg-0.25")!;
+  const [current] = hardwareChoices(planTerms("Free"), "database", evidence);
+  const second = structuredClone(base);
+  second.measurements.hostId = "2".repeat(64);
+  evidence.profiles.push(second, {
+    ...second,
+    profileId: "pg-0.5",
+    cpuMillicores: 500,
+    memoryBytes: 2_000_000_000,
+  });
+  const sizes = (host: typeof base.measurements) =>
+    postgresSizes("Free", current!, evidence, host).map((item) => item.cu);
+  assert.deepEqual(sizes(second.measurements), [0.25, 0.5]);
+  evidence.profiles.reverse();
+  assert.deepEqual(sizes(base.measurements), [0.25]);
+  assert.deepEqual(
+    sizes({ ...base.measurements, bundleDigest: "4".repeat(64) }),
+    [],
+  );
+  evidence.profiles.push(second);
+  assert.deepEqual(sizes(second.measurements), []);
+  assert.deepEqual(sizes(base.measurements), [0.25]);
 });
 
 test("database idle time follows the current plan and fixed size", () => {

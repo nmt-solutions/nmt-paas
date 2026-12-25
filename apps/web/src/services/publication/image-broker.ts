@@ -26,7 +26,7 @@ import { readTaskRelease } from "../task-release-pins";
 import { verifiedPublication } from "./evidence";
 import { imagePartition, pullManifest, registryClient } from "./registry";
 
-async function authorize(command: ExecutionCommand) {
+async function authorize(command: ExecutionCommand, peerPublicKey: string) {
   const {
     ownerId,
     projectId,
@@ -77,7 +77,11 @@ async function authorize(command: ExecutionCommand) {
     if (
       !service ||
       !claim?.node.enrolledAt ||
+      claim.node.publicKey !== peerPublicKey ||
       !run?.pending ||
+      run.issuedNodeId !== claim.node.id ||
+      claim.row.nodeRevision === null ||
+      claim.node.revision < claim.row.nodeRevision ||
       run.stopRequested ||
       run.state !== "unknown" ||
       !isDeepStrictEqual(
@@ -145,18 +149,19 @@ async function authorize(command: ExecutionCommand) {
   });
 }
 
-// Private authenticated bridge only. The caller supplies the already issued
-// command. No node or guest chooses a registry path or receives a bearer.
+// Only the private bridge supplies the authenticated peer key. Never take
+// it from the request body. A copied start command conveys no authority to
+// another listener. Neither node nor guest receives the registry bearer.
 export function imageBroker(adapters: {
   pullBearer: (repository: string, signal: AbortSignal) => Promise<string>;
   request?: typeof fetch;
 }) {
   return Effect.fn("executionImage")(
-    function* (input: ExecutionCommand) {
+    function* (input: ExecutionCommand, peerPublicKey: string) {
       return yield* Effect.tryPromise({
         try: async (signal) => {
           const command = decodeExecution(input);
-          const { image, limit } = await authorize(command);
+          const { image, limit } = await authorize(command, peerPublicKey);
           const partition = imagePartition(command);
           const deadline = AbortSignal.any([
             signal,
@@ -181,7 +186,7 @@ export function imageBroker(adapters: {
             image,
             limit,
           );
-          await authorize(command);
+          await authorize(command, peerPublicKey);
           deadline.throwIfAborted();
           return content;
         },

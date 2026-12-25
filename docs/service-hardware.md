@@ -70,8 +70,10 @@ in #30–32. No selection opens public workloads or activates a provider.
 An evidence file must match `catalogVersion` and the full `runtime` object.
 In `profiles`, each entry records `workload`, `profileId`, `cpuMillicores`,
 `memoryBytes`, `storageBytes`, a `report` reference, `status` and the list of
-`passed` checks. Only a single matching entry with status `VALIDATED` can
-qualify. Use frontend, backend, database, task-attempt or customer-hook-attempt
+`passed` checks. A size can qualify independently on several hosts. Each
+host needs a single matching entry with status `VALIDATED`. Conflicting
+reports for that host cannot be combined. See [private node placement](private-node-placement.md).
+Use frontend, backend, database, task-attempt or customer-hook-attempt
 as the workload. PostgreSQL uses `pg-` followed by the fixed CU size.
 P02 and P03 apply to all sizes. Persistent storage also requires P07.
 PostgreSQL additionally requires P08 and P09. A missing, ambiguous or

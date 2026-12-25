@@ -44,6 +44,11 @@ version every 500 ms with a one-second database deadline. Failed checks
 close both ends. A revocation commits immediately and existing streams
 drain on their next check.
 
+When either service has a workload placement, require both
+[authenticated attachments](private-node-placement.md#private-service-traffic)
+and recheck each execution on every grant read. A stale or missing peer
+cannot fall back to an unplaced connection.
+
 ## Remaining acceptance
 
 No real attachment is installed. The shipped workload gate stays closed and

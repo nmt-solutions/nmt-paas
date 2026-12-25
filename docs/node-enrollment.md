@@ -51,9 +51,12 @@ requires [recent verification](console-sessions.md).
 
 These observations do not reserve resources, change [profile eligibility](service-hardware.md),
 provide isolation evidence, activate providers, or permit public workloads.
-Only the existing single private connection is supported here. The Express
-compatibility listener has no authority to report hardware. There is no
-public advertisement, provisioning or host configuration endpoint.
+Each operator can enroll multiple independently approved hosts. Admin shows
+each host's last preflight and current reservation count, including holds
+awaiting cleanup. See [private node placement](private-node-placement.md)
+for per-node connections and assignment. The Express compatibility listener
+has no authority to report hardware. There is no public advertisement,
+provisioning or host configuration endpoint.
 
 ## Private installation
 

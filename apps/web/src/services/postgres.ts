@@ -14,6 +14,7 @@ import {
   ProjectServices,
   ResourceStarts as starts,
   UserAccounts,
+  WorkloadNodes,
 } from "@repo/database/schema";
 import {
   buildGrant,
@@ -127,6 +128,7 @@ export async function writer(
     .select({
       state: starts.state,
       request: starts.requestId,
+      nodeId: starts.nodeId,
       run: starts.execution,
       hardware: starts.hardware,
       now: sql<number>`floor(extract(epoch from clock_timestamp())*1000)`.mapWith(
@@ -193,6 +195,7 @@ export async function writer(
   return {
     key: and(key, eq(starts.requestId, row.request)),
     requestId: row.request,
+    nodeId: row.nodeId,
     sleeping,
     run,
     usage,
@@ -392,21 +395,30 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
-        const { key, scope, run, hardware, usage, canConnect, plan, sleeping } =
-          await writer(
-            tx,
-            target,
-            approval,
-            undefined,
-            input.action === "read" || input.action === "disable",
-            input.action === "upgrade" ||
-              input.action === "restore-time" ||
-              input.action === "restore" ||
-              input.action === "snapshot" ||
-              input.action === "verify" ||
-              input.action === "history" ||
-              input.action === "check-time",
-          );
+        const {
+          key,
+          scope,
+          run,
+          hardware,
+          usage,
+          canConnect,
+          plan,
+          sleeping,
+          nodeId,
+        } = await writer(
+          tx,
+          target,
+          approval,
+          undefined,
+          input.action === "read" || input.action === "disable",
+          input.action === "upgrade" ||
+            input.action === "restore-time" ||
+            input.action === "restore" ||
+            input.action === "snapshot" ||
+            input.action === "verify" ||
+            input.action === "history" ||
+            input.action === "check-time",
+        );
         const ready = !sleeping && usage?.pressure === "normal";
         const source = sourceOf(target, run.volumeId);
         const upgrade = postgresUpgrade(approval, run.postgres!);
@@ -449,6 +461,14 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
           custody,
           change,
         );
+        if (!nodeId) throw denied();
+        const [host] = await tx
+          .select()
+          .from(WorkloadNodes)
+          .where(
+            and(eq(WorkloadNodes.id, nodeId), isNull(WorkloadNodes.revokedAt)),
+          );
+        if (!host?.enrolledAt) throw denied();
         const prior = run.postgresIdle;
         let idle = {
           version: prior?.version ?? 0,
@@ -486,7 +506,7 @@ export const postgresAccess = Effect.fn("postgresAccess")(function* (
             version: run.postgresSizeVersion ?? 0,
             range: run.postgresRange,
             waiting: !!run.postgresLoad,
-            sizes: postgresSizes(plan, hardware, evidence).map(
+            sizes: postgresSizes(plan, hardware, evidence, host).map(
               ({ cu, maxima }) => ({ cu, maxima }),
             ),
           },

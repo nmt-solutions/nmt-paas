@@ -1,7 +1,4 @@
-import {
-  fixtureChallenge,
-  signingKey,
-} from "../../../tests/node-credentials.mjs";
+import { signingKey } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -11,6 +8,7 @@ import { createServer, get } from "node:http";
 import { createConnection } from "node:net";
 import { json } from "node:stream/consumers";
 import { testNode } from "../../../tests/preflight-fixture";
+import { privateNodeNetwork } from "../test/console/private-node-network";
 import { isolatedNetwork } from "../test/console/private-network-fixture";
 import { domainRecords } from "../test/console/domain-records";
 import domainSettings from "../src/config/domains.json";
@@ -26,9 +24,10 @@ assert.ok(
 );
 const hostRequests: string[] = [];
 const workload = testNode();
+let listener = workload;
 let preflightReply: ((input: unknown) => Promise<unknown>) | undefined;
 const host = createServer(async (request, response) => {
-  if (fixtureChallenge(request, response)) return;
+  if (listener.challenge(request, response)) return;
   assert.ok(request.headers.authorization?.startsWith("NMT "));
   hostRequests.push(`${request.method} ${request.url}`);
   response.setHeader("content-type", "application/json");
@@ -1248,6 +1247,100 @@ async function privateProject(ownerId: string) {
   return { caller, source, scope, grant, read, target };
 }
 
+test("a private binding authenticates both placed guests and closes on loss of node authority", async () => {
+  const { caller, scope, grant, target } = await privateProject("private-peer");
+  await caller.project.changeBinding(grant);
+  async function place(serviceId: string, kind: "frontend" | "backend") {
+    const node = testNode();
+    const approval = {
+      nodeId: crypto.randomUUID(),
+      hostId: testNode().publicKey,
+      ownerId: "network-operator",
+      challenge: crypto.randomUUID(),
+      action: "enroll",
+    };
+    await fixtures.query(
+      `INSERT INTO "WorkloadNodes"
+        (id,"ownerId",name,"hostId","publicKey","bundleDigest",revision,action,challenge,
+         "startedAt","finishedAt","enrolledAt",receipt)
+       VALUES ($1,$2,'Private',$3,$4,repeat('3',64),1,'enroll',$5,now(),now(),now(),$6)`,
+      [
+        approval.nodeId,
+        approval.ownerId,
+        approval.hostId,
+        node.publicKey,
+        approval.challenge,
+        node.sign(approval),
+      ],
+    );
+    const peer = {
+      serviceId,
+      nodeId: approval.nodeId,
+      executionId: crypto.randomUUID(),
+      bootId: crypto.randomUUID(),
+      generation: 1,
+    };
+    const run = {
+      ...peer,
+      issuedNodeId: approval.nodeId,
+      state: "running",
+      stage: "ready",
+      production: "serving",
+      pending: false,
+      heartbeatAt: Date.now(),
+      leaseExpiresAt: Date.now() + 60000,
+      expiresAt: Date.now() + 60000,
+    };
+    await fixtures.query(
+      `INSERT INTO "ResourceStarts"
+        ("ownerId","requestId","projectId","environmentId","serviceId",workload, hardware,
+        state,deadline,plan,"nodeId","nodeRevision",allocation,execution,release)
+       VALUES ($1,$2,$3,$4,$5,$6,'{}','recovery',now(),'Free',$7,1,'{}',$8,$9)`,
+      [
+        scope.ownerId,
+        crypto.randomUUID(),
+        scope.projectId,
+        scope.environmentId,
+        serviceId,
+        kind,
+        peer.nodeId,
+        run,
+        {
+          port: kind === "backend" ? 8080 : 3000,
+          image: "sha256:" + "7".repeat(64),
+        },
+      ],
+    );
+    return peer;
+  }
+  const source = await place(scope.serviceId, "frontend");
+  const backend = await place(target.id, "backend");
+  await using network = await privateNodeNetwork(
+    process.env.AUTH_TEST_DATABASE_URL!,
+    scope,
+    source,
+    backend,
+  );
+  network.wrong.source = true;
+  assert.equal((await network.send()).result, "denied");
+  network.wrong.source = false;
+  network.wrong.target = true;
+  assert.equal((await network.send()).result, "denied");
+  network.wrong.target = false;
+  backend.generation++;
+  assert.equal((await network.send()).result, "denied");
+  backend.generation--;
+  const { result, client } = await network.send();
+  assert.equal(result, "ok");
+  await fixtures.query(
+    'UPDATE "WorkloadNodes" SET "revokedAt"=now() WHERE id=$1',
+    [backend.nodeId],
+  );
+  await once(client, "close", { signal: AbortSignal.timeout(3000) });
+  assert.equal((await network.send()).result, "denied");
+  assert.deepEqual(network.accepted, ["stock"]);
+});
+
 test("a private connection loses verification when dual-stack readiness fails", async () => {
   const { caller, scope, grant, read, target } =
     await privateProject("private-network");
@@ -2065,6 +2158,10 @@ test("one operator can consume an approved bootstrap once across concurrent requ
 test("only complete current preflight evidence for the approved stack advertises capacity", async (t) => {
   const id = crypto.randomUUID();
   const node = testNode();
+  listener = node;
+  t.after(() => {
+    listener = workload;
+  });
   await fixtures.query(
     `INSERT INTO "WorkloadNodes" (id,"ownerId", name,"hostId","publicKey","bundleDigest")
     VALUES($1,'evidence-owner','East',repeat('c',64),$2,repeat('3',64))`,
@@ -2125,6 +2222,10 @@ test("only complete current preflight evidence for the approved stack advertises
 test("revocation fences a delayed preflight and removes capacity before its reply", async (t) => {
   const id = crypto.randomUUID();
   const node = testNode();
+  listener = node;
+  t.after(() => {
+    listener = workload;
+  });
   await fixtures.query(
     `INSERT INTO "WorkloadNodes" (id,"ownerId", name,"hostId","publicKey","bundleDigest")
     VALUES($1,'revoke-owner','West',repeat('b',64),$2,repeat('3',64))`,

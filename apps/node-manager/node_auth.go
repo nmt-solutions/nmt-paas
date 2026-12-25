@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"sync"
 	"time"
@@ -17,6 +18,32 @@ import (
 )
 
 var grantPattern = regexp.MustCompile(`^NMT ([a-f0-9-]{36})\.([A-Za-z0-9_-]{86})$`)
+
+var peerNonce = regexp.MustCompile("^[0-9a-f]{64}$")
+
+// The client authenticates this listener before disclosing an assignment.
+// Bind the proof to the specific path and both sides' fresh challenges.
+func proveWorkloadPeer(c *gin.Context, challenge string) bool {
+	request := c.Request
+	nonce := request.Header.Get("NMT-Nonce")
+	path := request.URL.RequestURI()
+	switch path {
+	case "/api/v1/node/preflight", "/api/v1/node/executions", "/api/v1/node/tasks":
+	default:
+		return false
+	}
+	if len(request.Header.Values("NMT-Nonce")) != 1 || !peerNonce.MatchString(nonce) {
+		return false
+	}
+	seed, err := base64.StdEncoding.Strict().DecodeString(os.Getenv("NODE_RECEIPT_SIGNING_KEY"))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return false
+	}
+	message := fmt.Sprintf("nmt-peer-v1\n%s\n%s\n%s", nonce, challenge, path)
+	proof := ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte(message))
+	c.Header("NMT-Peer", base64.RawURLEncoding.EncodeToString(proof))
+	return true
+}
 
 func requireAPIAuth(encoded string) gin.HandlerFunc {
 	der, err := base64.StdEncoding.DecodeString(encoded)
@@ -81,7 +108,7 @@ func requireAPIAuth(encoded string) gin.HandlerFunc {
 		c.Header("Cache-Control", "no-store")
 		if c.Request.Method == http.MethodHead {
 			id := issue()
-			if id == "" {
+			if id == "" || (c.GetHeader("NMT-Nonce") != "" && !proveWorkloadPeer(c, id)) {
 				c.AbortWithStatus(503)
 				return
 			}

@@ -100,7 +100,7 @@ test("only the trusted publisher can bind a bounded image to this cleaned build"
   };
   let reply = node.attest(command, completed);
   const server = createServer((req, res) => {
-    if (fixtureChallenge(req, res)) return;
+    if (node.challenge(req, res)) return;
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(JSON.stringify(reply));
@@ -416,6 +416,31 @@ test("a source handoff uses separate broker authority and rejects a changed cont
   Object.assign(process.env, {
     NODE_SIGNING_KEY: reused,
     RELEASE_BROKER_SIGNING_KEY: reused + "\n",
+  });
+  assert.equal(await stage(), false);
+
+  // A broker serving only the directory needs no legacy node route, but
+  // it still cannot reuse any node's management key.
+  const env = process.env;
+  process.env = { ...env };
+  t.after(() => {
+    process.env = env;
+  });
+  Reflect.deleteProperty(process.env, "API_BASE_URL");
+  Reflect.deleteProperty(process.env, "NODE_SIGNING_KEY");
+  const route = {
+    publicKey: testNode().publicKey,
+    baseUrl: "http://127.0.0.1:1/api/v1",
+    signingKey,
+  };
+  Object.assign(process.env, {
+    WORKLOAD_NODE_CONNECTIONS: JSON.stringify([route]),
+  });
+  assert.equal(await stage(), true);
+  Object.assign(process.env, {
+    WORKLOAD_NODE_CONNECTIONS: JSON.stringify([
+      { ...route, signingKey: reused },
+    ]),
   });
   assert.equal(await stage(), false);
 });

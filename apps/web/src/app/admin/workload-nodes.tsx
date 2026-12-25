@@ -36,16 +36,29 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
   const status = unavailable ? "Node status is unavailable." : node.status;
 
   return (
-    <div className="space-y-3 border-t pt-4 text-sm [overflow-wrap:anywhere]">
+    <div
+      role="group"
+      aria-label={name}
+      className="space-y-3 border-t pt-4 text-sm [overflow-wrap:anywhere]"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h3 className="font-semibold">{name}</h3>
           <p role="status">{operation.isPending ? pending : status}</p>
           {capacity && !operation.isPending && !unavailable && (
             <p className="text-muted-foreground">
-              {capacity.cpuMillicores / 1000} vCPU ·{" "}
+              Preflight · {capacity.cpuMillicores / 1000} vCPU ·{" "}
               {gigabytes(capacity.memoryBytes)} GB memory ·{" "}
               {gigabytes(capacity.storageBytes)} GB storage
+            </p>
+          )}
+          {!unavailable && node.enrolled && (
+            <p>
+              {node.reservations === 0
+                ? "No reservations"
+                : node.reservations === 1
+                  ? "1 reservation"
+                  : node.reservations + " reservations"}
             </p>
           )}
           <details className="text-muted-foreground">

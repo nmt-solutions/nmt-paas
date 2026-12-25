@@ -13,6 +13,7 @@ import { database } from "@repo/database";
 import { and, eq, isNull, sql } from "@repo/database/drizzle-orm";
 import {
   ResourceStarts as starts,
+  WorkloadNodes as nodes,
   TaskRuns as runs,
   TaskResults,
   Artifacts,
@@ -469,7 +470,25 @@ export const exchangeGuest = Effect.fn("exchangeGuest")(function* (
       : undefined;
   if (command.action === "start" && !assignment) return;
   const exchange = Effect.gen(function* () {
-    const output = yield* taskExchange(guest, assignment);
+    const [node] = yield* Effect.tryPromise(() =>
+      database
+        .select({ publicKey: nodes.publicKey })
+        .from(nodes)
+        .where(
+          and(
+            eq(nodes.id, command.nodeId),
+            eq(nodes.hostId, command.hostId),
+            eq(nodes.ownerId, command.operatorId),
+            eq(nodes.bundleDigest, command.bundleDigest),
+            isNull(nodes.revokedAt),
+          ),
+        ),
+    );
+    if (!node) return yield* new ProjectUnavailable();
+    const output = yield* taskExchange(
+      { ...guest, publicKey: node.publicKey },
+      assignment,
+    );
     if (output !== undefined) yield* submitTaskResult(guest, output);
   });
   // A missing assignment reply can mean the handler already ran. Withdraw
