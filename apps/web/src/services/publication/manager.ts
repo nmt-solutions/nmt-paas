@@ -59,9 +59,10 @@ export type ManagementAdapters = {
   registryBearer: (repository: string, signal: AbortSignal) => Promise<string>;
   request?: typeof fetch;
   runScanner?: Parameters<typeof scanRelease>[3];
-  // Only the authenticated execution bridge can receive files or seal output.
-  solve: (handoff: BuildHandoff) => Promise<void>;
 };
+
+// Each solve belongs to the authenticated execution that requested the files.
+export type Solve = (handoff: BuildHandoff) => Promise<void>;
 
 function pin(key: KeyObject) {
   return createPublicKey(key)
@@ -311,7 +312,10 @@ export function releaseManager(adapters: ManagementAdapters) {
     Effect.catch(() => Effect.succeed(null)),
   );
 
-  const build = Effect.fnUntraced(function* (input: ExecutionCommand) {
+  const build = Effect.fnUntraced(function* (
+    input: ExecutionCommand,
+    solve: Solve,
+  ) {
     const clock = yield* Clock.Clock;
     const scope = yield* Effect.try(() => decodeExecution(input)).pipe(
       Effect.catch(() => Effect.succeed(null)),
@@ -371,7 +375,7 @@ export function releaseManager(adapters: ManagementAdapters) {
           if (remaining <= 0) throw new SourceUnavailable();
           const deadline = AbortSignal.timeout(remaining);
           const bounded = AbortSignal.any([signal, deadline]);
-          await adapters.solve({
+          await solve({
             scope,
             context,
             secrets,
@@ -496,7 +500,8 @@ export function releaseManager(adapters: ManagementAdapters) {
   });
   return {
     context: (request: typeof BuildContext.Type) => managed(context(request)),
-    build: (input: ExecutionCommand) => managed(build(input)),
+    build: (input: ExecutionCommand, solve: Solve) =>
+      managed(build(input, solve)),
     close: Scope.close(lifetime, Exit.void),
   };
 }

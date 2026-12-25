@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verify } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { archive } from "../test/release-archive";
@@ -15,7 +15,7 @@ import { deliverRun, machine } from "./task-machine.fixture";
 import { db, published, stageJobRelease } from "./task-submission-fixture";
 import cleanup from "../src/config/image-cleanup.json";
 import releases from "../src/config/releases.json";
-import { publicationMessage } from "@repo/api-sdk/node-execution";
+import { buildGrant, publicationMessage } from "@repo/api-sdk/node-execution";
 
 cleanup.enabled = true;
 const publisher = generateKeyPairSync("ed25519");
@@ -151,15 +151,23 @@ async function fixture() {
         execution,
       ],
     );
+    return command;
   }
-  await attest(releaseId, digest("b"));
+  const originalCommand = await attest(releaseId, digest("b"));
   async function build(image: string) {
     const next = await stageJobRelease(job);
     await attest(next.requestId, image);
     return next;
   }
   const plan = () => Effect.runPromise(imageCleanup(operator));
-  return { operator, job, build, plan };
+  return {
+    operator,
+    job,
+    build,
+    plan,
+    originalCommand,
+    publicKey: node.publicKey,
+  };
 }
 
 test("only the enrolled pending guest receives the Job binding once and buffers are erased", async (t) => {
@@ -585,7 +593,14 @@ test("a signed execution still counts toward storage if its provenance is missin
 });
 
 test("the private listener stages only the signed selection, consumes the challenge and closes the stage", async (t) => {
-  const { job } = await fixture();
+  const { job, publicKey, originalCommand } = await fixture();
+  const { executionIdentity } =
+    await import("../src/services/execution-identity");
+  const {
+    rows: [original],
+  } = await db.query('select * from "ResourceStarts" where "requestId"=$1', [
+    job.releaseId,
+  ]);
   const { planTerms } = await import("../src/services/plan-terms");
   const { startReleaseBroker } =
     await import("../src/services/publication/private-broker");
@@ -650,7 +665,6 @@ test("the private listener stages only the signed selection, consumes the challe
     githubAppJwt: async () => "fixture",
     registryBearer: deny,
     pullBearer: deny,
-    solve: deny,
     async request(input) {
       const url = new URL(String(input));
       if (url.pathname === "/app/installations/456/access_tokens")
@@ -724,6 +738,43 @@ test("the private listener stages only the signed selection, consumes the challe
   );
   assert.equal((await post(body)).status, 401);
   assert.equal((await readdir(directory)).length, 1);
+  // Simulate the independently issued start in the disposable control DB.
+  // No uploaded code runs. The sole solve fails before an export is returned.
+  const saved = original.execution;
+  const command = {
+    ...originalCommand,
+    action: "start" as const,
+    sequence: 1,
+    release,
+  };
+  const run = {
+    ...command,
+    issuedNodeId: command.nodeId,
+    buildGrant: buildGrant(command),
+    pending: true,
+    state: "unknown",
+    issuedIdentity: executionIdentity({ ...original, release }, saved),
+  };
+  await db.query(
+    `update "ResourceStarts" set state='recovery',execution=$2 where "requestId"=$1`,
+    [job.releaseId, run],
+  );
+  const seen: string[] = [];
+  const peer = {
+    publicKey,
+    signal: new AbortController().signal,
+    async solve({ context }: { context: string }) {
+      seen.push(await readFile(join(context, "source", "index"), "utf8"));
+      throw new Error("No isolated builder in this test");
+    },
+  };
+  await assert.rejects(
+    broker.prepare(command, { ...peer, publicKey: "0".repeat(64) }),
+  );
+  assert.deepEqual(seen, []);
+  await assert.rejects(broker.prepare(command, peer));
+  await assert.rejects(broker.prepare(command, peer));
+  assert.deepEqual(seen, ["selected"]);
   await broker.close();
   assert.deepEqual(await readdir(directory), []);
 });

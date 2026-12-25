@@ -184,63 +184,66 @@ const manager = implementation.releaseManager({
       ],
     });
   },
-  async solve({ output, context, secrets, signal }) {
-    secretPath = secrets;
-    mounted = await readdir(secrets);
-    const input = mounted.includes("INSTALL_TOKEN")
-      ? await readFile(join(secrets, "INSTALL_TOKEN"))
-      : Buffer.alloc(0);
-    digest = createHash("sha256").update(input).digest("hex");
-    if (failBuild) throw new Error();
-    let discovery: Buffer | undefined;
-    const inventory = join(context, "modules.json");
-    if (existsSync(inventory)) {
-      // Synthetic sources only. Run the real SDK in a separate process
-      // without the management environment, filesystem or network access.
-      const sdk = fileURLToPath(
-        new URL("../../../../packages/jobs/dist/", import.meta.url),
-      );
-      const sourceRoot = join(context, "source");
-      const report = join(output, "tasks.json");
-      await promisify(execFile)(
-        process.execPath,
-        [
-          "--permission",
-          "--allow-fs-read=" + context,
-          "--allow-fs-read=" + sdk,
-          "--allow-fs-read=" +
-            fileURLToPath(
-              new URL(
-                "../../../../packages/jobs/package.json",
-                import.meta.url,
-              ),
-            ),
-          "--allow-fs-read=" +
-            fileURLToPath(new URL("../../../../node_modules", import.meta.url)),
-          "--allow-fs-write=" + report,
-          join(sdk, "discover.js"),
-          inventory,
-          report,
-        ],
-        {
-          cwd: sourceRoot,
-          env: { NODE_ENV: "test" },
-          signal,
-          timeout: 10000,
-          windowsHide: true,
-        },
-      );
-      discovery = await readFile(report);
-    }
-    await exportImage(
-      output,
-      await readFile(join(context, "source/index"), "utf8"),
-      retainInput ? { target: "layer", value: input } : undefined,
-      discovery,
-    );
-    input.fill(0);
-  },
 });
+
+const solve: import("../../src/services/publication/manager").Solve = async ({
+  output,
+  context,
+  secrets,
+  signal,
+}) => {
+  secretPath = secrets;
+  mounted = await readdir(secrets);
+  const input = mounted.includes("INSTALL_TOKEN")
+    ? await readFile(join(secrets, "INSTALL_TOKEN"))
+    : Buffer.alloc(0);
+  digest = createHash("sha256").update(input).digest("hex");
+  if (failBuild) throw new Error();
+  let discovery: Buffer | undefined;
+  const inventory = join(context, "modules.json");
+  if (existsSync(inventory)) {
+    // Synthetic sources only. Run the real SDK in a separate process
+    // without the management environment, filesystem or network access.
+    const sdk = fileURLToPath(
+      new URL("../../../../packages/jobs/dist/", import.meta.url),
+    );
+    const sourceRoot = join(context, "source");
+    const report = join(output, "tasks.json");
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--permission",
+        "--allow-fs-read=" + context,
+        "--allow-fs-read=" + sdk,
+        "--allow-fs-read=" +
+          fileURLToPath(
+            new URL("../../../../packages/jobs/package.json", import.meta.url),
+          ),
+        "--allow-fs-read=" +
+          fileURLToPath(new URL("../../../../node_modules", import.meta.url)),
+        "--allow-fs-write=" + report,
+        join(sdk, "discover.js"),
+        inventory,
+        report,
+      ],
+      {
+        cwd: sourceRoot,
+        env: { NODE_ENV: "test" },
+        signal,
+        timeout: 10000,
+        windowsHide: true,
+      },
+    );
+    discovery = await readFile(report);
+  }
+  await exportImage(
+    output,
+    await readFile(join(context, "source/index"), "utf8"),
+    retainInput ? { target: "layer", value: input } : undefined,
+    discovery,
+  );
+  input.fill(0);
+};
 
 process.send!("ready");
 process.once("disconnect", async () => {
@@ -391,13 +394,13 @@ process.on(
     registry.wrongContent = message.failPublication;
     const before = secretPath;
     const altered = await Effect.runPromise(
-      manager.build({ ...scope, storageBytes: scope.storageBytes + 1 }),
+      manager.build({ ...scope, storageBytes: scope.storageBytes + 1 }, solve),
     );
     const alteredDenied = altered === null && before === secretPath;
-    const publication = await Effect.runPromise(manager.build(scope));
+    const publication = await Effect.runPromise(manager.build(scope, solve));
     const deliveredPath = secretPath;
     const replay =
-      publication && (await Effect.runPromise(manager.build(scope)));
+      publication && (await Effect.runPromise(manager.build(scope, solve)));
     const observations = {
       sentManifest,
       alteredDenied,

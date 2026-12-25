@@ -12,7 +12,7 @@ import { SecretRoot, withGuestInputs } from "../scoped-secrets";
 import { SecretCustody } from "../secret-custody";
 import { currentBuild } from "./authority";
 import { imageBroker } from "./image-broker";
-import { releaseManager, type ManagementAdapters } from "./manager";
+import { releaseManager, type ManagementAdapters, type Solve } from "./manager";
 
 type Options = ManagementAdapters & {
   verificationKey: string;
@@ -27,13 +27,17 @@ type Attachment = {
   // exact execution. Neither can be declared in a console request.
   publicKey: string;
   signal: AbortSignal;
-  seal: (
-    scope: ExecutionCommand,
-    image: Image,
-    inputs: ReadonlyMap<string, Buffer>,
-    signal: AbortSignal,
-  ) => Promise<void>;
-};
+} & (
+  | { solve: Solve }
+  | {
+      seal: (
+        scope: ExecutionCommand,
+        image: Image,
+        inputs: ReadonlyMap<string, Buffer>,
+        signal: AbortSignal,
+      ) => Promise<void>;
+    }
+);
 
 const unavailable = () => new Error("Private release unavailable");
 
@@ -50,7 +54,6 @@ export async function startReleaseBroker(options: Options) {
     key.asymmetricKeyType !== "ed25519" ||
     key.equals(createPublicKey(options.sourceKey)) ||
     key.equals(createPublicKey(options.publisherKey)) ||
-    !options.solve ||
     !options.pullBearer
   )
     throw unavailable();
@@ -80,15 +83,20 @@ export async function startReleaseBroker(options: Options) {
     const signal = AbortSignal.any([lifetime.signal, peer.signal]);
     signal.throwIfAborted();
     if (scope.workload === "build") {
+      if (!("solve" in peer)) throw unavailable();
       const identity = await database.transaction(async (tx) => {
         const grant = await currentBuild(tx, scope, scope);
         return grant.publicKey;
       });
       if (identity !== peer.publicKey) throw unavailable();
-      const receipt = await Effect.runPromise(manager.build(scope), { signal });
+      const receipt = await Effect.runPromise(
+        manager.build(scope, (handoff) => peer.solve(handoff)),
+        { signal },
+      );
       if (!receipt) throw unavailable();
       return receipt;
     }
+    if (!("seal" in peer)) throw unavailable();
     const image = await Effect.runPromise(pull(scope, peer.publicKey), {
       signal,
     });
