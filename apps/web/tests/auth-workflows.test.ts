@@ -2109,6 +2109,69 @@ test("app and project requests preserve a foreign owner's resources", async () =
   assert.equal((await alice.project.list())[0]?.name, "Private project");
 });
 
+test("provisioning policy needs the verified pool operator and a current revision", async () => {
+  const id = crypto.randomUUID();
+  await fixtures.query(
+    `INSERT INTO "ProvisioningPools" (id, "operatorId", name, "costPaise")
+     VALUES ($1, 'pool-owner', 'West', 1250)`,
+    [id],
+  );
+  const operator = () => owner("pool-owner", ["admin"], true).admin;
+  const other = owner("other-operator", ["admin"], true).admin;
+  const edit = {
+    id,
+    revision: 0,
+    enabled: true,
+    maxNodes: 4,
+    budgetPaise: 5000,
+    costApproved: true,
+  };
+  assert.deepEqual(await other.provisioningPools(), []);
+  await assert.rejects(owner("pool-owner").admin.provisioningPools(), {
+    code: "FORBIDDEN",
+  });
+  await assert.rejects(owner("pool-owner").admin.savePool(edit), {
+    code: "FORBIDDEN",
+  });
+  await assert.rejects(owner("pool-owner", ["admin"]).admin.savePool(edit), {
+    code: "PRECONDITION_REQUIRED",
+  });
+  await assert.rejects(other.savePool(edit), { code: "PRECONDITION_FAILED" });
+  for (const change of [
+    { costPaise: 0 },
+    { hostId: crypto.randomUUID() },
+    { maxNodes: 5 },
+    { maxNodes: 0 },
+    { budgetPaise: -1 },
+    { budgetPaise: 12.5 },
+  ]) {
+    await assert.rejects(operator().savePool({ ...edit, ...change }), {
+      code: "BAD_REQUEST",
+    });
+  }
+  const [initial] = await operator().provisioningPools();
+  assert.equal(initial?.enabled, false);
+  assert.equal(initial?.maxNodes, 4);
+  assert.equal(initial?.budgetPaise, 0);
+  assert.equal(initial?.costApproved, false);
+  const results = await Promise.allSettled([
+    operator().savePool(edit),
+    operator().savePool(edit),
+  ]);
+  assert.equal(
+    results.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  await assert.rejects(operator().savePool({ ...edit, enabled: false }), {
+    code: "PRECONDITION_FAILED",
+  });
+  const [saved] = await operator().provisioningPools();
+  assert.equal(saved?.revision, 1);
+  assert.equal(saved?.enabled, true);
+  assert.equal(saved?.costPaise, 1250);
+  assert.equal(saved?.budgetPaise, 5000);
+});
+
 test("one operator can consume an approved bootstrap once across concurrent requests and restart", async () => {
   const id = crypto.randomUUID();
   const operator = () => owner("node-owner", ["admin"], true).admin;

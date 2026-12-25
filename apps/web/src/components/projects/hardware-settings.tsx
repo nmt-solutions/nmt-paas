@@ -464,6 +464,14 @@ function StartControls({
               </p>
               {start.state === "waiting" && (
                 <p className="text-xs text-muted-foreground">
+                  {start.reason === "host" && (
+                    <>
+                      {start.capacityPlanned
+                        ? "Additional capacity requested"
+                        : "No additional capacity planned"}{" "}
+                      ·{" "}
+                    </>
+                  )}
                   Wait ends{" "}
                   <time dateTime={start.deadline.toISOString()}>
                     {start.deadline.toLocaleTimeString()}

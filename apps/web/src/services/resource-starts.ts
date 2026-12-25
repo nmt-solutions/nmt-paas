@@ -18,6 +18,7 @@ import {
   Projects,
   MonthlyComputeGrants as grants,
   ProjectServices,
+  ProvisioningOperations,
   ResourceStarts as starts,
   NodeOccupancy,
   WorkloadNodes as nodes,
@@ -44,6 +45,7 @@ import {
 } from "./capacity-policy";
 import { hardwareChoices, platformHardware } from "./hardware-profiles";
 import { capacity, fresh, inspectNode } from "./node-enrollment";
+import { planMachine } from "./provisioning";
 import { postgresEnabled } from "./postgres-admission";
 import { withinGrace } from "./renewal-grace";
 import { catalog, planTerms } from "./platform-catalog";
@@ -128,6 +130,11 @@ export const checkStatus = {
 const ownerStatus = {
   ...checkStatus,
   observedAt: statusTime,
+  capacityPlanned: sql<boolean>`exists(
+    select 1 from ${ProvisioningOperations}
+    where ${eq(ProvisioningOperations.ownerId, starts.ownerId)}
+      and ${eq(ProvisioningOperations.requestId, starts.requestId)}
+  )`,
   nodeStatus: sql<string | null>`(
     select case when ${nodes.revokedAt} is not null then 'Node revoked'
       when ${nodes.drainingAt} is not null then 'Node draining' end
@@ -161,13 +168,14 @@ function restoreStatus(
 }
 
 function status(
-  request: Start,
+  request: Start & { capacityPlanned?: boolean },
   checkState?: {
     expiredCheck: boolean;
     unavailable: boolean;
     nodeStatus?: string | null;
     observedAt: number;
     retainedDatabase?: boolean;
+    capacityPlanned?: boolean;
     exhausted?: boolean;
     saved?: ServiceHardware | null;
   },
@@ -231,6 +239,10 @@ function status(
     isRelease: !!release,
     canProvisionDatabase: workload === "database" && postgresEnabled,
     retainedDatabase: !!checkState?.retainedDatabase,
+    capacityPlanned:
+      state === "waiting" &&
+      reason === "host" &&
+      !!(checkState?.capacityPlanned ?? request.capacityPlanned),
     exhausted: !!checkState?.exhausted,
     savedDatabaseSize:
       workload === "database" ? (checkState?.saved ?? hardware) : null,
@@ -336,6 +348,16 @@ export function computeExhaustedFor(ownerId: SQLWrapper) {
 export const computeExhausted = computeExhaustedFor(starts.ownerId);
 
 export async function assessCapacity(
+  ...args: Parameters<typeof checkCapacity>
+) {
+  const result = await checkCapacity(...args);
+  // Renewals, resizes and execution checks must never initiate provisioning.
+  return typeof result !== "string" && "shortfall" in result
+    ? ("host" as const)
+    : result;
+}
+
+async function checkCapacity(
   tx: Transaction,
   request: Start,
   evidence: unknown,
@@ -493,8 +515,8 @@ export async function assessCapacity(
     placement = { node, demand, allocation };
     break;
   }
-  if (!placement) return "host" as const;
-  const { node, demand, allocation } = placement;
+  if (!placement && (pinned || resize || restore || workload === "maintenance"))
+    return "host" as const;
 
   let remaining = 0;
   if (workload !== "maintenance") {
@@ -507,18 +529,24 @@ export async function assessCapacity(
     remaining = grant.remaining - reserved;
   }
 
+  // A node or inventory check may finish after the last eligible instant.
+  // Recheck the UTC cutoff in the statement granting authority.
+  const periodGuard = and(
+    eq(utcMonth, clock.month),
+    grant.renewalState === "provisional" ? withinGrace(clock.month) : undefined,
+  );
+  if (!placement) {
+    const shortfall = demands.filter(
+      (item) => !request.release || item.storageVerified,
+    );
+    return { shortfall, remaining, periodGuard };
+  }
+  const { node, demand, allocation } = placement;
   return {
     node,
     allocation,
     month: clock.month,
-    // A node or inventory check may finish after the last eligible instant.
-    // Recheck the UTC cutoff in the statement granting authority.
-    periodGuard: and(
-      eq(utcMonth, clock.month),
-      grant.renewalState === "provisional"
-        ? withinGrace(clock.month)
-        : undefined,
-    ),
+    periodGuard,
     requiredAllocation: demand.allocation,
     storageVerified: demand.storageVerified,
     remaining,
@@ -658,7 +686,7 @@ export async function reserve(
   evidence: unknown,
   options?: { restore?: "target"; taskTimeoutMs?: number },
 ) {
-  const result = await assessCapacity(
+  const result = await checkCapacity(
     tx,
     request,
     evidence,
@@ -672,14 +700,22 @@ export async function reserve(
         : "rejected";
     return outcome(tx, request, state, result);
   }
-  const { node, allocation } = result;
   const required =
     request.hardware.milliCu * initialWindowMs(request, options?.taskTimeoutMs);
   if (required > result.remaining) {
     return outcome(tx, request, "waiting", "allowance");
   }
-  if (request.reason !== "host")
+  if (request.reason !== "host" || result.shortfall)
     request = await outcome(tx, request, "waiting", "host");
+  if (result.shortfall) {
+    // A task attempt either acquires hardware in this transaction or rolls
+    // back. Its existing queued run and deadline remain authoritative.
+    const capacityPlanned =
+      options?.taskTimeoutMs === undefined &&
+      (await planMachine(tx, request, result.shortfall, result.periodGuard));
+    return { ...request, capacityPlanned };
+  }
+  const { node, allocation } = result;
   const [held] = await tx
     .update(starts)
     .set({

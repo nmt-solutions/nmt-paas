@@ -1,0 +1,172 @@
+"use client";
+
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@/trpc/routers/_app";
+import { VerifyIdentity } from "@/components/auth/verify-identity";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { useTRPC } from "@/trpc/client";
+
+type Pool = inferRouterOutputs<AppRouter>["admin"]["provisioningPools"][number];
+
+function rupees(paise: number) {
+  return (
+    "₹" +
+    (paise / 100).toLocaleString("en-IN", {
+      minimumFractionDigits: paise % 100 ? 2 : 0,
+    })
+  );
+}
+
+function planningStatus(pool: Pool) {
+  if (!pool.enabled) return;
+  if (pool.heldNodes >= pool.maxNodes) return "Node limit reached";
+  if (pool.costPaise > 0 && !pool.costApproved)
+    return "Approve the machine cost to plan new capacity.";
+  if (pool.heldPaise + pool.costPaise > pool.budgetPaise)
+    return "Budget too low for another machine.";
+  if (!pool.available) return "No eligible machines.";
+}
+
+function PoolSettings({ pool }: { pool: Pool }) {
+  const trpc = useTRPC();
+  const client = useQueryClient();
+  const save = useMutation({
+    ...trpc.admin.savePool.mutationOptions(),
+    onSuccess: () =>
+      client.invalidateQueries(trpc.admin.provisioningPools.queryFilter()),
+  });
+  const edit = save.variables;
+  return (
+    <div
+      role="group"
+      aria-label={pool.name}
+      className="space-y-3 border-t pt-4 [overflow-wrap:anywhere]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">{pool.name}</h3>
+        <p role="status">
+          {pool.enabled ? "On" : "Off"} · {pool.maxNodes}{" "}
+          {pool.maxNodes === 1 ? "node" : "nodes"} · {rupees(pool.budgetPaise)}{" "}
+          budget
+        </p>
+      </div>
+      <div className="text-muted-foreground">
+        <p>
+          {pool.heldNodes} of {pool.maxNodes} slots used · {pool.pending}{" "}
+          planned · {rupees(pool.heldPaise)} held
+        </p>
+        {pool.uncertain > 0 && <p>{pool.uncertain} awaiting confirmation</p>}
+        <p>{planningStatus(pool)}</p>
+      </div>
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          save.mutate({
+            id: pool.id,
+            revision: pool.revision,
+            enabled: data.has("enabled"),
+            maxNodes: Number(data.get("limit")),
+            budgetPaise: Math.round(Number(data.get("budget")) * 100),
+            costApproved: data.has("approved"),
+          });
+        }}
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="w-28 space-y-1">
+            Node limit
+            <Input
+              name="limit"
+              type="number"
+              min={1}
+              max={4}
+              defaultValue={pool.maxNodes}
+              required
+            />
+          </label>
+          <label className="min-w-32 max-w-48 flex-1 space-y-1">
+            Budget (₹)
+            <Input
+              name="budget"
+              type="number"
+              min={0}
+              max={21474836.47}
+              step="0.01"
+              defaultValue={pool.budgetPaise / 100}
+              required
+            />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2">
+            <input
+              name="enabled"
+              type="checkbox"
+              defaultChecked={pool.enabled}
+            />
+            Enable provisioning
+          </label>
+          {pool.costPaise > 0 ? (
+            <label className="flex items-center gap-2">
+              <input
+                name="approved"
+                type="checkbox"
+                defaultChecked={pool.costApproved}
+              />
+              Approve {rupees(pool.costPaise)} per machine
+            </label>
+          ) : (
+            <p>No machine cost</p>
+          )}
+          <Button size="sm" type="submit" disabled={save.isPending}>
+            Save policy
+          </Button>
+        </div>
+      </form>
+      {edit && save.error?.data?.code === "PRECONDITION_REQUIRED" ? (
+        <VerifyIdentity
+          onCancel={save.reset}
+          onVerified={() => save.mutate(edit)}
+        />
+      ) : (
+        save.isError && <p role="alert">Reload and check the pool limits.</p>
+      )}
+    </div>
+  );
+}
+
+export function Provisioning() {
+  const trpc = useTRPC();
+  const pools = useQuery(
+    trpc.admin.provisioningPools.queryOptions(undefined, {
+      retry: false,
+      refetchInterval: (query) => (query.state.data?.length ? 2500 : false),
+    }),
+  );
+  if (pools.isPending || pools.error?.data?.code === "FORBIDDEN") return null;
+  return (
+    <section
+      aria-label="Machine provisioning"
+      className="glass-panel space-y-4 p-5 text-sm sm:p-6"
+    >
+      <h2 className="text-xl font-semibold">Machine provisioning</h2>
+      {pools.isError ? (
+        <p role="alert">Pool status is unavailable.</p>
+      ) : pools.data.length === 0 ? (
+        <p className="text-muted-foreground">Off · No approved pools.</p>
+      ) : (
+        <>
+          <p className="text-muted-foreground">
+            Planning only. No machines will start and no money will be spent.
+          </p>
+          {pools.data.map((pool) => (
+            <PoolSettings key={pool.id + pool.revision} pool={pool} />
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
