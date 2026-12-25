@@ -37,14 +37,19 @@ export default class ReleaseReporter implements Reporter {
       for (const [file, minimum] of Object.entries(required)) {
         const path = resolve(project.testDir, file + ".spec.ts");
         const cases = tests.filter((test) => test.location.file === path);
-        if (cases.length < minimum) {
+        // Playwright creates a separate TestCase per repetition. A repeated
+        // selection must never stand in for a journey removed by a filter.
+        const discovered = cases.filter((test) => test.repeatEachIndex === 0);
+        if (discovered.length < minimum) {
           console.error(
-            `${file} needs ${minimum} cases, found ${cases.length}`,
+            `${file} needs ${minimum} cases, found ${discovered.length}`,
           );
           complete = false;
         }
         for (const test of cases) {
           if (
+            test.repeatEachIndex !== 0 ||
+            test.expectedStatus !== "passed" ||
             test.results.length !== 1 ||
             test.results[0]?.status !== "passed"
           ) {

@@ -39,6 +39,7 @@ Run the following from the repository root with a populated npm cache.
 ```powershell
 npm ci --offline --ignore-scripts --no-audit --no-fund
 npm run build --workspace @nmt/jobs --workspace @repo/api-sdk --workspace @repo/database --workspace @repo/redis --workspace @repo/queues --workspace api --workspace worker
+node --test apps/web/tests/release-runner.test.mjs
 npm run test:release --workspace web -- --list --reporter=list
 $batches = 'workers','billing','owners','releases','usage','holds','services','recovery','retirement'
 foreach ($batch in $batches) {
@@ -55,8 +56,10 @@ command is for discovery only. Keep the configured reporters for execution.
 The [configuration](../apps/web/test/release.config.ts) restricts discovery to
 the selected local files, uses one worker, forbids focused tests and disables
 retries. The [reporter](../apps/web/test/release-reporter.ts) fails a batch
-if a required project disappears, a file has too few cases or any case lacks
-exactly one passing execution. A partial run covers only the projects selected.
+if a required project disappears, a file has too few distinct cases or any
+case lacks exactly one passing execution. A partial run covers only the
+projects selected. Run a batch again in a separate invocation when checking
+an intermittent failure. Keep both results.
 
 | Project    | Cases | Observe in the console and at the resource boundary                                                                                                                                                                                                |
 | ---------- | ----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -210,6 +213,12 @@ passed after narrowing the reporter's CLI project names to strings.
   `npm run test:release --workspace web -- --project=owners --list --grep visitors`
   with exit 1 and reported the missing cases. Dropping `--project=owners`
   also exposed the eight entire batches excluded by the filter.
+- The integration check reproduced a false pass when a filter kept just
+  the visitor case and `--repeat-each=2` counted it twice. The reporter
+  now counts each journey once and rejects repeats. The standalone runner
+  test uses Playwright in a temporary directory with two synthetic cases.
+  It checks the full pair, an omitted case and repeated selections. This
+  additional check is separate from the 230 supporting cases above.
 
 ## Outstanding release evidence
 
