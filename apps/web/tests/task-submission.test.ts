@@ -7,6 +7,22 @@ import { machine } from "./task-machine.fixture";
 
 const { submitTask } = await import("../src/services/task-submission");
 
+test("submission respects withdrawn runtime evidence and leaves the idempotency key available", async () => {
+  const { RuntimeEvidence } = await import("../src/services/service-hardware");
+  const { ownerId, input } = await published();
+  const attempt = submitTask(ownerId, input);
+  await assert.rejects(
+    Effect.runPromise(
+      attempt.pipe(Effect.provideService(RuntimeEvidence, null)),
+    ),
+    { reason: "size" },
+  );
+  const accepted = await Effect.runPromise(
+    submitTask(ownerId, { ...input, payload: "different" }),
+  );
+  assert.equal(accepted.state, "queued");
+});
+
 test("one job publication commits one review email for the owner and only the affected releases", async () => {
   const job = await published();
   const { ownerId, input, target, releaseId } = job;

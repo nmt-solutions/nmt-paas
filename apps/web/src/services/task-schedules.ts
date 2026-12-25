@@ -1,4 +1,5 @@
 import "server-only";
+import { RuntimeEvidence } from "./service-hardware";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -275,6 +276,7 @@ async function acceptDue(
   tx: Tx,
   schedule: Schedule,
   due: DateTime.Utc,
+  evidence: unknown,
 ): Promise<Schedule["lastSkipped"]> {
   if (await missedDuringSuspension(tx, schedule.ownerId, due)) {
     return "allowance";
@@ -284,7 +286,7 @@ async function acceptDue(
     // A business refusal still consumes the minute. Roll back any partial
     // pin before committing that decision. Storage faults retry the cursor.
     await tx.transaction((savepoint) =>
-      acceptOccurrence(savepoint, schedule, DateTime.toDateUtc(due)),
+      acceptOccurrence(savepoint, schedule, DateTime.toDateUtc(due), evidence),
     );
     return null;
   } catch (cause) {
@@ -308,7 +310,10 @@ async function acceptDue(
   }
 }
 
-async function processSchedule(candidate: Target & { id: string }) {
+async function processSchedule(
+  candidate: Target & { id: string },
+  evidence: unknown,
+) {
   await database.transaction(async (tx) => {
     await tx.execute(sql`set local lock_timeout='5s'`);
     const { terms } = await lockTaskService(tx, candidate);
@@ -347,7 +352,7 @@ async function processSchedule(candidate: Target & { id: string }) {
         terms.maxSchedules,
       );
       lastSkipped = eligible.some((item) => item.id === schedule.id)
-        ? await acceptDue(tx, schedule, due)
+        ? await acceptDue(tx, schedule, due, evidence)
         : "plan";
     }
     await tx.update(schedules).set({ nextAt, lastSkipped }).where(key);
@@ -388,6 +393,7 @@ function dueSchedules(after?: Cursor) {
 
 export const sweepSchedules = Effect.fn("sweepSchedules")(function* () {
   if (!tasksEnabled) return;
+  const evidence = yield* RuntimeEvidence;
   // Finish the sweep even when one project is locked or unavailable.
   // Failed cursors remain due for the next pass, including after restart.
   let after: Cursor | undefined;
@@ -399,7 +405,7 @@ export const sweepSchedules = Effect.fn("sweepSchedules")(function* () {
       (candidate) =>
         Effect.result(
           Effect.tryPromise({
-            try: () => processSchedule(candidate),
+            try: () => processSchedule(candidate, evidence),
             catch: failure,
           }).pipe(Effect.uninterruptible),
         ),

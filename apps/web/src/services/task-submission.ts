@@ -22,7 +22,7 @@ import { catalog, planTerms } from "./platform-catalog";
 import { inputExpired } from "./job-releases";
 import { lockProject, ProjectUnavailable } from "./project-definitions";
 import {
-  pinTaskRelease,
+  pinRelease,
   retryLimit,
   PinUnavailable,
   type PinRequest,
@@ -68,7 +68,7 @@ export class SubmissionRejected extends Schema.TaggedError<SubmissionRejected>()
 
 type Tx = Parameters<Parameters<typeof database.transaction>[0]>[0];
 
-// pinTaskRelease holds the owner's account row across all projects. Read
+// pinRelease holds the owner's account row across all projects. Read
 // reservations after that lock, then insert this one before releasing it.
 // Keep one slot and the original bytes while a running attempt can requeue.
 // Otherwise another project can fill the queue before signed cleanup.
@@ -153,6 +153,7 @@ async function accept(
   ownerId: string,
   input: typeof ConsoleSubmission.Type,
   caller: Caller,
+  evidence: unknown,
 ) {
   const { projectId, serviceId, environmentId, taskId, idempotencyKey } = input;
   const target = { ownerId, projectId, environmentId, serviceId };
@@ -182,13 +183,15 @@ async function accept(
       ),
     );
   const runId = existing?.id ?? randomUUID();
-  const pin = await Effect.runPromise(
-    pinTaskRelease(tx, {
+  const pin = await pinRelease(
+    tx,
+    {
       ...target,
       runId,
       taskId,
       origin,
-    }),
+    },
+    evidence,
   );
   if (caller.kind === "submission" && caller.scope !== pin.settingsScope)
     throw new InvalidTaskKey();
@@ -267,6 +270,7 @@ export function acceptOccurrence(
   tx: Tx,
   schedule: typeof TaskSchedules.$inferSelect,
   scheduledFor: Date,
+  evidence: unknown,
 ) {
   const { ownerId, projectId, environmentId, serviceId, taskId, id, scope } =
     schedule;
@@ -282,6 +286,7 @@ export function acceptOccurrence(
       payload: JSON.parse(schedule.payload),
     },
     { kind: "schedule", scheduleId: id, scheduledFor, scope },
+    evidence,
   );
 }
 
@@ -301,6 +306,7 @@ export const submitTask = Effect.fn("submitTask")(function* (
   ownerId: string,
   input: typeof ConsoleSubmission.Type,
 ) {
+  const evidence = yield* RuntimeEvidence;
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
@@ -309,7 +315,7 @@ export const submitTask = Effect.fn("submitTask")(function* (
         const project = await lockProject(tx, ownerId, input.projectId);
         if (project.environmentId !== input.environmentId)
           throw new ProjectUnavailable();
-        return accept(tx, ownerId, input, { kind: "console" });
+        return accept(tx, ownerId, input, { kind: "console" }, evidence);
       }),
     catch: failure,
   }).pipe(Effect.uninterruptible);
@@ -348,6 +354,7 @@ export const submitChildTask = Effect.fn("submitChildTask")(function* (
             rootRunId: run.rootRunId,
             depth: run.depth + 1,
           },
+          evidence,
         );
         // The parent reservation is locked. Check the live lease after
         // admission so expiry rolls back even a newly inserted child.
@@ -366,6 +373,7 @@ export const triggerTask = Effect.fn("triggerTask")(function* (
   authorization: string | null,
   input: typeof trigger.Type,
 ) {
+  const evidence = yield* RuntimeEvidence;
   // Debit authenticated requests even on conflict, then recheck the key
   // under the project lock so revocation still wins before acceptance.
   const seconds = yield* Effect.tryPromise({
@@ -388,6 +396,7 @@ export const triggerTask = Effect.fn("triggerTask")(function* (
           ownerId,
           { ...input, ...target },
           { kind: "submission", consumerId, scope },
+          evidence,
         );
       }),
     catch: failure,

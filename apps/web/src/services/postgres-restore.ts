@@ -1,7 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { database } from "@repo/database";
 import { and, eq } from "@repo/database/drizzle-orm";
@@ -59,21 +58,6 @@ export async function requireCredentials(
     Redacted.wipeUnsafe(value);
   }
 }
-
-// Close independent custody before dispatch. The target must establish
-// its own session under its new grant, including after a lost stop reply.
-export const authorizeRestore = Effect.fn("authorizePostgresRestore")(
-  function* (tx: Tx, source: CredentialScope, run: Execution) {
-    const root = yield* SecretRoot;
-    const custody = yield* SecretCustody;
-    yield* Effect.tryPromise(() =>
-      requireCredentials(tx, source, run, root, custody),
-    );
-  },
-  Effect.provide(SecretRoot.layer),
-  Effect.provide(SecretCustody.layer),
-  Effect.scoped,
-);
 
 export async function selectedBackup(
   tx: Tx,

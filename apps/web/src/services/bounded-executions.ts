@@ -52,9 +52,10 @@ import {
   platformHardware,
   postgresSizes,
 } from "./hardware-profiles";
-import { SecretError } from "./secret-custody";
+import { SecretRoot } from "./scoped-secrets";
+import { SecretCustody, SecretError } from "./secret-custody";
 import {
-  authorizeRestore,
+  requireCredentials,
   checkingBackup,
   detachedSource,
   selectedBackup,
@@ -863,6 +864,7 @@ async function preparePostgresResize(
   now: number,
   evidence: unknown,
   approval: PostgresReview | null,
+  credentials: RestoreCredentials | undefined,
   restore?: Operation["restore"],
 ) {
   const { request, account, key, service } = scope;
@@ -931,7 +933,14 @@ async function preparePostgresResize(
         backup.point.requestId !== request.requestId)
     )
       throw new ProjectUnavailable();
-    await Effect.runPromise(authorizeRestore(tx, request, run));
+    if (!credentials) throw new SizeUnavailable();
+    await requireCredentials(
+      tx,
+      request,
+      run,
+      credentials.root,
+      credentials.custody,
+    );
   } else if (checkingBackup(run)) {
     throw new ProjectUnavailable();
   }
@@ -1071,6 +1080,163 @@ function incompatibleSize(request: Start, plan: string) {
   return false;
 }
 
+async function prepareWriter(
+  tx: Transaction,
+  scope: Awaited<ReturnType<typeof authorize>>,
+  input: Operation,
+  approval: PostgresReview | null,
+  evidence: unknown,
+) {
+  const { request, service, account } = scope;
+  const { ownerId, hardware, nodeId, allocation } = request;
+  if (!nodeId || !allocation || !approval) throw new SizeUnavailable();
+
+  let postgresRange: Execution["postgresRange"];
+  let postgresIdleElapsed: number | undefined;
+  let retained: string | undefined;
+  let postgresCredentialVolume: string | undefined;
+  let postgresRecoveryOf: string | undefined;
+  let engine = initialEngine(approval);
+  // A failed attempt may already have created durable data. Only a
+  // signed detach for this exact writer can authorize another mount.
+  const [previous] = await tx
+    .select()
+    .from(starts)
+    .where(
+      and(
+        eq(starts.serviceId, service.id),
+        eq(starts.workload, "database"),
+        isNotNull(starts.execution),
+      ),
+    )
+    .orderBy(desc(sql`(${starts.execution}->>'generation')::bigint`))
+    .limit(1);
+  if (previous) {
+    const run = previous.execution;
+    const [signer] = await tx
+      .select()
+      .from(nodes)
+      .where(eq(nodes.id, nodeId))
+      .for("update");
+    if (
+      !run?.postgres ||
+      !signer ||
+      !confirmedPostgresDetach(previous, signer) ||
+      run.postgresDeletion ||
+      run.postgresDataRemoved ||
+      (input.replacing &&
+        (run.executionId !== input.replacing ||
+          run.postgresStopReason !== "resize" ||
+          run.state !== "stopped" ||
+          !isDeepStrictEqual(run.postgresResize?.hardware, hardware) ||
+          !isDeepStrictEqual(service.hardware, previous.hardware))) ||
+      (input.wake && run.executionId !== input.wake.executionId) ||
+      previous.ownerId !== ownerId ||
+      previous.projectId !== request.projectId ||
+      previous.environmentId !== request.environmentId ||
+      previous.hardware.storageBytes !== hardware.storageBytes ||
+      !admittedEngine(approval, run.postgres)
+    )
+      throw new SizeUnavailable();
+    if (
+      input.origin &&
+      (!approval.backups ||
+        input.origin.sourceExecutionId !== run.executionId ||
+        run.postgresStopReason !== "restore" ||
+        !run.stopRequested ||
+        run.state !== "stopped")
+    )
+      throw new SizeUnavailable();
+    if (run.postgresOrigin && !run.postgresRestored) {
+      // Only a signed detach of the failed target AND the source permits
+      // a fresh start on the source. Keep the incomplete copy quarantined.
+      const { row, prior } = await detachedSource(
+        tx,
+        {
+          ...previous,
+          executionId: run.executionId,
+          volumeId: run.volumeId,
+        },
+        run.postgresOrigin,
+      );
+      if (
+        input.origin ||
+        input.wake ||
+        input.replacing ||
+        row.nodeId !== nodeId ||
+        !prior.postgres ||
+        !admittedEngine(approval, prior.postgres) ||
+        row.hardware.storageBytes !== hardware.storageBytes ||
+        !confirmedPostgresDetach(row, signer) ||
+        prior.postgresDeletion ||
+        prior.postgresDataRemoved
+      )
+        throw new SizeUnavailable();
+      retained = prior.volumeId;
+      engine = prior.postgres;
+      if (run.postgresOrigin.selection.upgrade)
+        postgresRecoveryOf = run.postgresOrigin.selection.submissionId;
+      postgresCredentialVolume = prior.postgresCredentialVolume;
+    } else {
+      const upgrade = input.origin?.selection.upgrade;
+      if (
+        upgrade &&
+        !isDeepStrictEqual(upgrade, postgresUpgrade(approval, run.postgres))
+      )
+        throw new SizeUnavailable();
+      engine = upgrade?.to ?? run.postgres;
+      if (
+        !input.origin &&
+        run.postgresRestore?.upgrade &&
+        (run.postgresRestore.state === "fencing" ||
+          run.postgresRestore.state === "capturing")
+      )
+        postgresRecoveryOf = run.postgresRestore.submissionId;
+      retained = input.origin ? randomUUID() : run.volumeId;
+      postgresCredentialVolume =
+        run.postgresCredentialVolume ??
+        (input.origin ? run.volumeId : undefined);
+    }
+    if (input.replacing) {
+      postgresRange = run.postgresResize?.range;
+      if (run.postgresLoad === "down")
+        postgresIdleElapsed = run.postgresIdleElapsed;
+    } else if (isDeepStrictEqual(previous.hardware, hardware)) {
+      postgresRange = run.postgresRange;
+    }
+    if (postgresRange) {
+      const sizes = postgresSizes(account.plan, hardware, evidence, signer);
+      eligibleRange(sizes, postgresRange);
+    }
+  }
+  if (input.origin && !previous) throw new SizeUnavailable();
+  const savedIdle = previous?.execution?.postgresIdle;
+  const preferredSeconds = savedIdle?.alwaysOn
+    ? savedIdle.preferredSeconds
+    : savedIdle?.seconds;
+  const postgresIdle = {
+    version: savedIdle?.version ?? 0,
+    preferredSeconds,
+    ...postgresIdlePolicy(account.plan, hardware.milliCu, preferredSeconds),
+  };
+  const postgres = {
+    version: engine.version,
+    image: engine.image,
+    initialize: !retained,
+    protectedBytes: allocation.protectedBytes,
+  };
+  return {
+    postgres,
+    postgresIdle,
+    postgresRange,
+    postgresIdleElapsed,
+    postgresCredentialVolume,
+    postgresRecoveryOf,
+    volumeId: retained ?? randomUUID(),
+    postgresOrigin: input.origin,
+  };
+}
+
 // Commit the quarantine and the exact operation before any grant leaves management.
 // A crashed caller can inspect or stop this identity, never issue another start.
 async function claim(
@@ -1080,6 +1246,7 @@ async function claim(
   build: boolean,
   evidence: unknown,
   approval: PostgresReview | null,
+  credentials?: RestoreCredentials,
 ) {
   if (input.wake) await reserveWake(tx, ownerId, input, input.wake, evidence);
   const scope = await authorize(tx, ownerId, input, build);
@@ -1179,146 +1346,10 @@ async function claim(
         );
     if (!isDeepStrictEqual(eligible, hardware)) throw new SizeUnavailable();
 
-    let postgres: Execution["postgres"];
-    let postgresIdle: Execution["postgresIdle"];
-    let postgresRange: Execution["postgresRange"];
-    let postgresIdleElapsed: number | undefined;
-    let retained: string | undefined;
-    let postgresCredentialVolume: string | undefined;
-    let postgresRecoveryOf: string | undefined;
-    if (workload === "database") {
-      if (!approval) throw new SizeUnavailable();
-      let engine = initialEngine(approval);
-      // A failed attempt may already have created durable data. Only a
-      // signed detach for this exact writer can authorize another mount.
-      const [previous] = await tx
-        .select()
-        .from(starts)
-        .where(
-          and(
-            eq(starts.serviceId, service.id),
-            eq(starts.workload, "database"),
-            isNotNull(starts.execution),
-          ),
-        )
-        .orderBy(desc(sql`(${starts.execution}->>'generation')::bigint`))
-        .limit(1);
-      if (previous) {
-        const run = previous.execution;
-        const [signer] = await tx
-          .select()
-          .from(nodes)
-          .where(eq(nodes.id, nodeId))
-          .for("update");
-        if (
-          !run?.postgres ||
-          !signer ||
-          !confirmedPostgresDetach(previous, signer) ||
-          run.postgresDeletion ||
-          run.postgresDataRemoved ||
-          (input.replacing &&
-            (run.executionId !== input.replacing ||
-              run.postgresStopReason !== "resize" ||
-              run.state !== "stopped" ||
-              !isDeepStrictEqual(run.postgresResize?.hardware, hardware) ||
-              !isDeepStrictEqual(service.hardware, previous.hardware))) ||
-          (input.wake && run.executionId !== input.wake.executionId) ||
-          previous.ownerId !== ownerId ||
-          previous.projectId !== request.projectId ||
-          previous.environmentId !== request.environmentId ||
-          previous.hardware.storageBytes !== hardware.storageBytes ||
-          !admittedEngine(approval, run.postgres)
-        )
-          throw new SizeUnavailable();
-        if (
-          input.origin &&
-          (!approval.backups ||
-            input.origin.sourceExecutionId !== run.executionId ||
-            run.postgresStopReason !== "restore" ||
-            !run.stopRequested ||
-            run.state !== "stopped")
-        )
-          throw new SizeUnavailable();
-        if (run.postgresOrigin && !run.postgresRestored) {
-          // Only a signed detach of the failed target AND the source permits
-          // a fresh start on the source. Keep the incomplete copy quarantined.
-          const { row, prior } = await detachedSource(
-            tx,
-            {
-              ...previous,
-              executionId: run.executionId,
-              volumeId: run.volumeId,
-            },
-            run.postgresOrigin,
-          );
-          if (
-            input.origin ||
-            input.wake ||
-            input.replacing ||
-            row.nodeId !== nodeId ||
-            !prior.postgres ||
-            !admittedEngine(approval, prior.postgres) ||
-            row.hardware.storageBytes !== hardware.storageBytes ||
-            !confirmedPostgresDetach(row, signer) ||
-            prior.postgresDeletion ||
-            prior.postgresDataRemoved
-          )
-            throw new SizeUnavailable();
-          retained = prior.volumeId;
-          engine = prior.postgres;
-          if (run.postgresOrigin.selection.upgrade)
-            postgresRecoveryOf = run.postgresOrigin.selection.submissionId;
-          postgresCredentialVolume = prior.postgresCredentialVolume;
-        } else {
-          const upgrade = input.origin?.selection.upgrade;
-          if (
-            upgrade &&
-            !isDeepStrictEqual(upgrade, postgresUpgrade(approval, run.postgres))
-          )
-            throw new SizeUnavailable();
-          engine = upgrade?.to ?? run.postgres;
-          if (
-            !input.origin &&
-            run.postgresRestore?.upgrade &&
-            (run.postgresRestore.state === "fencing" ||
-              run.postgresRestore.state === "capturing")
-          )
-            postgresRecoveryOf = run.postgresRestore.submissionId;
-          retained = input.origin ? randomUUID() : run.volumeId;
-          postgresCredentialVolume =
-            run.postgresCredentialVolume ??
-            (input.origin ? run.volumeId : undefined);
-        }
-        if (input.replacing) {
-          postgresRange = run.postgresResize?.range;
-          if (run.postgresLoad === "down")
-            postgresIdleElapsed = run.postgresIdleElapsed;
-        } else if (isDeepStrictEqual(previous.hardware, hardware)) {
-          postgresRange = run.postgresRange;
-        }
-        if (postgresRange) {
-          const sizes = postgresSizes(account.plan, hardware, evidence, signer);
-          eligibleRange(sizes, postgresRange);
-        }
-      }
-      if (input.origin && !previous) throw new SizeUnavailable();
-      const savedIdle = previous?.execution?.postgresIdle;
-      const preferredSeconds = savedIdle?.alwaysOn
-        ? savedIdle.preferredSeconds
-        : savedIdle?.seconds;
-      postgresIdle = {
-        version: savedIdle?.version ?? 0,
-        preferredSeconds,
-        ...postgresIdlePolicy(account.plan, hardware.milliCu, preferredSeconds),
-      };
-      postgres = {
-        version: engine.version,
-        image: engine.image,
-        initialize: !retained,
-        protectedBytes: allocation.protectedBytes,
-      };
-    }
-
+    const writer =
+      workload === "database"
+        ? await prepareWriter(tx, scope, input, approval, evidence)
+        : undefined;
     if (isTaskWorkload(workload) && request.release) {
       if (!input.task || !tasksEnabled) throw new ProjectUnavailable();
     } else if (request.release) await validateRelease(tx, request, service);
@@ -1364,22 +1395,15 @@ async function claim(
         : {}),
       operationId,
       executionId: randomUUID(),
-      ...(postgres && {
-        postgres,
-        postgresIdle,
-        postgresRange,
-        postgresIdleElapsed,
-        postgresCredentialVolume,
-        postgresRecoveryOf,
-        postgresOrigin: input.origin,
-      }),
+      ...writer,
       ...(input.replacing && { postgresReplacing: true }),
       ...(input.wake && { postgresWakeFrom: input.wake.executionId }),
-      volumeId: retained ?? request.release?.resume?.volumeId ?? randomUUID(),
+      volumeId:
+        writer?.volumeId ?? request.release?.resume?.volumeId ?? randomUUID(),
       issuedAt: clock.now,
       expiresAt: input.task
         ? Math.min(clock.now + input.task.timeoutMs, input.task.deadline)
-        : postgres || request.release?.image
+        : writer || request.release?.image
           ? clock.periodEnd
           : clock.now + duration,
       state: "unknown",
@@ -1477,7 +1501,7 @@ async function claim(
       action === "heartbeat" &&
       previous.taskGrant &&
       (!coversIssuedPlan(account.plan, request.plan) ||
-        !(await canContinueTask(tx, request)))
+        !(await canContinueTask(tx, evidence, request)))
     ) {
       action = "stop";
     }
@@ -1513,6 +1537,7 @@ async function claim(
             now,
             evidence,
             approval,
+            credentials,
             input.restore,
           );
           if (!reservation) return null;
@@ -1723,6 +1748,26 @@ function transaction<A>(apply: (tx: Transaction) => Promise<A>) {
   }).pipe(Effect.uninterruptible);
 }
 
+type RestoreCredentials = {
+  root: SecretRoot["Service"];
+  custody: SecretCustody["Service"];
+};
+
+// The custody connection opens lazily, only on a restore. Join the entire
+// database callback before releasing custody and before any node I/O.
+const executionTransaction = Effect.fnUntraced(
+  function* <A>(
+    apply: (tx: Transaction, credentials: RestoreCredentials) => Promise<A>,
+  ) {
+    const root = yield* SecretRoot;
+    const custody = yield* SecretCustody;
+    return yield* transaction((tx) => apply(tx, { root, custody }));
+  },
+  Effect.provide(SecretRoot.layer),
+  Effect.provide(SecretCustody.layer),
+  Effect.scoped,
+);
+
 type Claim = NonNullable<Awaited<ReturnType<typeof claim>>>;
 
 const execute = Effect.fn("execute")(function* (
@@ -1732,8 +1777,8 @@ const execute = Effect.fn("execute")(function* (
 ) {
   const evidence = yield* RuntimeEvidence;
   const approval = yield* PostgresAdmission;
-  const claimed = yield* transaction((tx) =>
-    claim(tx, ownerId, input, build, evidence, approval),
+  const claimed = yield* executionTransaction((tx, credentials) =>
+    claim(tx, ownerId, input, build, evidence, approval, credentials),
   );
   if (!claimed) return;
   const replacement = yield* deliver(input, claimed);
@@ -1760,7 +1805,7 @@ const deliver = Effect.fn("deliverExecution")(function* (
     }),
   );
   const result = proof?.observation;
-  const followup = yield* transaction(async (tx) => {
+  const followup = yield* executionTransaction(async (tx, credentials) => {
     const { request, key, service, account } = await authorize(
       tx,
       ownerId,
@@ -1894,7 +1939,13 @@ const deliver = Effect.fn("deliverExecution")(function* (
             );
             // A lost reply can outlive either credential. Require both current
             // envelopes again before accepting the recovered writer.
-            await Effect.runPromise(authorizeRestore(tx, request, run));
+            await requireCredentials(
+              tx,
+              request,
+              run,
+              credentials.root,
+              credentials.custody,
+            );
             observed.postgresRestored = true;
           }
           guard = await verifyBudget(tx, request, evidence);

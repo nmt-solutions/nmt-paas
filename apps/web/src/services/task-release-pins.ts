@@ -167,158 +167,170 @@ export function retryLimit(policy: PinnedTask["task"]["retries"]) {
   return policy.maxAdditionalAttempts;
 }
 
-// Owner-scoped inspection only. A pin survives a settings change, a hold or
-// an exhausted grant. It can never authorize an attempt on its own.
+// Drizzle owns this callback until commit. Resolve dependencies in the
+// caller's Effect before entering it, including for nested savepoints.
+export async function readPin(tx: Tx, input: RunTarget) {
+  const scope = Schema.decodeUnknownOption(target)(input);
+  if (scope._tag === "None") throw new PinUnavailable({ reason: "scope" });
+  try {
+    await lockTaskService(tx, scope.value);
+    return await lookup(tx, scope.value);
+  } catch (cause) {
+    throw failure(cause);
+  }
+}
+
 export const readTaskRelease = Effect.fn("readTaskRelease")(function* (
   tx: Tx,
   input: RunTarget,
 ) {
-  const scope = yield* Schema.decodeUnknownEffect(target)(input).pipe(
-    Effect.mapError(() => new PinUnavailable({ reason: "scope" })),
-  );
   return yield* Effect.tryPromise({
-    try: async () => {
-      await lockTaskService(tx, scope);
-      return lookup(tx, scope);
-    },
+    try: () => readPin(tx, input),
     catch: failure,
   });
 });
 
-// Only the trusted submission service or scheduler supplies the origin and
-// run ID. The caller owns the acceptance transaction and must roll it back
-// on any failure. No payload, queue entry or execution is created here.
 export const pinTaskRelease = Effect.fn("pinTaskRelease")(function* (
   tx: Tx,
   input: PinRequest,
 ) {
-  if (!releasesEnabled) return yield* new PinUnavailable({ reason: "scope" });
-  const scope = yield* Schema.decodeUnknownEffect(request)(input, {
-    onExcessProperty: "error",
-  }).pipe(Effect.mapError(() => new PinUnavailable({ reason: "scope" })));
   const evidence = yield* RuntimeEvidence;
   return yield* Effect.tryPromise({
-    try: async () => {
-      const { ownerId, runId, taskId, origin } = scope;
-      const { service, terms } = await lockTaskService(tx, scope);
-      const release = await currentJobRelease(tx, scope);
-      if (!release) throw new PinUnavailable({ reason: "task" });
-      const choices = hardwareChoices(terms, "job", evidence);
-      const registration = await jobRegistration(
-        tx,
-        service,
-        scope.environmentId,
-        await currentInstallation(tx, ownerId),
-        selection(service),
-        release,
-        choices,
-        origin,
-      );
-      if (!registration || !("scope" in registration))
-        throw new ProjectUnavailable();
-      if (
-        origin.kind === "submission" &&
-        !registration.consumers.some(
-          (member) => member.id === origin.consumerId && member.enabled,
-        )
-      )
-        throw new ProjectUnavailable();
-      // Replays still require the caller's current binding. They do not
-      // reconsider the original implementation, size or quota decision.
-      const existing = await lookup(tx, scope);
-      if (existing) {
-        if (existing.settingsScope !== registration.scope)
-          throw new ProjectUnavailable();
-        if (
-          taskId !== existing.task.id ||
-          !isDeepStrictEqual(origin, existing.origin)
-        )
-          throw new PinUnavailable({ reason: "conflict" });
-        return existing;
-      }
-      // Do not fall back to an older image after an incomplete restore.
-      if (release.imageFenced) throw new PinUnavailable({ reason: "task" });
-      // Read the period only after serializing on the owner. An exhausted
-      // grant rejects new work but cannot invalidate an existing receipt.
-      const [clock] = await tx
-        .select({ month: utcMonth })
-        .from(services)
-        .where(eq(services.id, service.id));
-      if (!clock) throw new ProjectUnavailable();
-      const grant = await lockGrant(
-        tx,
-        ownerId,
-        clock.month,
-        terms.monthlyCuHours,
-      );
-      if (grant.remaining === 0) {
-        const start = DateTime.makeUnsafe(clock.month);
-        throw new PinUnavailable({
-          reason: "allowance",
-          resetsAt: DateTime.formatIso(DateTime.add(start, { months: 1 })),
-        });
-      }
-      if (release.held) throw new PinUnavailable({ reason: "held" });
-      // Select the service version first. A removed task must never fall
-      // back to an older implementation with the same name.
-      const task = registration.tasks.find((item) => item.id === taskId);
-      if (!task) throw new PinUnavailable({ reason: "task" });
-      const policies = [task.onFailure, task.onCancel];
-      const hookHardware = policies.some((policy) => policy !== undefined)
-        ? (service.hookHardware ?? task.hardware)
-        : null;
-      if (hookHardware) {
-        const sizes = hardwareChoices(terms, "job", evidence, true);
-        if (
-          !sizes.some((size) => isDeepStrictEqual(size, hookHardware)) ||
-          policies.some(
-            (policy) =>
-              policy !== undefined &&
-              (!Schema.is(hook)(policy) ||
-                (policy.retry?.maxAdditionalAttempts ?? 0) >=
-                  terms.maxHookAttempts),
-          )
-        )
-          throw new PinUnavailable({ reason: "size" });
-      }
-      if (
-        !choices.some((item) => isDeepStrictEqual(item, task.hardware)) ||
-        task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
-        retryLimit(task.retries) > terms.maxAdditionalRetryAttempts ||
-        registration.tasks.length > terms.maxTaskDefinitionsPerJobService ||
-        registration.maxPayloadBytes > terms.maxPayloadBytes ||
-        registration.maxResultBytes > terms.maxResultBytes ||
-        registration.maxCheckpointBytes > terms.maxCheckpointBytes
-      )
-        throw new PinUnavailable({ reason: "size" });
-      const api = await jobApi(tx, service, scope.environmentId);
-      const [saved] = await tx
-        .insert(pins)
-        .values({
-          ownerId,
-          runId,
-          releaseId: release.releaseId,
-          taskId,
-          origin,
-          apiAtAcceptance: api?.linked
-            ? {
-                linked: true,
-                backendId: api.target.backendId,
-                name: api.name,
-                releaseId: api.target.releaseId,
-                commit: api.commit,
-              }
-            : { linked: false },
-          hardware: task.hardware,
-          hookHardware,
-        })
-        .onConflictDoNothing()
-        .returning({ id: pins.runId });
-      if (!saved) throw new PinUnavailable({ reason: "conflict" });
-      const pinned = await lookup(tx, scope);
-      if (!pinned) throw new PinUnavailable({ reason: "storage" });
-      return pinned;
-    },
+    try: () => pinRelease(tx, input, evidence),
     catch: failure,
   });
 });
+
+// The acceptance transaction rolls back on any failure. This operation
+// never creates a payload, queue entry or execution on its own.
+export async function pinRelease(tx: Tx, input: PinRequest, evidence: unknown) {
+  if (!releasesEnabled) throw new PinUnavailable({ reason: "scope" });
+  const decoded = Schema.decodeUnknownOption(request)(input, {
+    onExcessProperty: "error",
+  });
+  if (decoded._tag === "None") throw new PinUnavailable({ reason: "scope" });
+  const scope = decoded.value;
+  try {
+    const { ownerId, runId, taskId, origin } = scope;
+    const { service, terms } = await lockTaskService(tx, scope);
+    const release = await currentJobRelease(tx, scope);
+    if (!release) throw new PinUnavailable({ reason: "task" });
+    const choices = hardwareChoices(terms, "job", evidence);
+    const registration = await jobRegistration(
+      tx,
+      service,
+      scope.environmentId,
+      await currentInstallation(tx, ownerId),
+      selection(service),
+      release,
+      choices,
+      origin,
+    );
+    if (!registration || !("scope" in registration))
+      throw new ProjectUnavailable();
+    if (
+      origin.kind === "submission" &&
+      !registration.consumers.some(
+        (member) => member.id === origin.consumerId && member.enabled,
+      )
+    )
+      throw new ProjectUnavailable();
+    // Replays still require the caller's current binding. They do not
+    // reconsider the original implementation, size or quota decision.
+    const existing = await lookup(tx, scope);
+    if (existing) {
+      if (existing.settingsScope !== registration.scope)
+        throw new ProjectUnavailable();
+      if (
+        taskId !== existing.task.id ||
+        !isDeepStrictEqual(origin, existing.origin)
+      )
+        throw new PinUnavailable({ reason: "conflict" });
+      return existing;
+    }
+    // Do not fall back to an older image after an incomplete restore.
+    if (release.imageFenced) throw new PinUnavailable({ reason: "task" });
+    // Read the period only after serializing on the owner. An exhausted
+    // grant rejects new work but cannot invalidate an existing receipt.
+    const [clock] = await tx
+      .select({ month: utcMonth })
+      .from(services)
+      .where(eq(services.id, service.id));
+    if (!clock) throw new ProjectUnavailable();
+    const grant = await lockGrant(
+      tx,
+      ownerId,
+      clock.month,
+      terms.monthlyCuHours,
+    );
+    if (grant.remaining === 0) {
+      const start = DateTime.makeUnsafe(clock.month);
+      throw new PinUnavailable({
+        reason: "allowance",
+        resetsAt: DateTime.formatIso(DateTime.add(start, { months: 1 })),
+      });
+    }
+    if (release.held) throw new PinUnavailable({ reason: "held" });
+    // Select the service version first. A removed task must never fall
+    // back to an older implementation with the same name.
+    const task = registration.tasks.find((item) => item.id === taskId);
+    if (!task) throw new PinUnavailable({ reason: "task" });
+    const policies = [task.onFailure, task.onCancel];
+    const hookHardware = policies.some((policy) => policy !== undefined)
+      ? (service.hookHardware ?? task.hardware)
+      : null;
+    if (hookHardware) {
+      const sizes = hardwareChoices(terms, "job", evidence, true);
+      if (
+        !sizes.some((size) => isDeepStrictEqual(size, hookHardware)) ||
+        policies.some(
+          (policy) =>
+            policy !== undefined &&
+            (!Schema.is(hook)(policy) ||
+              (policy.retry?.maxAdditionalAttempts ?? 0) >=
+                terms.maxHookAttempts),
+        )
+      )
+        throw new PinUnavailable({ reason: "size" });
+    }
+    if (
+      !choices.some((item) => isDeepStrictEqual(item, task.hardware)) ||
+      task.timeoutSeconds > terms.maxTaskAttemptSeconds ||
+      retryLimit(task.retries) > terms.maxAdditionalRetryAttempts ||
+      registration.tasks.length > terms.maxTaskDefinitionsPerJobService ||
+      registration.maxPayloadBytes > terms.maxPayloadBytes ||
+      registration.maxResultBytes > terms.maxResultBytes ||
+      registration.maxCheckpointBytes > terms.maxCheckpointBytes
+    )
+      throw new PinUnavailable({ reason: "size" });
+    const api = await jobApi(tx, service, scope.environmentId);
+    const [saved] = await tx
+      .insert(pins)
+      .values({
+        ownerId,
+        runId,
+        releaseId: release.releaseId,
+        taskId,
+        origin,
+        apiAtAcceptance: api?.linked
+          ? {
+              linked: true,
+              backendId: api.target.backendId,
+              name: api.name,
+              releaseId: api.target.releaseId,
+              commit: api.commit,
+            }
+          : { linked: false },
+        hardware: task.hardware,
+        hookHardware,
+      })
+      .onConflictDoNothing()
+      .returning({ id: pins.runId });
+    if (!saved) throw new PinUnavailable({ reason: "conflict" });
+    const pinned = await lookup(tx, scope);
+    if (!pinned) throw new PinUnavailable({ reason: "storage" });
+    return pinned;
+  } catch (cause) {
+    throw failure(cause);
+  }
+}

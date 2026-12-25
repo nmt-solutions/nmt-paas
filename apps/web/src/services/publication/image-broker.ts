@@ -23,7 +23,7 @@ import {
   requirePublishedBuild,
   tasksEnabled,
 } from "../task-attempt";
-import { readTaskRelease } from "../task-release-pins";
+import { readPin } from "../task-release-pins";
 import { verifiedPublication } from "./evidence";
 import { imagePartition, pullManifest, registryClient } from "./registry";
 
@@ -114,7 +114,7 @@ async function authorize(command: ExecutionCommand, peerPublicKey: string) {
         serviceId,
         runId: attempt.runId,
       };
-      const pin = await Effect.runPromise(readTaskRelease(tx, target));
+      const pin = await readPin(tx, target);
       if (!pin || pin.releaseId !== release.id || pin.image !== image)
         throw new ProjectUnavailable();
       await requirePublishedBuild(tx, target, pin);

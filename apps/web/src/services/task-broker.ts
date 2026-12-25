@@ -36,7 +36,7 @@ import {
   tasksEnabled,
   requirePublishedBuild,
 } from "./task-attempt";
-import { readTaskRelease, pinTaskRelease } from "./task-release-pins";
+import { readPin, pinRelease } from "./task-release-pins";
 import { guestProgress, saveCheckpoint } from "./task-checkpoints";
 import {
   checkTaskStorage,
@@ -72,7 +72,7 @@ export async function authorizeTaskGuest(
     throw new ProjectUnavailable();
   const { runId } = attempt;
   const target = { ownerId, projectId, environmentId, serviceId, runId };
-  const pin = await Effect.runPromise(readTaskRelease(tx, target));
+  const pin = await readPin(tx, target);
   const { plan, terms } = await lockAccountPlan(tx, ownerId);
   const [run] = await tx
     .select()
@@ -133,8 +133,10 @@ export async function authorizeTaskGuest(
     execution.taskGrant !== buildGrant(command)
   )
     throw new ProjectUnavailable();
-  await Effect.runPromise(
-    pinTaskRelease(tx, { ...target, taskId: pin.task.id, origin: pin.origin }),
+  await pinRelease(
+    tx,
+    { ...target, taskId: pin.task.id, origin: pin.origin },
+    evidence,
   );
   const end = Math.min(
     run.deadline.getTime(),
