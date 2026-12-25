@@ -52,11 +52,25 @@ const broker: typeof import("../../src/services/publication/image-broker") =
   );
 const pull = broker.imageBroker({
   async pullBearer() {
-    return local!.reader;
+    return local?.reader ?? "synthetic-reader";
   },
   async request(input, init) {
     const url = new URL(String(input));
-    if (!local || url.origin !== "https://ghcr.io") throw new Error();
+    if (url.origin !== "https://ghcr.io") throw new Error();
+    if (!local) {
+      if (
+        init?.method !== "GET" ||
+        new Headers(init.headers).get("Authorization") !==
+          "Bearer synthetic-reader"
+      )
+        throw new Error();
+      const digest = url.pathname.split("/").at(-1)!;
+      const bytes = url.pathname.includes("/blobs/")
+        ? registry.blobs.get(digest)
+        : registry.manifests.get(digest);
+      if (!bytes) throw new Error();
+      return new Response(new Uint8Array(bytes));
+    }
     return fetch(local.origin + url.pathname + url.search, init);
   },
 });
@@ -237,7 +251,7 @@ process.on(
       | "continue"
       | {
           id: string;
-          pull?: boolean;
+          pull?: { publicKey: string; otherKey: string };
           operation?: PinOperation;
           files?: Record<string, string>;
           context?: Parameters<typeof manager.context>[0];
@@ -256,14 +270,22 @@ process.on(
     }
     const { id, context, scope } = message;
     if (message.pull) {
+      const { publicKey, otherKey } = message.pull;
       const altered = await Effect.runPromise(
-        pull({
-          ...scope,
-          release: { ...scope.release!, image: "sha256:" + "c".repeat(64) },
-        }),
+        pull(
+          {
+            ...scope,
+            release: { ...scope.release!, image: "sha256:" + "c".repeat(64) },
+          },
+          publicKey,
+        ),
       );
-      const image = await Effect.runPromise(pull(scope));
-      if (altered || !image) {
+      const wrongNode = await Effect.runPromise(
+        pull({ ...scope, nodeId: crypto.randomUUID() }, publicKey),
+      );
+      const wrongPeer = await Effect.runPromise(pull(scope, otherKey));
+      const image = await Effect.runPromise(pull(scope, publicKey));
+      if (altered || wrongNode || wrongPeer || !image) {
         process.send!({ id, failure: "Image unavailable" });
         return;
       }

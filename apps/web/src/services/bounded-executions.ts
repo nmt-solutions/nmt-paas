@@ -39,7 +39,6 @@ import {
   issueMonth,
   leaseMs,
 } from "./compute-reservations";
-import { startDemand } from "./capacity-policy";
 import { admitQueuedPushes } from "./automatic-releases";
 import {
   hardwareChoices,
@@ -564,10 +563,9 @@ async function reserveResize(
     // The retained device cannot grow to satisfy a different overhead
     // measurement or surrender space reserved for recovery.
     const quota = request.execution?.postgresQuota;
-    const next = startDemand({ ...request, hardware }, evidence)?.allocation;
+    const next = capacity.requiredAllocation;
     if (
       !quota ||
-      !next ||
       next.protectedBytes !== request.allocation?.protectedBytes ||
       quota.volumeBytes - quota.projectBytes < next.protectedBytes ||
       quota.volumeBytes >
@@ -952,12 +950,19 @@ async function preparePostgresResize(
     throw new ProjectUnavailable();
   }
 
+  if (!request.nodeId) throw new SizeUnavailable();
+  const [writer] = await tx
+    .select()
+    .from(nodes)
+    .where(and(eq(nodes.id, request.nodeId), isNull(nodes.revokedAt)));
+  if (!writer?.enrolledAt) throw new SizeUnavailable();
   const decision = resolvePostgresSize(
     run,
     hardware,
     account.plan,
     evidence,
     selection,
+    writer,
   );
   const target = decision.hardware;
   // Check even the intermediate steps. Their measured overhead can exceed
@@ -1063,6 +1068,16 @@ async function claim(
   const scope = await authorize(tx, ownerId, input, build);
   const { account, service, key, request } = scope;
   const { workload, hardware, allocation, nodeId } = request;
+  // A partially restored row cannot redirect even an inspection or stop
+  // to another valid node. Keep its unconfirmed hold for reconciliation.
+  if (
+    request.execution &&
+    (request.execution.issuedNodeId
+      ? request.execution.issuedNodeId !== nodeId
+      : request.execution.issuedIdentity !==
+        executionIdentity(request, request.execution))
+  )
+    throw new ProjectUnavailable();
   if (
     input.postgresResize &&
     (workload !== "database" || !request.execution?.postgres)
@@ -1271,7 +1286,7 @@ async function claim(
           postgresRange = run.postgresRange;
         }
         if (postgresRange) {
-          const sizes = postgresSizes(account.plan, hardware, evidence);
+          const sizes = postgresSizes(account.plan, hardware, evidence, signer);
           eligibleRange(sizes, postgresRange);
         }
       }
@@ -1636,6 +1651,7 @@ async function claim(
     execution.taskGrant = buildGrant(command);
   if (action === "start") {
     execution.issuedIdentity = executionIdentity(request, execution);
+    execution.issuedNodeId = nodeId;
     if (execution.postgres) execution.postgresGrant = buildGrant(command);
   }
   if (action === "start" && build && request.release) {
@@ -1802,7 +1818,12 @@ const deliver = Effect.fn("deliverExecution")(function* (
         // A recovered start may belong to an older review. Keep the
         // writer quarantined until the entire policy is admissible again.
         try {
-          const sizes = postgresSizes(account.plan, request.hardware, evidence);
+          const sizes = postgresSizes(
+            account.plan,
+            request.hardware,
+            evidence,
+            node,
+          );
           if (
             account.plan !== request.plan ||
             !admittedEngine(approval, run.postgres) ||

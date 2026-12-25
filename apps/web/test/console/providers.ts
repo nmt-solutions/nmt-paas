@@ -56,69 +56,109 @@ export async function providers() {
     partitioned: false,
     unreachable: new Set<string>(),
   };
-  node.use(
-    "/node/preflight",
-    nodeAuth(verificationKey),
-    (req: express.Request, res: express.Response) => {
-      const target = tunnel.misdirected ? rogue : workload;
-      res.json(target.sign(req.body));
-    },
-  );
-  node.use(
-    "/node/tasks",
-    nodeAuth(verificationKey),
-    async (req: express.Request, res: express.Response) => {
-      try {
-        const data = await releases.taskChannel(req.body);
-        if (data) res.status(200).send(data);
-        else res.status(204).end();
-      } catch {
-        res.status(403).end();
+  function attachManager(
+    node: ReturnType<typeof express>,
+    workload: ReturnType<typeof testNode>,
+    managerKey: string,
+    databaseForNode: () => typeof postgres,
+  ) {
+    node.use((req, res, next) => {
+      if (req.method === "HEAD" && req.headers["nmt-nonce"]) {
+        const set = res.setHeader.bind(res);
+        res.setHeader = (name, value) => {
+          if (name.toLowerCase() === "nmt-challenge")
+            (tunnel.misdirected ? rogue : workload).authenticate(
+              req,
+              res,
+              String(value),
+            );
+          return set(name, value);
+        };
       }
-    },
-  );
-  node.use(
-    "/node/executions",
-    nodeAuth(verificationKey),
-    async (req: express.Request, res: express.Response) => {
-      if (tunnel.partitioned || tunnel.unreachable.has(req.body.executionId)) {
-        res.destroy();
-        return;
-      }
-      const reply = req.body.postgres
-        ? await postgres?.execute(req.body).catch(() => null)
-        : req.body.release
-          ? await releases.execute(req.body)
-          : workload.execute(req.body);
-      if (req.body.action === "start") {
-        // The synthetic VM has its own watchdog. A partition blocks every
-        // management command, including the coordinator's deadline stop.
-        const guest = workload.vms.get(req.body.executionId);
-        if (guest) {
-          const end = Math.min(guest.expiresAt, guest.leaseExpiresAt);
-          setTimeout(
-            () => {
-              if (workload.vms.get(guest.executionId) === guest) {
-                workload.vms.delete(guest.executionId);
-              }
-            },
-            // A disposable database clock can advance into the next grant.
-            // Never give the guest longer than its actual issued interval.
-            Math.max(0, end - Math.max(Date.now(), guest.issuedAt)),
-          ).unref();
+      next();
+    });
+    node.use(
+      "/node/preflight",
+      nodeAuth(managerKey),
+      (req: express.Request, res: express.Response) => {
+        const target = tunnel.misdirected ? rogue : workload;
+        res.json(target.sign(req.body));
+      },
+    );
+    node.use(
+      "/node/tasks",
+      nodeAuth(managerKey),
+      async (req: express.Request, res: express.Response) => {
+        try {
+          const data = await releases.taskChannel(req.body, workload);
+          if (data) res.status(200).send(data);
+          else res.status(204).end();
+        } catch {
+          res.status(403).end();
         }
-      }
-      const lost = workload.failure === "lost-" + req.body.action;
-      workload.failure = null;
-      if (
-        lost ||
-        (req.body.action === "stop" && loseReply.delete(req.body.executionId))
-      ) {
-        res.destroy();
-        return;
-      }
-      res.json(reply);
-    },
+      },
+    );
+    node.use(
+      "/node/executions",
+      nodeAuth(managerKey),
+      async (req: express.Request, res: express.Response) => {
+        if (
+          tunnel.partitioned ||
+          tunnel.unreachable.has(req.body.executionId)
+        ) {
+          res.destroy();
+          return;
+        }
+        const reply = req.body.postgres
+          ? await databaseForNode()
+              ?.execute(req.body)
+              .catch(() => null)
+          : req.body.release
+            ? await releases.execute(req.body, workload)
+            : workload.execute(req.body);
+        if (req.body.action === "start") {
+          // The synthetic VM has its own watchdog. A partition blocks every
+          // management command, including the coordinator's deadline stop.
+          const guest = workload.vms.get(req.body.executionId);
+          if (guest) {
+            const end = Math.min(guest.expiresAt, guest.leaseExpiresAt);
+            setTimeout(
+              () => {
+                if (workload.vms.get(guest.executionId) === guest) {
+                  workload.vms.delete(guest.executionId);
+                }
+              },
+              // A disposable database clock can advance into the next grant.
+              // Never give the guest longer than its actual issued interval.
+              Math.max(0, end - Math.max(Date.now(), guest.issuedAt)),
+            ).unref();
+          }
+        }
+        const lost = workload.failure === "lost-" + req.body.action;
+        workload.failure = null;
+        if (
+          lost ||
+          (req.body.action === "stop" && loseReply.delete(req.body.executionId))
+        ) {
+          res.destroy();
+          return;
+        }
+        res.json(reply);
+      },
+    );
+  }
+  attachManager(node, workload, verificationKey, () => postgres);
+  const spare = testNode();
+  spare.evidence.bundleDigest = "6".repeat(64);
+  const peer = express();
+  const spareKeys = generateKeyPairSync("ed25519");
+  attachManager(
+    peer,
+    spare,
+    spareKeys.publicKey
+      .export({ type: "spki", format: "der" })
+      .toString("base64"),
+    () => undefined,
   );
   node.use("/node", nodeAuth(verificationKey), nodeRouter(runtime.docker));
   const volumes = new Set(["finance-db"]);
@@ -472,6 +512,11 @@ export async function providers() {
       return postgres.close;
     },
     workload,
+    spare,
+    spareListener: createServer(peer),
+    spareSigningKey: spareKeys.privateKey
+      .export({ type: "pkcs8", format: "der" })
+      .toString("base64"),
     releases,
     tunnel,
     runtime,

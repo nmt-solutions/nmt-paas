@@ -7,7 +7,17 @@ const nodeConnection = z.object({
   API_BASE_URL: z.string().nonempty(),
 });
 
-const releaseConnection = nodeConnection.extend({
+const workloadConnections = z.object({
+  WORKLOAD_NODE_CONNECTIONS: z.string().optional(),
+  RELEASE_BROKER_SIGNING_KEY: z.string().optional(),
+});
+
+export function readWorkloadConnections() {
+  return workloadConnections.parse(process.env);
+}
+
+const releaseConnection = z.object({
+  NODE_SIGNING_KEY: z.string().nonempty().optional(),
   RELEASE_BROKER_SIGNING_KEY: z.string().nonempty(),
   RELEASE_BROKER_URL: z.string().nonempty(),
 });

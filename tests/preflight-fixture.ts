@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   generateKeyPairSync,
   sign,
@@ -34,6 +35,22 @@ export function testNode() {
   const runningSince = new Map<string, number>();
   const durations = new Map<string, number>();
   return {
+    challenge(req: IncomingMessage, res: ServerResponse) {
+      if (req.method !== "HEAD") return false;
+      const id = randomUUID();
+      res.setHeader("NMT-Challenge", id);
+      this.authenticate(req, res, id);
+      res.writeHead(204).end();
+      return true;
+    },
+    authenticate(req: IncomingMessage, res: ServerResponse, id: string) {
+      const nonce = req.headers["nmt-nonce"];
+      const path = "originalUrl" in req ? req.originalUrl : req.url;
+      const message = ["nmt-peer-v1", nonce, id, path].join("\n");
+      const proof = sign(null, Buffer.from(message), key.privateKey);
+      res.setHeader("NMT-Peer", proof.toString("base64url"));
+    },
+    images: new Map<string, Buffer>(),
     vms,
     durations,
     startedAt(_scope: import("@repo/api-sdk/node-execution").ExecutionCommand) {

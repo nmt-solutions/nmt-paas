@@ -43,9 +43,9 @@ type Reply = {
   removed: boolean;
 };
 
-export function releaseFixture(node: ReturnType<typeof testNode>) {
+export function releaseFixture(primary: ReturnType<typeof testNode>) {
   const client = generateKeyPairSync("ed25519");
-  const images = new Map<string, Buffer>();
+  const images = primary.images;
   const outputs = new Map<string, Buffer>();
   const assigned = new Set<string>();
   const completed = new Map<string, Reply>();
@@ -151,17 +151,20 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
     loseTaskReply: false,
     beforeTaskReply: undefined as (() => Promise<void>) | undefined,
     beforeTaskStop: undefined as (() => Promise<void>) | undefined,
-    async taskChannel({
-      scope,
-      bootId,
-      credentialId,
-      assignment,
-    }: {
-      scope: ExecutionCommand;
-      bootId: string;
-      credentialId: string;
-      assignment?: string;
-    }) {
+    async taskChannel(
+      {
+        scope,
+        bootId,
+        credentialId,
+        assignment,
+      }: {
+        scope: ExecutionCommand;
+        bootId: string;
+        credentialId: string;
+        assignment?: string;
+      },
+      node = primary,
+    ) {
       const guest = node.vms.get(scope.executionId);
       if (
         !guest ||
@@ -236,7 +239,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
       return readFile(file, "utf8");
     },
     async result(serviceId: string | null, data: boolean, marker?: unknown) {
-      for (const guest of node.vms.values()) {
+      for (const guest of primary.vms.values()) {
         if (serviceId && guest.serviceId !== serviceId) continue;
         if (!guest.release?.image) continue;
         const { target } = await request({ route: guest });
@@ -246,7 +249,7 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
           target.releaseId === guest.release.id &&
           target.port === guest.release.port &&
           target.image === guest.release.image &&
-          node.vms.has(guest.executionId)
+          primary.vms.has(guest.executionId)
         ) {
           if (!data) return images.get(guest.release.image);
           const file = resolve(
@@ -260,7 +263,8 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         }
       }
     },
-    async execute(scope: ExecutionCommand) {
+    async execute(scope: ExecutionCommand, node = primary) {
+      const images = node.images;
       const release = scope.release!;
       const id = scope.executionId;
       if (scope.action === "stop") {
@@ -268,8 +272,20 @@ export function releaseFixture(node: ReturnType<typeof testNode>) {
         outputs.delete(id);
         return node.execute(scope);
       }
-      if (release.image && scope.action === "start" && this.registry) {
-        const { content } = await request({ pull: true, scope });
+      if (
+        release.image &&
+        scope.action === "start" &&
+        (this.registry || node !== primary)
+      ) {
+        // The trusted side of the tunnel identifies the listener separately
+        // from the command it presents. A different node can copy a command.
+        const { content } = await request({
+          pull: {
+            publicKey: node.publicKey,
+            otherKey: node === primary ? "0".repeat(64) : primary.publicKey,
+          },
+          scope,
+        });
         if (!content) return null;
         images.set(release.image, Buffer.from(content));
       }

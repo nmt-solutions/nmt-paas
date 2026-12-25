@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import axios from "axios";
-import { contextPost, nodePost } from "./node-request.js";
+import { contextPost, workloadPost } from "./node-request.js";
 
 const uuid = Schema.String.check(Schema.isUUID());
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
@@ -321,7 +321,7 @@ export const requestExecutionProof = Effect.fn("requestExecutionProof")(
     const pin = yield* Schema.decodeUnknownEffect(hex)(publicKey);
     const response = yield* Effect.tryPromise(async (signal) =>
       axios.request<unknown>({
-        ...(await nodePost("/node/executions", scope)),
+        ...(await workloadPost("/node/executions", scope, publicKey, signal)),
         ...(scope.action === "stop" && serviceImage
           ? { timeout: scope.postgres ? 90_000 : 60_000 }
           : {}),
@@ -432,7 +432,12 @@ export const requestExecution = Effect.fnUntraced(function* (
 // The signed control receipt contains no payload or secret. Transfer bytes
 // only over the private tunnel after verifying the task VM's signed identity.
 export const taskExchange = Effect.fn("taskExchange")(function* (
-  guest: { command: ExecutionCommand; bootId: string; credentialId: string },
+  guest: {
+    command: ExecutionCommand;
+    bootId: string;
+    credentialId: string;
+    publicKey: string;
+  },
   assignment?: unknown,
 ) {
   const scope = yield* Schema.decodeUnknownEffect(Command)(
@@ -456,16 +461,21 @@ export const taskExchange = Effect.fn("taskExchange")(function* (
   const response = yield* Effect.tryPromise({
     try: async (signal) =>
       axios.request<Buffer>({
-        ...(await nodePost("/node/tasks", {
-          scope,
-          bootId,
-          credentialId,
-          ...(assignment !== undefined && {
-            assignment: Buffer.from(JSON.stringify(assignment)).toString(
-              "base64",
-            ),
-          }),
-        })),
+        ...(await workloadPost(
+          "/node/tasks",
+          {
+            scope,
+            bootId,
+            credentialId,
+            ...(assignment !== undefined && {
+              assignment: Buffer.from(JSON.stringify(assignment)).toString(
+                "base64",
+              ),
+            }),
+          },
+          guest.publicKey,
+          signal,
+        )),
         signal,
         responseType: "arraybuffer",
         // Base64 assignment with a 4 MB input and 1 MB checkpoint.

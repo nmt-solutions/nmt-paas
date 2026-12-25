@@ -18,7 +18,7 @@ NMT Deploy imports GitHub repositories, builds them in Docker, and routes public
 | `packages/docker`                   | Separate Compose projects for Go API, worker, Redis, Traefik and optional Cloudflare Tunnel                                       |
 | `scripts`                           | Local orchestration, redacted setup diagnostics and separately guarded destructive reset tooling                                  |
 
-Web and PostgreSQL run separately from the supplied Compose projects. Web calls the host through server-side `ControlPanelAPIClient` using [single-use signed node requests](scoped-node-operations.md); `API_BASE_URL` includes `/api/v1`. Host and worker share Docker. Redis delivers work to the worker; execution outcomes return through PostgreSQL. Containers share external `app-network`. Traefik publishes port 80. TLS/tunnel ingress and a reachable API URL are operator configuration. There is no host scheduler or remote-worker selection. npm/Turbo does not build or start Go.
+Web and PostgreSQL run separately from the supplied Compose projects. Web calls the host through server-side `ControlPanelAPIClient` using [single-use signed node requests](scoped-node-operations.md); `API_BASE_URL` includes `/api/v1`. Host and worker share Docker. Redis delivers work to the worker; execution outcomes return through PostgreSQL. Containers share external `app-network`. Traefik publishes port 80. TLS/tunnel ingress and a reachable API URL are operator configuration. This Docker deployment path keeps its single-host worker. The separate [private workload scheduler](private-node-placement.md) can place a bounded execution on another verified Linux host. npm/Turbo does not build or start Go.
 
 ## Authentication and persistence
 

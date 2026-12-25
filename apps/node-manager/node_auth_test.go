@@ -36,6 +36,31 @@ func authorize(router http.Handler, req *http.Request) {
 	req.Header.Set("Authorization", fmt.Sprintf("NMT %s.%s", nonce, signature))
 }
 
+func TestWorkloadChallengeProvesNodeBeforeDelivery(t *testing.T) {
+	pin, key, _ := ed25519.GenerateKey(rand.Reader)
+	t.Setenv("NODE_RECEIPT_SIGNING_KEY", base64.StdEncoding.EncodeToString(key.Seed()))
+	router := gin.New()
+	router.Use(requireAPIAuth(testKey()))
+	path := "/api/v1/node/tasks"
+	nonce := fmt.Sprintf("%064x", 7)
+	req := httptest.NewRequest("HEAD", path, nil)
+	req.Header.Set("NMT-Nonce", nonce)
+	reply := httptest.NewRecorder()
+	router.ServeHTTP(reply, req)
+	challenge := reply.Header().Get("NMT-Challenge")
+	proof, err := base64.RawURLEncoding.DecodeString(reply.Header().Get("NMT-Peer"))
+	transcript := fmt.Sprintf("nmt-peer-v1\n%s\n%s\n%s", nonce, challenge, path)
+	if reply.Code != 204 || err != nil || !ed25519.Verify(pin, []byte(transcript), proof) {
+		t.Fatal("missing or invalid listener proof")
+	}
+	t.Setenv("NODE_RECEIPT_SIGNING_KEY", "")
+	reply = httptest.NewRecorder()
+	router.ServeHTTP(reply, req)
+	if reply.Code != 503 || reply.Header().Get("NMT-Peer") != "" {
+		t.Fatal("unsigned challenge accepted")
+	}
+}
+
 func TestGrantScopeAndRestart(t *testing.T) {
 	router := func() *gin.Engine {
 		r := gin.New()

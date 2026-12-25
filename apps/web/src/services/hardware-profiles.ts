@@ -53,6 +53,54 @@ export const decodeEvidence = Schema.decodeUnknownOption(Evidence, {
   onExcessProperty: "error",
 });
 
+type Report = (typeof Evidence.Type.profiles)[number];
+
+export function reviewedProfiles(evidence: unknown) {
+  const decoded = decodeEvidence(evidence);
+  if (
+    Option.isNone(decoded) ||
+    !isDeepStrictEqual(decoded.value.runtime, catalog.runtime)
+  )
+    return [];
+  return decoded.value.profiles;
+}
+
+// A second host can qualify independently. Conflicting reports for the
+// same host and size must never be resolved by picking the first report.
+export function approvedReports(
+  profiles: readonly Report[],
+  workload: string,
+  profileId: string,
+  storageBytes?: number,
+) {
+  const reports = profiles.filter(
+    (item) =>
+      item.workload === workload &&
+      item.profileId === profileId &&
+      (storageBytes === undefined || item.storageBytes === storageBytes),
+  );
+  if (reports.length > 1 && reports.some((item) => !item.measurements))
+    return [];
+
+  const required = ["P02", "P03"];
+  if (workload === "build") required.push("P05");
+  if (["frontend", "backend", "database"].includes(workload))
+    required.push("P07");
+  if (workload === "database") required.push("P08", "P09");
+
+  return reports.filter(
+    (report) =>
+      report.status === "VALIDATED" &&
+      required.every((id) => report.passed.includes(id)) &&
+      (workload !== "database" || report.measurements) &&
+      !reports.some(
+        (other) =>
+          other !== report &&
+          other.measurements?.hostId === report.measurements?.hostId,
+      ),
+  );
+}
+
 type Kind = typeof ProjectServices.$inferSelect.kind;
 type Terms = ReturnType<typeof planTerms>;
 
@@ -71,23 +119,21 @@ export function platformHardware(
   evidence: unknown,
 ): ServiceHardware | undefined {
   if ((kind === "database") !== (workload === "maintenance")) return;
-  const decoded = decodeEvidence(evidence);
-  if (
-    Option.isNone(decoded) ||
-    !isDeepStrictEqual(decoded.value.runtime, catalog.runtime)
-  )
-    return;
   const profileId = workload === "build" ? terms.buildProfile : "maintenance";
-  const reports = decoded.value.profiles.filter(
-    (item) => item.workload === workload && item.profileId === profileId,
+  const reports = approvedReports(
+    reviewedProfiles(evidence),
+    workload,
+    profileId,
   );
   const [report] = reports;
   if (
     !report ||
-    reports.length !== 1 ||
-    report.status !== "VALIDATED" ||
-    !report.passed.includes("P02") ||
-    !report.passed.includes("P03")
+    reports.some(
+      (item) =>
+        item.cpuMillicores !== report.cpuMillicores ||
+        item.memoryBytes !== report.memoryBytes ||
+        item.storageBytes !== report.storageBytes,
+    )
   )
     return;
   const { cpuMillicores, memoryBytes, storageBytes } = report;
@@ -97,7 +143,6 @@ export function platformHardware(
     const build = buildProfile(profileId);
     if (
       !build ||
-      !report.passed.includes("P05") ||
       build.cpuMillicores !== cpuMillicores ||
       build.memoryBytes !== memoryBytes ||
       build.scratchBytes !== storageBytes
@@ -175,42 +220,25 @@ export function hardwareChoices(
   hook = false,
 ) {
   const choices: ServiceHardware[] = [];
-  const decoded = decodeEvidence(evidence);
-  if (
-    Option.isNone(decoded) ||
-    !isDeepStrictEqual(decoded.value.runtime, catalog.runtime)
-  ) {
-    return choices;
-  }
-
+  const profiles = reviewedProfiles(evidence);
   const workload =
     kind === "job" ? (hook ? "customer-hook-attempt" : "task-attempt") : kind;
-  const required = ["P02", "P03"];
-  if (kind !== "job") {
-    required.push("P07");
-  }
-  if (kind === "database") {
-    required.push("P08", "P09");
-  }
-
   const storage = kind === "database" ? terms.postgresql : terms;
   for (const size of entitledSizes(terms, kind)) {
     for (const storageBytes of storage.instanceDataOptionsBytes) {
       // An accepted CPU/RAM profile does not establish a different disk size.
-      const reports = decoded.value.profiles.filter(
-        (item) =>
-          item.workload === workload &&
-          item.profileId === size.profileId &&
-          item.storageBytes === storageBytes,
+      const reports = approvedReports(
+        profiles,
+        workload,
+        size.profileId,
+        storageBytes,
       );
-      const [report] = reports;
       if (
-        reports.length === 1 &&
-        report?.status === "VALIDATED" &&
-        (kind !== "database" || report.measurements) &&
-        report.cpuMillicores === size.cpuMillicores &&
-        report.memoryBytes === size.memoryBytes &&
-        required.every((id) => report.passed.includes(id))
+        reports.some(
+          (report) =>
+            report.cpuMillicores === size.cpuMillicores &&
+            report.memoryBytes === size.memoryBytes,
+        )
       ) {
         choices.push({
           catalogVersion: catalog.catalogVersion,
@@ -225,30 +253,32 @@ export function hardwareChoices(
 
 // A verified endpoint alone says nothing about the steps between it and
 // the current writer. Every guest must fit the same retained volume and host.
+export type ProfileHost = { hostId: string; bundleDigest: string };
+
 export function postgresSizes(
   plan: string,
   current: ServiceHardware,
   evidence: unknown,
+  host: ProfileHost,
 ) {
   const terms = planTerms(plan);
-  const profiles = Option.getOrUndefined(decodeEvidence(evidence))?.profiles;
-  const measurements = (size: ServiceHardware) =>
-    profiles?.find(
-      (entry) =>
-        entry.workload === "database" &&
-        entry.profileId === size.profileId &&
-        entry.storageBytes === current.storageBytes,
-    )?.measurements;
-  const host = measurements(current);
-  if (!host) return [];
-  const sizes = hardwareChoices(terms, "database", evidence).filter((size) => {
-    const sample = measurements(size);
-    return (
+  const profiles = reviewedProfiles(evidence);
+  const sizes = hardwareChoices(terms, "database", evidence).filter(
+    (size) =>
       size.storageBytes === current.storageBytes &&
-      sample?.hostId === host.hostId &&
-      sample.bundleDigest === host.bundleDigest
-    );
-  });
+      approvedReports(
+        profiles,
+        "database",
+        size.profileId,
+        size.storageBytes,
+      ).some(
+        (report) =>
+          report.measurements?.hostId === host.hostId &&
+          report.measurements.bundleDigest === host.bundleDigest &&
+          report.cpuMillicores === size.cpuMillicores &&
+          report.memoryBytes === size.memoryBytes,
+      ),
+  );
   if (!sizes.some((size) => isDeepStrictEqual(size, current))) return [];
 
   const pg = catalog.postgresqlCatalog;

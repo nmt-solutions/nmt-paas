@@ -48,7 +48,8 @@ and request UUID identify one project, production environment, service,
 workload and size. The current service definition has at most one outstanding
 request per workload. No assignment message grants authority. Each attempt
 locks the project lifecycle and current project, owner account, service,
-request, matching node and monthly grant in PostgreSQL. The server checks
+request, [candidate nodes](private-node-placement.md#placement-and-accounting)
+in stable order and monthly grant in PostgreSQL. The server checks
 the current catalog and saved choice again on every retry. It verifies the
 [signed preflight](node-enrollment.md) against the operator identity and
 current challenge under the node lock, reads competing holds in a fresh

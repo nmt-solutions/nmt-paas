@@ -4,7 +4,7 @@ import type {
   PostgresRange,
   ServiceHardware,
 } from "@repo/database/schema";
-import { postgresSizes } from "./hardware-profiles";
+import { postgresSizes, type ProfileHost } from "./hardware-profiles";
 import { ProjectUnavailable } from "./project-definitions";
 import { SizeUnavailable } from "./service-hardware";
 
@@ -33,10 +33,11 @@ export function resolvePostgresSize(
   plan: string,
   evidence: unknown,
   selection: ResizeSelection,
+  host: ProfileHost,
 ) {
   if ((run.postgresSizeVersion ?? 0) !== selection.version)
     throw new ProjectUnavailable();
-  const sizes = postgresSizes(plan, current, evidence);
+  const sizes = postgresSizes(plan, current, evidence, host);
   const choice = selection.choice;
   if ("cu" in choice) {
     const fixed = sizes.find((size) => size.cu === choice.cu);
