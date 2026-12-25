@@ -40,6 +40,11 @@ before(async () => {
     assert.ok(req.headers.authorization?.startsWith("NMT "));
     res.once("close", closed);
     res.once("close", () => hostEvents.emit(`closed:${req.url}`));
+    if (req.url === "/logs/stream/1/13") {
+      res.writeHead(503);
+      res.write("internal host diagnostic");
+      return;
+    }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     if (req.url === "/logs/stream/1/10") {
       res.end(
@@ -98,6 +103,15 @@ before(async () => {
 });
 
 after(async () => closeHost());
+
+test("a rejected log request closes an unfinished error response", async () => {
+  const closed = once(hostEvents, "closed:/logs/stream/1/13");
+  await assert.rejects(
+    client.streamRuntimeLogs(1, 13, () => {}),
+    { message: "Failed to stream deployment logs: 503" },
+  );
+  await within(closed);
+});
 
 test("a log consumer failure releases the upstream HTTP reader", async () => {
   let deliveries = 0;

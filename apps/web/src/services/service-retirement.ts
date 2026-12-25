@@ -93,7 +93,7 @@ const revokeSecrets = Effect.fn("revokeRetiredServiceSecrets")(function* (
           .where(key);
       }),
     catch: () => new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 async function revokeRoutes(tx: Tx, ownerId: string, target: Target) {
@@ -219,7 +219,7 @@ export const retireService = Effect.fn("retireService")(function* (
       database.transaction((tx) => beginRetirement(tx, ownerId, input)),
     catch: (error) =>
       error instanceof ProjectUnavailable ? error : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
   if (!targets.length) return { pending: 0 };
 
   // No transaction spans a node call. An unavailable target must not stop
@@ -241,7 +241,7 @@ export const retireService = Effect.fn("retireService")(function* (
       ),
     catch: (error) =>
       error instanceof ProjectUnavailable ? error : new DefinitionUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
   if (!saved.retirement) return yield* new ProjectUnavailable();
   return { pending: saved.retirement.pending.length };
 });

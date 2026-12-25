@@ -1,4 +1,6 @@
 import axios from "axios";
+import * as Data from "effect/Data";
+import { joinedRequest } from "./joined-request.js";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import {
@@ -13,6 +15,12 @@ import {
   readReleaseConnection,
   readWorkloadConnections,
 } from "./env/vars.js";
+
+class NodeUnavailable extends Data.TaggedError("NodeUnavailable") {}
+
+export function nodeCommand<A>(request: (signal: AbortSignal) => Promise<A>) {
+  return joinedRequest({ try: request, catch: () => new NodeUnavailable() });
+}
 
 // The other end of a private tunnel terminates on the node's loopback
 // listener. Never send a grant to a public address or follow redirects.
@@ -242,8 +250,16 @@ async function signedRequest(
   return { url: url.toString(), method, headers, body };
 }
 
-export async function nodePost(path: string, input: unknown) {
-  return postOptions(await nodeRequest(path, input));
+export async function nodePost(
+  path: string,
+  input: unknown,
+  signal?: AbortSignal,
+) {
+  return {
+    ...postOptions(await nodeRequest(path, input, signal)),
+    signal,
+    maxContentLength: 16_384,
+  };
 }
 
 function signingIdentity(encoded: string) {

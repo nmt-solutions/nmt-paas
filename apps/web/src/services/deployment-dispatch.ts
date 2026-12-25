@@ -11,10 +11,11 @@ import {
   type Submission,
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { TRPCError } from "@trpc/server";
-import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
+import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
+import type * as Fiber from "effect/Fiber";
 import { collectExpiredDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
 import type { GithubError } from "./github";
-import cpApiClient from "./cp-api-client";
+import { DeploymentHost } from "./cp-api-client";
 import env from "@/env/vars";
 
 export function deploymentSubmission(
@@ -104,22 +105,18 @@ export const handOffSubmission = Effect.fn("handOffSubmission")(function* (
   submission: Submission,
 ) {
   const accepted = yield* requireSubmission(submission);
-  // Let the existing dispatcher finish and release its lifecycle lock even
-  // on disconnect. A lost acknowledgement is resolved by the durable lease.
-  yield* Effect.tryPromise({
-    try: () => recoverPendingDispatches(accepted.deployment.id),
-    catch: () => new DispatchUnavailable(),
-  }).pipe(
-    Effect.uninterruptible,
-    Effect.catchTag("DispatchUnavailable", () => Effect.void),
-  );
+  // An interrupted handoff leaves its committed lease for normal recovery.
+  yield* recoverPendingDispatches(accepted.deployment.id).pipe(Effect.ignore);
   return submissionResult(yield* requireSubmission(submission));
 });
 
-// Compatibility boundary for app.redeploy.
+// Promise form for callers outside an Effect request.
 export function dispatchSubmission(submission: Submission) {
   return Effect.runPromise(
-    handOffSubmission(submission).pipe(Effect.mapError(deploymentError)),
+    handOffSubmission(submission).pipe(
+      Effect.provide(DeploymentHost.layer),
+      Effect.mapError(deploymentError),
+    ),
   );
 }
 
@@ -194,11 +191,10 @@ const deliver = Effect.fn("deliverDeployment")(function* (
     return;
   }
 
-  const response = yield* Effect.tryPromise({
-    try: () =>
-      cpApiClient.queueDeployment(dispatch.deploymentId, dispatch.userId),
-    catch: () => new DispatchUnavailable(),
-  }).pipe(Effect.catchTag("DispatchUnavailable", () => Effect.succeed(null)));
+  const host = yield* DeploymentHost;
+  const response = yield* host
+    .deploy(dispatch.deploymentId, dispatch.userId)
+    .pipe(Effect.catchTag("HandoffUnavailable", () => Effect.succeed(null)));
 
   let state: Dispatch["state"] = "pending";
   if (response?.status === "success" && response.data === true) {
@@ -213,48 +209,87 @@ const deliver = Effect.fn("deliverDeployment")(function* (
   yield* Effect.tryPromise({
     try: () => finishDispatch(dispatch, state),
     catch: () => new DispatchUnavailable(),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
-async function recoverPendingDispatches(deploymentId?: number) {
-  const claimed = await claimPendingDispatches(deploymentId);
-  await Promise.all(
-    claimed.map(async (dispatch) => {
-      const accepted = await getDeploymentSubmission(
-        dispatch.userId,
-        dispatch.submissionId,
-      );
-      if (!accepted) return;
-      // The lease is already committed. Share retirement's session lock, then
-      // reload eligibility after waiting; no DB transaction spans host HTTP.
-      await withAppLifecycleLock(accepted.app.id, () =>
-        Effect.runPromise(deliver(dispatch, accepted.app.id)),
-      );
-    }),
+const warnDispatch = () =>
+  Effect.sync(() => {
+    console.warn(
+      "Deployment dispatch recovery is unavailable. Saved intents will be retried.",
+    );
+  });
+
+const recoverDispatch = Effect.fn("recoverDispatch")(function* (
+  dispatch: Dispatch,
+) {
+  const accepted = yield* loadSubmission(
+    dispatch.userId,
+    dispatch.submissionId,
   );
-}
+  if (!accepted) return;
+  const appId = accepted.app.id;
+  yield* withAppLifecycle(appId, deliver(dispatch, appId));
+}, Effect.catch(warnDispatch));
+
+const recoverPendingDispatches = Effect.fn("recoverPendingDispatches")(
+  function* (deploymentId?: number) {
+    const claimed = yield* Effect.tryPromise({
+      try: () => claimPendingDispatches(deploymentId),
+      catch: () => new DispatchUnavailable(),
+    }).pipe(Effect.uninterruptible);
+
+    // Each lease is independent. All in-flight deliveries belong to this pass.
+    yield* Effect.forEach(claimed, recoverDispatch, {
+      concurrency: 10,
+      discard: true,
+    });
+  },
+);
+
+const recovery = Effect.gen(function* () {
+  while (true) {
+    yield* Effect.tryPromise(() => collectExpiredDeploymentLogs()).pipe(
+      Effect.uninterruptible,
+      Effect.catch(() =>
+        Effect.sync(() =>
+          console.warn("Deployment log cleanup unavailable. Retrying."),
+        ),
+      ),
+    );
+    yield* recoverPendingDispatches().pipe(Effect.catch(warnDispatch));
+    yield* Effect.sleep("5 seconds");
+  }
+});
+
+const shutdown = Effect.callback<void>((resume) => {
+  function remove() {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+  }
+  function stop() {
+    remove();
+    resume(Effect.void);
+  }
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  return Effect.sync(remove);
+});
 
 const recoveryGlobal = globalThis as typeof globalThis & {
-  deploymentDispatchRecoveryStarted?: boolean;
+  deploymentDispatchRecovery?: Fiber.Fiber<void>;
 };
+
 export function startDeploymentDispatchRecovery() {
-  if (recoveryGlobal.deploymentDispatchRecoveryStarted) return;
-  recoveryGlobal.deploymentDispatchRecoveryStarted = true;
-  const tick = async () => {
-    await collectExpiredDeploymentLogs().catch(() => {
-      console.warn("Deployment log cleanup unavailable. Retrying.");
-    });
-    try {
-      await recoverPendingDispatches();
-    } catch {
-      console.warn(
-        "Deployment dispatch recovery is unavailable; saved intents will be retried.",
-      );
-    } finally {
-      setTimeout(() => {
-        void tick();
-      }, 5_000).unref();
-    }
-  };
-  void tick();
+  if (recoveryGlobal.deploymentDispatchRecovery) return;
+  // One process-owned root across Next reloads. Shutdown interrupts the pass
+  // and joins its child fibers and lock finalizers before retiring the root.
+  const worker = Effect.runFork(
+    Effect.raceFirst(shutdown, recovery).pipe(
+      Effect.provide(DeploymentHost.layer),
+    ),
+  );
+  recoveryGlobal.deploymentDispatchRecovery = worker;
+  worker.addObserver(() => {
+    delete recoveryGlobal.deploymentDispatchRecovery;
+  });
 }

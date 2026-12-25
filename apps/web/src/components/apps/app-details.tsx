@@ -402,7 +402,7 @@ export default function AppDetails({
           className="mt-0 min-w-0 space-y-5"
         >
           <DeploymentLogPanel
-            key={`history-${selectedDeployment?.id}`}
+            key={`history-${selectedDeployment?.id}-${selectedDeployment?.logsExpired}`}
             appId={appId}
             deploymentId={selectedDeployment?.id}
           />
@@ -803,10 +803,12 @@ function DeploymentLogPanel({
           setPage((current) => ({ ...current, notice: result.notice }));
         }
         newest = result.newestCursor ?? newest;
-        // A previously opened page can also expire or lose access.
+        // App polling invalidates the panel on expiry or lost access. An
+        // older cursor stays fixed until the owner asks for another page.
+        if (!cursor.following) return;
         timer = setTimeout(
           () => void read(false),
-          cursor.following && result.hasMore && !initial ? 0 : 2_500,
+          result.hasMore && !initial ? 0 : 2_500,
         );
       } catch {
         if (!controller.signal.aborted) {

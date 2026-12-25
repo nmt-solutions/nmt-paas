@@ -3,6 +3,7 @@ import {
   nodeProcessSettings,
   authorize,
 } from "../tests/node-credentials.mjs";
+import { redisConfiguration } from "./redis-configuration.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -191,22 +192,10 @@ describe(
         const redisPort = await port();
         const redis = run(
           process.env.REDIS_SERVER_BIN || "redis-server",
-          [
-            "--bind",
-            "127.0.0.1",
-            "--port",
-            String(redisPort),
-            "--requirepass",
-            password,
-            "--save",
-            "",
-            "--appendonly",
-            "no",
-            "--dir",
-            ".",
-          ],
-          { cwd: directory },
+          ["-"],
+          { cwd: directory, stdio: ["pipe", "pipe", "pipe"] },
         );
+        redis.stdin.end(redisConfiguration(redisPort, password));
         await until(
           () =>
             new Promise((done) => {
@@ -422,6 +411,13 @@ describe(
           data: { userId: "fixture-owner-雪", deploymentId: 100 + index },
         })),
       );
+      for (const { child } of producers) {
+        assert.doesNotMatch(
+          child.output,
+          /fixture-owner-/,
+          "Accepted owner data must stay out of producer logs",
+        );
+      }
       for (const { options } of received) {
         assert.equal(options.attempts, 3);
         assert.deepEqual(options.backoff, { type: "exponential", delay: 2000 });

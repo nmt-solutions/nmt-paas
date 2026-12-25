@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import express from "express";
 import {
@@ -23,9 +24,9 @@ async function host(t: TestContext) {
   });
   const { requireApiAuth } =
     await import("../src/controllers/v1/authentication/auth.js");
-  const { default: apps } = await import("../src/router/v1/apps.router.js");
+  const { retirementRouter } = await import("../src/router/v1/apps.router.js");
   const app = express();
-  app.use("/api/v1/apps", requireApiAuth, apps);
+  app.use("/api/v1/apps", requireApiAuth, retirementRouter(fixture.docker));
   const { nodeRouter } = await import("../src/router/v1/node.router.js");
   app.use("/api/v1/node", requireApiAuth, nodeRouter(fixture.docker));
   const server = app.listen(0, "127.0.0.1");
@@ -38,6 +39,110 @@ async function host(t: TestContext) {
   assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}/api/v1`;
   return { fixture, origin };
+}
+
+for (const action of ["retirement", "stop"] as const) {
+  test(
+    `disconnecting during ${action} cancels the pending host inspection and preserves the runtime`,
+    { timeout: 10_000 },
+    async (t) => {
+      const { fixture, origin } = await host(t);
+      const id = fixture.seed(7, 41, command.runtimeId);
+      fixture.info.Labels.push(`nmt.test-runtime.${command.targetId}=${id}`);
+      const opened = new Promise<void>((resolve) => {
+        fixture.heldInspections.set(id, resolve);
+      });
+      const url =
+        origin + (action === "stop" ? "/node/operations" : "/apps/7/retire");
+      const body = JSON.stringify(
+        action === "stop" ? { ...command, action } : { deploymentIds: [41] },
+      );
+      const controller = new AbortController();
+      const request = fetch(url, {
+        method: "POST",
+        headers: {
+          authorization: await authorize(url, body),
+          "content-type": "application/json",
+        },
+        signal: controller.signal,
+        body,
+      });
+      await opened;
+      controller.abort();
+      await assert.rejects(request, { name: "AbortError" });
+      for (let i = 0; i < 100 && fixture.heldInspections.has(id); i++) {
+        await delay(10);
+      }
+      assert.equal(fixture.heldInspections.size, 0);
+      assert.equal(
+        (await fixture.docker.getContainer(id).inspect()).State.Running,
+        true,
+      );
+    },
+  );
+
+  test(
+    "a disconnected signed build context request releases the private staging operation",
+    { timeout: 10000 },
+    async (t) => {
+      const { releaseBrokerRouter } =
+        await import("../src/router/v1/release-broker.router.js");
+      const app = express();
+      const opened = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      app.use(
+        releaseBrokerRouter(verificationKey, async (_request, signal) => {
+          opened.resolve();
+          await once(signal, "abort");
+          closed.resolve();
+          return null;
+        }),
+      );
+      const server = app.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const url = "http://127.0.0.1:" + address.port + "/releases/context";
+      const body = JSON.stringify({
+        ownerId: "owner",
+        projectId: 1,
+        serviceId: crypto.randomUUID(),
+        environmentId: crypto.randomUUID(),
+        challenge: crypto.randomUUID(),
+        installationId: 2,
+        rootDirectory: ".",
+        installCommand: "",
+        buildCommand: "",
+        startCommand: "",
+        release: {
+          id: crypto.randomUUID(),
+          repoId: 1,
+          commit: "a".repeat(40),
+          sourceDigest: "b".repeat(64),
+          archiveLimit: 1024,
+          unpackedLimit: 1024,
+        },
+      });
+      const controller = new AbortController();
+      const request = fetch(url, {
+        method: "POST",
+        headers: {
+          authorization: await authorize(url, body),
+          "content-type": "application/json",
+        },
+        body,
+        signal: controller.signal,
+      });
+      await opened.promise;
+      controller.abort();
+      await assert.rejects(request, { name: "AbortError" });
+      await closed.promise;
+    },
+  );
 }
 
 test("a node accepts one fresh grant for exactly the signed resource and body", async (t) => {

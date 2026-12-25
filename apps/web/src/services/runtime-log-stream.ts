@@ -1,4 +1,5 @@
 import "server-only";
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -40,7 +41,7 @@ export class RuntimeLogProvider extends Context.Service<
 >()("web/services/RuntimeLogProvider") {
   static readonly layer = Layer.succeed(RuntimeLogProvider, {
     subscribe: ({ appId, deploymentId }, emit) =>
-      Effect.tryPromise({
+      joinedRequest({
         try: (signal) =>
           cpApiClient.streamRuntimeLogs(
             appId,
@@ -79,8 +80,18 @@ export const runtimeLogStream = Effect.fn("runtimeLogStream")(function* (
     (queue) =>
       Effect.gen(function* () {
         let identified = false;
+        let failure: RuntimeLogEvent = {
+          type: "error",
+          message: genericFailure,
+        };
         const subscription = provider.subscribe(selection, (event) => {
-          if (!Queue.offerUnsafe(queue, publicEvent(event))) {
+          if (event.type === "error") {
+            // An error is already conclusive. A broken host may never send
+            // the matching end frame. Stop the SDK reader and emit both here.
+            failure = publicEvent(event);
+            throw new LogProviderFailed();
+          }
+          if (!Queue.offerUnsafe(queue, event)) {
             // A slow reader must reconnect rather than silently lose protocol events.
             throw new LogProviderFailed();
           }
@@ -100,10 +111,7 @@ export const runtimeLogStream = Effect.fn("runtimeLogStream")(function* (
               if (!identified) {
                 yield* Queue.offer(queue, { type: "runtime", deploymentId });
               }
-              yield* Queue.offer(queue, {
-                type: "error",
-                message: genericFailure,
-              });
+              yield* Queue.offer(queue, failure);
               yield* Queue.offer(queue, { type: "end", reason: "error" });
             }),
           ),

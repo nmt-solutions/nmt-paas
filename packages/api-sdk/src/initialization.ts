@@ -7,6 +7,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import { HostReport, type HostScope } from "./models/initialization.js";
+import { joinedRequest } from "./joined-request.js";
 import { nodeRequest } from "./node-request.js";
 
 export class HostUnconfirmed extends Schema.TaggedError<HostUnconfirmed>()(
@@ -20,7 +21,7 @@ export const verifyTarget = Effect.fn("verifyTarget")(function* (
   scope: HostScope,
 ) {
   const client = yield* HttpClient.HttpClient;
-  const grant = yield* Effect.tryPromise({
+  const grant = yield* joinedRequest({
     try: (signal) => nodeRequest(`/initialization/${action}`, scope, signal),
     catch: () => new HostUnconfirmed(),
   });

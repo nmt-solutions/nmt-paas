@@ -3,6 +3,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { getAppDispatches } from "@repo/database/access-layer/deployment-dispatch.dal";
+import { getPublicationDeployment } from "@repo/database/access-layer/deployment-publication.dal";
 import {
   getAppLatestDeployment,
   getUserApp,
@@ -63,6 +65,10 @@ function read<A>(query: () => PromiseLike<A>) {
 }
 
 const databaseReads = {
+  publication: (deploymentId: number, owner: string, administrator: boolean) =>
+    read(() => getPublicationDeployment(deploymentId, owner, administrator)),
+  dispatches: (appId: number, owner: string) =>
+    read(() => getAppDispatches(appId, owner)),
   app: (appId: number, userId: string, projectId?: number) =>
     read(() => getUserApp(appId, userId, projectId)),
   latest: (appId: number, userId: string, projectId?: number) =>

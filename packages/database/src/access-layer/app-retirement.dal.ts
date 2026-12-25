@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { database } from "..";
-import { Client } from "pg";
-import env from "../env/vars";
+import * as Effect from "effect/Effect";
+import { legacyFailure, withAppLifecycle, writeFailure } from "./lifecycle";
 import { Apps } from "../schema";
 import { retireAppVisibility } from "./retirement-visibility";
 import { lockOwnedApp } from "./app-eligibility";
@@ -12,17 +12,17 @@ export async function withAppLifecycleLock<T>(
   appId: number,
   operation: () => Promise<T>,
 ): Promise<T> {
-  // Waiters use separate short-lived sessions so a request burst cannot
-  // consume every application-pool slot needed by the lock holder's writes.
-  const connection = new Client({ connectionString: env.databaseUrl });
-  await connection.connect();
-  try {
-    await connection.query("SELECT pg_advisory_lock(2121, $1)", [appId]);
-    return await operation();
-  } finally {
-    // Closing the session releases its advisory lock, including on failures.
-    await connection.end();
-  }
+  // Promise adapter for the worker and cleanup command. Once a caller starts
+  // its operation, wait for its own cleanup before relinquishing the lock.
+  return Effect.runPromise(
+    withAppLifecycle(
+      appId,
+      Effect.tryPromise({
+        try: operation,
+        catch: writeFailure,
+      }).pipe(Effect.uninterruptible),
+    ).pipe(Effect.mapError(legacyFailure)),
+  );
 }
 
 export const getOwnedAppRetirement = (

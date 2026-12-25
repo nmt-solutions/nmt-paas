@@ -47,8 +47,9 @@ connection or cookie password across requests.
   identity. The scheduler and worker still own asynchronous recovery.
 
 The session and stream adapters are `consoleSession` and `checkSession`.
-Release coordinators still call `resolveSource`. The existing `app.redeploy`
-handler uses `existingSubmission`, `redeployApp` and `dispatchSubmission`.
+Release coordinators still call `resolveSource`. The [deployment and retirement migration](deployment-management.md)
+moves `app.redeploy` and the dispatch recovery loop onto the Effect services.
+The older Promise adapters are retained for compatibility.
 The installation argument to `admitDeployment` is optional for prior callers.
 
 ## Local verification

@@ -1,4 +1,5 @@
 import "server-only";
+import { joinedRequest } from "@repo/api-sdk/joined-request";
 import {
   createCipheriv,
   createDecipheriv,
@@ -1050,7 +1051,7 @@ export const withBuildInputs = Effect.fnUntraced(function* <A>(
   const { claimBuild } = yield* Effect.promise(
     () => import("./publication/authority"),
   );
-  return yield* Effect.tryPromise({
+  return yield* joinedRequest({
     try: async (signal) => {
       async function access(initial: boolean) {
         await database.transaction(async (tx) => {

@@ -9,7 +9,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { createServer as tcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +95,8 @@ async function until(
 }
 const nativeFetch = globalThis.fetch;
 let hostMode: "available" | "unavailable" | "lost" | "rejected" = "available";
+let holdResponse = false;
+let held: ServerResponse | undefined;
 let hostRequests = 0;
 const transactions: number[] = [];
 const host = createServer(async (request, response) => {
@@ -122,6 +124,10 @@ const host = createServer(async (request, response) => {
     return;
   }
   hostRequests++;
+  if (holdResponse) {
+    held = response;
+    return;
+  }
   if (hostMode === "unavailable" || hostMode === "rejected") {
     const statusCode = hostMode === "unavailable" ? 503 : 409;
     response.writeHead(statusCode, { "content-type": "application/json" });
@@ -536,7 +542,9 @@ test(
 
 test(
   "a definitive host refusal is visible separately from uncertain dispatch and is not retried automatically",
-  { timeout: 15_000 },
+  // Allow the same fresh-process startup budget as the lost-reply case.
+  // The observation still covers a full recovery interval after readiness.
+  { timeout: 25_000 },
   async () => {
     const caller = await owner("rejected-owner");
     hostMode = "rejected";
@@ -944,5 +952,53 @@ test(
         hostMode = mode;
       },
     });
+  },
+);
+
+test(
+  "cancelling redeploy during handoff closes the request and preserves its generation for retry",
+  { timeout: 25000 },
+  async () => {
+    const userId = "cancel-dispatch-owner";
+    const caller = await owner(userId);
+    hostMode = "available";
+    const { appId } = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const controller = new AbortController();
+    const submitting = appRouter.createCaller(
+      { userInfo: userInfos.get(userId)! },
+      { signal: controller.signal },
+    );
+    const submissionId = randomUUID();
+    holdResponse = true;
+    try {
+      const request = submitting.app.redeploy({ appId, submissionId });
+      await until(async () => held, "Expected a handoff");
+      controller.abort();
+      await assert.rejects(request);
+      await until(
+        async () => held?.destroyed,
+        "Handoff connection still open",
+        2000,
+      );
+    } finally {
+      holdResponse = false;
+      held?.destroy();
+    }
+
+    const saved = await caller.deployment.submission({ submissionId });
+    assert.equal(saved?.generation, 2);
+    assert.equal(saved.dispatchState, "pending");
+    await fixtures.query(
+      'UPDATE "DeploymentDispatches" SET "leaseUntil" = now(), "nextAttemptAt" = now() WHERE "deploymentId" = $1',
+      [saved.deploymentId],
+    );
+    const replay = await caller.app.redeploy({ appId, submissionId });
+    assert.equal(replay.deploymentId, saved.deploymentId);
+    assert.equal(replay.generation, 2);
+    assert.equal(replay.dispatchState, "dispatched");
+    assert.equal((await caller.app.get({ appId })).deployments.length, 2);
   },
 );

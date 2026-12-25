@@ -1,8 +1,8 @@
 import type Docker from "dockerode";
 import { Router } from "express";
-import * as Context from "effect/Context";
+import { RuntimeHost } from "../../docker/runtime.js";
+import { runHostRequest } from "../../models/host-request.js";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import {
   approvalLabel,
@@ -14,9 +14,6 @@ import {
 } from "@repo/api-sdk/models/initialization";
 
 class Unverified extends Schema.TaggedError<Unverified>()("Unverified", {}) {}
-class TargetDocker extends Context.Service<TargetDocker, Docker>()(
-  "api/TargetDocker",
-) {}
 
 const Daemon = Schema.Struct({
   ID: Schema.NonEmptyString,
@@ -49,13 +46,9 @@ const Inspection = Schema.Struct({
   RepoTags: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
-function request<A>(call: () => Promise<A>) {
-  return Effect.tryPromise({ try: call, catch: () => new Unverified() });
-}
-
 const verifyDaemon = Effect.fn("verifyDaemon")(function* (scope: HostScope) {
-  const docker = yield* TargetDocker;
-  const info = yield* request(() => docker.info());
+  const docker = yield* RuntimeHost;
+  const info = yield* docker.info();
   const daemon = yield* Schema.decodeUnknownEffect(Daemon)(info);
   if (
     daemon.ID !== scope.hostId ||
@@ -119,12 +112,12 @@ function hasReplacement(scope: HostScope, inventory: typeof Inventory.Type) {
 }
 
 const inventory = Effect.fn("inventory")(function* (scope: HostScope) {
-  const docker = yield* TargetDocker;
+  const docker = yield* RuntimeHost;
   yield* verifyDaemon(scope);
   const current = yield* Schema.decodeUnknownEffect(Inventory)({
-    containers: yield* request(() => docker.listContainers({ all: true })),
-    images: yield* request(() => docker.listImages({ all: true })),
-    volumes: yield* request(() => docker.listVolumes()),
+    containers: yield* docker.list(),
+    images: yield* docker.images(),
+    volumes: yield* docker.volumes(),
   });
   if (hasReplacement(scope, current)) {
     return yield* new Unverified();
@@ -159,18 +152,12 @@ const removeArtifact = Effect.fn("removeArtifact")(function* (
   scope: HostScope,
   artifact: Artifact,
 ) {
-  const docker = yield* TargetDocker;
+  const docker = yield* RuntimeHost;
   yield* verifyDaemon(scope);
-  const item: {
-    inspect(): Promise<unknown>;
-    remove(
-      options: Docker.ContainerRemoveOptions | Docker.ImageRemoveOptions,
-    ): Promise<unknown>;
-  } =
+  const current =
     artifact.kind === "image"
-      ? docker.getImage(artifact.id)
-      : docker.getContainer(artifact.id);
-  const current = yield* request(() => item.inspect());
+      ? yield* docker.inspectImage(artifact.id)
+      : yield* docker.inspect(artifact.id);
   const inspected = yield* Schema.decodeUnknownEffect(Inspection)(current);
   if (
     inspected.Id !== artifact.id ||
@@ -188,13 +175,9 @@ const removeArtifact = Effect.fn("removeArtifact")(function* (
     }
     // Removal errors can be ambiguous. Only the fresh inventory can confirm
     // absence. An identity check failure above still halts the entire request.
-    yield* request(() => item.remove({ force: false, noprune: true })).pipe(
-      Effect.ignore,
-    );
+    yield* docker.removeImage(artifact.id).pipe(Effect.ignore);
   } else {
-    yield* request(() => item.remove({ force: true, v: false })).pipe(
-      Effect.ignore,
-    );
+    yield* docker.remove(artifact.id).pipe(Effect.ignore);
   }
 });
 
@@ -224,16 +207,18 @@ const reconcile = Effect.fn("reconcile")(function* (
 
 export function initializationRouter(docker: Docker) {
   const router = Router();
-  const layer = Layer.succeed(TargetDocker, docker);
+  const layer = RuntimeHost.layer(docker);
   for (const action of ["inspect", "remove"]) {
     router.post(`/${action}`, async (req, res) => {
-      const result = await Effect.runPromise(
+      const result = await runHostRequest(
+        res,
         reconcile(req.body, action === "remove").pipe(
           Effect.provide(layer),
           Effect.timeout("12 seconds"),
           Effect.catch(() => Effect.succeed(null)),
         ),
       );
+      if (result === undefined) return;
       if (!result) {
         res
           .status(409)

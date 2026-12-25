@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { database } from "..";
 import { Apps, DeploymentDispatches, Deployments, Projects } from "../schema";
 import { activeDeploymentScope, lockOwnedApp } from "./app-eligibility";
-import { lockUserInstallation } from "./github.dal";
-import { withAppLifecycleLock } from "./app-retirement.dal";
+import { InstallationChanged, lockUserInstallation } from "./github.dal";
+import * as Effect from "effect/Effect";
+import { legacyFailure, withAppLifecycle, writeFailure } from "./lifecycle";
 
 export type Submission = {
   userId: string;
@@ -127,54 +128,72 @@ export async function recordDeploymentDispatch(
   await tx.insert(DeploymentDispatches).values({ ...submission, deploymentId });
 }
 
-export async function admitDeployment(
+export function admitDeployment(
+  ...args: Parameters<typeof admitDeploymentEffect>
+) {
+  return Effect.runPromise(
+    admitDeploymentEffect(...args).pipe(Effect.mapError(legacyFailure)),
+  );
+}
+
+export function admitDeploymentEffect(
   params: typeof Deployments.$inferInsert,
   submission: Submission,
   installationId?: number,
 ) {
   // Wait outside the pool and transaction. Execution may still be retiring
   // the previous runtime, and needs its own database writes to finish.
-  return withAppLifecycleLock(params.appId, () =>
-    database.transaction(async (tx) => {
-      if (
-        params.userId !== submission.userId ||
-        params.createdBy !== submission.userId
-      ) {
-        throw new AdmissionDenied();
-      }
-      const existing = await lockDeploymentSubmission(tx, submission);
-      const app = await lockOwnedApp(
-        tx,
-        params.appId,
-        submission.userId,
-        "active",
-      );
-      if (
-        !app ||
-        app.repoId !== params.repoId ||
-        (existing && existing.app.id !== app.id)
-      ) {
-        throw new AdmissionDenied();
-      }
-      if (existing) return existing.deployment;
-      if (installationId !== undefined) {
-        await lockUserInstallation(tx, submission.userId, installationId);
-      }
-      const [target] = await tx
-        .update(Apps)
-        .set({ desiredGeneration: sql`${Apps.desiredGeneration} + 1` })
-        .where(eq(Apps.id, app.id))
-        .returning({ generation: Apps.desiredGeneration });
-      if (!target) throw new AdmissionDenied();
+  return withAppLifecycle(
+    params.appId,
+    Effect.tryPromise({
+      try: () =>
+        database.transaction(async (tx) => {
+          if (
+            params.userId !== submission.userId ||
+            params.createdBy !== submission.userId
+          ) {
+            throw new AdmissionDenied();
+          }
+          const existing = await lockDeploymentSubmission(tx, submission);
+          const app = await lockOwnedApp(
+            tx,
+            params.appId,
+            submission.userId,
+            "active",
+          );
+          if (
+            !app ||
+            app.repoId !== params.repoId ||
+            (existing && existing.app.id !== app.id)
+          ) {
+            throw new AdmissionDenied();
+          }
+          if (existing) return existing.deployment;
+          if (installationId !== undefined) {
+            await lockUserInstallation(tx, submission.userId, installationId);
+          }
+          const [target] = await tx
+            .update(Apps)
+            .set({ desiredGeneration: sql`${Apps.desiredGeneration} + 1` })
+            .where(eq(Apps.id, app.id))
+            .returning({ generation: Apps.desiredGeneration });
+          if (!target) throw new AdmissionDenied();
 
-      const [deployment] = await tx
-        .insert(Deployments)
-        .values({ ...params, generation: target.generation })
-        .returning();
-      if (!deployment) throw new Error("Deployment creation failed");
-      await recordDeploymentDispatch(tx, submission, deployment.id);
-      return deployment;
-    }),
+          const [deployment] = await tx
+            .insert(Deployments)
+            .values({ ...params, generation: target.generation })
+            .returning();
+          if (!deployment) throw new Error("Deployment creation failed");
+          await recordDeploymentDispatch(tx, submission, deployment.id);
+          return deployment;
+        }),
+      catch: (cause) =>
+        cause instanceof AdmissionDenied ||
+        cause instanceof SubmissionConflict ||
+        cause instanceof InstallationChanged
+          ? cause
+          : writeFailure(cause),
+    }).pipe(Effect.uninterruptible),
   );
 }
 

@@ -2,6 +2,7 @@ import {
   fixtureChallenge,
   signingKey,
 } from "../../../tests/node-credentials.mjs";
+import { redisConfiguration } from "../../../tests/redis-configuration.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
@@ -45,24 +46,12 @@ test(
     const password = "deployment-publication-fixture";
     // Tool selection for this uncached local integration harness only.
     const redisExecutable = process.env.REDIS_SERVER_BIN || "redis-server";
-    const server = spawn(
-      redisExecutable,
-      [
-        "--bind",
-        "127.0.0.1",
-        "--port",
-        String(port),
-        "--requirepass",
-        password,
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--dir",
-        ".",
-      ],
-      { cwd: directory, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    const server = spawn(redisExecutable, ["-"], {
+      cwd: directory,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    server.stdin.end(redisConfiguration(port, password));
     let launchError;
     let worker;
     let redis;
@@ -143,7 +132,7 @@ test(
       PROD_DATABASE_URL: url.href,
       BASE_DOMAIN: "example.test",
       WORKOS_CLIENT_ID: "fixture",
-      WORKOS_API_KEY: "fixture",
+      WORKOS_API_KEY: randomBytes(24).toString("hex"),
       WORKOS_COOKIE_PASSWORD: "fixture".repeat(8),
       NEXT_PUBLIC_WORKOS_REDIRECT_URI: "http://localhost/callback",
       GITHUB_APP_ID: "1",
@@ -174,7 +163,7 @@ test(
     });
     await database.insert(schema.AppDomains).values({
       appId: 7,
-      domain: "fixture.invalid",
+      domain: "fixture.example.test",
       env: "production",
       userId,
       createdBy: userId,

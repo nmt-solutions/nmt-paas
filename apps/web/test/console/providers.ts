@@ -1,6 +1,7 @@
 import express from "express";
 import { nodeAuth } from "../../../api/src/controllers/v1/authentication/node-auth";
 import { nodeRouter } from "../../../api/src/router/v1/node.router";
+import { retirementRouter } from "../../../api/src/router/v1/apps.router";
 import { releaseBrokerRouter } from "../../../api/src/router/v1/release-broker.router";
 import { retirementDockerFixture } from "../../../api/test/fixtures/retirement-docker";
 import {
@@ -33,6 +34,7 @@ export async function providers() {
   const queue = {
     mode: "available" as "available" | "offline" | "refused",
     deployments: new Set<number>(),
+    publicationStatus: 201,
   };
   const containers = new Set([runtimeId, siblingId]);
   const runtime = await retirementDockerFixture();
@@ -161,6 +163,11 @@ export async function providers() {
     () => undefined,
   );
   node.use("/node", nodeAuth(verificationKey), nodeRouter(runtime.docker));
+  node.use(
+    "/apps",
+    nodeAuth(verificationKey),
+    retirementRouter(runtime.docker),
+  );
   const volumes = new Set(["finance-db"]);
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
@@ -402,6 +409,10 @@ export async function providers() {
       response.writeHead(body ? 200 : 503).end(body);
       return;
     }
+    if (/^\/apps\/\d+\/retire$/.test(url.pathname)) {
+      node(request, response);
+      return;
+    }
     if (
       url.pathname.startsWith("/node/") ||
       url.pathname === "/releases/context"
@@ -416,6 +427,19 @@ export async function providers() {
       return;
     }
     if (fixtureChallenge(request, response)) return;
+    if (
+      url.pathname === "/deployments/publication" &&
+      request.method === "POST" &&
+      request.headers.authorization?.startsWith("NMT ")
+    ) {
+      await readJson(request);
+      json({
+        status: "success",
+        statusCode: queue.publicationStatus,
+        data: true,
+      });
+      return;
+    }
     if (
       url.pathname === "/deployments/queue" &&
       request.method === "POST" &&
