@@ -17,6 +17,9 @@
 
 ## Queue a run
 
+The [owner CLI and SDK](console-clients.md) also support submission, status
+and cancellation with the owner's console session.
+
 In **Projects**, open **Release** for a published Jobs service. Choose **Run**
 on a task, enter JSON and choose **Submit run**. If confirmation is lost,
 submit again without changing the input. The console reuses the same key

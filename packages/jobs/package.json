@@ -11,7 +11,8 @@
   },
   "exports": {
     ".": "./dist/index.js",
-    "./contract": "./dist/contract.js"
+    "./contract": "./dist/contract.js",
+    "./owner": "./dist/owner.js"
   },
   "scripts": {
     "build": "tsc",

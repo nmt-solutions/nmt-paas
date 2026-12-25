@@ -1,3 +1,4 @@
+import { runStatus } from "@nmt/jobs/contract";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -27,6 +28,26 @@ export async function GET(
     signal: request.signal,
   });
   if (initial._tag === "Failure") return failure("scope");
+
+  // Owner tools need one snapshot, without the EventSource subscription,
+  // log, review target or task data. Both views use the same locked read.
+  if (request.headers.get("accept") === "application/json") {
+    const run = initial.success;
+    return Effect.runPromise(
+      Schema.decodeEffect(runStatus)({
+        ...run,
+        deadline: run.deadline.toISOString(),
+      }).pipe(
+        Effect.match({
+          onSuccess: (status) =>
+            Response.json(status, {
+              headers: { "Cache-Control": "private, no-store", Vary: "Accept" },
+            }),
+          onFailure: () => failure("storage"),
+        }),
+      ),
+    );
+  }
 
   // Re-read the same run under current ownership, even after it finishes.
   // A terminal result can expire or a hook can still be waiting for review.
