@@ -63,6 +63,7 @@ test("an isolated management restore needs a signed stop before reattaching a wr
   await page.goto(restored + "/admin");
   await verifyAdmin(page, restored);
   const node = page.getByRole("group", { name: "Private" });
+  const health = page.getByRole("region", { name: "Operational health" });
   await expect(node).toContainText("Quarantined");
   await expect(node).toContainText("1 reservation");
   await expect(management.clearIdleNode()).rejects.toThrow("still held");
@@ -72,9 +73,18 @@ test("an isolated management restore needs a signed stop before reattaching a wr
     timeout: 20000,
   });
   expect(host.workload.vms.size).toBe(0);
+  await page.reload();
   await expect(node).toContainText("Quarantined");
+  await expect(health).toContainText("Node in quarantine");
+  await expect(health).not.toContainText("No current incidents");
+  await health.getByText("Incident reference").click();
+  await expect(health.getByText(writer!.nodeId)).toBeVisible();
+  await health.getByRole("link", { name: "Review node" }).click();
+  await expect(node).toBeInViewport();
+  await expect(node.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await management.clearIdleNode();
   await page.reload();
+  await expect(health).toContainText("No current incidents");
   await node.getByRole("button", { name: "Resume" }).click();
   await node.getByRole("button", { name: "Check again" }).click();
   await expect(node).toContainText("Preflight passed");

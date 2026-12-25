@@ -27,6 +27,10 @@ references where available.
 - **Runtime** opens Execution recovery. Verify the issuing node, execution
   and generation. A lost response keeps hardware reserved. Reconcile the
   existing stop with recent verification before relying on a release.
+- **Node in quarantine** and **Node needs a check** link to the affected
+  workload node. A verified stop cannot clear a restore quarantine. Match
+  the inventory and follow the [incident and maintenance procedures](operational-readiness.md)
+  before relying on a new preflight.
 - **Compute** uses the current UTC grant and unspent extensions. Check
   Account for the reset or restoration. Preserve compatibility holds.
 - **Provisioning** opens Machine provisioning. Check identity, preflight,

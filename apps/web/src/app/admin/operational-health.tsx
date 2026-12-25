@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
 import { ExecutionRecovery } from "./execution-recovery";
+import type { NodeInventory } from "./workload-nodes";
 
 const issues = {
   payment: {
@@ -19,6 +20,19 @@ const issues = {
     guidance: "Keep hardware reserved until the stop is confirmed.",
     href: "#execution-recovery",
     action: "Review execution",
+  },
+  quarantine: {
+    title: "Node in quarantine",
+    guidance: "Keep the node isolated until independent clearance.",
+    href: null,
+    action: "Review node",
+  },
+  preflight: {
+    title: "Node needs a check",
+    guidance:
+      "Verify the host and approved runtime before checking capacity again.",
+    href: null,
+    action: "Review preflight",
   },
   quota: {
     title: "Compute allowance exhausted",
@@ -62,7 +76,7 @@ const issues = {
   },
 };
 
-export function OperationalHealth() {
+export function OperationalHealth({ nodes }: { nodes: NodeInventory }) {
   const trpc = useTRPC();
   const health = useQuery(
     trpc.admin.health.queryOptions(undefined, {
@@ -83,14 +97,27 @@ export function OperationalHealth() {
   );
   if (
     health.error?.data?.code === "FORBIDDEN" ||
-    recovery.error?.data?.code === "FORBIDDEN"
+    recovery.error?.data?.code === "FORBIDDEN" ||
+    nodes.error?.data?.code === "FORBIDDEN"
   )
     return null;
   const incidents =
     recovery.isSuccess && !recovery.isStale ? recovery.data : undefined;
+  const inventory = nodes.isSuccess && !nodes.isStale ? nodes.data : undefined;
   const signals = {
     ...(health.isSuccess && health.data),
     runtime: incidents?.find((incident) => !incident.confirmedAt)?.executionId,
+    quarantine: inventory?.find((node) => node.quarantined)?.id,
+    preflight: inventory?.find(
+      (node) =>
+        node.enrolled &&
+        !node.revoked &&
+        !node.retiring &&
+        !node.draining &&
+        !node.quarantined &&
+        !node.checking &&
+        !node.capacity,
+    )?.id,
   };
   const active = (Object.keys(issues) as (keyof typeof issues)[]).filter(
     (key) => signals[key],
@@ -107,10 +134,13 @@ export function OperationalHealth() {
           <Button
             variant="outline"
             size="sm"
-            disabled={health.isFetching || recovery.isFetching}
+            disabled={
+              health.isFetching || recovery.isFetching || nodes.isFetching
+            }
             onClick={() => {
               void health.refetch();
               void recovery.refetch();
+              void nodes.refetch();
             }}
           >
             Check again
@@ -126,10 +156,12 @@ export function OperationalHealth() {
           </div>
         )}
         {health.isError ||
+        nodes.isError ||
+        (nodes.isSuccess && nodes.isStale) ||
         recovery.isError ||
         (recovery.isSuccess && recovery.isStale) ? (
           <p role="alert">Some checks are unavailable. Check again.</p>
-        ) : health.isPending || recovery.isPending ? (
+        ) : health.isPending || recovery.isPending || nodes.isPending ? (
           <p>Checking operations…</p>
         ) : active.length === 0 ? (
           <p className="text-muted-foreground">
@@ -157,7 +189,7 @@ export function OperationalHealth() {
               </div>
               <Link
                 className="font-semibold text-primary hover:underline"
-                href={issue.href}
+                href={issue.href ?? `#node-${signals[key]}`}
               >
                 {issue.action}
               </Link>

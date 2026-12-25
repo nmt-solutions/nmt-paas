@@ -102,12 +102,29 @@ test("a restored console holds the old node and resumes one pinned run after ind
   await expect(node.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("Management database restored")).toBeVisible();
+  const inventory = await page.request.get(restored + "/api/trpc/admin.nodes");
+  const [held] = (await inventory.json()).result.data.json;
+  await node.getByText("Node details").click();
+  await expect(node.getByText(held.id)).toBeVisible();
+  await expect(node.getByText(`Revision ${held.revision}`)).toBeVisible();
+  const resume = () =>
+    page.request.post(restored + "/api/trpc/admin.manageNode", {
+      headers: { Origin: restored },
+      data: {
+        json: { id: held.id, revision: held.revision, action: "resume" },
+      },
+    });
+  expect((await resume()).status()).toBe(428);
+  await verifyAdmin(page, restored);
+  expect((await resume()).status()).toBe(412);
+  await page.reload();
+  await expect(node).toContainText("Quarantined");
+  expect(host.releases.assigned.size).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     375,
   );
   await management.clearIdleNode();
   await page.reload();
-  await verifyAdmin(page, restored);
   await node.getByRole("button", { name: "Resume" }).click();
   await node.getByRole("button", { name: "Check again" }).click();
   await expect(node).toContainText("Preflight passed");
