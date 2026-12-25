@@ -145,5 +145,6 @@ Before real acceptance, independently authorize two dedicated Linux/KVM
 hosts and verify least privilege, tunnel isolation, local journal recovery
 across crashes, lost replies, real measurements, competing admission,
 cleanup, drain and revocation under load. No public activation or real
-enrollment is established here. MAAS and retirement are separate work.
+enrollment is established here. The [MAAS adapter](maas-worker.md) uses
+the same enrollment contract after deployment. Retirement remains separate.
 The failed P18 disk remains quarantined regardless of its reported status.

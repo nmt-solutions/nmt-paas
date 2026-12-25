@@ -43,6 +43,15 @@ function hostStatus(host: Host) {
     return host.cleanupRequested ? "Cleaning up…" : "Checking host…";
   if (host.cleanupRequested) return "Cleanup unconfirmed";
   if (host.preflightFailed) return "Preflight failed · No capacity added";
+  if (host.maas) {
+    if (host.maasBlocked) return "Check inventory and access";
+    if (!host.eligible) return "On hold · Review required";
+    if (host.maasStage === "allocating") return "Allocation unconfirmed";
+    if (host.maasStage === "deploying") return "Deployment unconfirmed";
+    if (host.maasStage === "installing") return "Deployment in progress";
+    if (host.maasStage === "deployed") return "Enrollment unconfirmed";
+    return "Ready to provision with MAAS";
+  }
   if (host.state === "uncertain") return "Outcome unknown";
   return host.eligible ? "Ready to add" : "Unavailable";
 }
@@ -62,7 +71,9 @@ function ExistingHost({ pool, host }: { pool: Pool; host: Host }) {
     },
   });
   const selection = operation.variables;
-  const submit = (action: "add" | "reconcile" | "cleanup") =>
+  const submit = (
+    action: "add" | "reconcile" | "cleanup" | "provision" | "check-maas",
+  ) =>
     operation.mutate({
       id: host.id,
       revision: pool.revision,
@@ -85,12 +96,21 @@ function ExistingHost({ pool, host }: { pool: Pool; host: Host }) {
               <Button
                 size="sm"
                 disabled={operation.isPending}
-                onClick={() => submit("add")}
+                onClick={() => submit(host.maas ? "provision" : "add")}
               >
-                Add {host.name}
+                {host.maas ? "Provision" : "Add"} {host.name}
               </Button>
             )}
-            {host.state === "uncertain" && (
+            {host.state === "uncertain" && host.maas && canEnroll && (
+              <Button
+                size="sm"
+                disabled={operation.isPending}
+                onClick={() => submit("check-maas")}
+              >
+                Check MAAS and continue
+              </Button>
+            )}
+            {host.state === "uncertain" && !host.maas && (
               <>
                 {canEnroll && !host.cleanupRequested && (
                   <Button

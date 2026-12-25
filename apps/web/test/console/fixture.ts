@@ -1,5 +1,6 @@
 import { signingKey } from "../../../../tests/node-credentials.mjs";
 import { existingHostFixture } from "../../../../tests/existing-host-fixture";
+import { maasFixture } from "./maas";
 import { test as base, chromium, expect, type Page } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
@@ -55,6 +56,7 @@ async function seed(db: PGlite) {
 }
 
 export interface ConsoleFixture {
+  maas?: Awaited<ReturnType<typeof maasFixture>>;
   existingHosts: Awaited<ReturnType<typeof existingHostFixture>>[];
   registry?: Awaited<ReturnType<typeof ociServer>>;
   artifacts?: Awaited<ReturnType<typeof artifactBucket>>;
@@ -139,6 +141,7 @@ type ConsoleWorker = {
     | "domains"
     | "provisioning"
     | "existingHosts"
+    | "maas"
     | "hostFailure"
     | "capacity";
 };
@@ -152,7 +155,9 @@ export const test = base.extend<object, ConsoleWorker>({
       const multipleNodes =
         journey === "placement" || journey === "nodeRecovery";
       const bootstrap =
-        journey === "existingHosts" || journey === "hostFailure";
+        journey === "existingHosts" ||
+        journey === "hostFailure" ||
+        journey === "maas";
       const suite = bootstrap
         ? "provisioning"
         : journey === "nodeRecovery"
@@ -497,6 +502,15 @@ export const test = base.extend<object, ConsoleWorker>({
           }
           connections = JSON.stringify(existingHosts.map((item) => item.route));
         }
+        const maas =
+          journey === "maas" ? await maasFixture(existingHosts[0]!) : undefined;
+        if (maas) {
+          cleanup.defer(maas.close);
+          await writeFile(
+            join(dir, "src/config/maas.json"),
+            JSON.stringify(maas.review),
+          );
+        }
         if (multipleNodes) {
           host.spareListener.listen(0, "127.0.0.1");
           await once(host.spareListener, "listening");
@@ -606,7 +620,9 @@ export const test = base.extend<object, ConsoleWorker>({
           cwd: dir,
           execArgv: [],
           // Next development request logs include the OAuth callback query string.
-          stdio: ["ignore", "ignore", "inherit", "ipc"],
+          stdio: maas
+            ? ["ignore", "pipe", "pipe", "ipc"]
+            : ["ignore", "ignore", "inherit", "ipc"],
           env: {
             NODE_ENV: "development",
             ...payments?.env,
@@ -635,6 +651,7 @@ export const test = base.extend<object, ConsoleWorker>({
               RELEASE_BROKER_SIGNING_KEY: host.releases.signingKey,
             }),
             WORKLOAD_NODE_CONNECTIONS: connections,
+            MAAS_API_KEY: maas?.credential,
             ...(bootstrap && { PROVISIONER_DATABASE_URL: databaseURL }),
             NODE_SIGNING_KEY:
               integrations === "kvm"
@@ -662,12 +679,16 @@ export const test = base.extend<object, ConsoleWorker>({
             SECRET_AUTHORITY_DATABASE_URL: custodyURL,
           },
         };
-        const launch = () =>
-          fork(
+        const launch = () => {
+          const server = fork(
             new URL("./next-server.mjs", import.meta.url),
             [],
             serverOptions,
           );
+          maas?.checkLogs(server.stdout);
+          maas?.checkLogs(server.stderr);
+          return server;
+        };
         let child = launch();
         const stop = async () => {
           if (!child.connected) return;
@@ -693,6 +714,7 @@ export const test = base.extend<object, ConsoleWorker>({
         );
         await use({
           existingHosts,
+          maas,
           artifacts,
           registry,
           tasks: redis?.queue,

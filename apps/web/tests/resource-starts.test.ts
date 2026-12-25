@@ -23,6 +23,7 @@ import { Client } from "pg";
 import { testNode } from "../../../tests/preflight-fixture";
 import { existingHostFixture } from "../../../tests/existing-host-fixture";
 import { fixtureEvidence } from "../test/hardware-evidence";
+import { disposableMachine, maasFixture } from "../test/console/maas";
 
 const connectionString = process.env.AUTH_TEST_DATABASE_URL;
 assert.ok(
@@ -197,7 +198,10 @@ async function provisioningFixture(costPaise = 1250) {
   };
 }
 
-async function plannedHost(t: TestContext) {
+async function plannedHost(
+  t: TestContext,
+  maas?: ReturnType<typeof disposableMachine>,
+) {
   const pool = await provisioningFixture();
   const owner = await pool.service(randomUUID());
   await pool.save({ ...pool.edit, maxNodes: 1, budgetPaise: 1250 });
@@ -229,8 +233,9 @@ async function plannedHost(t: TestContext) {
     selection: Parameters<typeof manageExistingHost>[1] = input,
   ) => pool.run(manageExistingHost(pool.operatorId, selection));
   await db.query(
-    `INSERT INTO "ExistingHosts" ("hostId","poolId","bundleDigest","nodeId",name,"publicKey",endpoint,template)
-    VALUES ($1,$2,$3,$4,'Elm',$5,$6,'existing-linux-v1')`,
+    `INSERT INTO "ExistingHosts" ("hostId","poolId","bundleDigest","nodeId",name,"publicKey",endpoint,template,
+      "maasControllerId","maasSystemId","maasHardwareUuid","maasDiskSerial")
+    VALUES ($1,$2,$3,$4,'Elm',$5,$6,'existing-linux-v1',$7,$8,$9,$10)`,
     [
       plan.hostId,
       pool.edit.id,
@@ -238,6 +243,10 @@ async function plannedHost(t: TestContext) {
       host.approval.nodeId,
       host.node.publicKey,
       host.route.baseUrl,
+      maas?.controllerId,
+      maas?.systemId,
+      maas?.hardwareUuid,
+      maas?.diskSerial,
     ],
   );
   return {
@@ -250,6 +259,239 @@ async function plannedHost(t: TestContext) {
     nodes: () => pool.run(listNodes(pool.operatorId)),
   };
 }
+
+async function plannedMaas(t: TestContext) {
+  const machine = disposableMachine();
+  const setup = await plannedHost(t, machine);
+  const { pool, host, plan } = setup;
+  const controller = await maasFixture(host, machine);
+  t.after(controller.close);
+  process.env.MAAS_API_KEY = controller.credential;
+  const { MaasReview } = await import("../src/services/maas");
+  const { manageExistingHost } = await import("../src/services/existing-host");
+  const { listPools } = await import("../src/services/provisioning");
+  const run = <A, E>(effect: Effect.Effect<A, E>) =>
+    pool.run(effect.pipe(Effect.provideService(MaasReview, controller.review)));
+  return {
+    ...setup,
+    ...controller,
+    status: async () =>
+      (await run(listPools(pool.operatorId)))[0]!.existingHosts[0]!,
+    provision: (attempt: number, revision = 1) =>
+      run(
+        manageExistingHost(pool.operatorId, {
+          id: plan.id,
+          revision,
+          attempt,
+          action: attempt === 0 ? "provision" : "check-maas",
+        }),
+      ),
+  };
+}
+
+test("MAAS credentials alone cannot authorize a controller and only the reviewed private route can hold one paid slot across restart", async (t) => {
+  const {
+    pool,
+    submit,
+    input,
+    plan,
+    state,
+    provision,
+    status,
+    nodes,
+    owner,
+    host,
+  } = await plannedMaas(t);
+  await assert.rejects(submit({ ...input, action: "provision" }));
+  assert.equal(state.status, "Ready");
+  state.privateBmc = false;
+  await provision(0);
+  assert.equal((await status()).maasBlocked, true);
+  assert.equal(state.allocation, null);
+  state.privateBmc = true;
+  state.loseAllocation = true;
+  const claims = await Promise.allSettled([
+    provision(1),
+    provision(1),
+    provision(1),
+  ]);
+  assert.equal(
+    claims.filter((claim) => claim.status === "fulfilled").length,
+    1,
+  );
+  assert.equal((await status()).maasBlocked, false);
+  assert.equal(state.allocation, plan.id);
+  pool.restart([{ ...plan, state: "uncertain" }]);
+  await assert.rejects(provision(1));
+  await assert.rejects(submit({ ...input, attempt: 2, action: "cleanup" }));
+  await provision(2);
+  assert.equal(state.deployment, plan.id);
+  assert.equal((await status()).maasStage, "installing");
+  assert.equal(host.operation, undefined);
+  state.status = "Deployed";
+  await provision(3);
+  assert.equal((await nodes()).length, 1);
+  assert.equal((await status()).state, "enrolled");
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  assert.equal(state.duplicate, false);
+  await pool.retry();
+  assert.equal((await owner.read())?.state, "reserved");
+  await owner.cancel();
+});
+
+test("MAAS retries a lost command only after matching inventory and independent proof the exact command was rejected", async (t) => {
+  const { state, provision, plan, owner, host, pool } = await plannedMaas(t);
+  state.reject = true;
+  await provision(0);
+  const rejected = state.rejectedCommand;
+  assert.ok(rejected);
+  state.reject = false;
+  state.rejectedProof = randomUUID();
+  await provision(1);
+  assert.equal(state.allocation, null);
+  state.rejectedProof = rejected;
+  state.loseAllocation = true;
+  await provision(2);
+  assert.equal(state.allocation, plan.id);
+  state.reject = true;
+  await provision(3);
+  assert.notEqual(state.rejectedCommand, rejected);
+  state.reject = false;
+  await provision(4);
+  assert.equal(state.deployment, null);
+  state.rejectedProof = state.rejectedCommand;
+  await provision(5);
+  assert.equal(state.deployment, plan.id);
+  assert.equal(state.prematureRetry, false);
+  assert.equal(host.operation, undefined);
+  await owner.cancel();
+  await assert.rejects(provision(6));
+  assert.equal((await pool.policy()).heldPaise, 1250);
+});
+
+test("MAAS holds incompatible or ambiguous inventory and rechecks policy after allocation", async (t) => {
+  const { state, status, provision, host, plan, pool, owner, nodes, review } =
+    await plannedMaas(t);
+  let attempt = 0;
+  const { certificate } = review.api;
+  const accessCertificate = review.access.certificate;
+  review.api.certificate = accessCertificate;
+  review.access.certificate = certificate;
+  await provision(attempt++);
+  assert.equal((await status()).maasBlocked, true);
+  review.api.certificate = certificate;
+  review.access.certificate = accessCertificate;
+  const original = { ...state };
+  for (const change of [
+    { version: "3.6.0" },
+    { rack: "other1" },
+    { extraMachine: true },
+    { serial: "unapproved" },
+    { bmcAddress: "10.46.0.17" },
+    { locked: true },
+    { architecture: "arm64/generic" },
+  ]) {
+    Object.assign(state, original, change);
+    await provision(attempt++);
+    assert.equal(state.allocation, null);
+    assert.equal((await status()).maasBlocked, true);
+  }
+  Object.assign(state, original);
+  let resume!: () => void;
+  state.pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const pending = provision(attempt++);
+  try {
+    for (let i = 0; i < 100 && !state.allocation; i++) {
+      await delay(20);
+    }
+    assert.equal(state.allocation, plan.id);
+    await pool.save({ ...pool.edit, revision: 1, enabled: false });
+  } finally {
+    resume();
+  }
+  await assert.rejects(pending);
+  await assert.rejects(provision(attempt, 2));
+  assert.equal(state.deployment, null);
+  assert.equal(host.operation, undefined);
+  assert.deepEqual(await nodes(), []);
+  await owner.cancel();
+  assert.equal((await pool.policy()).heldNodes, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+});
+
+test("MAAS takeover cannot rewind an issued command or accept a late allocation reply after a newer deployment", async (t) => {
+  const { state, provision, plan, status, nodes, pool, owner } =
+    await plannedMaas(t);
+  let resume!: () => void;
+  state.pause = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const first = provision(0);
+  try {
+    for (let i = 0; i < 100 && !state.allocation; i++) {
+      await delay(20);
+    }
+    assert.equal(state.allocation, plan.id);
+    await assert.rejects(provision(1));
+    await assert.rejects(
+      db.query(
+        `UPDATE "ProvisioningOperations" SET "maasStage"=NULL,"maasCommandId"=NULL WHERE id=$1`,
+        [plan.id],
+      ),
+      /MAAS/,
+    );
+    await db.query(
+      `UPDATE "ProvisioningOperations" SET "checkingAt"=clock_timestamp()-interval '61 seconds' WHERE id=$1`,
+      [plan.id],
+    );
+    await provision(1);
+    assert.equal(state.deployment, plan.id);
+  } finally {
+    resume();
+  }
+  await first;
+  assert.equal((await status()).maasStage, "installing");
+  assert.equal((await status()).maasBlocked, false);
+  assert.deepEqual(await nodes(), []);
+  state.status = "Deployed";
+  await provision(2);
+  assert.equal(state.duplicate, false);
+  assert.equal((await nodes()).length, 1);
+  assert.equal((await pool.policy()).heldPaise, 1250);
+  await owner.cancel();
+});
+
+test("MAAS inventory excludes the controller and the quarantined P18 target, and cannot bypass approval as an existing host", async (t) => {
+  const machine = disposableMachine();
+  const inventory = await provisioningFixture();
+  for (const systemId of ["dxhy4x", "rebrww", machine.controllerId]) {
+    await assert.rejects(
+      db.query(
+        `INSERT INTO "ExistingHosts" ("hostId","poolId","bundleDigest","nodeId",name,"publicKey",endpoint,template,
+          "maasControllerId","maasSystemId","maasHardwareUuid","maasDiskSerial")
+         VALUES ($1,$2,repeat('3',64),gen_random_uuid(),'Oak',$3,'https://127.0.0.1:1/api/v1','existing-linux-v1',$4,$5,$6,$7)`,
+        [
+          inventory.candidates[0],
+          inventory.edit.id,
+          randomBytes(32).toString("hex"),
+          machine.controllerId,
+          systemId,
+          machine.hardwareUuid,
+          machine.diskSerial,
+        ],
+      ),
+      /maas_identity/,
+    );
+  }
+  const { submit, host, pool, owner } = await plannedHost(t, machine);
+  await assert.rejects(submit());
+  assert.equal(host.operation, undefined);
+  assert.equal((await pool.policy()).pending, 1);
+  await owner.cancel();
+});
 
 test("existing host inventory accepts only literal loopback manager tunnels", async () => {
   const pool = await provisioningFixture(0);
