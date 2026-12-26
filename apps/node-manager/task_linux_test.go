@@ -130,3 +130,35 @@ func TestTaskOutputOnlyAcceptsOneBoundedRegularFile(t *testing.T) {
 		t.Fatal("did not collect the completed output")
 	}
 }
+
+func TestTaskOutputOnlyDiscountsTheActualSummary(t *testing.T) {
+	dir := t.TempDir()
+	result := filepath.Join(dir, "result")
+	credential := strings.Repeat("a", 64) + "\n"
+	for _, header := range []string{"", "log:1:0:", "log:999999999:1:"} {
+		file, err := os.Create(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix := credential + header
+		if _, err := file.WriteString(prefix); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		limit := int64(len(prefix) + 16000000)
+		if err := os.Truncate(result, limit); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := taskOutput(dir); err != nil || int64(len(data)) != limit {
+			t.Fatalf("rejected a full-size result with header %q", header)
+		}
+		if err := os.Truncate(result, limit+1); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := taskOutput(dir); err == nil || data != nil {
+			t.Fatalf("accepted an oversized result with header %q", header)
+		}
+	}
+}

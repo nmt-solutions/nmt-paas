@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"syscall"
 	"time"
 
@@ -130,6 +131,16 @@ func assignTask(dir string, raw []byte, cmd executionCommand) error {
 	return os.Link(pending, filepath.Join(dir, "assignment"))
 }
 
+const (
+	taskCredentialBytes = 65
+	taskSummaryBytes    = 16
+	taskResultBytes     = 16000000
+)
+
+// Match the optional numeric summary accepted by submitTaskResult. A shorter
+// or absent header cannot donate its unused bytes to the result.
+var taskSummary = regexp.MustCompile(`^log:[1-9][0-9]{0,8}:[01]:`)
+
 // Never follow guest links, block on a pipe or accept a device or growing file.
 func taskOutput(dir string) ([]byte, error) {
 	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
@@ -149,11 +160,16 @@ func taskOutput(dir string) ([]byte, error) {
 	var stat syscall.Stat_t
 	// Credential, optional 16-byte output summary and the Pro result.
 	if syscall.Fstat(out, &stat) != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Nlink != 1 ||
-		stat.Size < 65 || stat.Size > 65+16+16000000 {
+		stat.Size < taskCredentialBytes || stat.Size > taskCredentialBytes+taskSummaryBytes+taskResultBytes {
 		return nil, errUnconfirmed
 	}
 	data, err := io.ReadAll(io.LimitReader(file, stat.Size+1))
 	if err != nil || int64(len(data)) != stat.Size {
+		return nil, errUnconfirmed
+	}
+	body := data[taskCredentialBytes:]
+	summary := taskSummary.Find(body)
+	if len(body)-len(summary) > taskResultBytes {
 		return nil, errUnconfirmed
 	}
 	return data, nil
