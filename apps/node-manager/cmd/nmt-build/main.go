@@ -4,7 +4,11 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -182,7 +186,16 @@ func offlineBase(build *exec.Cmd, source, destination string) error {
 var imageDigest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 
 func main() {
-	if len(os.Args) != 3 || os.Geteuid() != 1000 || os.Getegid() != 1000 {
+	if os.Geteuid() != 1000 || os.Getegid() != 1000 {
+		os.Exit(1)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--identity" {
+		if reportIdentity() != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) != 3 {
 		os.Exit(1)
 	}
 	deadline, err := strconv.ParseInt(os.Args[1], 10, 64)
@@ -193,8 +206,17 @@ func main() {
 	if err != nil || limit <= 0 || limit > 8000000000 {
 		os.Exit(1)
 	}
+	// Identity stays on the guest's private tmpfs, outside the context,
+	// scratch volume, cache and exported image.
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil || os.WriteFile("/run/buildkit/identity", public, 0400) != nil {
+		os.Exit(1)
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), time.UnixMilli(deadline))
 	err = solve(ctx, limit)
+	if err == nil {
+		err = os.WriteFile("/run/buildkit/complete", nil, 0400)
+	}
 	if err == nil {
 		// Keep the guest alive until the trusted collector has sealed the
 		// output and the manager stops this exact VM, or the hard cap fires.
@@ -204,4 +226,23 @@ func main() {
 	if err != nil {
 		os.Exit(1)
 	}
+}
+
+func reportIdentity() error {
+	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return err
+	}
+	public, err := os.ReadFile("/run/buildkit/identity")
+	if err != nil || len(public) != ed25519.PublicKeySize {
+		return invalid
+	}
+	stage := "solving"
+	if _, err := os.Stat("/run/buildkit/complete"); err == nil {
+		stage = "exporting"
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	_, err = fmt.Printf("%s %x %s\n", strings.TrimSpace(string(boot)), sha256.Sum256(public), stage)
+	return err
 }

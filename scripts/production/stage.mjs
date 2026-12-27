@@ -35,10 +35,18 @@ if (version !== "go" + pinned)
 // with a production candidate. An incomplete build has no checksum manifest.
 mkdirSync(destination, { mode: 0o700 });
 const hashes = [];
-function compile(name, pkg, test = false) {
+function compile(name, pkg, test = false, flags = []) {
   const target = join(destination, name);
   const args = test ? ["test", "-c"] : ["build"];
-  args.push("-mod=readonly", "-trimpath", "-buildvcs=false", "-o", target, pkg);
+  args.push(
+    ...flags,
+    "-mod=readonly",
+    "-trimpath",
+    "-buildvcs=false",
+    "-o",
+    target,
+    pkg,
+  );
   execFileSync("go", args, { ...build, stdio: "inherit" });
   const hash = createHash("sha256").update(readFileSync(target)).digest("hex");
   hashes.push(hash + "  " + name);
@@ -49,6 +57,7 @@ execFileSync("go", ["vet", "-mod=readonly", "./..."], {
   stdio: "inherit",
 });
 compile("node-manager", ".");
+compile("nmt-provisioner", ".", false, ["-tags=nmt_provisioner"]);
 compile("nmt-build", "./cmd/nmt-build");
 compile("nmt-check", "./cmd/nmt-check");
 compile("node-manager.test", ".", true);

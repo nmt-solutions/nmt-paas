@@ -49,7 +49,7 @@ func response(status, code int, message string, data, errs any) apiResponse {
 	return apiResponse{Status: state, StatusCode: code, Message: message, Data: data, Errors: errs}
 }
 
-func main() {
+func managerMain() {
 	if len(os.Args) == 2 && os.Args[1] == "check-workload-tunnel" {
 		if err := checkWorkloadTunnel(); err != nil {
 			fmt.Fprintln(os.Stderr, "Workload tunnel rehearsal failed")
