@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { chmod, mkdir, open, readdir, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { once } from "node:events";
@@ -12,7 +14,7 @@ export const baseImage =
 export const jobBaseImage =
   "nmt-base@sha256:7e364356df6cc2b8ffe79072a584608317a1330f538b533bf130490f281eaccd";
 const socketPath = "/run/nmt-link/bridge.sock";
-const unavailable = () => new Error("Build connection unavailable");
+const unavailable = () => new Error("Private release connection unavailable");
 
 function credential(name) {
   return readFileSync(
@@ -199,6 +201,121 @@ export async function receiveOutput(reader, root, limits) {
   }
 }
 
+function checkedImage(scope, content) {
+  const { image, manifest, blobs } = content;
+  const limit = scope.release.archiveLimit;
+  if (
+    image !== scope.release.image ||
+    !Number.isSafeInteger(limit) ||
+    limit <= 0 ||
+    manifest.length > 4 * 1024 * 1024 ||
+    blobs.size < 2 ||
+    blobs.size > 129
+  )
+    throw unavailable();
+
+  let remaining = limit;
+  function check(digest, bytes) {
+    if (
+      !Buffer.isBuffer(bytes) ||
+      !bytes.length ||
+      bytes.length > remaining ||
+      "sha256:" + createHash("sha256").update(bytes).digest("hex") !== digest
+    )
+      throw unavailable();
+    remaining -= bytes.length;
+  }
+  check(image, manifest);
+  for (const [digest, bytes] of blobs) check(digest, bytes);
+}
+
+// The forced SSH command authenticates the node. Only the private broker
+// can authorize its assignment, pull an image or consume the input grant.
+async function serveGuest(socket, reader, scope, publicKey, prepare, signal) {
+  const {
+    executionId,
+    release: { image },
+  } = scope;
+  if (
+    !["backend", "frontend", "task-attempt", "customer-hook-attempt"].includes(
+      scope.workload,
+    ) ||
+    !/^[a-f0-9-]{36}$/.test(executionId) ||
+    !/^sha256:[a-f0-9]{64}$/.test(image)
+  )
+    throw unavailable();
+
+  let state = "pending";
+  const stop = () => socket.destroy();
+  await prepare(scope, {
+    publicKey,
+    signal,
+    async stage(verified, content) {
+      signal.throwIfAborted();
+      if (state !== "pending" || !isDeepStrictEqual(scope, verified))
+        throw unavailable();
+      state = "sending";
+      checkedImage(scope, content);
+      await header(socket, {
+        executionId,
+        image,
+        size: content.manifest.length,
+      });
+      await send(socket, content.manifest);
+      // pullManifest inserts the config and each unique layer in descriptor
+      // order. No path, registry URL or bearer travels with the bytes.
+      for (const bytes of content.blobs.values()) await send(socket, bytes);
+      const response = await reader.metadata();
+      if (!isDeepStrictEqual(response, { executionId, image }))
+        throw unavailable();
+      state = "staged";
+    },
+    async seal(verified, inputs, abort) {
+      signal.throwIfAborted();
+      abort.throwIfAborted();
+      if (
+        state !== "staged" ||
+        !isDeepStrictEqual(scope, verified) ||
+        inputs.size > 256
+      )
+        throw unavailable();
+      state = "sealing";
+      abort.addEventListener("abort", stop, { once: true });
+      try {
+        let remaining = 4 * 1024 * 1024;
+        for (const [name, bytes] of inputs) {
+          if (
+            !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) ||
+            !Buffer.isBuffer(bytes) ||
+            bytes.length < 1 ||
+            bytes.length > 65536 ||
+            bytes.length > remaining
+          )
+            throw unavailable();
+          remaining -= bytes.length;
+        }
+        for (const [name, bytes] of inputs) {
+          abort.throwIfAborted();
+          await header(socket, { name, size: bytes.length });
+          await send(socket, bytes);
+        }
+        await header(socket, { done: true });
+        const response = await reader.metadata();
+        abort.throwIfAborted();
+        if (!isDeepStrictEqual(response, { executionId, sealed: true }))
+          throw unavailable();
+        state = "sealed";
+      } finally {
+        abort.removeEventListener("abort", stop);
+      }
+    },
+  });
+  signal.throwIfAborted();
+  if (state !== "sealed") throw unavailable();
+  await header(socket, { ready: true });
+  socket.end();
+}
+
 export async function serveBuild(socket, publicKey, prepare) {
   const reader = receiver(socket);
   const life = new AbortController();
@@ -207,8 +324,7 @@ export async function serveBuild(socket, publicKey, prepare) {
   socket.on("error", stop);
   socket.setTimeout(10000, stop);
   const scope = await reader.metadata();
-  if (scope?.action !== "start" || scope.workload !== "build" || !scope.release)
-    throw unavailable();
+  if (scope?.action !== "start" || !scope.release) throw unavailable();
   const ttl = Math.min(scope.expiresAt, scope.leaseExpiresAt) - Date.now();
   if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 2700000)
     throw unavailable();
@@ -216,6 +332,16 @@ export async function serveBuild(socket, publicKey, prepare) {
   let transfer;
   socket.setTimeout(0);
   try {
+    if (scope.workload !== "build") {
+      return await serveGuest(
+        socket,
+        reader,
+        scope,
+        publicKey,
+        prepare,
+        life.signal,
+      );
+    }
     const receipt = await prepare(scope, {
       publicKey,
       signal: life.signal,

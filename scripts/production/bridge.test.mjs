@@ -167,6 +167,130 @@ test("a verified transfer crosses the first lease and still closes on cancellati
   assert.equal(socket.destroyed, true);
 });
 
+function frame(value) {
+  const body = Buffer.from(JSON.stringify(value));
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(body.length);
+  return Buffer.concat([header, body]);
+}
+
+function guestChannel(t, workload = "backend") {
+  const digest = (bytes) =>
+    "sha256:" + createHash("sha256").update(bytes).digest("hex");
+  const data = Buffer.from("private image");
+  const config = Buffer.from("config");
+  const manifest = Buffer.from("verified manifest");
+  const image = digest(manifest);
+  const content = {
+    image,
+    manifest,
+    blobs: new Map([
+      [digest(config), config],
+      [digest(data), data],
+    ]),
+  };
+  const executionId = randomUUID();
+  const scope = {
+    action: "start",
+    executionId,
+    workload,
+    expiresAt: Date.now() + 900_000,
+    leaseExpiresAt: Date.now() + 300_000,
+    release: { image, archiveLimit: 1024 },
+  };
+  const sent = [];
+  const socket = new Duplex({
+    read() {},
+    write(chunk, _, done) {
+      sent.push(Buffer.from(chunk));
+      done();
+    },
+  });
+  socket.setTimeout = () => socket;
+  t.after(() => socket.destroy());
+  socket.push(frame(scope));
+  return { socket, sent, scope, content, config, data, image, executionId };
+}
+
+test("a guest must verify its own image before receiving runtime inputs", async (t) => {
+  const { socket, sent, content, config, data, image, executionId } =
+    guestChannel(t);
+  const secret = Buffer.from("runtime-only");
+  const inputs = new Map([["DATABASE_TOKEN", secret]]);
+  await serveBuild(socket, "pinned", async (scope, peer) => {
+    assert.equal(peer.publicKey, "pinned");
+    const staging = peer.stage(scope, content);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(sent, [
+      frame({ executionId, image, size: content.manifest.length }),
+      content.manifest,
+      config,
+      data,
+    ]);
+    socket.push(frame({ executionId, image }));
+    await staging;
+    socket.push(frame({ executionId, sealed: true }));
+    await peer.seal(scope, inputs, peer.signal);
+    return null;
+  });
+  assert.deepEqual(sent.slice(4), [
+    frame({ name: "DATABASE_TOKEN", size: secret.length }),
+    secret,
+    frame({ done: true }),
+    frame({ ready: true }),
+  ]);
+});
+
+test("a different execution cannot acknowledge the image or obtain inputs", async (t) => {
+  const { socket, sent, content, image } = guestChannel(t, "task-attempt");
+  socket.push(frame({ executionId: randomUUID(), image }));
+  await assert.rejects(
+    serveBuild(socket, "pinned", async (scope, peer) => {
+      await peer.stage(scope, content);
+      await peer.seal(scope, new Map(), peer.signal);
+    }),
+  );
+  assert.equal(sent.length, 4);
+});
+
+test("guest delivery rejects changed content, revoked inputs and missing confirmation", async (t) => {
+  for (const failure of [
+    "digest",
+    "limit",
+    "revoked",
+    "seal",
+    "invalid name",
+    "duplicate",
+  ]) {
+    const { socket, sent, content, executionId, image } = guestChannel(
+      t,
+      "frontend",
+    );
+    socket.push(frame({ executionId, image }));
+    socket.push(frame({ executionId, sealed: failure !== "seal" }));
+    const abort = new AbortController();
+    if (failure === "revoked") abort.abort();
+    if (failure === "digest") content.manifest[0] ^= 1;
+    if (failure === "limit") content.blobs.set(image, Buffer.alloc(2000));
+    const inputs = new Map();
+    if (failure === "invalid name")
+      inputs.set("../data", Buffer.from("secret"));
+    await assert.rejects(
+      serveBuild(socket, "pinned", async (scope, peer) => {
+        await peer.stage(scope, content);
+        if (failure === "duplicate") await peer.stage(scope, content);
+        await peer.seal(scope, inputs, abort.signal);
+        return null;
+      }),
+    );
+    assert.ok(!sent.some((chunk) => chunk.equals(frame({ ready: true }))));
+    if (failure === "digest" || failure === "limit")
+      assert.equal(sent.length, 0);
+    if (failure === "invalid name" || failure === "revoked")
+      assert.equal(sent.length, 4);
+  }
+});
+
 test("a pending grant is retried and only a later acknowledged lease extends the deadline", async (t) => {
   let pending = true;
   const lease = leaseFixture(t, async () => ({

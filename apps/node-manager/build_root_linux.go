@@ -146,6 +146,14 @@ func sealBuildMount(path string) error {
 }
 
 func detachBuildInputs(fs, id string) error {
+	return detachInputs(fs, id, "context", "secrets")
+}
+
+func detachInputs(fs, id string, names ...string) error {
+	targets := make(map[string]bool)
+	for _, name := range names {
+		targets[fs+"/"+name] = true
+	}
 	raw, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return err
@@ -156,7 +164,7 @@ func detachBuildInputs(fs, id string) error {
 			continue
 		}
 		path := fields[4]
-		if path != fs+"/context" && path != fs+"/secrets" {
+		if !targets[path] {
 			continue
 		}
 		if fields[len(fields)-3] != "tmpfs" || fields[len(fields)-2] != "nmt-"+id+"-"+filepath.Base(path) || unix.Unmount(path, 0) != nil {

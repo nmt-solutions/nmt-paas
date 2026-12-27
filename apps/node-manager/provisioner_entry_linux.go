@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,14 @@ import (
 
 func main() {
 	unix.Umask(0077)
+	if len(os.Args) == 3 && os.Args[1] == "check-guest" {
+		if err := checkGuestTransfer(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "Private image check failed", err)
+			os.Exit(1)
+		}
+		fmt.Println("Verified image, sealed runtime input and cleanup")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "check-storage" {
 		if err := checkBuildStorage(); err != nil {
 			fmt.Fprintln(os.Stderr, "Build storage check failed", err)
@@ -27,6 +36,56 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Build provisioner unavailable")
 		os.Exit(1)
 	}
+}
+
+// No assignment, owner or approval can be supplied to the diagnostic.
+// It never unpacks an image, starts customer code or touches a live volume.
+func checkGuestTransfer(image string) (result error) {
+	self, err := os.Readlink("/proc/self/ns/mnt")
+	init, initErr := os.Readlink("/proc/1/ns/mnt")
+	if os.Geteuid() != 0 || err != nil || initErr != nil || self == init ||
+		!quotaMount(filepath.Dir(executionBase)) || !imagePattern.MatchString(image) {
+		return errUnconfirmed
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	id[6] = (id[6] & 15) | 64
+	id[8] = (id[8] & 63) | 128
+	expiry := time.Now().Add(45 * time.Second).UnixMilli()
+	cmd := executionCommand{
+		Action: "start", ExecutionID: fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
+		Release:   &releaseScope{Image: image, ArchiveLimit: 120000000},
+		ExpiresAt: expiry, LeaseExpiresAt: expiry,
+		executionLimits: executionLimits{Workload: "backend"},
+	}
+	fs, err := os.MkdirTemp(executionBase, "guest-review-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := detachInputs(fs, cmd.ExecutionID, "inputs"); err != nil {
+			result = errors.Join(result, err)
+			return
+		}
+		result = errors.Join(result, os.RemoveAll(fs))
+	}()
+	if err := fetchGuest(context.Background(), fs, cmd); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(fs + "/inputs")
+	if err != nil || len(entries) != 1 || entries[0].Name() != "RUNTIME_CHECK" {
+		return errUnconfirmed
+	}
+	info, err := entries[0].Info()
+	if err != nil || info.Size() != 32 {
+		return errUnconfirmed
+	}
+	if err := os.WriteFile(fs+"/inputs/unexpected", nil, 0600); !errors.Is(err, unix.EROFS) {
+		return errors.New("runtime inputs still writable")
+	}
+	return nil
 }
 
 // Exercise the actual quota, input and cleanup code with disposable files.

@@ -34,9 +34,9 @@ type Attachment = {
 } & (
   | { solve: Solve }
   | {
+      stage: (scope: ExecutionCommand, image: Image) => Promise<void>;
       seal: (
         scope: ExecutionCommand,
-        image: Image,
         inputs: ReadonlyMap<string, Buffer>,
         signal: AbortSignal,
       ) => Promise<void>;
@@ -107,13 +107,17 @@ export async function startReleaseBroker(options: Options) {
       if (!receipt) throw unavailable();
       return receipt;
     }
-    if (!("seal" in peer)) throw unavailable();
+    if (!("stage" in peer) || !("seal" in peer)) throw unavailable();
     const image = await Effect.runPromise(pull(scope, peer.publicKey), {
       signal,
     });
     if (!image) throw unavailable();
+    // Finish the bulk transfer before opening the one-use secret grant.
+    // withGuestInputs checks the assignment and custody again after staging.
+    await peer.stage(scope, image);
+    signal.throwIfAborted();
     const handoff = withGuestInputs(scope, peer.publicKey, (inputs, abort) =>
-      peer.seal(scope, image, inputs, abort),
+      peer.seal(scope, inputs, abort),
     ).pipe(
       Effect.provide(SecretRoot.layer),
       Effect.provide(SecretCustody.layer),

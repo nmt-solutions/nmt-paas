@@ -54,6 +54,55 @@ The private broker kept a single transfer open past the first cutoff.
 The bridge tests covered stalled replies, pending renewals and the plan
 deadline. A signed host renewal during a real build still needs verification.
 
+## Private image delivery
+
+The [management bridge](../scripts/production/bridge.mjs) accepts one
+start per SSH connection. An app or task must match the assignment and
+published digest in the control database. The broker pulls with reader
+access, then transfers the manifest, configuration and each distinct layer
+in descriptor order. The [host receiver](../apps/node-manager/guest_transfer_linux.go)
+checks the manifest against the requested digest and checks each blob's
+size and SHA-256. It writes only digest-derived paths to a new OCI layout.
+The index appears last. This step never unpacks a layer.
+
+After the host confirms the exact execution and image, the broker checks
+the assignment and secret versions again. Only then can it consume the
+single-use input grant. The host seals a separate 4 MiB, non-swappable
+memory filesystem read-only. It confirms the execution again before the
+broker sends the final acknowledgment. An empty input set still requires
+this exchange. A partial delivery needs cleanup and a fresh execution.
+
+For a private rehearsal, start the [checker](../scripts/production/check-bridge.mjs)
+as described below with `--guest 22.24.0`. Run the host build check once.
+Wait for its successful exit and cleanup of all build mounts. While the
+checker still listens, use the digest it printed for that run from the
+inactive release directory on the host.
+
+```sh
+unshare --mount --propagation private ./nmt-provisioner check-guest "$image"
+```
+
+Use a private mount namespace and retain the host's loopback connection
+to the management VM. Require success on both sides, a read-only input
+mount and an empty rehearsal directory afterward. The checker supplies
+only the just-scanned fixture and a random 32-byte marker. Its sequence
+is zero and it has no customer assignment. The production broker rejects it.
+
+### Private rehearsal on 2026-12-28
+
+The Linux candidate verified a 60,859,392-byte Node.js 22.24.0 image after
+an offline install, build and scan. The second connection returned only
+the image and a sealed runtime marker. Both sides confirmed cleanup.
+In a separate startup check, an unprivileged process unpacked the same
+fixed, verified export for a second Kata VM. The service ran as UID 1000
+and answered HTTP 200 with `OK` on loopback port 8080. Its host cgroup
+peaked at 309,420,032 bytes. One sample cannot establish a profile.
+
+The production provisioner still accepts builds only. The rehearsal did
+not exercise a real signed service assignment, an approved image unpacker,
+volume ownership, public ingress or automatic restart. Keep customer
+admission closed until the serving path and independent checks pass.
+
 ## Choosing Node.js for an app or job
 
 In **Source**, enter a version like `22`, `24.x`, `>=22 <25` or an exact
@@ -207,7 +256,7 @@ credentials and revocation testing remain separate acceptance items.
    `node-receipt.pub` to the VM's root-only `/etc/nmt`.
 3. The broker takes the peer identity from this credential and validates the
    execution through the existing private broker before sending files.
-   Each connection is limited to one build. The host receives context and
+   Each connection is limited to one execution. For a build the host receives context and
    secret files into separate fresh tmpfs mounts, remounts them read-only
    and starts the guest. After stopping the guest it seals scratch read-only
    and transfers only the OCI archive and exported cache.
@@ -270,10 +319,11 @@ Keep the existing preview and old build artifacts separate.
   The [check](../scripts/production/check-bridge.mjs) accepts one fixed
   fixture. It has no database, GitHub or signing credentials. Use
   `--node 22` for a selected app version, `--npm 22.24.0` for a locked
-  public dependency or `--job 24` to check SDK discovery.
+  public dependency, `--guest 22.24.0` for private image delivery or
+  `--job 24` to check SDK discovery.
   For jobs, build and pack `packages/jobs` and put the tarball
   beside the checker as `nmt-jobs.tgz`. Supply the lockfile-verified Effect
-  tarball as `effect.tgz` there too. All three modes skip registry writes.
+  tarball as `effect.tgz` there too. All four modes skip registry writes.
 - To include the registry, first verify an unused, randomly generated
   `service-<64 lowercase hex digits>` package is absent. Add
   `SupplementaryGroups=nmt-registry` to this transient unit and pass only
