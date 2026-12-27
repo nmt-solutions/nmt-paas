@@ -71,8 +71,18 @@ def receive_inputs(stream, work):
             require(len(parts) == 2 and re.fullmatch("[A-Za-z_][A-Za-z0-9_]{0,127}", parts[1]))
             require(0 < size <= 65536 and not item["executable"])
         remaining -= size
-        target = work.joinpath(*parts)
-        target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        # The service umask is 0077. Match the provisioner and make every
+        # new context directory traversable by the guest build user.
+        parent = work / parts[0]
+        for part in parts[1:-1]:
+            parent = parent / part
+            try:
+                parent.mkdir(mode=0o755)
+            except FileExistsError:
+                require(stat.S_ISDIR(parent.lstat().st_mode))
+            else:
+                parent.chmod(0o755)
+        target = parent / parts[-1]
         with target.open("xb") as out:
             transfer_bytes(stream, out, size)
             os.fchown(out.fileno(), 1000, 1000)

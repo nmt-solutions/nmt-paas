@@ -6,11 +6,60 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gateway } from "./registry-gateway.mjs";
-import { registryAccess, receiveOutput } from "./bridge.mjs";
+import {
+  registryAccess,
+  receiveOutput,
+  baseImage,
+  jobBaseImage,
+} from "./bridge.mjs";
+import { writeRecipe } from "../../apps/web/src/services/publication/recipe.ts";
+
+test("app builds use the scanned base and mount inputs for the build user", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "app-recipe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeRecipe(dir, {}, { baseImage, jobBaseImage }, ["NMT_CANARY"]);
+  const recipe = await readFile(join(dir, "Dockerfile"), "utf8");
+  assert.ok(recipe.startsWith("FROM " + baseImage + "\n"));
+  assert.notEqual(baseImage, jobBaseImage);
+  assert.match(recipe, /USER 1000:1000\n/);
+  assert.match(recipe, /COPY --chown=1000:1000 source\/ \/app\//);
+  assert.equal(recipe.match(/id=NMT_CANARY,uid=1000/g)?.length, 2);
+  assert.match(recipe, /npm ci --offline/);
+  assert.match(recipe, /npm run build/);
+  assert.match(await readFile(join(dir, "entry"), "utf8"), /npm start/);
+});
+
+test("job builds retain their separate SDK base and discovery step", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "job-recipe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeRecipe(dir, {}, { baseImage, jobBaseImage }, ["NMT_CANARY"], {
+    modules: [],
+  });
+  const recipe = await readFile(join(dir, "Dockerfile"), "utf8");
+  assert.ok(recipe.startsWith("FROM " + jobBaseImage + "\n"));
+  assert.match(recipe, /npm run build --if-present/);
+  assert.match(recipe, /discover\.js/);
+  assert.doesNotMatch(recipe, /uid=1000/);
+});
 
 const repository = "nmt-solutions/service-" + "a".repeat(64);
 const digest = "sha256:" + "1".repeat(64);
 const base = "https://ghcr.io/v2/" + repository + "/";
+
+test("both broker pins match their offline image layouts", async () => {
+  const installer = await readFile(
+    new URL("./stage-builder.py", import.meta.url),
+    "utf8",
+  );
+  for (const [name, image] of [
+    ["APP_NODE", baseImage],
+    ["JOB_NODE", jobBaseImage],
+  ]) {
+    const [layout, digest] = image.split("@");
+    assert.equal(layout, "nmt-base");
+    assert.ok(installer.includes(name + ': "' + digest + '"'));
+  }
+});
 
 async function gatewayFixture(t, request) {
   const path =

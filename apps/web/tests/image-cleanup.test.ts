@@ -662,6 +662,7 @@ test("the private listener stages only the signed selection, consumes the challe
     sourceKey: source.privateKey,
     publisherKey: publisher.privateKey,
     baseImage: "node@sha256:" + "1".repeat(64),
+    jobBaseImage: "node@sha256:" + "2".repeat(64),
     githubAppJwt: async () => "fixture",
     registryBearer: deny,
     pullBearer: deny,

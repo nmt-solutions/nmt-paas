@@ -38,6 +38,21 @@ It verified the guest boot ID, completed a Node build and sealed a 59,206,656-by
 archive with the guest frozen. This run did not test a signed customer
 reservation, registry upload, image scan or application startup.
 
+## Application image check on 2026-12-28
+
+The broker and the private check share the [build instructions](../apps/web/src/services/publication/recipe.ts).
+Applications use the pinned Chainguard Node 26.15.1 image. UID 1000 owns
+the source and receives read-only build secrets. Job discovery keeps the
+separate Node 26.13.0 SDK image, which remains blocked by its scan.
+
+The management VM sent a small app with a lockfile, no external packages
+and one synthetic secret. The release helper ran `npm ci --offline` and
+`npm run build` in Kata using the combined image store. The probe checked
+the UID, secret access, loopback-only networking and absence of host daemon
+sockets. The broker inspected the sealed archive and cache. The 59,770,880-byte
+image passed the offline scan. This check did not fetch dependencies,
+publish an image or start a serving VM.
+
 ## Rehearsal result on 2026-12-27
 
 The management VM sent a fixed Node service and one synthetic build secret
@@ -56,7 +71,7 @@ directories or guest units remained.
 
 This check covered a fixed application on the rehearsal base. It did not
 exercise a customer reservation, a GitHub push or a serving VM. The
-production base remains blocked by its scan.
+original Debian base remains blocked by its scan.
 
 ## Registry
 
@@ -113,19 +128,19 @@ Use a fresh directory under `/opt/nmt/build` on the host and the root-only
 directory `/var/lib/nmt/capacity/bridge` on the dedicated capacity volume.
 Keep the existing preview and old build artifacts separate.
 
-- [Stage the builder](../scripts/production/stage-builder.py) once using the
-  verified local artifact cache. It checks the pinned BuildKit and Node
-  manifests and their blobs, and the containerd download. The Node base is
-  repacked with relative symlinks, regular files in place of hard links and
-  a pinned OCI manifest. The Debian package inventory is retained. Install
-  the release-built `nmt-build` at `offline/guest/nmt/build` with mode `0555`.
-- For the rehearsal only, run the same installer with `--rehearsal` and a
-  directory containing the pinned linux/amd64 manifest, config and blobs
-  from `cgr.dev/chainguard/node` by SHA-256. The manifest pin is
+- Run [stage-builder.py](../scripts/production/stage-builder.py) with
+  `<artifact-cache> <app-blobs>` for a fresh offline builder. The first
+  directory supplies containerd, BuildKit and the SDK image. The second
+  contains the linux/amd64 manifest, configuration and layers from
+  `cgr.dev/chainguard/node` named by SHA-256. Its manifest pin is
   `6bfca7f9381ff28b8e2293246673223da0b47e49e187ffbc9b82418536b6a7b0`.
-  The installer validates every digest and the final layout. The check uses
-  Node 26.15.1 as UID 65532. The production Node 26.13.0 Debian base failed
-  scanning with 59 high and one critical finding. Keep it blocked.
+  Both repacked manifests are verified by digest and retain package
+  inventories. Install the release-built `nmt-build` at
+  `offline/guest/nmt/build` with mode `0555`.
+- For an inactive, unapproved builder with only the original SDK image,
+  `stage-builder.py --add-app-base <app-blobs>` verifies both images and
+  updates the index atomically. Repeat the storage and guest checks before
+  reviewing the new root digest. The rehearsal uses the same image store.
 - Install [the Kata check](../scripts/production/build-guest.py) and
   [the host transfer](../scripts/production/build-link.py) in `/opt/nmt/build`.
   Use the pinned Kata runtime and its QEMU configuration. The check uses
@@ -167,7 +182,7 @@ Keep the existing preview and old build artifacts separate.
   remaining guest, mounts, runtime socket or scratch directory. After any
   interruption, inspect running units and mounts before retrying.
 
-The check cannot admit customers. Production still needs the reviewed Linux
-provisioner, lease enforcement and crash recovery, the serving guest handoff
-and a complete signed release with all [acceptance checks](source-releases.md).
+The check cannot admit customers. Production still needs independent review
+of the Linux provisioner, lease renewal and recovery evidence, the serving
+guest handoff and a complete signed release with all [acceptance checks](source-releases.md).
 Do not install the rehearsal as the production provisioner or transport.

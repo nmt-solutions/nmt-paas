@@ -7,6 +7,9 @@ import { request } from "node:http";
 import { Readable } from "node:stream";
 
 export const baseImage =
+  "nmt-base@sha256:e6f781f824f86c85afad5476484ebd937cdf75be32b2528aaf868982e9c16269";
+// Task discovery and execution have their own SDK version contract.
+export const jobBaseImage =
   "nmt-base@sha256:cc5f04ced8143ed8d192cc681d1bcc9fb0ffb6f456c2172bcda6f7c4112b0f64";
 const socketPath = "/run/nmt-link/bridge.sock";
 const unavailable = () => new Error("Build connection unavailable");
@@ -275,5 +278,5 @@ export function listener(publicKey, path = socketPath) {
 export async function connect() {
   const link = listener(credential("node-receipt.pub"));
   const access = registryAccess();
-  return { baseImage, ...link, ...access };
+  return { baseImage, jobBaseImage, ...link, ...access };
 }

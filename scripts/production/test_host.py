@@ -2,6 +2,7 @@ import errno
 import hashlib
 import io
 import json
+import os
 import runpy
 import subprocess
 import tarfile
@@ -74,6 +75,27 @@ class CanaryTest(unittest.TestCase):
 
 
 class ReviewInputsTest(unittest.TestCase):
+    def test_guest_can_read_nested_build_context_under_private_umask(self):
+        link = runpy.run_path(str(Path(__file__).with_name("build-link.py")))
+        stream = io.BytesIO()
+        for name in ("context/Dockerfile", "context/source/app/server.js", "secrets/NMT_CANARY"):
+            link["send"](stream, {"name": name, "size": 1, "executable": False})
+            stream.write(b"x")
+        link["send"](stream, {"done": True})
+        stream.seek(0)
+        with tempfile.TemporaryDirectory() as folder, patch.object(os, "fchown", create=True):
+            work = Path(folder)
+            (work / "context").mkdir()
+            (work / "secrets").mkdir()
+            mask = os.umask(0o077)
+            try:
+                link["receive_inputs"](stream, work)
+            finally:
+                os.umask(mask)
+            for name in ("context/source", "context/source/app"):
+                self.assertEqual((work / name).stat().st_mode & 0o777, 0o755)
+            self.assertEqual((work / "secrets/NMT_CANARY").stat().st_mode & 0o777, 0o400)
+
     def test_private_peer_only_permits_host_to_vm_tls(self):
         policy = runpy.run_path(str(Path(__file__).with_name("private-peer.py")))["policy"]
         for role, local, peer in (("host", "10.42.0.1", "10.42.0.2"),
