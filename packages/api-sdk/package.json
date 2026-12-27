@@ -4,6 +4,36 @@
   "license": "ISC",
   "main": "./dist/index.js",
   "exports": {
+    "./joined-request": {
+      "types": "./dist/joined-request.d.ts",
+      "import": "./dist/joined-request.js",
+      "default": "./dist/joined-request.js"
+    },
+    "./node-bootstrap": {
+      "types": "./dist/node-bootstrap.d.ts",
+      "import": "./dist/node-bootstrap.js",
+      "default": "./dist/node-bootstrap.js"
+    },
+    "./node-execution": {
+      "types": "./dist/node-execution.d.ts",
+      "import": "./dist/node-execution.js",
+      "default": "./dist/node-execution.js"
+    },
+    "./node-preflight": {
+      "types": "./dist/node-preflight.d.ts",
+      "import": "./dist/node-preflight.js",
+      "default": "./dist/node-preflight.js"
+    },
+    "./node-operation": {
+      "types": "./dist/node-operation.d.ts",
+      "import": "./dist/node-operation.js",
+      "default": "./dist/node-operation.js"
+    },
+    "./initialization": {
+      "types": "./dist/initialization.d.ts",
+      "import": "./dist/initialization.js",
+      "default": "./dist/initialization.js"
+    },
     "./runtime-logs": {
       "types": "./dist/runtime-logs.d.ts",
       "import": "./dist/runtime-logs.js",
@@ -24,6 +54,7 @@
     "build": "tsc -b",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
+    "test:node": "node --import tsx --test test/node-operation.test.ts test/release.test.ts",
     "test:runtime-logs": "node --import tsx --test test/runtime-logs.test.ts"
   },
   "devDependencies": {
@@ -37,6 +68,7 @@
   "dependencies": {
     "axios": "^1.19.0",
     "dotenv": "^17.4.2",
+    "effect": "4.2.1",
     "zod": "^4.4.3"
   }
 }

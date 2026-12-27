@@ -2,6 +2,8 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import Docker from "dockerode";
+import builder from "../../src/deployment/builder.json" with { type: "json" };
+import * as Effect from "effect/Effect";
 import { createDockerCommandAdapter } from "../../src/deployment/docker-command-adapter.js";
 import type { DeploymentExecutionDependencies } from "../../src/deployment/execute-deployment.js";
 import type { DeploymentCleanup } from "@repo/database/schema";
@@ -14,27 +16,32 @@ export async function deploymentFixture({
   failCommand,
   source,
   failStart,
+  loseStartReply,
   failCreate,
-  failPull = false,
+  missingBuilder = false,
   failCommit = false,
+  followLogs,
   failRemove = {},
   disappearOnRemove = [],
   beforeRemove,
   failInspect = {},
   pushOutput = () => ['{"status":"42: digest: sha256:1234 size: 123"}\n'],
 }: {
+  followLogs?: (response: import("node:http").ServerResponse) => void;
   failCommand?: string;
   source?: {
     rootDirectory: string;
     head: string;
     commits: Record<string, string>;
     cloneUrl?: string;
-    environmentKeys?: { install: string; build: string; runtime: string };
+    cloneToken?: string;
+    requireEmptyEnvironment?: boolean;
     files?: Record<string, string>;
   };
   failStart?: string;
+  loseStartReply?: string;
   failCreate?: string;
-  failPull?: boolean;
+  missingBuilder?: boolean;
   failCommit?: boolean;
   failRemove?: Record<string, string>;
   disappearOnRemove?: string[];
@@ -70,7 +77,6 @@ export async function deploymentFixture({
       changes: string[];
       artifact?: string;
       labels?: Record<string, string>;
-      publicAsset?: string;
       files: Record<string, string>;
       environment: string[];
     }
@@ -82,21 +88,25 @@ export async function deploymentFixture({
   let revision: string | undefined;
   let installed = false;
   let artifact: string | undefined;
-  let publicAsset: string | undefined;
   const files: Record<string, string> = {};
-  const environment = (entries: string[] = []) =>
-    Object.fromEntries(
-      entries.map((entry) => {
-        const separator = entry.indexOf("=");
-        return [entry.slice(0, separator), entry.slice(separator + 1)];
-      }),
-    );
   const sockets = new Set<Socket>();
+  let cloneAuthenticated = false;
+  let checkoutDuringClone = false;
+  let credentialInMetadata = false;
+  const authorization = source?.cloneToken
+    ? Buffer.from("x-access-token:" + source.cloneToken).toString("base64")
+    : undefined;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://fixture");
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+    if (source?.cloneToken && authorization) {
+      const metadata = JSON.stringify([request.url, body]);
+      credentialInMetadata ||=
+        metadata.includes(source.cloneToken) ||
+        metadata.includes(authorization);
+    }
     const send = (status: number, value?: unknown) => {
       response.writeHead(status, { "Content-Type": "application/json" });
       response.end(value === undefined ? undefined : JSON.stringify(value));
@@ -107,6 +117,8 @@ export async function deploymentFixture({
 
     if (url.pathname === "/containers/create") {
       const name = url.searchParams.get("name")!;
+      if (missingBuilder && body.Image === builder.image)
+        return send(404, { message: "missing builder image" });
       const image = images.get(body.Image);
       if (image) {
         body.WorkingDir ??= image.changes
@@ -128,12 +140,6 @@ export async function deploymentFixture({
     }
     if (url.pathname === "/containers/json")
       return send(200, [...containers.values()]);
-    if (url.pathname === "/images/create") {
-      if (failPull) return send(500, { message: "fixture pull rejected" });
-      response.writeHead(200, { "Content-Type": "application/json" });
-      response.end('{"status":"Download complete"}\n');
-      return;
-    }
     const execMatch = url.pathname.match(/^\/containers\/([^/]+)\/exec$/);
     if (execMatch) {
       const id = `exec-${execs.size}`;
@@ -142,11 +148,12 @@ export async function deploymentFixture({
       let output: string | undefined;
       const workDir =
         body.WorkingDir || configurations.get(execMatch[1]!)?.WorkingDir;
-      if (command.startsWith("git clone ")) {
-        const cloneUrl = command.slice("git clone ".length).split(" ")[0];
+      if (command.includes("git clone ")) {
+        const cloneUrl = body.Cmd[4];
         files["/app/.git/config"] = `[remote "origin"]\nurl = ${cloneUrl}`;
         files["/app/.git/logs/HEAD"] = `clone: from ${cloneUrl}`;
-        Object.assign(files, source?.files);
+        checkoutDuringClone = !command.includes("--no-checkout");
+        if (checkoutDuringClone) Object.assign(files, source?.files);
       } else if (command.startsWith("cat > .env")) {
         files[`${workDir}/.env`] = command.split("\n").slice(1, -1).join("\n");
       } else if (body.Cmd[0] === "rm") {
@@ -165,22 +172,20 @@ export async function deploymentFixture({
         }
       }
       if (source) {
-        if (command.startsWith("git clone ")) {
-          const cloneUrl = new URL(
-            command.slice("git clone ".length).split(" ")[0],
-          );
-          cloneUrl.username = "";
-          cloneUrl.password = "";
-          if (!source.cloneUrl || cloneUrl.href === source.cloneUrl)
-            revision = source.head;
-          else {
+        if (command.includes("git clone ")) {
+          const cloneUrl = new URL(body.Cmd[4]);
+          if (!source.cloneUrl || cloneUrl.href === source.cloneUrl) {
+            if (checkoutDuringClone) revision = source.head;
+          } else {
             exitCode = 128;
             output = "fatal: repository not found";
           }
         } else if (command.startsWith("git checkout --detach ")) {
           const target = command.slice("git checkout --detach ".length);
-          if (source.commits[target]) revision = target;
-          else {
+          if (source.commits[target]) {
+            revision = target;
+            Object.assign(files, source.files);
+          } else {
             exitCode = 128;
             output = "fatal: recorded commit is not available";
           }
@@ -190,12 +195,9 @@ export async function deploymentFixture({
             exitCode = 1;
             output = "package.json not found in working directory";
           }
-          if (source.environmentKeys) {
-            const value = environment(body.Env)[source.environmentKeys.install];
-            if (value === undefined) {
-              exitCode = 1;
-              output = "Install configuration missing";
-            } else output = `Install configuration: ${value}`;
+          if (source.requireEmptyEnvironment && body.Env?.length) {
+            exitCode = 1;
+            output = "Unexpected install configuration";
           }
           if (exitCode === 0)
             files[`${workDir}/node_modules/fixture-dependency/index.js`] =
@@ -207,17 +209,12 @@ export async function deploymentFixture({
             exitCode = 1;
             output = "build dependencies not found in working directory";
           }
-          if (source.environmentKeys) {
-            publicAsset = environment(body.Env)[source.environmentKeys.build];
-            if (publicAsset === undefined) {
-              exitCode = 1;
-              output = "Build configuration missing";
-            } else output = `Build configuration: ${publicAsset}`;
+          if (source.requireEmptyEnvironment && body.Env?.length) {
+            exitCode = 1;
+            output = "Unexpected build configuration";
           }
           if (exitCode === 0) {
             files[`${workDir}/dist/server.js`] = `// release: ${artifact}`;
-            if (publicAsset !== undefined)
-              files[`${workDir}/dist/public.txt`] = publicAsset;
           }
         }
       }
@@ -247,7 +244,6 @@ export async function deploymentFixture({
               .map((change) => change.slice(6).split("=")),
           ),
         },
-        publicAsset,
         files: { ...files },
         environment:
           configurations.get(url.searchParams.get("container")!)?.Env ?? [],
@@ -330,6 +326,10 @@ export async function deploymentFixture({
           }
         }
         container.State = "running";
+        if (id === loseStartReply) {
+          response.destroy();
+          return;
+        }
         return send(204);
       }
       if (match[2] === "json") {
@@ -348,17 +348,13 @@ export async function deploymentFixture({
         response.writeHead(200, {
           "Content-Type": "application/vnd.docker.raw-stream",
         });
+        if (followLogs) {
+          followLogs(response);
+          return;
+        }
         const config = configurations.get(id);
         const image = config ? images.get(config.Image!) : undefined;
-        const output = source?.environmentKeys
-          ? JSON.stringify({
-              release: image?.artifact,
-              publicAsset: image?.publicAsset,
-              runtimeValue: environment(config?.Env)[
-                source.environmentKeys.runtime
-              ],
-            })
-          : image?.artifact;
+        const output = image?.artifact;
         if (output) {
           const payload = Buffer.from(`${output}\n`);
           const header = Buffer.alloc(8);
@@ -387,6 +383,20 @@ export async function deploymentFixture({
     socket.write(
       "HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
     );
+    if (exec.command[2]?.includes("git clone")) {
+      const received: Buffer[] = [];
+      socket.on("data", (input: Buffer) => received.push(input));
+      socket.once("end", () => {
+        cloneAuthenticated =
+          Buffer.concat(received).toString() === authorization + "\n";
+        const output = Buffer.from(`Fetching ${exec.command[4]}\n`);
+        const header = Buffer.alloc(8);
+        header[0] = 1;
+        header.writeUInt32BE(output.length, 4);
+        socket.end(Buffer.concat([header, output]));
+      });
+      return;
+    }
     socket.end(`${exec.output ?? `fixture output: ${exec.command[2]}`}\n`);
   });
   server.listen(0, "127.0.0.1");
@@ -402,6 +412,7 @@ export async function deploymentFixture({
   const deployment = {
     id: deploymentId,
     userId,
+    canExecute: true,
     cleanup: null as DeploymentCleanup | null,
     appId: 7,
     repoId: 123,
@@ -445,6 +456,7 @@ export async function deploymentFixture({
       const next = structuredClone(deployment);
       next.id = id;
       next.appId = appId;
+      next.status = "queued";
       next.cleanup = null;
       if (appId !== 7) next.app.appDomains[0]!.domain = `app-${appId}.invalid`;
       deployments.set(id, next);
@@ -491,18 +503,30 @@ export async function deploymentFixture({
     },
   };
   const dependencies: DeploymentExecutionDependencies = {
+    // The in-memory database has no second process or advisory locks.
+    withAppLifecycle: (_appId, work) => Effect.scoped(work),
+    hostedZones: ["invalid", "example.test", "fixture.localhost"],
     ...database,
     getDocker: async () => docker,
     ...createDockerCommandAdapter({
       ...database,
       getDocker: async () => docker,
     }),
-    getCloneUrl: async () => "https://fixture.invalid/repo.git",
-    fetchEnvVars: async () => [{ key: "FIXTURE_VALUE", value: "local-only" }],
+    getCloneSource: () =>
+      Effect.succeed({
+        url: "https://fixture.invalid/repo.git",
+        authorization: () => Buffer.from("\n"),
+      }),
+    registerLegacyDiagnostics: async () => {},
     registry: { username: "Fixture", password: "fixture-pat" },
   };
 
   return {
+    cloneAccess: () => ({
+      cloneAuthenticated,
+      credentialInMetadata,
+      checkoutDuringClone,
+    }),
     denyStart: (id: string) => {
       failStart = id;
     },

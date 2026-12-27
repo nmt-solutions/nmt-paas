@@ -7,7 +7,6 @@
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"],
       "env": [
-        "APP_ENV",
         "NEXT_RUNTIME",
         "NEXT_PHASE",
         "WORKOS_CLIENT_ID",
@@ -30,8 +29,7 @@
         "ENV_ENCRYPTION_KEY",
         "BASE_DOMAIN",
         "API_APP_PORT",
-        "API_KEY",
-        "API_BASE_URL",
+        "VERCEL_ENV",
         "VERCEL_URL"
       ]
     },
@@ -68,37 +66,59 @@
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": ["CONTROL_AUTHORITY_DATABASE_URL"]
+    },
+    "web#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "ARTIFACT_ENDPOINT",
+        "ARTIFACT_ACCESS_KEY",
+        "ARTIFACT_SECRET",
+        "REGISTRY_CLEANUP_TOKEN",
+        "RESEND_API_KEY",
+        "RESEND_WEBHOOK_SECRET",
+        "RAZORPAY_KEY_ID",
+        "RAZORPAY_KEY_SECRET",
+        "RAZORPAY_WEBHOOK_SECRET",
+        "GITHUB_APP_WEBHOOK_SECRET",
+        "NODE_SIGNING_KEY",
+        "WORKLOAD_NODE_CONNECTIONS",
+        "PROVISIONER_DATABASE_URL",
+        "MAAS_API_KEY",
+        "API_BASE_URL",
+        "RELEASE_BROKER_SIGNING_KEY",
+        "RELEASE_BROKER_CONNECTION",
+        "RELEASE_BROKER_URL",
+        "SERVICE_SECRET_KEY",
+        "SECRET_AUTHORITY_DATABASE_URL",
+        "CONTROL_AUTHORITY_DATABASE_URL"
+      ]
+    },
+    "web#control-plane": {
+      "cache": false,
+      "passThroughEnv": [
+        "CONTROL_DATABASE_URL",
+        "CONTROL_AUTHORITY_DATABASE_URL",
+        "CONTROL_RECOVERY_KEY",
+        "ENV_ENCRYPTION_KEY",
+        "SERVICE_SECRET_KEY",
+        "RAZORPAY_KEY_ID",
+        "RAZORPAY_KEY_SECRET"
+      ]
     },
     "db-gen": {
       "cache": false,
-      "env": [
-        "APP_ENV",
-        "DB_ENV",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
-      ]
+      "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]
     },
     "db-mig": {
       "cache": false,
-      "env": [
-        "APP_ENV",
-        "DB_ENV",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
-      ]
+      "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]
     },
     "db-studio": {
       "cache": false,
-      "env": [
-        "APP_ENV",
-        "DB_ENV",
-        "DEV_DATABASE_URL",
-        "PROD_DATABASE_URL",
-        "BASE_DOMAIN"
-      ]
+      "env": ["DB_ENV", "DEV_DATABASE_URL", "PROD_DATABASE_URL", "BASE_DOMAIN"]
     },
     "test:retirement": {
       "dependsOn": ["^build"],

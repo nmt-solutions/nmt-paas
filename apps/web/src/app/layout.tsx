@@ -1,49 +1,42 @@
-import { AuthKitProvider } from "@workos-inc/authkit-nextjs/components";
+import { consoleSession } from "@/services/console-session";
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Oxanium } from "next/font/google";
-import { cn } from "@/lib/utils";
+import "@fontsource-variable/manrope";
+import "@fontsource-variable/space-grotesk";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./globals.css";
 import { ThemeProvider } from "next-themes";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import AppSidebarProvider from "@/providers/app-sidebar-provider";
 import { TRPCReactProvider } from "@/trpc/client";
 import { Toaster } from "@/components/ui/sonner";
-
-const oxanium = Oxanium({ subsets: ["latin"], variable: "--font-sans" });
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+import activation from "@/config/activation.json";
 
 export const metadata: Metadata = {
   title: "NMT Deploy",
-  description: "NMT Deploy Applications",
+  description: "Deploy projects from GitHub and follow their builds and logs.",
+  icons: { icon: "/assets/nmt-logo.svg" },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const session = activation.workos ? await consoleSession() : null;
+  const user = session?.user;
+  const profile = user
+    ? {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        profilePictureUrl: user.profilePictureUrl,
+        permissions: session.permissions,
+      }
+    : null;
   return (
-    <html
-      lang="en"
-      className={cn(
-        "h-full",
-        "antialiased",
-        geistSans.variable,
-        geistMono.variable,
-        "font-sans",
-        oxanium.variable,
-      )}
-      suppressHydrationWarning
-    >
+    <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <body className="min-h-full flex flex-col">
         <TRPCReactProvider>
           <ThemeProvider
@@ -53,9 +46,13 @@ export default function RootLayout({
             disableTransitionOnChange
           >
             <TooltipProvider>
-              <AuthKitProvider>
-                <AppSidebarProvider>{children}</AppSidebarProvider>
-              </AuthKitProvider>
+              {activation.workos ? (
+                <AppSidebarProvider profile={profile}>
+                  {children}
+                </AppSidebarProvider>
+              ) : (
+                children
+              )}
             </TooltipProvider>
             <Toaster />
           </ThemeProvider>

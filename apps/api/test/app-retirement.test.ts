@@ -1,3 +1,7 @@
+import {
+  authorize,
+  verificationKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -10,7 +14,7 @@ test("owner-scoped host cleanup preserves siblings, exposes partial failure, and
   Object.assign(process.env, {
     DOCKER_HOST: fixture.host,
     API_APP_PORT: "0",
-    API_KEY: "fixture-retirement-key",
+    NODE_VERIFICATION_KEY: verificationKey,
     REDIS_HOST: "127.0.0.1",
     REDIS_PORT: "1",
     REDIS_PASSWORD: "fixture-unused",
@@ -19,7 +23,7 @@ test("owner-scoped host cleanup preserves siblings, exposes partial failure, and
   const { requireApiAuth } =
     await import("../src/controllers/v1/authentication/auth.js");
   const app = express();
-  app.use(express.json());
+
   app.use("/apps", requireApiAuth, router);
   const server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -33,14 +37,17 @@ test("owner-scoped host cleanup preserves siblings, exposes partial failure, and
   const owned = fixture.seed(7, 41);
   fixture.seed(8, 42);
   fixture.failures.add(owned);
-  const send = (
+  const send = async (
     key = "fixture-retirement-key",
     body: unknown = { deploymentIds: [41] },
   ) =>
     fetch(url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${key}`,
+        Authorization:
+          key === "fixture-retirement-key"
+            ? await authorize(url, JSON.stringify(body))
+            : "Bearer invalid",
         "content-type": "application/json",
       },
       body: JSON.stringify(body),

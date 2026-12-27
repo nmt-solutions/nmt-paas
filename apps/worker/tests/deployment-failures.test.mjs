@@ -61,12 +61,10 @@ test(
     });
     ({ database } = await import("@repo/database"));
     const schema = await import("@repo/database/schema");
-    const {
-      getDeployment,
-      createDeployment,
-      updateDeployment,
-      saveDeploymentCleanup,
-    } = await import("@repo/database/access-layer/deployment.dal");
+    const { getDeployment, updateDeployment, saveDeploymentCleanup } =
+      await import("@repo/database/access-layer/deployment.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const publicationPersistence =
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
@@ -110,9 +108,12 @@ test(
         failure: /Prepare builder: .*fixture start rejected/,
       },
       {
-        name: "builder preparation",
-        options: { failCommand: "apk add --no-cache git docker-cli bash" },
-        failure: /Prepare builder failed \(exit code 1\)/,
+        name: "commit checkout",
+        options: {
+          failCommand:
+            "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
+        },
+        failure: /Checkout commit failed \(exit code 1\)/,
       },
       {
         name: "installation",
@@ -130,12 +131,13 @@ test(
         failure: /Start application: .*fixture start rejected/,
       },
       {
-        name: "preparation with failed builder cleanup",
+        name: "checkout with failed builder cleanup",
         options: {
-          failCommand: "apk add --no-cache git docker-cli bash",
+          failCommand:
+            "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
           failRemove: { "builder-42": "builder removal denied fixture-pat" },
         },
-        failure: /Prepare builder failed \(exit code 1\)/,
+        failure: /Checkout commit failed \(exit code 1\)/,
         cleanup: [
           /Cleanup failed for builder builder-42: .*builder removal denied \[REDACTED\]/,
         ],
@@ -164,7 +166,7 @@ test(
         await database.delete(schema.DeploymentLogs);
         await database.delete(schema.DeploymentPublications);
         await database.delete(schema.Deployments);
-        await createDeployment({
+        await database.insert(schema.Deployments).values({
           id: deploymentId,
           appId: 7,
           repoId: 123,
@@ -177,6 +179,7 @@ test(
         const fixture = await deploymentFixture(scenario.options);
         t.after(fixture.close);
         const storage = {
+          withAppLifecycle,
           ...publicationPersistence,
           getDeployment,
           updateDeployment,

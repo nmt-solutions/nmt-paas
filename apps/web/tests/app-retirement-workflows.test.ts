@@ -1,3 +1,9 @@
+import * as Effect from "effect/Effect";
+import {
+  fixtureChallenge,
+  signingKey,
+  verificationKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -9,6 +15,7 @@ import express from "express";
 import { deploymentFixture } from "../../worker/test/fixtures/deployment";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
+import { mockSession } from "./fixtures/session";
 import { Client } from "pg";
 import {
   consumeRuntimeLogStream,
@@ -21,6 +28,9 @@ const hostRequests: string[] = [];
 const cleanupFailures: Record<string, string> = {};
 const lostRetirementAcknowledgements = new Set<string>();
 let beforeRuntimeRemoval: ((id: string) => Promise<void>) | undefined;
+let pausedRetirement:
+  | { path: string; opened: () => void; closed: () => void }
+  | undefined;
 const dockerFixture = await deploymentFixture({
   failRemove: cleanupFailures,
   beforeRemove: async (id) => {
@@ -29,9 +39,17 @@ const dockerFixture = await deploymentFixture({
 });
 
 const host = createServer((request, response) => {
-  assert.equal(request.headers.authorization, "Bearer fixture-host-key");
+  if (request.method === "HEAD" && request.url?.startsWith("/apps/"))
+    return retirementHost(request, response);
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   hostRequests.push(`${request.method} ${request.url}`);
   if (request.url?.startsWith("/apps/")) {
+    if (pausedRetirement?.path === request.url) {
+      response.once("close", pausedRetirement.closed);
+      pausedRetirement.opened();
+      return;
+    }
     if (lostRetirementAcknowledgements.has(request.url))
       response.end = () => {
         response.destroy();
@@ -63,7 +81,6 @@ Object.assign(process.env, {
   REDIS_HOST: "127.0.0.1",
   REDIS_PORT: "1",
   REDIS_PASSWORD: "unused-fixture",
-  APP_ENV: "development",
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__retirement_test_no_dotenv__",
   WORKOS_CLIENT_ID: "client_fixture",
@@ -72,6 +89,9 @@ Object.assign(process.env, {
   NEXT_PUBLIC_WORKOS_REDIRECT_URI: "http://localhost:3000/api/auth/callback",
   GITHUB_APP_ID: "123",
   GITHUB_APP_SLUG: "fixture-app",
+  // The worker validates registry credentials even for local cleanup.
+  GITHUB_USER_NAME: "fixture-owner",
+  GITHUB_PAT: "unused-registry-credential",
   GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 })
     .privateKey.export({ type: "pkcs8", format: "pem" })
     .toString(),
@@ -79,7 +99,8 @@ Object.assign(process.env, {
   DEV_DATABASE_URL: process.env.AUTH_TEST_DATABASE_URL,
   PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "fixture-host-key",
+  NODE_SIGNING_KEY: signingKey,
+  NODE_VERIFICATION_KEY: verificationKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
 });
 
@@ -88,18 +109,12 @@ const { default: hostRouter } =
 const { requireApiAuth } =
   await import("../../api/src/controllers/v1/authentication/auth");
 const hostApp = express();
-hostApp.use(express.json());
+
 hostApp.use("/apps", requireApiAuth, hostRouter);
 const retirementHost: RequestListener = hostApp;
 
 let authenticatedUser: string | null = "retirement-owner";
-mock.module("@workos-inc/authkit-nextjs", {
-  namedExports: {
-    withAuth: async () => ({
-      user: authenticatedUser ? { id: authenticatedUser } : null,
-    }),
-  },
-});
+mockSession(() => authenticatedUser);
 const { appRouter } = await import("../src/trpc/routers/_app");
 const githubRequests: string[] = [];
 let beforeCommitResponse: (() => Promise<void>) | undefined;
@@ -132,20 +147,23 @@ mock.method(
       );
     if (url.pathname === "/app/installations/456")
       return json({
+        id: 456,
+        app_id: 123,
         account: { id: 99, login: "fixture-owner" },
         suspended_by: null,
       });
     if (url.pathname.includes("/commits/")) {
       await beforeCommitResponse?.();
-      return json({ sha: "fresh-fixture-commit" });
+      return json({ sha: "f".repeat(40) });
     }
     if (
       url.pathname.startsWith("/repos/") ||
       url.pathname.startsWith("/repositories/")
     )
       return json({
+        id: Number(url.pathname.split("/").at(-1)),
         name: "fixture",
-        owner: { login: "fixture-owner" },
+        owner: { id: 99, login: "fixture-owner" },
         html_url: "https://github.com/fixture-owner/fixture",
         default_branch: "release",
       });
@@ -198,7 +216,10 @@ function owner(userId: string) {
 }
 
 let nextRepoId = 20000;
-async function resourceFixture(userId: string) {
+async function resourceFixture(
+  userId: string,
+  status: "queued" | "success" = "success",
+) {
   const project = (
     await fixtures.query<{ id: number }>(
       `INSERT INTO "Projects" (name, "userId", "createdBy") VALUES ('Private project', $1, $1) RETURNING id`,
@@ -214,8 +235,8 @@ async function resourceFixture(userId: string) {
   ).rows[0]!;
   const deployment = (
     await fixtures.query<{ id: number }>(
-      `INSERT INTO "Deployments" ("appId", "repoId", branch, commit, status, env, "userId", "createdBy") VALUES ($1, $2, 'release', 'fixture-commit', 'success', 'production', $3, $3) RETURNING id`,
-      [app.id, repoId, userId],
+      `INSERT INTO "Deployments" ("appId", "repoId", branch, commit, status, env, "userId", "createdBy") VALUES ($1, $2, 'release', 'fixture-commit', $4, 'production', $3, $3) RETURNING id`,
+      [app.id, repoId, userId, status],
     )
   ).rows[0]!;
   await fixtures.query(
@@ -237,6 +258,63 @@ async function resourceFixture(userId: string) {
     deploymentId: deployment.id,
   };
 }
+
+test(
+  "cancelling committed retirement closes the host request and leaves a retryable outcome",
+  { timeout: 15000 },
+  async () => {
+    const userId = "cancel-owner";
+    const { appId, deploymentId } = await resourceFixture(userId);
+    await seedRuntime(appId, deploymentId);
+    const controller = new AbortController();
+    const caller = appRouter.createCaller(
+      { userInfo: ownerInfo(userId) },
+      { signal: controller.signal },
+    );
+    const opened = gate();
+    const closed = gate();
+    pausedRetirement = {
+      path: `/apps/${appId}/retire`,
+      opened: opened.resolve,
+      closed: closed.resolve,
+    };
+    try {
+      const request = caller.app.delete({ appId });
+      await opened.promise;
+      controller.abort();
+      await assert.rejects(request);
+      await closed.promise;
+      const saved = await owner(userId).app.retirementStatus({ appId });
+      assert.equal(saved.resourceStatus, "inactive");
+      assert.equal(saved.retirement?.status, "pending");
+    } finally {
+      pausedRetirement = undefined;
+    }
+    const retry = await owner(userId).app.delete({ appId });
+    assert.equal(retry.retirement?.status, "complete");
+  },
+);
+
+test("app retirement preserves a foreign deployment and its domain", async () => {
+  const own = await resourceFixture("retiring-owner");
+  const other = await resourceFixture("remaining-owner");
+  async function linkTo(appId: number) {
+    await fixtures.query(
+      'UPDATE "Deployments" SET "appId" = $1 WHERE id = $2',
+      [appId, other.deploymentId],
+    );
+    await fixtures.query(
+      'UPDATE "AppDomains" SET "appId" = $1 WHERE "userId" = $2',
+      [appId, "remaining-owner"],
+    );
+  }
+  await linkTo(own.appId);
+  await owner("retiring-owner").app.delete({ appId: own.appId });
+  await linkTo(other.appId);
+  const saved = await owner("remaining-owner").app.get({ appId: other.appId });
+  assert.equal(saved.deployments[0]?.id, other.deploymentId);
+  assert.equal(saved.appDomains.length, 1);
+});
 
 test("retiring one app preserves its active project and deployable sibling", async () => {
   const userId = "two-app-owner";
@@ -335,7 +413,7 @@ test("retiring one app preserves its active project and deployable sibling", asy
     (await caller.app.get({ appId: sibling.appId })).deployments.some(
       (deployment) =>
         deployment.id === redeployed.deploymentId &&
-        deployment.commit === "fresh-fixture-commit",
+        deployment.commit === "f".repeat(40),
     ),
   );
   await assert.rejects(
@@ -417,19 +495,15 @@ test(
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
       await import("@repo/database/access-layer/deployment-logs.dal");
-    const { withAppLifecycleLock } =
-      await import("@repo/database/access-layer/app-retirement.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const { createDeploymentExecutor } =
       await import("../../worker/src/deployment/execute-deployment");
     for (const scope of ["app", "project"] as const) {
       const userId = `historical-cleanup-${scope}`;
       const caller = owner(userId);
-      const resource = await resourceFixture(userId);
+      const resource = await resourceFixture(userId, "queued");
       const builderId = `builder-${resource.deploymentId}`;
-      await fixtures.query(
-        'UPDATE "Deployments" SET status = $1 WHERE id = $2',
-        ["queued", resource.deploymentId],
-      );
       cleanupFailures[builderId] = "builder busy";
       cleanupFailures["fixture-image"] = "image busy";
       dockerFixture.denyStart(`deployment-${resource.deploymentId}`);
@@ -440,7 +514,7 @@ test(
             ...persistence,
             ...publication,
             createDeploymentLogs,
-            withAppLifecycleLock,
+            withAppLifecycle,
           })({ userId, deploymentId: resource.deploymentId }),
           /Start application/,
         );
@@ -543,7 +617,7 @@ test(
       );
       for (const request of [
         {},
-        { action: "cleanup" as const },
+        { operation: "cleanup" as const },
         { operation: "publish" as const },
       ])
         await assert.rejects(
@@ -552,7 +626,7 @@ test(
             ...persistence,
             ...publication,
             createDeploymentLogs,
-            withAppLifecycleLock,
+            withAppLifecycle,
           })({ userId, deploymentId: resource.deploymentId, ...request }),
           /not found/,
         );
@@ -729,6 +803,17 @@ test("project ownership cannot reveal a foreign child's outcome or grant runtime
     (await caller.project.retired())[0]!.apps.map((app) => app.id),
     [own.appId],
   );
+
+  // Restoring the fixture's parent link must expose the original active app.
+  await fixtures.query('UPDATE "Apps" SET "projectId" = $1 WHERE id = $2', [
+    foreign.projectId,
+    foreign.appId,
+  ]);
+  const saved = await owner("project-mismatched-foreign").app.get({
+    appId: foreign.appId,
+  });
+  assert.equal(saved.retirement, null);
+  assert.equal(saved.deployments[0]?.id, foreign.deploymentId);
 });
 
 test(
@@ -999,7 +1084,7 @@ test("lost host acknowledgement and failed per-app outcome writes remain recover
 test("project outcome discovery and retry deny foreign and anonymous users while administration stays separate", async () => {
   const userId = "project-permission-owner";
   const resource = await resourceFixture(userId);
-  const runtime = await seedRuntime(resource.appId, resource.deploymentId);
+  await seedRuntime(resource.appId, resource.deploymentId);
   const foreign = owner("project-permission-foreign");
   const anonymous = appRouter.createCaller({ userInfo: { user: null } });
   const beforeHost = hostRequests.length;
@@ -1018,9 +1103,11 @@ test("project outcome discovery and retry deny foreign and anonymous users while
   }
   await assert.rejects(anonymous.project.retired(), { code: "UNAUTHORIZED" });
   await assert.rejects(
-    owner(userId).admin.deleteResource({
-      resource: "containers",
-      id: runtime.id,
+    owner(userId).admin.operate({
+      targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+      runtimeId: "a".repeat(64),
+      action: "inspect" as const,
+      previous: null,
     }),
     { code: "FORBIDDEN" },
   );
@@ -1041,11 +1128,11 @@ test("project outcome discovery and retry deny foreign and anonymous users while
 test(
   "project retirement waits for every in-flight child and excludes queued ordinary, cleanup and publication work",
   { timeout: 30000 },
-  async () => {
+  async (t) => {
     const userId = "project-in-flight-owner";
     const caller = owner(userId);
     const first = await resourceFixture(userId);
-    const second = await resourceFixture(userId);
+    const second = await resourceFixture(userId, "queued");
     await fixtures.query(`UPDATE "Apps" SET "projectId" = $1 WHERE id = $2`, [
       first.projectId,
       second.appId,
@@ -1062,10 +1149,12 @@ test(
       await import("@repo/database/access-layer/deployment-logs.dal");
     const publicationPersistence =
       await import("@repo/database/access-layer/deployment-publication.dal");
-    const { withAppLifecycleLock } =
-      await import("@repo/database/access-layer/app-retirement.dal");
-    const { executeDeployment } =
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
+    const { createProductionExecutor } =
       await import("../../worker/src/deployment/production-executor");
+    const executeDeployment = createProductionExecutor();
+    t.after(executeDeployment.close);
     const entered = gate();
     const release = gate();
     const persistence = {
@@ -1095,12 +1184,16 @@ test(
         ...persistence,
         getDocker: dockerFixture.dependencies.getDocker,
       }),
-      withAppLifecycleLock,
-      getCloneUrl: async () => {
-        entered.resolve();
-        await release.promise;
-        return "https://fixture.invalid/repo.git";
-      },
+      withAppLifecycle,
+      getCloneSource: () =>
+        Effect.promise(async () => {
+          entered.resolve();
+          await release.promise;
+          return {
+            url: "https://fixture.invalid/repo.git",
+            authorization: () => Buffer.from("\n"),
+          };
+        }),
     });
     const running = execute({ userId, deploymentId: second.deploymentId });
     await entered.promise;
@@ -1137,7 +1230,7 @@ test(
       );
       queued.push(execute({ userId, deploymentId: first.deploymentId }));
       for (const operation of [
-        { action: "cleanup" },
+        { operation: "cleanup" },
         { operation: "publish" },
       ] as const)
         queued.push(
@@ -1175,11 +1268,11 @@ test(
       const fresh = createDeploymentExecutor({
         ...dockerFixture.dependencies,
         ...persistence,
-        withAppLifecycleLock,
+        withAppLifecycle,
       });
       for (const operation of [
         {},
-        { action: "cleanup" },
+        { operation: "cleanup" },
         { operation: "publish" },
       ] as const)
         await assert.rejects(
@@ -1399,10 +1492,10 @@ test(
 test(
   "retirement waits for an in-flight execution and queued retries cannot restore it",
   { timeout: 30000 },
-  async () => {
+  async (t) => {
     const userId = "in-flight-retirement-owner";
     const caller = owner(userId);
-    const resource = await resourceFixture(userId);
+    const resource = await resourceFixture(userId, "queued");
     const { createDeploymentExecutor } =
       await import("../../worker/src/deployment/execute-deployment");
     const { createDockerCommandAdapter } =
@@ -1413,8 +1506,8 @@ test(
       await import("@repo/database/access-layer/deployment-logs.dal");
     const publicationPersistence =
       await import("@repo/database/access-layer/deployment-publication.dal");
-    const { withAppLifecycleLock } =
-      await import("@repo/database/access-layer/app-retirement.dal");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const entered = gate();
     const release = gate();
     const persistence = {
@@ -1431,14 +1524,18 @@ test(
         ...persistence,
         getDocker: dockerFixture.dependencies.getDocker,
       }),
-      withAppLifecycleLock,
+      withAppLifecycle,
       // GitHub credential acquisition is an external boundary. Hold the actual
       // execution there while retirement arrives from another request process.
-      getCloneUrl: async () => {
-        entered.resolve();
-        await release.promise;
-        return "https://fixture.invalid/repo.git";
-      },
+      getCloneSource: () =>
+        Effect.promise(async () => {
+          entered.resolve();
+          await release.promise;
+          return {
+            url: "https://fixture.invalid/repo.git",
+            authorization: () => Buffer.from("\n"),
+          };
+        }),
     });
     const running = execute({ userId, deploymentId: resource.deploymentId });
     await entered.promise;
@@ -1462,7 +1559,7 @@ test(
     const freshExecutor = createDeploymentExecutor({
       ...dockerFixture.dependencies,
       ...persistence,
-      withAppLifecycleLock,
+      withAppLifecycle,
     });
     await assert.rejects(
       freshExecutor({ userId, deploymentId: resource.deploymentId }),
@@ -1476,10 +1573,12 @@ test(
 
     // Both operation-only paths use the shared production adapter. Retirement
     // queues first at a real database lock; recovery must recheck after it wins.
-    const { executeDeployment } =
+    const { createProductionExecutor } =
       await import("../../worker/src/deployment/production-executor");
+    const executeDeployment = createProductionExecutor();
+    t.after(executeDeployment.close);
     for (const request of [
-      { action: "cleanup" },
+      { operation: "cleanup" },
       { operation: "publish" },
     ] as const) {
       const pending = await resourceFixture(userId);
@@ -1659,9 +1758,11 @@ test("foreign and anonymous identities cannot retire, inspect recovery, or use h
     );
   }
   await assert.rejects(
-    owner("denied-retirement-owner").admin.deleteResource({
-      resource: "containers",
-      id: `deployment-${resource.deploymentId}`,
+    owner("denied-retirement-owner").admin.operate({
+      targetId: "977aec51-b5bb-4189-8efa-65e26f128c41",
+      runtimeId: "a".repeat(64),
+      action: "inspect" as const,
+      previous: null,
     }),
     { code: "FORBIDDEN" },
   );
@@ -1687,10 +1788,10 @@ test("a visibility write failure rolls retirement back before host cleanup", asy
   );
   const before = hostRequests.length;
   try {
-    await assert.rejects(
-      caller.app.delete({ appId: resource.appId }),
-      /Failed query/,
-    );
+    await assert.rejects(caller.app.delete({ appId: resource.appId }), {
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Unable to retire app. Check its status before retrying.",
+    });
   } finally {
     await fixtures.query(
       `DROP TRIGGER reject_retirement ON "AppDomains"; DROP FUNCTION reject_retirement()`,
@@ -1823,7 +1924,10 @@ test(
               h(
                 SearchParamsContext.Provider,
                 { value: new URLSearchParams() },
-                h(AppDetails, { appId: resource.appId }),
+                h(AppDetails, {
+                  appId: resource.appId,
+                  projectId: resource.projectId,
+                }),
               ),
             ),
           ),

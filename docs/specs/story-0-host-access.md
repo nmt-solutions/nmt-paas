@@ -4,7 +4,7 @@ As the host owner, I want to provide SSH or equivalent access to one sample host
 so that AI agents can drive hardware and software POCs without me running them.
 
 **Owner:** human. **Label:** ready-for-human. **Dependencies:** none.
-**Blocks:** agent Story 1 and, transitively, all subsequent implementation stories.
+**Blocks:** host validation in Story 1. The accepted boot baseline (#29) lets Story 2 proceed.
 
 ### The human's only initial task
 

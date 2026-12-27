@@ -1,0 +1,5 @@
+{
+  "image": "nmt-builder:node22-alpine3.25-1",
+  "base": "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+  "packages": ["git=2.56.1-r0", "docker-cli=29.10.2-r0", "bash=5.3.9-r2"]
+}

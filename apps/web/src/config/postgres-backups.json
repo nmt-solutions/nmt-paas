@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "archiveIntervalSeconds": 60,
+  "keyVersion": "v1",
+  "bucket": "nmt-paas-production-backups"
+}

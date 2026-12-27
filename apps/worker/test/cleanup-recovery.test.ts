@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDeploymentExecutor } from "../src/deployment/execute-deployment.js";
@@ -6,6 +7,26 @@ import {
   deploymentId,
   userId,
 } from "./fixtures/deployment.js";
+
+test("an ambiguous cleanup and publication request cannot start work", async (t) => {
+  const fixture = await deploymentFixture();
+  t.after(fixture.close);
+  const execute = createDeploymentExecutor(fixture.dependencies);
+  t.after(execute.close);
+  const request = {
+    userId,
+    deploymentId,
+    action: "cleanup",
+    operation: "publish",
+  } as const;
+
+  await assert.rejects(execute(request), /Invalid deployment request/);
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "queued",
+  );
+  assert.deepEqual(await fixture.database.getLogs(deploymentId), []);
+});
 
 test("cleanup-only recovery survives restart, resolves partial removal, and preserves start success", async (t) => {
   const failRemove = {
@@ -43,15 +64,17 @@ test("cleanup-only recovery survives restart, resolves partial removal, and pres
     executeCommand: async () => {
       throw new Error("Cleanup must not run build commands");
     },
-    getCloneUrl: async () => {
-      throw new Error("Cleanup must not clone");
-    },
-    fetchEnvVars: async () => {
+    getCloneSource: () => Effect.die(new Error("Cleanup must not clone")),
+    registerLegacyDiagnostics: async () => {
       throw new Error("Cleanup must not load build configuration");
     },
   });
   Reflect.deleteProperty(failRemove, "builder-42");
-  const partial = await restarted({ userId, deploymentId, action: "cleanup" });
+  const partial = await restarted({
+    userId,
+    deploymentId,
+    operation: "cleanup",
+  });
   assert.equal(partial?.status, "pending");
   assert.deepEqual(
     (await fixture.docker.listContainers({ all: true }))
@@ -63,15 +86,14 @@ test("cleanup-only recovery survives restart, resolves partial removal, and pres
   const recovered = await restarted({
     userId,
     deploymentId,
-    action: "cleanup",
+    operation: "cleanup",
   });
   assert.equal(recovered?.status, "complete");
   assert.deepEqual(
     await restarted({
       userId,
       deploymentId,
-      action: "cleanup",
-      operation: "publish",
+      operation: "cleanup",
     }),
     recovered,
   );
@@ -117,7 +139,7 @@ test("recovery treats a removal completed before a lost database acknowledgement
   const result = await createDeploymentExecutor(fixture.dependencies)({
     userId,
     deploymentId,
-    action: "cleanup",
+    operation: "cleanup",
   });
   assert.equal(result?.status, "complete");
   assert.equal(
@@ -148,14 +170,12 @@ test("retry adoption cancels failed-runtime and image removal while preserving t
   Reflect.deleteProperty(failRemove, "fixture-image");
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneUrl: async () => {
-      throw new Error("Must adopt");
-    },
+    getCloneSource: () => Effect.die(new Error("Must adopt")),
   })({ userId, deploymentId });
   const result = await createDeploymentExecutor(fixture.dependencies)({
     userId,
     deploymentId,
-    action: "cleanup",
+    operation: "cleanup",
   });
   assert.equal(result?.status, "complete");
   assert.equal(
@@ -199,7 +219,7 @@ test("recovery refuses changed ownership and does not remove a prior runtime wit
   const result = await createDeploymentExecutor(fixture.dependencies)({
     userId,
     deploymentId,
-    action: "cleanup",
+    operation: "cleanup",
   });
   assert.equal(result?.status, "pending");
   assert.match(
@@ -235,7 +255,7 @@ test("cleanup read failure and foreign owner leave the runtime-start outcome unt
     },
   });
   await assert.rejects(
-    recover({ userId, deploymentId, action: "cleanup" }),
+    recover({ userId, deploymentId, operation: "cleanup" }),
     /storage unavailable \[REDACTED\]/,
   );
   assert.equal(
@@ -246,7 +266,7 @@ test("cleanup read failure and foreign owner leave the runtime-start outcome unt
     createDeploymentExecutor(fixture.dependencies)({
       userId: "foreign-owner",
       deploymentId,
-      action: "cleanup",
+      operation: "cleanup",
     }),
     /not found/,
   );
@@ -260,7 +280,7 @@ test("cleanup with no durable intent does not claim untracked resources were rem
     createDeploymentExecutor(fixture.dependencies)({
       userId,
       deploymentId,
-      action: "cleanup",
+      operation: "cleanup",
     }),
     /No recorded cleanup/,
   );
@@ -303,7 +323,7 @@ test("an adopted current runtime remains protected when it stops before cleanup 
   const cleanup = await createDeploymentExecutor(fixture.dependencies)({
     userId,
     deploymentId,
-    action: "cleanup",
+    operation: "cleanup",
   });
   assert.equal(
     cleanup?.artifacts.find((a) => a.kind === "runtime")?.status,
@@ -340,7 +360,7 @@ test("cleanup adapter failures return a redacted error without changing successf
       getCleanupDocker: async () => {
         throw failure;
       },
-    })({ userId, deploymentId, action: "cleanup" }),
+    })({ userId, deploymentId, operation: "cleanup" }),
     (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.equal(error.message, "Docker unavailable [REDACTED]");

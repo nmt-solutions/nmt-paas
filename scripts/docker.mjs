@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import dotenv from "dotenv";
 import { copyEnvFiles } from "./copy-env.mjs";
+import { prepareBuilder } from "./release-builder.mjs";
 
 const BASE_DIR = path.join(process.cwd(), "packages", "docker");
 const NETWORK_NAME = "app-network";
@@ -43,7 +44,7 @@ function redact(message, extraEnv = {}) {
   for (const [key, value] of Object.entries({ ...process.env, ...extraEnv })) {
     if (
       value &&
-      /secret|token|password|private_key|api_key|database_url|encryption_key|(?:^|_)pat$/i.test(
+      /secret|token|password|private_key|signing_key|verification_key|api_key|database_url|encryption_key|(?:^|_)pat$/i.test(
         key,
       )
     ) {
@@ -181,7 +182,7 @@ function checkApiEnv() {
 
   const required = [
     "API_APP_PORT",
-    "API_KEY",
+    "NODE_VERIFICATION_KEY",
     "REDIS_HOST",
     "REDIS_PORT",
     "REDIS_PASSWORD",
@@ -279,7 +280,7 @@ function setup() {
 
   checkRequiredEnv([
     "API_APP_PORT",
-    "API_KEY",
+    "NODE_VERIFICATION_KEY",
     "BASE_DOMAIN",
     "REDIS_HOST",
     "REDIS_PORT",
@@ -292,6 +293,7 @@ function setup() {
   checkDocker();
 
   ensureNetwork(NETWORK_NAME);
+  prepareBuilder(docker);
 
   console.log("\nStarting Traefik...");
 
@@ -304,6 +306,7 @@ function setup() {
   compose("redis", ["up", "-d"]);
 
   waitForComposeService("redis", "redis");
+  waitForRedis();
 
   console.log("\nStarting worker...");
 

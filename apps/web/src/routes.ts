@@ -1,4 +1,5 @@
 import {
+  CircleUserRound,
   FileBox,
   Grid2x2,
   Home,
@@ -15,6 +16,7 @@ export type Route = {
   isProtected: boolean;
   sidebar: boolean;
   isSidebarItem: boolean;
+  sidebarPermission?: string;
 };
 
 export const appRoutes: Route[] = [
@@ -43,15 +45,32 @@ export const appRoutes: Route[] = [
     isSidebarItem: true,
   },
   {
+    label: "Account",
+    path: "/account",
+    icon: CircleUserRound,
+    isProtected: true,
+    sidebar: true,
+    isSidebarItem: true,
+  },
+  {
     label: "Admin",
     path: "/admin",
     icon: Server,
     isProtected: true,
     sidebar: true,
     isSidebarItem: true,
+    sidebarPermission: "admin",
   },
   {
-    label: "New Project",
+    label: "Connect GitHub",
+    path: "/connect/github",
+    icon: FileBox,
+    isProtected: true,
+    sidebar: false,
+    isSidebarItem: false,
+  },
+  {
+    label: "New project",
     path: "/projects/new",
     icon: FileBox,
     isProtected: true,
@@ -59,8 +78,16 @@ export const appRoutes: Route[] = [
     isSidebarItem: false,
   },
   {
-    label: "Import Project",
+    label: "Import project",
     path: "/projects/new/import/:repoId",
+    icon: FileBox,
+    isProtected: true,
+    sidebar: true,
+    isSidebarItem: false,
+  },
+  {
+    label: "Task run",
+    path: "/projects/runs/:runId",
     icon: FileBox,
     isProtected: true,
     sidebar: true,

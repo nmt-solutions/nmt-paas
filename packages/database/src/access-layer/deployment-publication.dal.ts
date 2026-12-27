@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { database } from "..";
 import { Apps, DeploymentPublications, Deployments, Projects } from "../schema";
+import { activeDeploymentScope, writeOwnedDeployment } from "./app-eligibility";
 
 // Publication access is scoped independently of host-wide Docker administration.
 export async function getPublicationDeployment(
@@ -25,17 +26,8 @@ export async function getPublicationDeployment(
     .where(
       and(
         eq(Deployments.id, deploymentId),
-        eq(Deployments.resourceStatus, "active"),
-        eq(Apps.resourceStatus, "active"),
-        eq(Projects.resourceStatus, "active"),
-        ...(administrator
-          ? []
-          : [
-              eq(Deployments.userId, userId),
-              eq(Deployments.createdBy, userId),
-              eq(Apps.createdBy, userId),
-              eq(Projects.userId, userId),
-            ]),
+        eq(Deployments.controlFenced, false),
+        activeDeploymentScope(administrator ? Deployments.userId : userId),
       ),
     );
   return record;
@@ -52,19 +44,27 @@ export async function recordPublication(
   image: { deploymentId: number; imageId: string; imageName: string },
   userId: string,
 ) {
-  if (!(await getPublicationDeployment(image.deploymentId, userId)))
-    throw new Error("Publication not found");
-  await database
-    .insert(DeploymentPublications)
-    .values(image)
-    .onConflictDoNothing();
-  const record = await getPublication(image.deploymentId, userId);
-  if (
-    !record ||
-    record.imageId !== image.imageId ||
-    record.imageName !== image.imageName
-  )
-    throw new Error("Publication image identity changed");
+  await writeOwnedDeployment(
+    image.deploymentId,
+    userId,
+    "publication",
+    async (tx) => {
+      await tx
+        .insert(DeploymentPublications)
+        .values(image)
+        .onConflictDoNothing();
+      const [record] = await tx
+        .select()
+        .from(DeploymentPublications)
+        .where(eq(DeploymentPublications.deploymentId, image.deploymentId));
+      if (
+        !record ||
+        record.imageId !== image.imageId ||
+        record.imageName !== image.imageName
+      )
+        throw new Error("Publication image identity changed");
+    },
+  );
 }
 
 export async function updatePublication(
@@ -75,10 +75,17 @@ export async function updatePublication(
   },
   userId: string,
 ) {
-  if (!(await getPublication(deploymentId, userId)))
-    throw new Error("Publication not found");
-  await database
-    .update(DeploymentPublications)
-    .set({ ...state, updatedAt: new Date() })
-    .where(eq(DeploymentPublications.deploymentId, deploymentId));
+  await writeOwnedDeployment(
+    deploymentId,
+    userId,
+    "publication",
+    async (tx) => {
+      const [updated] = await tx
+        .update(DeploymentPublications)
+        .set({ ...state, updatedAt: new Date() })
+        .where(eq(DeploymentPublications.deploymentId, deploymentId))
+        .returning({ id: DeploymentPublications.deploymentId });
+      if (!updated) throw new Error("Publication not found");
+    },
+  );
 }

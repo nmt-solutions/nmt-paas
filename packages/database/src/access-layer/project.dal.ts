@@ -1,45 +1,79 @@
-import { eq, InferInsertModel } from "drizzle-orm";
 import { database } from "..";
-import { Projects } from "../schema";
-import { UpdateInput } from "../utils/types";
-import { activeAppEligibility } from "./app-eligibility";
-
-export const getProject = async (projectId: number) => {
-  return database.query.Projects.findFirst({
-    where: { id: projectId, resourceStatus: "active" },
-  });
-};
+import type { ProjectServices } from "../schema";
+import {
+  activeAppEligibility,
+  activeDeploymentEligibility,
+  activeDomains,
+} from "./app-eligibility";
 
 export const getUserProjects = async (userId: string) => {
-  return database.query.Projects.findMany({
+  const projects = await database.query.Projects.findMany({
     where: { userId, resourceStatus: "active" },
     with: {
+      services: {
+        columns: {
+          id: true,
+          name: true,
+          kind: true,
+          source: true,
+          retirement: true,
+        },
+        where: { createdBy: userId },
+        orderBy: { createdAt: "asc", kind: "asc", id: "asc" },
+      },
       apps: {
         where: activeAppEligibility(userId),
         with: {
-          appDomains: true,
-          deployments: true,
+          appDomains: activeDomains(userId),
+          deployments: {
+            where: activeDeploymentEligibility(userId),
+            with: {
+              dispatch: {
+                where: { userId },
+                columns: { state: true },
+              },
+            },
+          },
         },
       },
     },
     orderBy: { createdAt: "desc" },
   });
+
+  return projects.map(({ services, ...project }) => ({
+    ...project,
+    ...serviceLists(services, project.productionEnvironmentId),
+  }));
 };
 
-export const createProject = async (
-  params: InferInsertModel<typeof Projects>,
-) => {
-  const [project] = await database.insert(Projects).values(params).returning();
+type ServiceSummary = Pick<
+  typeof ProjectServices.$inferSelect,
+  "id" | "name" | "kind" | "retirement"
+>;
 
-  return project;
-};
-
-export const updateProject = (
-  params: UpdateInput<InferInsertModel<typeof Projects>, "id">,
-  updatedBy: string,
-) => {
-  return database
-    .update(Projects)
-    .set({ ...params, modifiedBy: updatedBy, id: undefined })
-    .where(eq(Projects.id, params.id));
-};
+// Never send the underlying cleanup tasks or credential IDs to the console.
+export function serviceLists<T extends ServiceSummary>(
+  services: T[],
+  environmentId: string,
+) {
+  return {
+    services: services.flatMap(({ retirement, ...service }) =>
+      retirement ? [] : [service],
+    ),
+    retiredServices: services.flatMap(({ retirement, id, name, kind }) =>
+      retirement?.environmentId === environmentId
+        ? [
+            {
+              id,
+              name,
+              kind,
+              pending: retirement.pending.length,
+              credentialsPending: retirement.pending.some(
+                (item) => "secrets" in item,
+              ),
+            },
+          ]
+        : [],
+    ),
+  };
+}

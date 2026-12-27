@@ -11,8 +11,8 @@ The current implementation has project/app/deployment records, GitHub import,
 deployment dispatch/publication/retirement, runtime logs, and TypeScript/Go
 provider paths. It does not establish that the proposed isolated runtime,
 managed PostgreSQL sizes, billing/provider combination or full Jobs/provisioning
-vision works. Starting feature implementation before agent-driven validation of those
-assumptions would encode unproven hardware and provider promises.
+vision works. Build against explicit contracts while validation continues.
+Keep unverified capabilities disabled until their own checks pass.
 
 ## Solution
 
@@ -31,7 +31,7 @@ compute, concurrency, storage, transfer and creation-rate limits.
 access to one sample host. **Story 1 belongs to AI agents:** inspect hardware and
 software, install permitted prerequisites, run the standalone POCs and collect
 evidence. The human is not assigned test commands, installation or report writing.
-Stories 2–75 follow in strict dependency order after the core validation gate.
+Stories 2–75 stay ordered. Story 1 gates activation and launch, not Story 2.
 
 The supplied host is the initial execution target, not an assumption of access
 to paid provider accounts, more machines or arbitrary infrastructure spending.
@@ -57,7 +57,7 @@ as explicitly selected by the user; API/SDK/adapter tests support that boundary.
 
 2. As a platform maintainer, I want to establish the threat model, trust boundaries, typed Effect conventions, and browser E2E harness, so that every subsequent change has an enforceable security contract. **(Story 2)**
 
-   **Depends on:** Story 1.
+   **Depends on:** Accepted P00/P01 baseline (#29). Use existing deployments and controlled test fixtures. No public workload admission.
 
    **Acceptance:** Cover authenticated UI entry points, negative authorization, deterministic clock/provider controls, scoped cleanup, and the approved catalog. Keep public workload admission disabled.
 
@@ -497,22 +497,18 @@ as explicitly selected by the user; API/SDK/adapter tests support that boundary.
 
 75. As a first customer, I want to onboard and run the complete approved production-only platform, so that the first release delivers the full services/Jobs/provisioning/billing vision. **(Story 75)**
 
-    **Depends on:** Story 74.
+    **Depends on:** Story 74 and Story 1 (#27).
 
     **Acceptance:** Run representative UI journeys with ordinary customer JS/TS on approved hosts; all prior stories and release gates pass before opening WorkOS-authenticated public self-service admission.
 
 ### Dependency and ownership rules
 
-- The order is **Story 0 → Story 1 → … → Story 75**. Every numbered story
-  depends on the preceding story's accepted evidence, not merely a started PR.
-- Human Story 0 is **https://github.com/nmt-solutions/nmt-paas/issues/26**, labelled ready-for-human. It is
-  complete after a secure, usable host access handoff verified by the agent.
-- Agent Story 1 is **https://github.com/nmt-solutions/nmt-paas/issues/27**, labelled ready-for-agent and natively
-  blocked by Story 0. This full spec is natively blocked by Story 1; labels never
-  authorize skipping prerequisites.
-- Stable story numbers identify the work. If later stories become individual
-  issues, copy their acceptance contract and add the previous story as a native
-  blocker. Do not silently reorder or run the chain in parallel.
+- **2026-12-22 revision.** Story 0 (#26) and the verified host boot (#29)
+  are complete. Story 2 (#36) starts the ordered product work. Each later
+  product story needs the preceding product story's accepted evidence.
+- Story 1 (#27) tracks independent validation work in #30–#35. The global
+  pre-implementation POC gate is deprecated. Story 75 (#122) requires both
+  #27 and #121. Retain the agreed first-release scope and all safety checks.
 - The human initially provides only sample-host SSH/equivalent access.
   AI agents own inventory, installation of authorized test prerequisites,
   standalone POC helpers, execution, diagnostics, results and owned-fixture
@@ -522,11 +518,9 @@ as explicitly selected by the user; API/SDK/adapter tests support that boundary.
   delivery; no private SSH keys, passwords or provider secrets in issues/chat.
   Do not reimage the sample host, purchase capacity, perform live financial
   actions or delete unrelated resources from the access handoff alone.
-- Story 1's mandatory core host/runtime/build/storage/PG/fencing checks must pass
-  before Story 2. A failure or missing privilege for those checks is an explicit
-  blocker with evidence. Discover provider access without speculative human
-  requests; unavailable real provider checks and larger hardware profiles remain
-  precisely tracked activation/acceptance blockers rather than false PASS results.
+- Validate each capability before its first real use. A failed check blocks
+  that activation and any acceptance requiring it. It does not prevent work
+  on code, isolated fixtures or unrelated capabilities. #27 maps the checks.
 - Full public self-service admission stays disabled through Story 75. Every
   offered profile and activated real integration needs its real validation before
   launch. Standalone/local fixtures do not replace that evidence.
@@ -577,10 +571,13 @@ as explicitly selected by the user; API/SDK/adapter tests support that boundary.
   all project secrets to builds/frontend bundles. Exclude secret values from
   URLs, argv, payloads, labels, metadata and ordinary diagnostics. Redaction
   cannot stop code deliberately entrusted with a secret from disclosing it.
-- Pin Ubuntu 24.04 LTS x86_64 Linux/KVM/cgroup v2, containerd 2.4.2, Kata 4.3.1
+- Pin Ubuntu 26.04.1 LTS x86_64 / host kernel 7.0.0-43-generic
+  (host-baseline revision 2026-11-16.1), Linux/KVM/cgroup v2, containerd 2.4.2, Kata 4.3.1
   runtime-rs, bundled QEMU 11.0.1, BuildKit 0.34.2, Node 26.13.0 and PostgreSQL
   18.6, with verified binary/image/guest digests recorded by the executing agent.
   Treat these as approved design pins, not claims of a completed integration.
+  P01 boot passes on the supplied tested LTS host; no Ubuntu 24.04 retest is
+  required. Failed containment/storage/profile checks still block admission.
 - One independent Kata VM per build, service runtime, task attempt and customer
   hook attempt. Separate credentials/data identities and bounded guest plus host
   resource enforcement. No customer-selected grouping/runtime/host mounts,
@@ -992,22 +989,21 @@ access handoff **https://github.com/nmt-solutions/nmt-paas/issues/26**. Agents r
 - \*\*P18 — Existing-host/MAAS provisioning feasibility.
 - \*\*P19 — Measured catalog capacity and agent evidence report.
 
-**Mandatory core gate:** P00–P09 and P11–P13 prove actual host identity,
+**Workload and storage activation:** P00–P09 and P11–P13 prove actual host identity,
 KVM/sandbox isolation, minimum app/task and build profiles, workload limits,
 isolation/secret controls, dedicated durable storage, minimum PG SQL/usable data/
 WAL handling, real local encrypted base/WAL restore, resize/stop and fencing.
 Local source/registry/archive fixtures may supply dependencies for these core
 software POCs, explicitly identified as local fixtures.
 
-**Real provider/profile gates:** P10 and P14–P19 use already available authorized
+**Real provider/profile gates:** P10 and P14–P18 use already available authorized
 access. Missing provider credentials/approval/DNS, extra machine/controller
 authority or larger-host capacity is recorded as BLOCKED/UNTESTED with the exact
 missing input and affected acceptance stage. It does not become PASS and does
 not make the human perform the POC. Do not activate real GHCR publication,
 WorkOS/GitHub source access, R2-backed backup/artifacts, Resend email, paid
 Razorpay checkout or MAAS provisioning before their actual checks pass.
-The corresponding implementation/activation story remains blocked when it
-reaches that unmet prerequisite. All unresolved real checks gate Story 75.
+Real activation and its acceptance remain blocked until verified. All unresolved real checks gate Story 75.
 P19's agent-written report and supported/unsupported matrix are always required.
 
 Each result records target/resource IDs, UTC timestamp/agent, exact versions/
@@ -1031,14 +1027,14 @@ host for suitable restart/restore/fencing POCs; do not assume a second physical
 machine was provided. Cross-host/actual MAAS proof waits for authorized capacity.
 These are capacity calculations, not throughput/SLA promises.
 
-POC helpers are disposable feasibility artifacts, independent of a completed
-NMT implementation. An agent can close Story 1 after mandatory core PASS plus
-a complete truthful blocker matrix; it cannot waive failed core isolation or
-silently mark pending real provider/large-profile evidence ready for production.
+P19 records capabilities and unresolved checks even when tests fail.
+Retire duplicate standalone runs when the owning feature tests the same
+requirement on the real stack and records evidence in #27. Keep failed
+and deferred capabilities disabled. Close #27 only after acceptance and cleanup.
 
 ### Subsequent story and final-release evidence
 
-- Accept each Story N only after its UI journey and relevant supporting contract/
+- For N ≥ 2, accept Story N only after its UI journey and relevant supporting contract/
   failure tests pass. Story N+1 remains blocked until that evidence is accepted.
 - Cover cross-account IDs and credential revocation; unsafe secret publication;
   IPv4/IPv6 network/SSRF paths; runtime-option/host-socket attempts; concurrent
@@ -1097,11 +1093,12 @@ silently mark pending real provider/large-profile evidence ready for production.
 - The existing ADR decisions on independent environments, untrusted admission,
   pinned task compatibility holds, account CU suspension, fresh initialization,
   Kata/containerd/QEMU and Razorpay periods remain authoritative.
-- Hardware/provider POCs and all runtime/database/provider security evidence are
-  currently **not executed**. The local Windows checkout supplies planning and
-  code review, not Linux/KVM/PostgreSQL acceptance.
-- The tracker spec is ready-for-agent as required by the to-spec workflow; the
-  linked Story 1 blocker (itself blocked by human access Story 0) prevents
-  implementation beginning before core feasibility is proven.
+- Agent-run hardware/software POCs executed on 2026-11-16. The user accepted
+  host-baseline revision 2026-11-16.1 and the existing P01 real KVM/Kata boot
+  evidence on Ubuntu 26.04.1/kernel 7.0.0-43-generic. See the
+  [POC report](../poc/actual-host-poc-results-2026-11-16.md) for other failures
+  and pending provider inputs; overall acceptance and production activation
+  remain blocked.
+- The browser harness in #36 can proceed with public execution disabled.
   No deployment, live charge, machine provision or destructive cleanup is
   authorized merely by this specification's publication.

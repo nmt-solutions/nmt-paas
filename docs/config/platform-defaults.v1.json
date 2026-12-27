@@ -17,7 +17,17 @@
     "unlimitedCountRepresentation": "null-means-no-plan-count-cap"
   },
   "runtime": {
-    "hostTarget": "ubuntu-24.04-lts-x86_64-linux-kvm-cgroup-v2",
+    "hostTarget": "ubuntu-26.04-lts-x86_64-linux-kvm-cgroup-v2",
+    "hostBaseline": {
+      "revision": "2026-11-16.1",
+      "osVersion": "26.04.1",
+      "kernelRelease": "7.0.0-43-generic",
+      "architecture": "x86_64",
+      "pocId": "P01",
+      "pocStatus": "PASS",
+      "evidence": "docs/poc/actual-host-poc-results-2026-11-16.md",
+      "scope": "Real KVM/Kata boot and pinned bundle; resource/profile acceptance remains separately gated"
+    },
     "containerd": "2.4.2",
     "kataContainers": "4.3.1",
     "kataRuntime": "runtime-rs",
@@ -477,7 +487,7 @@
     "requirementsOnlyNoProvisioning": true,
     "referenceHost": {
       "architecture": "x86_64",
-      "os": "ubuntu-24.04-lts",
+      "os": "ubuntu-26.04-lts",
       "cpuMillicores": 8000,
       "memoryBytes": 34359738368,
       "diskBytes": 100000000000,
@@ -488,6 +498,7 @@
     "requiredDevices": ["/dev/kvm", "/dev/vhost-vsock"],
     "requiredKernelModules": ["vhost_vsock", "vhost_net"],
     "minimumPgCpuQuotaMicroseconds": 25000,
+    "pinnedBundleBootValidated": true,
     "runtimeAcceptanceExecuted": false,
     "postgresqlAcceptanceExecuted": false
   },

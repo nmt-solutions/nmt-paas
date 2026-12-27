@@ -1,445 +1,502 @@
-import { INT_32_MAX } from "@/constants/common";
-import { FRAMEWORK_PRESETS } from "@/constants/frameworks";
-import env from "@/env/vars";
-import type { FrameworkConfigPreset } from "@/models/framework";
-import { GithubApp, GithubUser } from "@/models/github";
-import { Repository } from "@/models/repositories";
-import { tryCatch } from "@/utils/try-catch";
-import { getUserAppInstall } from "@repo/database/access-layer/github.dal";
-import { TRPCError } from "@trpc/server";
+import "server-only";
+import { createHash, randomBytes } from "node:crypto";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { App, Octokit, RequestError } from "octokit";
+import {
+  completeUserGithubConnection,
+  getPendingUserGithubConnection,
+  getUserAppInstall,
+  startUserGithubConnection,
+} from "@repo/database/access-layer/github.dal";
+import env from "@/env/vars";
+import { FRAMEWORK_PRESETS } from "@/constants/frameworks";
+import type { Repository } from "@/models/repositories";
 
-export function requireGithubUserAuthorization() {
-  const clientId = env.variables.GITHUB_APP_CLIENT_ID;
-  const clientSecret = env.variables.GITHUB_APP_CLIENT_SECRET;
-  if (!clientId || !clientSecret) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: "GitHub user authorization is not configured. Contact the operator.",
-    });
-  }
-  return { clientId, clientSecret };
-}
+export class GithubError extends Schema.TaggedError<GithubError>()(
+  "GithubError",
+  {
+    code: Schema.Literals([
+      "BAD_REQUEST",
+      "BAD_GATEWAY",
+      "NOT_FOUND",
+      "FORBIDDEN",
+      "PRECONDITION_FAILED",
+      "INTERNAL_SERVER_ERROR",
+    ]),
+    message: Schema.String,
+  },
+) {}
 
-export async function verifyGithubInstallationAccess(
-  installationId: number,
-  code: string,
-) {
-  const app = new App({
-    appId: env.variables.GITHUB_APP_ID,
-    privateKey: env.variables.GITHUB_APP_PRIVATE_KEY,
-    oauth: requireGithubUserAuthorization(),
+const unavailable = (message = "Unable to verify GitHub installation.") =>
+  new GithubError({ code: "BAD_GATEWAY", message });
+
+const invalidState = () =>
+  new GithubError({
+    code: "BAD_REQUEST",
+    message:
+      "Invalid or expired GitHub connection. Start Connect Github again.",
   });
-  try {
-    const userOctokit = await app.oauth.getUserOctokit({ code });
-    for await (const { data } of userOctokit.paginate.iterator(
-      "GET /user/installations",
-      { per_page: 100 },
-    )) {
-      const installation = data.find((item) => item.id === installationId);
-      if (installation) {
-        if (
-          installation.app_id === env.variables.GITHUB_APP_ID &&
-          !installation.suspended_at
-        ) {
-          return;
-        }
-        break;
-      }
-    }
-  } catch {
-    // Provider errors may contain authorization codes, tokens, or request data.
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: "Unable to verify GitHub authorization. Start Connect Github again.",
-    });
-  }
-  throw new TRPCError({
+
+const appMismatch = () =>
+  new GithubError({
     code: "FORBIDDEN",
-    message: "This GitHub installation is not accessible to the authorized GitHub user.",
-  });
-}
-
-export async function getUserGithubAppInstallationId(userId: string) {
-  const { data: appInstall, error: appInstallError } = await tryCatch(
-    getUserAppInstall(userId),
-  );
-
-  if (appInstallError) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Unable to get app installation",
-    });
-  }
-
-  if (!appInstall) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "App Installation Not Found",
-    });
-  }
-
-  if (!appInstall.installationId) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "App Installation Id Not Found",
-    });
-  }
-
-  return appInstall.installationId;
-}
-
-export async function getUserGithubOctokitByInstallationId(
-  installationId: number,
-): Promise<{
-  app: App;
-  octokit: Octokit;
-  installedApp: GithubApp;
-  user: GithubUser;
-}> {
-  const app = new App({
-    appId: env.variables.GITHUB_APP_ID,
-    privateKey: env.variables.GITHUB_APP_PRIVATE_KEY,
+    message:
+      "This GitHub installation is not accessible to the authorized GitHub user.",
   });
 
-  const { data: octokit, error } = await tryCatch(
-    app.getInstallationOctokit(installationId),
-  );
+const hashState = (state: string) =>
+  createHash("sha256").update(state).digest("hex");
 
-  if (error) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
-  }
+const id = Schema.Int.check(Schema.isGreaterThan(0));
+const account = Schema.Struct({ id, login: Schema.NonEmptyString });
+const appDetails = Schema.Struct({ id, name: Schema.NonEmptyString });
+const installation = Schema.Struct({
+  id,
+  app_id: id,
+  account,
+  suspended_at: Schema.optional(Schema.NullOr(Schema.String)),
+  suspended_by: Schema.optional(Schema.NullOr(Schema.ObjectKeyword)),
+});
+const accessible = Schema.Array(
+  Schema.Struct({
+    id,
+    app_id: id,
+    suspended_at: Schema.NullOr(Schema.String),
+  }),
+);
+const repository = Schema.Struct({
+  id,
+  name: Schema.NonEmptyString,
+  owner: account,
+  default_branch: Schema.NonEmptyString,
+  private: Schema.optional(Schema.Boolean),
+  html_url: Schema.optional(Schema.NonEmptyString),
+  updated_at: Schema.optional(Schema.NullOr(Schema.String)),
+  created_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const repositoryList = Schema.Array(repository);
+const files = Schema.Array(Schema.Struct({ name: Schema.NonEmptyString }));
+const packageFile = Schema.Struct({ content: Schema.String });
+const dependencies = Schema.optional(
+  Schema.Record(Schema.String, Schema.String),
+);
+const packageJson = Schema.fromJsonString(
+  Schema.Struct({
+    dependencies,
+    devDependencies: dependencies,
+  }),
+);
 
-  const [
-    { data: installedApp, error: installedAppError },
-    { data: installation, error: installationError },
-  ] = await Promise.all([
-    tryCatch(
-      octokit.request("GET /apps/{app_slug}", {
-        app_slug: env.variables.GITHUB_APP_SLUG,
+export const GithubCallback = Schema.Struct({
+  installationId: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/))
+    .pipe(Schema.decodeTo(Schema.NumberFromString))
+    .check(Schema.isInt()),
+  state: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  code: Schema.NonEmptyString.check(Schema.isMaxLength(512)),
+});
+
+function connection<A>(query: () => PromiseLike<A>) {
+  return Effect.tryPromise({
+    try: query,
+    catch: () =>
+      new GithubError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Unable to get app installation",
       }),
-    ),
-    tryCatch(
+  });
+}
+
+function githubRequest<A>(
+  call: () => PromiseLike<A>,
+  message?: string,
+  notFound?: GithubError,
+) {
+  return Effect.tryPromise({
+    try: call,
+    catch: (error) => {
+      if (notFound && error instanceof RequestError && error.status === 404) {
+        return notFound;
+      }
+      return unavailable(message);
+    },
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "15 seconds",
+      orElse: () => Effect.fail(unavailable(message)),
+    }),
+  );
+}
+
+function userAuthorization() {
+  const {
+    GITHUB_APP_CLIENT_ID: clientId,
+    GITHUB_APP_CLIENT_SECRET: clientSecret,
+  } = env.variables;
+  if (!clientId || !clientSecret) {
+    return Effect.fail(
+      new GithubError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "GitHub user authorization is not configured. Contact the operator.",
+      }),
+    );
+  }
+  return Effect.succeed({ clientId, clientSecret });
+}
+
+function github(signal: AbortSignal) {
+  const {
+    GITHUB_APP_ID: appId,
+    GITHUB_APP_PRIVATE_KEY: privateKey,
+    GITHUB_APP_SLUG: slug,
+  } = env.variables;
+  // Bind the signal at the SDK transport, including OAuth, token acquisition
+  // and follow-up pages. Never log provider request options or diagnostics.
+  const transport = (input: string, init: RequestInit) => {
+    const url = new URL(input);
+    const exchange =
+      init.method === "POST" &&
+      url.href === "https://github.com/login/oauth/access_token";
+    if (!exchange && url.origin !== "https://api.github.com") {
+      throw unavailable();
+    }
+    return fetch(input, { ...init, redirect: "error", signal });
+  };
+  const client = Octokit.defaults({
+    request: { fetch: transport },
+    retry: { enabled: false },
+    throttle: { enabled: false },
+    log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+  });
+
+  const authorize = Effect.fn("Github.authorize")(function* (
+    installationId: number,
+    code: string,
+  ) {
+    const oauth = yield* userAuthorization();
+    const allowed = yield* githubRequest(async () => {
+      const app = new App({ appId, privateKey, oauth, Octokit: client });
+      const user = await app.oauth.getUserOctokit({ code });
+      for await (const page of user.paginate.iterator(
+        "GET /user/installations",
+        { per_page: 100 },
+      )) {
+        const entries = Schema.decodeUnknownSync(accessible)(page.data);
+        const match = entries.find((item) => item.id === installationId);
+        if (match) {
+          return match.app_id === appId && match.suspended_at === null;
+        }
+      }
+      return false;
+    }, "Unable to verify GitHub authorization. Start Connect Github again.");
+    if (!allowed) {
+      return yield* appMismatch();
+    }
+  });
+
+  const open = Effect.fn("Github.open")(function* (installationId: number) {
+    const octokit = yield* githubRequest(() =>
+      new App({ appId, privateKey, Octokit: client }).getInstallationOctokit(
+        installationId,
+      ),
+    );
+    const app = yield* githubRequest(
+      () => octokit.request("GET /apps/{app_slug}", { app_slug: slug }),
+      undefined,
+      new GithubError({
+        code: "NOT_FOUND",
+        message: "Github App is not installed.",
+      }),
+    );
+    const details = yield* githubRequest(() =>
       octokit.request("GET /app/installations/{installation_id}", {
         installation_id: installationId,
       }),
-    ),
-  ]);
-
-  if (installedAppError) {
-    if (installedAppError instanceof RequestError) {
-      throw new TRPCError({
-        code: installedAppError.status === 404 ? "NOT_FOUND" : "BAD_REQUEST",
-        message:
-          installedAppError.status === 404
-            ? "Github App is not installed."
-            : installedAppError.message,
-      });
-    }
-
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: installedAppError.message,
-    });
-  }
-
-  if (!installedApp.data) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: "Insatlled app data not available",
-    });
-  }
-
-  if (installationError) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: installationError.message,
-    });
-  }
-
-  if (!installation.data) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: "Installation data not available",
-    });
-  }
-
-  if (!installation.data.account) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: "Installation account not available",
-    });
-  }
-
-  if (installation.data.suspended_by) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `Github App installation is suspended by ${installation.data.suspended_by}. Reason: ${installation.data.suspended_by.name}`,
-    });
-  }
-
-  return {
-    app,
-    octokit,
-    installedApp: {
-      id: installedApp.data.id,
-      appName: installedApp.data.name,
-      slug: installedApp.data.slug,
-      description: installedApp.data.description ?? undefined,
-    },
-    user: installation.data.account as GithubUser,
-  };
-}
-
-export async function getUserGithubOctokit(userId: string): Promise<{
-  app: App;
-  octokit: Octokit;
-  installationId: number;
-  installedApp: GithubApp;
-  user: GithubUser;
-}> {
-  const installationId = await getUserGithubAppInstallationId(userId);
-
-  const { app, octokit, installedApp, user } =
-    await getUserGithubOctokitByInstallationId(installationId);
-
-  return { app, octokit, installationId, installedApp, user };
-}
-
-export async function getGithubRepositories(userId: string) {
-  const { octokit, installationId } = await getUserGithubOctokit(userId);
-
-  const { data: repositories, error: fetchUserReposError } = await tryCatch(
-    octokit.request("GET /installation/repositories", {
-      installation_id: installationId,
-      page: 1,
-      per_page: INT_32_MAX,
-    }),
-  );
-
-  if (fetchUserReposError) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: fetchUserReposError.message,
-    });
-  }
-
-  const repos: Repository[] = repositories.data.repositories
-    .map(
-      (repo) =>
-        ({
-          id: repo.id,
-          defaultBranch: repo.default_branch,
-          name: repo.name,
-          owner: { id: repo.owner.id, name: repo.owner.login },
-          private: repo.private,
-          slug: repo.html_url.split("/").at(-1) as string,
-          updatedAt: (repo.updated_at
-            ? Date.parse(repo.updated_at)
-            : repo.created_at
-              ? Date.parse(repo.created_at)
-              : null) as number,
-          url: repo.html_url,
-        }) as Repository,
-    )
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-
-  return { ...repositories.data, repositories: repos };
-}
-
-export async function getGithubRepository({
-  octokitApp,
-  userId,
-  owner,
-  repo,
-}: {
-  octokitApp?: Octokit;
-  userId: string;
-  owner: string;
-  repo: string;
-}): Promise<Repository> {
-  const octokit = octokitApp ?? (await getUserGithubOctokit(userId)).octokit;
-
-  const { data: githubRepo, error: fetchRepoError } = await tryCatch(
-    octokit.request("GET /repos/{owner}/{repo}", {
-      owner,
-      repo,
-    }),
-  );
-
-  if (fetchRepoError) {
-    if (fetchRepoError instanceof RequestError) {
-      throw new TRPCError({
-        code: fetchRepoError.status === 404 ? "NOT_FOUND" : "BAD_REQUEST",
-        message:
-          fetchRepoError.status === 404
-            ? "Repository not found."
-            : fetchRepoError.message,
-      });
-    }
-
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: fetchRepoError.message,
-    });
-  }
-
-  const repository: Repository = {
-    id: githubRepo.data.id,
-    defaultBranch: githubRepo.data.default_branch,
-    name: githubRepo.data.name,
-    owner: { id: githubRepo.data.owner.id, name: githubRepo.data.owner.login },
-    private: githubRepo.data.private,
-    slug: githubRepo.data.html_url.split("/").at(-1) as string,
-    updatedAt: (githubRepo.data.updated_at
-      ? Date.parse(githubRepo.data.updated_at)
-      : githubRepo.data.created_at
-        ? Date.parse(githubRepo.data.created_at)
-        : null) as number,
-    url: githubRepo.data.html_url,
-  };
-
-  return repository;
-}
-
-export async function getGithubRepoFrameworkPreset({
-  octokitApp,
-  userId,
-  owner,
-  repo,
-  branch,
-}: {
-  octokitApp?: Octokit;
-  userId: string;
-  owner: string;
-  repo: string;
-  branch: string;
-}): Promise<FrameworkConfigPreset> {
-  const octokit = octokitApp ?? (await getUserGithubOctokit(userId)).octokit;
-
-  const { data: rootContents, error: rootContentsError } = await tryCatch(
-    octokit.request("GET /repos/{owner}/{repo}/contents/{path}", {
-      owner,
-      repo,
-      path: "",
-      ref: branch,
-    }),
-  );
-
-  if (rootContentsError) {
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: rootContentsError.name,
-    });
-  }
-
-  if (!Array.isArray(rootContents.data)) {
-    return FRAMEWORK_PRESETS("github").unknown;
-  }
-
-  const fileNames = rootContents.data.map((file) => file.name);
-
-  if (fileNames.includes("Dockerfile")) {
-    return FRAMEWORK_PRESETS("github").docker;
-  }
-
-  if (!fileNames.includes("package.json")) {
-    return FRAMEWORK_PRESETS("github").unknown;
-  }
-
-  const { data: packageJsonResponse, error: packageJsonResponseError } =
-    await tryCatch(
-      octokit.request("GET /repos/{owner}/{repo}/contents/{path}", {
-        owner,
-        repo,
-        path: "package.json",
-        ref: branch,
-      }),
     );
+    const installed = yield* Schema.decodeUnknownEffect(appDetails)(
+      app.data,
+    ).pipe(Effect.mapError(() => unavailable()));
+    const current = yield* Schema.decodeUnknownEffect(installation)(
+      details.data,
+    ).pipe(Effect.mapError(() => unavailable()));
+    const verifiedApp =
+      installed.id === appId &&
+      current.id === installationId &&
+      current.app_id === appId;
+    if (!verifiedApp) {
+      return yield* appMismatch();
+    }
+    if (current.suspended_at || current.suspended_by) {
+      return yield* new GithubError({
+        code: "FORBIDDEN",
+        message: "The GitHub App installation is suspended.",
+      });
+    }
+    return {
+      installationId,
+      verifiedApp,
+      appName: installed.name,
+      user: current.account,
+      list: githubRequest(() =>
+        octokit.paginate("GET /installation/repositories", { per_page: 100 }),
+      ),
+      linked: (repositoryId: number) =>
+        githubRequest(() =>
+          octokit.request("GET /repositories/{repository_id}", {
+            repository_id: repositoryId,
+          }),
+        ),
+      commit: (owner: string, repo: string, ref: string) =>
+        githubRequest(() =>
+          octokit.request("GET /repos/{owner}/{repo}/commits/{ref}", {
+            owner,
+            repo,
+            ref,
+          }),
+        ),
+      branch: (owner: string, repo: string, branch: string) =>
+        githubRequest(() =>
+          octokit.request("GET /repos/{owner}/{repo}/branches/{branch}", {
+            owner,
+            repo,
+            branch,
+          }),
+        ),
+      framework: (owner: string, repo: string, branch: string) =>
+        detectFramework(octokit, owner, repo, branch),
+    };
+  });
 
-  if (packageJsonResponseError) {
-    console.log("ERROR", packageJsonResponseError);
+  const forOwner = Effect.fn("Github.forOwner")(function* (userId: string) {
+    const saved = yield* connection(() => getUserAppInstall(userId));
+    if (!saved?.installationId) {
+      return yield* new GithubError({
+        code: "BAD_REQUEST",
+        message: saved
+          ? "App Installation Id Not Found"
+          : "App Installation Not Found",
+      });
+    }
+    return yield* open(saved.installationId);
+  });
 
-    throw new TRPCError({
-      code: "BAD_GATEWAY",
-      message: packageJsonResponseError.message,
+  const repositories = Effect.fn("Github.repositories")(function* (
+    userId: string,
+  ) {
+    const current = yield* forOwner(userId);
+    const entries = yield* current.list;
+    const list = yield* Schema.decodeUnknownEffect(repositoryList)(
+      entries,
+    ).pipe(Effect.mapError(() => unavailable()));
+    return {
+      ...current,
+      repositories: list.filter((item) => item.owner.id === current.user.id),
+    };
+  });
+
+  return { authorize, open, forOwner, repositories };
+}
+
+export class Github extends Context.Service<
+  Github,
+  ReturnType<typeof github>
+>()("web/services/Github") {
+  static readonly layer = Layer.effect(
+    Github,
+    Effect.gen(function* () {
+      const controller = yield* Effect.acquireRelease(
+        Effect.sync(() => new AbortController()),
+        (controller) => Effect.sync(() => controller.abort()),
+      );
+      return github(controller.signal);
+    }),
+  );
+}
+
+export type GithubInstallation = Effect.Success<
+  ReturnType<Github["Service"]["forOwner"]>
+>;
+
+export const startConnection = Effect.fn("startConnection")(function* (
+  userId: string,
+) {
+  yield* userAuthorization();
+  const state = yield* Effect.try({
+    try: () => randomBytes(32).toString("hex"),
+    catch: () => unavailable(),
+  });
+  const expires = DateTime.add(yield* DateTime.now, { minutes: 15 });
+  yield* connection(() =>
+    startUserGithubConnection(
+      userId,
+      hashState(state),
+      DateTime.toDateUtc(expires),
+    ),
+  ).pipe(Effect.uninterruptible);
+  return {
+    url: `https://github.com/apps/${env.variables.GITHUB_APP_SLUG}/installations/new?state=${state}`,
+    redirect: true,
+    message: "Redirecting to Github App Install Wizard.",
+  };
+});
+
+export const verifyConnection = Effect.fn("verifyConnection")(function* (
+  userId: string,
+  input: typeof GithubCallback.Type,
+) {
+  const digest = hashState(input.state);
+  const pending = yield* connection(() =>
+    getPendingUserGithubConnection(userId, digest),
+  );
+  if (!pending) {
+    return yield* invalidState();
+  }
+
+  const provider = yield* Github;
+  yield* provider.authorize(input.installationId, input.code);
+  const { appName } = yield* provider.open(input.installationId);
+  const completed = yield* connection(() =>
+    completeUserGithubConnection(userId, digest, input.installationId),
+  ).pipe(Effect.uninterruptible);
+  if (!completed.length) {
+    return yield* invalidState();
+  }
+  return { message: "Github Connected!", app: appName };
+});
+
+const summary = Effect.fnUntraced(function* (
+  repo: typeof repository.Type,
+): Effect.fn.Return<Repository, GithubError> {
+  const date = repo.updated_at ?? repo.created_at;
+  if (
+    repo.private === undefined ||
+    !repo.html_url ||
+    !URL.canParse(repo.html_url)
+  ) {
+    return yield* unavailable();
+  }
+  const url = new URL(repo.html_url);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    return yield* unavailable();
+  }
+  const updatedAt = date ? Date.parse(date) : 0;
+  if (!Number.isFinite(updatedAt)) {
+    return yield* unavailable();
+  }
+  return {
+    id: repo.id,
+    defaultBranch: repo.default_branch,
+    name: repo.name,
+    owner: { id: repo.owner.id, name: repo.owner.login },
+    private: repo.private,
+    slug: repo.html_url.split("/").at(-1) ?? repo.name,
+    updatedAt,
+    url: repo.html_url,
+  };
+});
+
+export const getGithubRepositories = Effect.fn("getGithubRepositories")(
+  function* (userId: string) {
+    const provider = yield* Github;
+    const { repositories } = yield* provider.repositories(userId);
+    const repos = yield* Effect.forEach(repositories, summary);
+    repos.sort((a, b) => b.updatedAt - a.updatedAt);
+    return { total_count: repos.length, repositories: repos };
+  },
+  Effect.mapError(() => unavailable("Unable to load GitHub repositories.")),
+);
+
+const detectFramework = Effect.fn("detectFramework")(function* (
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  branch: string,
+) {
+  const presets = FRAMEWORK_PRESETS("github");
+  const contents = (path: string) =>
+    githubRequest(
+      () =>
+        octokit.request("GET /repos/{owner}/{repo}/contents/{path}", {
+          owner,
+          repo,
+          path,
+          ref: branch,
+        }),
+      "Unable to inspect the repository.",
+    );
+  const root = yield* contents("");
+  if (!Array.isArray(root.data)) {
+    return presets.unknown;
+  }
+  const entries = yield* Schema.decodeUnknownEffect(files)(root.data).pipe(
+    Effect.mapError(() => unavailable("Unable to inspect the repository.")),
+  );
+  const names = new Set(entries.map((file) => file.name));
+  if (names.has("Dockerfile")) {
+    return presets.docker;
+  }
+  if (!names.has("package.json")) {
+    return presets.unknown;
+  }
+
+  const manifest = yield* contents("package.json");
+  if (!Schema.is(packageFile)(manifest.data)) {
+    return presets.node;
+  }
+  const text = Buffer.from(manifest.data.content, "base64").toString("utf8");
+  const parsed = yield* Schema.decodeUnknownEffect(packageJson)(text).pipe(
+    Effect.mapError(() => unavailable("Unable to inspect the repository.")),
+  );
+  const deps = { ...parsed.dependencies, ...parsed.devDependencies };
+  if (deps.next || names.has("next.config.js") || names.has("next.config.ts")) {
+    return presets.nextjs;
+  }
+  if (deps.vite || names.has("vite.config.ts") || names.has("vite.config.js")) {
+    return presets.vite;
+  }
+  if (deps.react || deps["react-scripts"]) {
+    return presets.react;
+  }
+  return presets.unknown;
+});
+
+export const inspectRepository = Effect.fn("inspectRepository")(function* (
+  userId: string,
+  input: { repo: string; branch: string } & (
+    | { repoId: string }
+    | { owner: string }
+  ),
+) {
+  const provider = yield* Github;
+  const { framework, repositories } = yield* provider.repositories(userId);
+  const found = repositories.find(
+    (item) =>
+      item.name.toLowerCase() === input.repo.toLowerCase() &&
+      ("repoId" in input
+        ? String(item.id) === input.repoId
+        : item.owner.login.toLowerCase() === input.owner.toLowerCase()),
+  );
+  if (!found) {
+    return yield* new GithubError({
+      code: "NOT_FOUND",
+      message: "Repository not found.",
     });
   }
-
-  if (
-    Array.isArray(packageJsonResponse.data) ||
-    !("content" in packageJsonResponse.data)
-  ) {
-    return FRAMEWORK_PRESETS("github").node;
-  }
-
-  const packageJsonContent = Buffer.from(
-    packageJsonResponse.data.content,
-    "base64",
-  ).toString("utf-8");
-
-  const packageJson = JSON.parse(packageJsonContent);
-
-  const dependencies = {
-    ...(packageJson.dependencies || {}),
-    ...(packageJson.devDependencies || {}),
-  };
-
-  // Next.js
-  if (
-    dependencies.next ||
-    fileNames.includes("next.config.js") ||
-    fileNames.includes("next.config.ts")
-  ) {
-    return FRAMEWORK_PRESETS("github").nextjs;
-  }
-
-  // Vite
-  if (
-    dependencies.vite ||
-    fileNames.includes("vite.config.ts") ||
-    fileNames.includes("vite.config.js")
-  ) {
-    return FRAMEWORK_PRESETS("github").vite;
-  }
-
-  // React
-  if (dependencies.react || dependencies["react-scripts"]) {
-    return FRAMEWORK_PRESETS("github").react;
-  }
-
-  return FRAMEWORK_PRESETS("github").unknown;
-}
-
-export async function getGithubRepoAndFrameworkPreset({
-  userId,
-  repo,
-  branch,
-}: {
-  userId: string;
-  repo: string;
-  branch: string;
-}): Promise<{
-  repository: Repository;
-  frameworkPreset: FrameworkConfigPreset;
-}> {
-  const { octokit, user } = await getUserGithubOctokit(userId);
-
-  const [repository, frameworkPreset] = await Promise.all([
-    getGithubRepository({
-      octokitApp: octokit,
-      userId,
-      owner: user.login,
-      repo,
-    }),
-    getGithubRepoFrameworkPreset({
-      octokitApp: octokit,
-      userId,
-      owner: user.login,
-      repo,
-      branch,
-    }),
-  ]);
-
-  return { repository, frameworkPreset };
-}
+  const selected = yield* summary(found);
+  const frameworkPreset = yield* framework(
+    found.owner.login,
+    found.name,
+    input.branch,
+  );
+  return { repository: selected, frameworkPreset };
+});

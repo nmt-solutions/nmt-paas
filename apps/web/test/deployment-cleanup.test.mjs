@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import { signingKey } from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -47,9 +49,8 @@ test(
       DEV_DATABASE_URL: url.href,
       PROD_DATABASE_URL: url.href,
       DB_ENV: "development",
-      APP_ENV: "development",
       BASE_DOMAIN: "fixture.invalid",
-      API_KEY: "fixture-api-key",
+      NODE_SIGNING_KEY: signingKey,
       API_BASE_URL: "http://127.0.0.1:1",
       WORKOS_CLIENT_ID: "fixture",
       WORKOS_API_KEY: "cleanup-workos-api-key",
@@ -58,6 +59,8 @@ test(
       GITHUB_APP_ID: "1",
       GITHUB_APP_SLUG: "fixture",
       GITHUB_APP_PRIVATE_KEY: "fixture-private-key",
+      GITHUB_PAT: randomBytes(32).toString("hex"),
+      GITHUB_USER_NAME: "fixture-owner",
       ENV_ENCRYPTION_KEY: "11".repeat(32),
     });
     // Next's build-only import guard is unnecessary in this combined Node workflow.
@@ -122,7 +125,10 @@ test(
       await import("../../worker/src/deployment/execute-deployment.ts");
     const { createDockerCommandAdapter } =
       await import("../../worker/src/deployment/docker-command-adapter.ts");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
     const persistence = {
+      withAppLifecycle,
       ...publicationPersistence,
       getDeployment,
       updateDeployment,
@@ -323,10 +329,8 @@ test(
     const dependencies = {
       ...dockerFixture.dependencies,
       ...persistence,
-      getCloneUrl: async () => {
-        throw new Error("Cleanup must not clone");
-      },
-      fetchEnvVars: async () => {
+      getCloneSource: () => Effect.die(new Error("Cleanup must not clone")),
+      registerLegacyDiagnostics: async () => {
         throw new Error("Cleanup must not load build configuration");
       },
     };
@@ -347,7 +351,7 @@ test(
     const partial = await createDeploymentExecutor(dependencies)({
       userId,
       deploymentId,
-      action: "cleanup",
+      operation: "cleanup",
     });
     assert.equal(partial.status, "pending");
     await assert.rejects(
@@ -384,7 +388,7 @@ test(
     const stillPending = await restarted({
       userId,
       deploymentId,
-      action: "cleanup",
+      operation: "cleanup",
     });
     assert.equal(stillPending.status, "pending");
     assert.equal(
@@ -425,7 +429,7 @@ test(
     const complete = (await caller.get({ appId: 7 })).deployments[0].cleanup;
     assert.equal(complete.status, "complete");
     assert.deepEqual(
-      await restarted({ userId, deploymentId, action: "cleanup" }),
+      await restarted({ userId, deploymentId, operation: "cleanup" }),
       complete,
     );
     assert.deepEqual(

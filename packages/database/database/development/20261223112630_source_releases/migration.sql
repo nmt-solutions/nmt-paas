@@ -1,0 +1,1 @@
+ALTER TABLE "ResourceStarts" ADD COLUMN "release" jsonb;

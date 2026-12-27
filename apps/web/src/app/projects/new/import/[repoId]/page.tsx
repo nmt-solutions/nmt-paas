@@ -1,4 +1,6 @@
 import ImportRepository from "@/components/repositories/import-repository";
+import { privateImports } from "@/config/deployment-mode";
+import { redirect } from "next/navigation";
 
 const ImportProject = async ({
   params,
@@ -11,6 +13,8 @@ const ImportProject = async ({
     branch: string;
   }>;
 }) => {
+  if (!privateImports) redirect("/projects/new");
+
   const p = await params;
   const query = await searchParams;
 

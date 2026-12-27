@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Docker from "dockerode";
+import * as Effect from "effect/Effect";
 import type { DeploymentCleanup } from "@repo/database/schema";
 import { createDockerCommandAdapter } from "../src/deployment/docker-command-adapter.js";
 import {
@@ -61,6 +62,7 @@ test(
     });
 
     const deployment = {
+      canExecute: true,
       cleanup: null as DeploymentCleanup | null,
       appId: deploymentId,
       repoId: 1,
@@ -100,6 +102,7 @@ test(
       },
     };
     const dependencies: DeploymentExecutionDependencies = {
+      withAppLifecycle: (_appId, work) => Effect.scoped(work),
       ...publicationPersistence(),
       ...database,
       getDocker: async () => docker,
@@ -107,8 +110,13 @@ test(
         ...database,
         getDocker: async () => docker,
       }),
-      getCloneUrl: async () => `/ticket-9-missing-fixture-${deploymentId}`,
-      fetchEnvVars: async () => [],
+      getCloneSource: () =>
+        Effect.succeed({
+          url: `/ticket-9-missing-fixture-${deploymentId}`,
+          authorization: () => Buffer.from("\n"),
+        }),
+      registerLegacyDiagnostics: async () => {},
+      hostedZones: ["invalid"],
       registry: { username: "fixture", password: "fixture-only" },
     };
 
@@ -170,6 +178,7 @@ test(
         }),
     );
     const deployment = {
+      canExecute: true,
       cleanup: null as DeploymentCleanup | null,
       appId: deploymentId,
       repoId: 1,
@@ -209,6 +218,7 @@ test(
       },
     };
     const dependencies: DeploymentExecutionDependencies = {
+      withAppLifecycle: (_appId, work) => Effect.scoped(work),
       ...publicationPersistence(),
       ...database,
       getDocker: async () => docker,
@@ -216,10 +226,10 @@ test(
         ...database,
         getDocker: async () => docker,
       }),
-      getCloneUrl: async () => {
-        throw new Error("Preparation should fail before cloning");
-      },
-      fetchEnvVars: async () => [],
+      getCloneSource: () =>
+        Effect.die(new Error("Preparation should fail before cloning")),
+      registerLegacyDiagnostics: async () => {},
+      hostedZones: ["invalid"],
       registry: { username: "fixture", password: "fixture-only" },
     };
 
@@ -303,6 +313,7 @@ test(
     });
     acquired.push(runtime);
     const deployment = {
+      canExecute: true,
       cleanup: null as DeploymentCleanup | null,
       appId,
       repoId: 1,
@@ -329,6 +340,7 @@ test(
       throw new Error("A recovered runtime must not build again");
     };
     const dependencies: DeploymentExecutionDependencies = {
+      withAppLifecycle: (_appId, work) => Effect.scoped(work),
       saveDeploymentCleanup: async (_id, cleanup) => {
         deployment.cleanup = structuredClone(cleanup);
       },
@@ -341,8 +353,9 @@ test(
       getDocker: async () => docker,
       createBuilderContainer: unavailableRepository,
       executeCommand: unavailableRepository,
-      getCloneUrl: unavailableRepository,
-      fetchEnvVars: async () => [],
+      getCloneSource: () => Effect.promise(unavailableRepository),
+      registerLegacyDiagnostics: async () => {},
+      hostedZones: ["invalid"],
       registry: { username: "fixture", password: "fixture-only" },
     };
     await createDeploymentExecutor(dependencies)({

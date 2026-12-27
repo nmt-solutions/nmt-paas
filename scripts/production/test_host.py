@@ -1,0 +1,184 @@
+import errno
+import hashlib
+import io
+import json
+import runpy
+import tarfile
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import host
+import prepare_runtime
+
+
+class ReviewInputsTest(unittest.TestCase):
+    def test_scratch_requires_all_bytes_and_a_quota_denial(self):
+        bridge = runpy.run_path(str(Path(__file__).with_name("build-link.py")))
+        check = bridge["check_scratch_limit"]
+        with patch("os.posix_fallocate") as allocate:
+            allocate.side_effect = [None, OSError(errno.EDQUOT, "quota")]
+            check(5, 2_000_000_000, 2_000_003_072, 4096)
+            self.assertEqual(allocate.call_args_list[0].args, (5, 0, 2_000_000_000))
+            self.assertEqual(allocate.call_args_list[1].args, (5, 2_000_003_072, 4096))
+            allocate.side_effect = [None, OSError(errno.ENOSPC, "volume full")]
+            with self.assertRaises(OSError):
+                check(5, 4096, 4096, 4096)
+            allocate.side_effect = [OSError(errno.EDQUOT, "insufficient")]
+            with self.assertRaises(OSError):
+                check(5, 4096, 4096, 4096)
+            allocate.side_effect = [None, None]
+            with self.assertRaises(ValueError):
+                check(5, 4096, 4096, 4096)
+
+    def test_pinned_archive_only_extracts_named_regular_files(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            archive = folder / "payload.tar"
+            with tarfile.open(archive, "w") as tar:
+                for path in ("unexpected", "bin/test"):
+                    entry = tarfile.TarInfo(path)
+                    entry.size = 2
+                    tar.addfile(entry, io.BytesIO(b"ok"))
+                link = tarfile.TarInfo("bin/link")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "../../other"
+                tar.addfile(link)
+            with self.assertRaisesRegex(ValueError, "Unverified cache"):
+                prepare_runtime.download(folder, archive.name, "", "0" * 64)
+            prepare_runtime.copy_members(archive, {"bin/test": "tool"}, folder)
+            self.assertEqual((folder / "tool").read_bytes(), b"ok")
+            self.assertFalse((folder / "unexpected").exists())
+            with self.assertRaisesRegex(ValueError, "Invalid archive member"):
+                prepare_runtime.copy_members(archive, {"bin/link": "other"}, folder)
+
+    def test_guest_configuration_refuses_missing_limits(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            config = folder / "configuration.toml"
+            config.write_text("overhead_memory = 32\n")
+            with self.assertRaisesRegex(ValueError, "Unexpected Kata"):
+                prepare_runtime.configure(folder)
+            config.write_text('enable_annotations = ["kernel_params"]\n'
+                              'overhead_memory = 32\noverhead_vcpus = 0.2\n')
+            with patch.object(prepare_runtime.subprocess, "run") as run:
+                prepare_runtime.configure(folder)
+                self.assertEqual(run.call_count, 2)
+            kata = tomllib.loads(config.read_text())
+            self.assertEqual(kata["enable_annotations"], [])
+            self.assertEqual(kata["overhead_memory"], 256)
+            self.assertEqual(kata["overhead_vcpus"], 0.25)
+            execution = tomllib.loads((folder / "execution-containerd.toml").read_text())
+            self.assertEqual(execution["imports"], [])
+            self.assertNotIn("grpc", execution)
+            self.assertNotIn("root", execution)
+
+
+class ProductionHostTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.units = self.root / "units"
+        self.units.mkdir()
+        self.runtime = self.root / "runtime"
+        self.current = self.root / "current"
+        self.events = []
+        patches = patch.multiple(host, ROOT=self.root, UNITS=self.units, CURRENT=self.current,
+                                 LINKS={"runtime": str(self.runtime)},
+                                 SERVICES={"manager": "/opt/nmt/current/node-manager production"},
+                                 run=self.command, healthy=self.healthy)
+        patches.start()
+        self.addCleanup(patches.stop)
+        self.old = self.candidate("old")
+        self.new = self.candidate("new")
+
+    def command(self, *args, **kwargs):
+        self.events.append(args)
+        return ""
+
+    def healthy(self, candidate):
+        self.events.append(("healthy", candidate.name))
+
+    def candidate(self, name):
+        folder = self.root / "releases" / name
+        folder.mkdir(parents=True)
+        for file in ["node", "worker.cjs", "runtime", host.unit_name("manager")]:
+            (folder / file).write_text(name)
+        return folder
+
+    def deploy(self, candidate):
+        with patch.object(host, "handshake"):
+            host.activate(candidate)
+
+    def test_host_runtime_requires_the_exact_reviewed_manifest_and_files(self):
+        pins = {name: hashlib.sha256(name.encode()).hexdigest()
+                for name in host.RUNTIME_FILES}
+        contents = json.dumps(pins).encode()
+        digest = hashlib.sha256(contents).hexdigest()
+        bundle = self.runtime / digest
+        bundle.mkdir(parents=True)
+        with self.assertRaisesRegex(RuntimeError, "approved runtime manifest"):
+            host.reviewed_runtime(digest)
+        manifest = bundle / "manifest.json"
+        manifest.write_bytes(contents + b" ")
+        with self.assertRaisesRegex(RuntimeError, "Unreviewed runtime"):
+            host.reviewed_runtime(digest)
+        manifest.write_bytes(contents)
+        for name in pins:
+            (bundle / name).write_bytes(name.encode())
+        self.assertEqual(host.reviewed_runtime(digest), (bundle, pins))
+        (bundle / "node").write_bytes(b"different")
+        with self.assertRaisesRegex(RuntimeError, "Invalid runtime artifact node"):
+            host.reviewed_runtime(digest)
+
+    def test_installed_release_requires_a_separate_host_pin(self):
+        request = {"mode": "release", "version": "a" * 32, "uuid": "b" * 36,
+                   "files": {}, "hostRuntime": "1" * 64, "source": "/tmp/unapproved"}
+        with patch.object(host, "CONFIG", self.root):
+            (self.root / "runtime.digest").write_text("2" * 64)
+            with self.assertRaisesRegex(RuntimeError, "Review and pin"):
+                host.validate_runner_request(request, 1000)
+            (self.root / "runtime.digest").write_text(request["hostRuntime"])
+            with self.assertRaisesRegex(RuntimeError, "Invalid upload directory"):
+                host.validate_runner_request(request, 1000)
+            with self.assertRaisesRegex(RuntimeError, "Invalid release operation"):
+                host.validate_runner_request(dict(request, mode="prepare"), 1000)
+
+    def test_rollback_restores_previous_runtime_worker_and_service(self):
+        self.deploy(self.old)
+        with patch.object(host, "handshake", side_effect=RuntimeError("promotion failed")):
+            with self.assertRaisesRegex(RuntimeError, "promotion failed"):
+                host.activate(self.new)
+        self.assertEqual(self.current.resolve(), self.old)
+        self.assertEqual(self.runtime.read_text(), "old")
+        self.assertEqual((self.root / "recovery/worker.cjs").read_text(), "old")
+        self.assertEqual((self.units / host.unit_name("manager")).read_text(), "old")
+        self.assertIn(("healthy", "old"), self.events)
+
+    def test_same_version_only_checks_health(self):
+        self.deploy(self.old)
+        self.events.clear()
+        self.deploy(self.old)
+        self.assertEqual(self.events, [("healthy", "old")])
+
+    def test_unmanaged_unit_stops_switch(self):
+        unit = self.units / host.unit_name("manager")
+        unit.write_text("unmanaged")
+        with self.assertRaisesRegex(RuntimeError, "Unmanaged"):
+            self.deploy(self.new)
+        self.assertEqual(unit.read_text(), "unmanaged")
+        self.assertFalse(self.current.exists())
+        self.assertFalse(self.runtime.exists())
+
+    def test_invalid_volume_is_refused(self):
+        for result in ["wrong ext4 rw,nodev,nosuid,prjquota", "a ext4 rw"]:
+            with patch.object(host, "run", return_value=result):
+                with self.assertRaisesRegex(RuntimeError, "Wrong capacity"):
+                    host.check_volume("a" * 36)
+
+
+if __name__ == "__main__":
+    unittest.main()

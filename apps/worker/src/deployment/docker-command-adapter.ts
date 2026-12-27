@@ -1,9 +1,41 @@
 import type Docker from "dockerode";
+import { addAbortSignal, PassThrough } from "node:stream";
+import builder from "./builder.json" with { type: "json" };
 import {
   DiagnosticOutput,
   safeDiagnosticError,
 } from "../services/diagnostics.js";
-import type { DeploymentExecutionDependencies } from "./execute-deployment.js";
+import type {
+  CloneSource,
+  DeploymentExecutionDependencies,
+  DeploymentScope,
+} from "./execute-deployment.js";
+
+// The shell reads one line without a terminal. Git's transient config ends
+// with this process, before any repository commands can run.
+const clone = [
+  "IFS= read -r authorization || exit 1",
+  "export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1",
+  "export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+  'export GIT_CONFIG_VALUE_0="Authorization: Basic $authorization"',
+  'exec git clone --no-checkout -- "$1" .',
+].join("\n");
+
+export function cloneRepository(
+  executeCommand: DeploymentExecutionDependencies["executeCommand"],
+  container: Docker.Container,
+  scope: DeploymentScope,
+  source: CloneSource,
+) {
+  return executeCommand(
+    container,
+    ["sh", "-c", clone, "clone", source.url],
+    scope,
+    undefined,
+    "Clone repository",
+    source.authorization,
+  );
+}
 
 /** Production Docker commands with only Docker and log storage as dependencies. */
 export const createDockerCommandAdapter = ({
@@ -14,29 +46,15 @@ export const createDockerCommandAdapter = ({
   "getDocker" | "createDeploymentLogs"
 >) => {
   async function createBuilderContainer(
-    deploymentId: number,
+    scope: DeploymentScope,
     onAcquired: (container: Docker.Container) => void = () => {},
   ): Promise<Docker.Container> {
+    const { deploymentId } = scope;
     try {
-      // Create container from base image
-
       const docker = await getDocker();
-
-      await new Promise((resolve, reject) => {
-        docker.pull(
-          "node:22-alpine",
-          (err: object, stream: NodeJS.ReadableStream) => {
-            if (err) return reject(err);
-
-            docker.modem.followProgress(stream, (err) =>
-              err ? reject(err) : resolve(undefined),
-            );
-          },
-        );
-      });
-
+      scope.signal?.throwIfAborted();
       const container = await docker.createContainer({
-        Image: "node:22-alpine",
+        Image: builder.image,
         Cmd: ["tail", "-f", "/dev/null"],
         Tty: true,
         WorkingDir: "/app",
@@ -49,14 +67,7 @@ export const createDockerCommandAdapter = ({
 
       onAcquired(container);
 
-      await container.start();
-
-      await executeCommand(
-        container,
-        ["sh", "-c", "apk add --no-cache git docker-cli bash"],
-        undefined,
-        "Prepare builder",
-      );
+      await container.start({ abortSignal: scope.signal });
 
       return container;
     } catch (error) {
@@ -67,44 +78,84 @@ export const createDockerCommandAdapter = ({
   async function executeCommand(
     container: Docker.Container,
     command: string[],
+    scope: DeploymentScope,
     workingDir?: string,
     stage = "Container command",
-    environment?: string[],
+    authorization?: () => Buffer,
   ) {
     try {
+      scope.signal?.throwIfAborted();
       const exec = await container.exec({
+        abortSignal: scope.signal,
         Cmd: command,
         AttachStdout: true,
         AttachStderr: true,
-        Tty: true,
+        AttachStdin: Boolean(authorization),
+        Tty: !authorization,
         WorkingDir: workingDir,
-        Env: environment,
       });
 
       const stream = await exec.start({
+        abortSignal: scope.signal,
         hijack: true,
-        Tty: true,
+        stdin: Boolean(authorization),
+        Tty: !authorization,
       });
 
-      const details = await container.inspect();
-      const containerName = details.Name;
-      const deploymentId = Number(containerName.replace("/builder-", ""));
+      if (scope.signal) addAbortSignal(scope.signal, stream);
+      let messages = stream;
+      if (authorization) {
+        // Non-TTY exec streams have Docker frame headers. Strip them before
+        // redacting output, including values split across frames.
+        const decoded = new PassThrough();
+        exec.modem.demuxStream(stream, decoded, decoded);
+        stream.once("end", () => decoded.end());
+        stream.once("error", (error) => decoded.destroy(error));
+        messages = decoded;
+        let bytes: Buffer | undefined;
+        try {
+          bytes = authorization();
+          stream.once("close", () => {
+            bytes?.fill(0);
+            if (!stream.readableEnded) {
+              decoded.destroy(new Error("Repository stream closed"));
+            }
+          });
+          stream.end(bytes, () => bytes?.fill(0));
+        } catch (error) {
+          bytes?.fill(0);
+          decoded.destroy();
+          stream.destroy();
+          throw error;
+        }
+      }
+
+      // A builder name describes provenance. The admitted operation selects
+      // the log destination, which persistence rechecks on each write.
+      const { deploymentId, userId } = scope;
+      const containerName = `/builder-${deploymentId}`;
 
       const output = new DiagnosticOutput();
       const saveOutput = async (message: string) => {
         if (!message) return;
-        console.log(message);
         await createDeploymentLogs({
           deploymentId,
           message,
           createdBy: containerName,
+          ownerId: userId,
         });
       };
-      for await (const chunk of stream) {
-        await saveOutput(output.write(Buffer.from(chunk)).replace(/\0/g, ""));
+      try {
+        for await (const chunk of messages) {
+          await saveOutput(output.write(Buffer.from(chunk)).replace(/\0/g, ""));
+        }
+        await saveOutput(output.end().replace(/\0/g, ""));
+      } finally {
+        messages.destroy();
+        stream.destroy();
       }
-      await saveOutput(output.end().replace(/\0/g, ""));
 
+      scope.signal?.throwIfAborted();
       const result = await exec.inspect();
 
       if (result.ExitCode !== 0) {
@@ -114,6 +165,7 @@ export const createDockerCommandAdapter = ({
           deploymentId,
           message,
           createdBy: containerName,
+          ownerId: userId,
         });
         throw new Error(message);
       }

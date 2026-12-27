@@ -3,7 +3,9 @@
 Decision date: **2026-11-07**. Numeric source:
 [platform-defaults.v1.json](./config/platform-defaults.v1.json), catalog
 **2026-11-07.3**. These requirements are selected design defaults; they are not
-implemented or runtime-validated yet.
+implemented or fully accepted yet. Host-baseline revision **2026-11-16.1**
+accepts the already-tested Ubuntu 26.04.1 LTS/kernel 7.0.0-43-generic boot
+prerequisite; PostgreSQL storage/profile acceptance remains separately gated.
 
 ## PostgreSQL hardware within the unified NMT plans
 
@@ -152,13 +154,17 @@ add a separate PG bill or convert these USD values into INR automatically.
 
 ## Linux workload host contract
 
-Use **Ubuntu 24.04 LTS, x86_64**, a supported patched kernel with KVM, and a unified
+Use **Ubuntu 26.04 LTS, x86_64**, with the tested point/kernel pin **26.04.1 /
+7.0.0-43-generic**, KVM, and a unified
 cgroup v2 hierarchy. On every host require usable `/dev/kvm`, Intel VT-x or
 AMD-V exposed to Linux, `vhost_vsock`, `vhost_net`, and working CPU, memory, PIDs,
 and I/O controllers. A VM host must expose nested virtualization. Merely having
 Docker, WSL, Hyper-V, or a `/dev/kvm` pathname is not proof that a Kata VM boots.
 The selected QEMU/KVM path must actually launch successfully; a different
 hypervisor backend is a separate runtime decision.
+The user accepts the provided tested LTS baseline; another Ubuntu-version test
+is not required for P01. OS/kernel/runtime updates require their own recorded
+compatibility evidence. Passing boot does not pass resource enforcement.
 [Kata 4.3.1 prerequisites](https://github.com/kata-containers/kata-containers/blob/4.3.1/docs/installation.md),
 [cgroup v2 controllers](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
 
@@ -169,6 +175,15 @@ report. Use dedicated instance filesystems, tested durable flush/fsync support,
 encrypted persistent storage, private workload networks, and restricted egress.
 Management services and their databases stay on separate trusted infrastructure.
 Kubernetes is not required by this design.
+
+Before a customer entrypoint starts, trusted node/guest setup must wait for its
+assigned IPv6 address to become usable. The 2026-11-17 P04 POC proved a bounded
+address-state barrier on the selected Kata stack: wait for `IFA_F_TENTATIVE` to
+clear, reject `IFA_F_DADFAILED`, and fail startup on a readiness deadline. The
+POC used a 10-second guest-monotonic deadline and verified that a missing address
+blocked the payload. Preserve guest DAD and tenant firewall rules; customers
+need no repository or task changes. See the
+[measured network evidence](./poc/evidence/2026-11-16-actual-host/network-ipv6-assessment.json).
 
 An **8-vCPU / 32-GiB / 100-GB SSD disposable Linux/KVM host** is the NMT reference
 acceptance target for sequential Free-profile tests through 2 CU / 8 GB RAM,
@@ -285,5 +300,5 @@ KVM. Selecting or provisioning that target is an execution step after this plan.
 This workspace is currently Windows with Node/npm available and no installed
 Linux, Docker, or PostgreSQL command environment found. No Linux boot, SQL,
 quota, crash-recovery, or restore test has been run here. No workflow was pushed,
-machine provisioned, or database deleted. Do not use `npm run reset` for these
-checks: its host-wide Docker cleanup exceeds a disposable PG test's scope.
+machine provisioned, or database deleted. Keep cleanup restricted to the
+disposable PostgreSQL resources approved for these checks.

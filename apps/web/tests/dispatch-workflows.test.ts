@@ -1,9 +1,15 @@
+import {
+  fixtureChallenge,
+  signingKey,
+  nodeProcessSettings,
+  authorize,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { createServer as tcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +40,7 @@ const apiPort = await freePort();
 const connection = {
   host: "127.0.0.1",
   port: redisPort,
-  password: "dispatch-redis-fixture",
+  password: randomUUID(),
   maxRetriesPerRequest: null,
 };
 const queue = new Queue("deployment-queue", { connection });
@@ -46,17 +52,21 @@ function launch(
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd = directory,
+  input?: string,
 ) {
   const child = spawn(command, args, {
     env,
     cwd,
     windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    stdio: [input ? "pipe" : "ignore", "pipe", "pipe", "ipc"],
   });
   children.push(child);
   child.on("error", (error) => {
     output += error.message;
   });
+  if (input) {
+    child.stdin?.end(input);
+  }
   child.stdout?.on("data", (chunk) => {
     output = (output + chunk).slice(-8000);
   });
@@ -85,14 +95,20 @@ async function until(
 }
 const nativeFetch = globalThis.fetch;
 let hostMode: "available" | "unavailable" | "lost" | "rejected" = "available";
+let holdResponse = false;
+let held: ServerResponse | undefined;
 let hostRequests = 0;
 const transactions: number[] = [];
 const host = createServer(async (request, response) => {
-  assert.equal(request.headers.authorization, "Bearer dispatch-host-fixture");
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   const { rows } = await fixtures.query<{ count: number }>(
-    // A different request can be waiting in the session-lock statement. That
-    // autocommit wait is not the HTTP caller holding an admission transaction.
-    "SELECT count(*)::integer AS count FROM pg_stat_activity WHERE application_name = $1 AND xact_start IS NOT NULL AND pid <> pg_backend_pid() AND query NOT LIKE 'SELECT pg_advisory_lock(2121,%'",
+    // A caller awaiting this HTTP response with an open transaction is idle
+    // in that transaction. Concurrent dispatchers also run autocommit queries
+    // and wait for session locks, both of which have an active xact_start.
+    `SELECT count(*)::integer AS count FROM pg_stat_activity
+     WHERE application_name = $1 AND pid <> pg_backend_pid()
+       AND state LIKE 'idle in transaction%'`,
     [
       new URL(process.env.IMPORT_TEST_DATABASE_URL!).searchParams.get(
         "application_name",
@@ -108,6 +124,10 @@ const host = createServer(async (request, response) => {
     return;
   }
   hostRequests++;
+  if (holdResponse) {
+    held = response;
+    return;
+  }
   if (hostMode === "unavailable" || hostMode === "rejected") {
     const statusCode = hostMode === "unavailable" ? 503 : 409;
     response.writeHead(statusCode, { "content-type": "application/json" });
@@ -129,7 +149,10 @@ const host = createServer(async (request, response) => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: "Bearer dispatch-host-fixture",
+        authorization: await authorize(
+          `http://127.0.0.1:${apiPort}/api/v1/deployments/queue`,
+          Buffer.concat(chunks).toString(),
+        ),
       },
       body: Buffer.concat(chunks),
     },
@@ -146,7 +169,6 @@ await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve));
 const address = host.address();
 assert.ok(address && typeof address !== "string");
 Object.assign(process.env, {
-  APP_ENV: "development",
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__dispatch_no_dotenv__",
   WORKOS_CLIENT_ID: "fixture",
@@ -162,7 +184,7 @@ Object.assign(process.env, {
   DEV_DATABASE_URL: process.env.IMPORT_TEST_DATABASE_URL,
   PROD_DATABASE_URL: "postgresql://fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "dispatch-host-fixture",
+  NODE_SIGNING_KEY: signingKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
   API_APP_PORT: String(apiPort),
   REDIS_HOST: "127.0.0.1",
@@ -171,24 +193,27 @@ Object.assign(process.env, {
   NEXT_RUNTIME: "nodejs",
 });
 const root = new URL("../../../", import.meta.url);
-const redis = launch(
-  process.env.REDIS_SERVER_BIN || "redis-server",
-  [
-    "--bind",
-    "127.0.0.1",
-    "--port",
-    String(redisPort),
-    "--requirepass",
-    connection.password,
-    "--save",
-    "",
-    "--appendonly",
-    "no",
-    "--dir",
-    ".",
-  ],
-  process.env,
-);
+
+function startRedis() {
+  // Redis accepts its configuration on stdin. Keep the disposable password
+  // out of process listings on both the initial start and the recovery run.
+  return launch(
+    process.env.REDIS_SERVER_BIN || "redis-server",
+    ["-"],
+    process.env,
+    directory,
+    [
+      "bind 127.0.0.1",
+      "port " + redisPort,
+      "requirepass " + connection.password,
+      'save ""',
+      "appendonly no",
+      "",
+    ].join("\n"),
+  );
+}
+
+const redis = startRedis();
 const redisProcesses = new Set([redis]);
 await until(
   () => queue.client.then((client) => client.info()).catch(() => false),
@@ -197,7 +222,14 @@ await until(
 launch(
   process.execPath,
   ["--import", "tsx", "apps/api/src/index.ts"],
-  process.env,
+  {
+    ...nodeProcessSettings,
+    DOTENV_CONFIG_PATH: "__dispatch_no_dotenv__",
+    API_APP_PORT: String(apiPort),
+    REDIS_HOST: "127.0.0.1",
+    REDIS_PORT: String(redisPort),
+    REDIS_PASSWORD: connection.password,
+  },
   fileURLToPath(root),
 );
 await until(
@@ -212,10 +244,11 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   assert.equal(url.hostname, "api.github.com");
   let data: unknown;
   if (url.pathname === "/apps/fixture-app")
-    data = { id: 123, slug: "fixture-app" };
+    data = { id: 123, name: "Fixture", slug: "fixture-app" };
   else if (url.pathname === "/app/installations/456")
     data = {
       id: 456,
+      app_id: 123,
       account: { id: 99, login: "fixture-owner" },
       suspended_by: null,
     };
@@ -227,16 +260,25 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   else if (url.pathname.endsWith("/commits/main"))
     data = { sha: "a".repeat(40) };
   else if (
-    url.pathname === "/repos/fixture-owner/repo" ||
+    url.pathname === "/installation/repositories" ||
     url.pathname === "/repositories/12345"
-  )
-    data = {
+  ) {
+    const repository = {
       id: 12345,
       name: "repo",
-      owner: { login: "fixture-owner" },
+      owner: { id: 99, login: "fixture-owner" },
       default_branch: "main",
     };
-  else throw new Error(`Unexpected GitHub request ${url.pathname}`);
+    const repositories = [
+      repository,
+      { ...repository, id: 12346, name: "frontend" },
+      { ...repository, id: 12347, name: "backend" },
+    ];
+    data =
+      url.pathname === "/installation/repositories"
+        ? { total_count: repositories.length, repositories }
+        : repository;
+  } else throw new Error(`Unexpected GitHub request ${url.pathname}`);
   const response = Response.json(data);
   Object.defineProperty(response, "url", { value: url.toString() });
   return response;
@@ -287,6 +329,16 @@ const input = {
     port: 3000,
   },
 };
+
+// Advance only the fixture's retry clock. Leave the real dispatcher, leases
+// and lifecycle locks in charge of whether the handoff can proceed.
+async function makeDue(...deploymentIds: number[]) {
+  await fixtures.query(
+    'UPDATE "DeploymentDispatches" SET "nextAttemptAt" = now() WHERE "deploymentId" = ANY($1)',
+    [deploymentIds],
+  );
+}
+
 async function startRecovery() {
   const child = launch(
     process.execPath,
@@ -369,6 +421,74 @@ test(
 );
 
 test(
+  "a restart between admission and handoff dispatches only the latest committed generation",
+  { timeout: 30_000 },
+  async () => {
+    const caller = await owner("commit-owner");
+    hostMode = "unavailable";
+    const first = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const submissionId = randomUUID();
+    const admission = launch(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "tests/dispatch-admission-process.ts",
+        String(first.appId),
+        submissionId,
+      ],
+      process.env,
+      fileURLToPath(new URL("../", import.meta.url)),
+    );
+    await Promise.race([
+      once(admission, "message"),
+      once(admission, "exit").then(() =>
+        assert.fail(`Admission exited: ${output}`),
+      ),
+    ]);
+    await stop(admission);
+    const saved = await caller.deployment.submission({ submissionId });
+    assert.ok(saved);
+    assert.equal(saved.generation, 2);
+    assert.equal(saved.attempts, 0);
+    assert.equal(saved.dispatchState, "pending");
+    // Make the superseded handoff due as well, even on fast machines.
+    await makeDue(first.deploymentId);
+    hostMode = "available";
+    const recovery = await startRecovery();
+    try {
+      await until(
+        async () =>
+          (await caller.deployment.submission({ submissionId }))?.outcome ===
+          "accepted",
+        "Committed generation did not recover",
+      );
+      await until(
+        async () =>
+          received.some(
+            ({ deploymentId }) => deploymentId === saved.deploymentId,
+          ),
+        "Replacement job was not received",
+      );
+      assert.deepEqual(
+        received.filter(({ userId }) => userId === "commit-owner"),
+        [{ userId: "commit-owner", deploymentId: saved.deploymentId }],
+      );
+      const earlier = await caller.deployment.submission({
+        submissionId: first.submissionId,
+      });
+      assert.equal(earlier?.outcome, "superseded");
+      assert.equal(earlier?.attempts, 1);
+    } finally {
+      await stop(recovery);
+    }
+  },
+);
+
+test(
   "a lost enqueue acknowledgement and repeated submission deliver one retained job",
   { timeout: 25_000 },
   async () => {
@@ -422,7 +542,9 @@ test(
 
 test(
   "a definitive host refusal is visible separately from uncertain dispatch and is not retried automatically",
-  { timeout: 15_000 },
+  // Allow the same fresh-process startup budget as the lost-reply case.
+  // The observation still covers a full recovery interval after readiness.
+  { timeout: 25_000 },
   async () => {
     const caller = await owner("rejected-owner");
     hostMode = "rejected";
@@ -517,24 +639,7 @@ test(
     const submissionId = randomUUID();
     const result = await caller.deployment.deploy({ ...input, submissionId });
     assert.equal(result.outcome, "uncertain");
-    const resumedRedis = launch(
-      process.env.REDIS_SERVER_BIN || "redis-server",
-      [
-        "--bind",
-        "127.0.0.1",
-        "--port",
-        String(redisPort),
-        "--requirepass",
-        connection.password,
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--dir",
-        ".",
-      ],
-      process.env,
-    );
+    const resumedRedis = startRedis();
     redisProcesses.add(resumedRedis);
     await until(
       () => queue.client.then((client) => client.info()).catch(() => false),
@@ -610,7 +715,7 @@ test(
       submissionId: randomUUID(),
     });
     assert.equal(pending.outcome, "uncertain");
-    await delay(5_100);
+    await makeDue(pending.deploymentId);
     const blocker = new Client({
       connectionString: process.env.IMPORT_TEST_DATABASE_URL,
     });
@@ -690,8 +795,8 @@ test(
     const projectOwner = await owner("project-retired-pending-owner");
     hostMode = "unavailable";
     const requests = [
-      { ...input, repoId: 12346, submissionId: randomUUID() },
-      { ...input, repoId: 12347, submissionId: randomUUID() },
+      { ...input, repoId: 12346, repo: "frontend", submissionId: randomUUID() },
+      { ...input, repoId: 12347, repo: "backend", submissionId: randomUUID() },
     ];
     const admissions = [];
     for (const request of requests) {
@@ -705,7 +810,7 @@ test(
       first.projectId,
       second.appId,
     ]);
-    await delay(5_100);
+    await makeDue(first.deploymentId, second.deploymentId);
     const projectBlocker = new Client({
       connectionString: process.env.IMPORT_TEST_DATABASE_URL,
     });
@@ -847,5 +952,167 @@ test(
         hostMode = mode;
       },
     });
+  },
+);
+
+async function waitForAppWaiters(appId: number, count: number) {
+  await until(
+    async () => {
+      const locks = await fixtures.query(
+        "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 2121 AND objid = $1 AND NOT granted",
+        [appId],
+      );
+      return locks.rows.length === count;
+    },
+    `Expected ${count} requests waiting for app ${appId}`,
+    2_000,
+  );
+}
+
+test(
+  "cancelling a redeploy waiting for the app releases its database wait without a new generation",
+  { timeout: 15_000 },
+  async () => {
+    const userId = "waiting-redeploy-owner";
+    const caller = await owner(userId);
+    hostMode = "available";
+    const first = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const { appId } = first;
+    const controller = new AbortController();
+    const submitting = appRouter.createCaller(
+      { userInfo: userInfos.get(userId)! },
+      { signal: controller.signal },
+    );
+    const submissionId = randomUUID();
+    const before = hostRequests;
+    // Hold the same turn as an in-flight runtime operation. A disconnected
+    // caller must leave the wait queue even while that operation is busy.
+    await fixtures.query("SELECT pg_advisory_lock(2121, $1)", [appId]);
+    const cancelled = assert.rejects(
+      submitting.app.redeploy({ appId, submissionId }),
+    );
+    try {
+      await waitForAppWaiters(appId, 1);
+      controller.abort();
+      await cancelled;
+      await waitForAppWaiters(appId, 0);
+    } finally {
+      controller.abort();
+      await fixtures.query("SELECT pg_advisory_unlock(2121, $1)", [appId]);
+      await cancelled;
+    }
+
+    assert.equal(await caller.deployment.submission({ submissionId }), null);
+    assert.equal(hostRequests, before);
+    const retry = await caller.app.redeploy({ appId, submissionId });
+    assert.equal(retry.generation, first.generation + 1);
+    assert.equal(retry.dispatchState, "dispatched");
+  },
+);
+
+test(
+  "cancelling project retirement while waiting for one app lets its sibling redeploy",
+  { timeout: 15_000 },
+  async () => {
+    const userId = "cancel-project-owner";
+    const caller = await owner(userId);
+    hostMode = "available";
+    const first = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const second = await caller.deployment.deploy({
+      ...input,
+      repoId: 12347,
+      repo: "backend",
+      submissionId: randomUUID(),
+    });
+    await fixtures.query(`UPDATE "Apps" SET "projectId" = $1 WHERE id = $2`, [
+      first.projectId,
+      second.appId,
+    ]);
+
+    const controller = new AbortController();
+    const retiring = appRouter.createCaller(
+      { userInfo: userInfos.get(userId)! },
+      { signal: controller.signal },
+    );
+    await fixtures.query("SELECT pg_advisory_lock(2121, $1)", [second.appId]);
+    const cancelled = assert.rejects(
+      retiring.project.deleteProject({ projectId: first.projectId }),
+    );
+    let sibling: ReturnType<typeof caller.app.redeploy> | undefined;
+    try {
+      await waitForAppWaiters(second.appId, 1);
+      sibling = caller.app.redeploy({
+        appId: first.appId,
+        submissionId: randomUUID(),
+      });
+      await waitForAppWaiters(first.appId, 1);
+      controller.abort();
+      await cancelled;
+      await waitForAppWaiters(second.appId, 0);
+      await waitForAppWaiters(first.appId, 0);
+      assert.equal((await sibling).dispatchState, "dispatched");
+      const active = await caller.app.get({ appId: second.appId });
+      assert.equal(active.resourceStatus, "active");
+    } finally {
+      controller.abort();
+      await fixtures.query("SELECT pg_advisory_unlock(2121, $1)", [
+        second.appId,
+      ]);
+      await Promise.allSettled([cancelled, sibling]);
+    }
+  },
+);
+
+test(
+  "cancelling redeploy during handoff closes the request and preserves its generation for retry",
+  { timeout: 25000 },
+  async () => {
+    const userId = "cancel-dispatch-owner";
+    const caller = await owner(userId);
+    hostMode = "available";
+    const { appId } = await caller.deployment.deploy({
+      ...input,
+      submissionId: randomUUID(),
+    });
+    const controller = new AbortController();
+    const submitting = appRouter.createCaller(
+      { userInfo: userInfos.get(userId)! },
+      { signal: controller.signal },
+    );
+    const submissionId = randomUUID();
+    holdResponse = true;
+    try {
+      const request = submitting.app.redeploy({ appId, submissionId });
+      await until(async () => held, "Expected a handoff");
+      controller.abort();
+      await assert.rejects(request);
+      await until(
+        async () => held?.destroyed,
+        "Handoff connection still open",
+        2000,
+      );
+    } finally {
+      holdResponse = false;
+      held?.destroy();
+    }
+
+    const saved = await caller.deployment.submission({ submissionId });
+    assert.equal(saved?.generation, 2);
+    assert.equal(saved.dispatchState, "pending");
+    await fixtures.query(
+      'UPDATE "DeploymentDispatches" SET "leaseUntil" = now(), "nextAttemptAt" = now() WHERE "deploymentId" = $1',
+      [saved.deploymentId],
+    );
+    const replay = await caller.app.redeploy({ appId, submissionId });
+    assert.equal(replay.deploymentId, saved.deploymentId);
+    assert.equal(replay.generation, 2);
+    assert.equal(replay.dispatchState, "dispatched");
+    assert.equal((await caller.app.get({ appId })).deployments.length, 2);
   },
 );

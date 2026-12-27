@@ -1,8 +1,10 @@
-import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
-import { createDeploymentExecutor } from "./execute-deployment.js";
+import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
+import {
+  createDeploymentExecutor,
+  type DeploymentExecutionDependencies,
+} from "./execute-deployment.js";
 import {
   getDeployment,
-  getRecordedDeploymentCleanup,
   updateDeployment,
   saveDeploymentCleanup,
 } from "@repo/database/access-layer/deployment.dal";
@@ -18,30 +20,34 @@ import {
   getDocker,
   getLocalDocker,
 } from "../services/docker.js";
-import { getCloneUrl } from "../services/github.js";
-import { fetchEnvVars } from "../services/env-vars.js";
+import { getCloneSource } from "../services/github.js";
+import { registerLegacyDiagnostics } from "../services/env-vars.js";
 import env from "../env/vars.js";
 
 // One instance per process shares app coordination for execution and recovery.
 // Importing this adapter does not register a queue consumer.
-export const executeDeployment = createDeploymentExecutor({
-  withAppLifecycleLock,
-  getDeployment,
-  getRecordedDeploymentCleanup,
-  updateDeployment,
-  saveDeploymentCleanup,
-  getPublication,
-  recordPublication,
-  updatePublication,
-  createDeploymentLogs,
-  getDocker,
-  getCleanupDocker: async () => getLocalDocker(),
-  createBuilderContainer,
-  executeCommand,
-  getCloneUrl,
-  fetchEnvVars,
-  registry: {
-    username: env.variables.GITHUB_USER_NAME,
-    password: env.variables.GITHUB_PAT,
-  },
-});
+export const createProductionExecutor = (
+  getCleanupTarget: DeploymentExecutionDependencies["getCleanupTarget"] = getDeployment,
+) =>
+  createDeploymentExecutor({
+    hostedZones: [env.variables.BASE_DOMAIN.toLowerCase().replace(/\.$/, "")],
+    withAppLifecycle,
+    getDeployment,
+    getCleanupTarget,
+    updateDeployment,
+    saveDeploymentCleanup,
+    getPublication,
+    recordPublication,
+    updatePublication,
+    createDeploymentLogs,
+    getDocker,
+    getCleanupDocker: async () => getLocalDocker(),
+    createBuilderContainer,
+    executeCommand,
+    getCloneSource,
+    registerLegacyDiagnostics,
+    registry: {
+      username: env.variables.GITHUB_USER_NAME,
+      password: env.variables.GITHUB_PAT,
+    },
+  });

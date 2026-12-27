@@ -1,3 +1,4 @@
+import { addAbortSignal, type Readable } from "node:stream";
 import type Docker from "dockerode";
 import { StringDecoder } from "node:string_decoder";
 import { registerDiagnosticSecrets } from "../services/diagnostics.js";
@@ -7,9 +8,11 @@ import { registerDiagnosticSecrets } from "../services/diagnostics.js";
 export async function publishImage(
   docker: Docker,
   image: { imageId: string; imageName: string; deploymentId: number },
-  registry: { username: string; password: string },
+  registry: { username: string; password: string; server?: "localhost:5000" },
+  signal?: AbortSignal,
 ) {
   const handle = docker.getImage(image.imageName);
+  signal?.throwIfAborted();
   const details = await handle.inspect();
   if (
     details.Id !== image.imageId ||
@@ -24,12 +27,14 @@ export async function publishImage(
   const authconfig = {
     username: registry.username.toLowerCase(),
     password: registry.password,
-    serveraddress: "ghcr.io",
+    serveraddress: registry.server ?? "ghcr.io",
   };
   registerDiagnosticSecrets(
     Buffer.from(JSON.stringify(authconfig)).toString("base64"),
   );
-  const stream = await handle.push({ authconfig });
+  signal?.throwIfAborted();
+  const stream = await handle.push({ authconfig, abortSignal: signal });
+  if (signal) addAbortSignal(signal, stream as Readable);
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let completed = false;

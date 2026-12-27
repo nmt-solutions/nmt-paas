@@ -3,22 +3,22 @@
 import { FrameworkConfigPreset } from "@/models/framework";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useDeploymentSubmission } from "@/utils/use-deployment-submission";
+import {
+  useDeploymentSubmission,
+  type DeploymentSubmissionResult,
+} from "@/utils/use-deployment-submission";
 import {
   ChevronDown,
-  File,
   FolderOpen,
   GitBranch,
   Loader2,
-  Minus,
   Pencil,
-  Plus,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import toast, { Toast } from "../toast/toast";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
@@ -38,7 +38,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "../ui/accordion";
-import { parseEnvInput } from "@/utils/parse-env-vars";
 
 const getRepoProviderName = (gitProvider: "github") => {
   switch (gitProvider) {
@@ -65,11 +64,6 @@ const ImportRepository = ({
   const [rootDir, setRootDir] = useState("./");
   const [frameworkPreset, setFrameworkPreset] =
     useState<FrameworkConfigPreset | null>(null);
-  const [envVarsFields, setEnvVarsFields] = useState<number[]>([Math.random()]);
-  const [envVars, setEnvVars] = useState<{
-    [key: number]: { key: string; value: string };
-  }>({});
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const [buildCommandEnabled, setBuildCommandEnabled] = useState(false);
   const [buildCommand, setBuildCommand] = useState("");
   const [outputDirectoryEnabled, setOutputDirectoryEnabled] = useState(false);
@@ -112,59 +106,7 @@ const ImportRepository = ({
     trpc.deployment.deploy.mutationOptions(),
   );
 
-  const importEnvVars = (content: string, evid: number) => {
-    const res = parseEnvInput(content);
-
-    if (res.type === "single") {
-      setEnvVars((prev) => ({
-        ...prev,
-        [evid]: {
-          key: res.data.key,
-          value: res.data.value,
-        },
-      }));
-
-      return;
-    }
-
-    // Remove current empty field if needed
-    setEnvVars((prev) => {
-      const updated = { ...prev };
-      delete updated[evid];
-      return updated;
-    });
-
-    setEnvVarsFields((prev) => prev.filter((id) => id !== evid));
-
-    // Add parsed env vars
-    const newEntries = res.data.map((evd) => ({
-      id: Math.random(),
-      ...evd,
-    }));
-
-    setEnvVarsFields((prev) => [...prev, ...newEntries.map((x) => x.id)]);
-
-    setEnvVars((prev) => {
-      const updated = { ...prev };
-
-      newEntries.forEach((entry) => {
-        updated[entry.id] = {
-          key: entry.key,
-          value: entry.value,
-        };
-      });
-
-      return updated;
-    });
-  };
-
-  const showSubmission = (result: {
-    outcome: "accepted" | "uncertain" | "rejected";
-    projectId: number;
-    appId: number;
-    deploymentId: number;
-    message: string;
-  }) => {
+  const showSubmission = (result: DeploymentSubmissionResult) => {
     submission.present(result);
     router.push(
       `/projects/${result.projectId}/apps/${result.appId}?deployment=${result.deploymentId}`,
@@ -179,10 +121,6 @@ const ImportRepository = ({
       showSubmission(result);
       return;
     }
-    const envVarsArray = envVarsFields
-      .map((id) => envVars[id])
-      .filter((ev) => ev?.key && ev?.value)
-      .map((ev) => ({ key: ev!.key, value: ev!.value }));
 
     if (frameworkPreset === null) {
       toast({
@@ -201,7 +139,6 @@ const ImportRepository = ({
         owner: data?.repository.owner.name ?? "",
         projectName,
         branch,
-        envVars: envVarsArray,
         frameworkConfig: {
           ...frameworkPreset,
           rootDirectory: rootDirEnabled
@@ -219,7 +156,17 @@ const ImportRepository = ({
         },
       },
       {
-        onError: submission.unconfirmed,
+        onError: (failure) => {
+          if (failure.data?.code === "TOO_MANY_REQUESTS") {
+            toast({
+              title: "Service limit reached",
+              description: failure.message,
+              variant: "warning",
+            });
+            return;
+          }
+          submission.unconfirmed();
+        },
         onSuccess: showSubmission,
       },
     );
@@ -268,14 +215,13 @@ const ImportRepository = ({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>New Project</CardTitle>
-      </CardHeader>
-      <Card className="bg-muted">
+    <Card className="mx-auto w-full max-w-3xl gap-5 p-2 sm:p-5">
+      <Card className="m-3 bg-muted shadow-none">
         <CardContent>
-          <p>Importing from {getRepoProviderName(gitProvider)}</p>
-          <div className="flex items-center gap-8">
+          <p className="mb-2 text-xs text-muted-foreground">
+            Importing from {getRepoProviderName(gitProvider)}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <Link href={data.repository.url} target="_blank">
               <div className="flex items-center gap-2">
                 <Image
@@ -306,7 +252,7 @@ const ImportRepository = ({
       </Card>
       <CardContent>
         <Label htmlFor="project-name" className="my-1 text-muted-foreground">
-          Project Name
+          Project name
         </Label>
         <Input
           id="project-name"
@@ -317,27 +263,38 @@ const ImportRepository = ({
       </CardContent>
       <Separator />
       <CardContent>
-        <Label htmlFor="project-name" className="my-1 text-muted-foreground">
-          Application Preset
+        <Label
+          id="framework-label"
+          htmlFor="framework-preset"
+          className="my-1 text-muted-foreground"
+        >
+          Framework
         </Label>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="w-full flex justify-between">
+            <Button
+              id="framework-preset"
+              aria-labelledby="framework-label framework-choice"
+              variant="outline"
+              className="w-full flex justify-between"
+            >
               <span className="flex items-center gap-2">
-                <Image
-                  height={16}
-                  width={16}
-                  src={frameworkPreset?.iconUrl ?? ""}
-                  alt={frameworkPreset?.framework ?? "unknown"}
-                />
-                <p className="mt-0.5">
+                {frameworkPreset?.iconUrl && (
+                  <Image
+                    height={16}
+                    width={16}
+                    src={frameworkPreset.iconUrl}
+                    alt=""
+                  />
+                )}
+                <span id="framework-choice">
                   {frameworkPreset
                     ? frameworkPreset.framework === "unknown"
                       ? "Other"
                       : frameworkPreset.framework.at(0)?.toUpperCase() +
                         frameworkPreset.framework.slice(1)
                     : "Select a preset"}
-                </p>
+                </span>
               </span>
               <ChevronDown className="size-4" />
             </Button>
@@ -371,9 +328,9 @@ const ImportRepository = ({
       <Separator />
       <CardContent>
         <Label htmlFor="root-directory" className="my-1 text-muted-foreground">
-          Root Directory
+          Root directory
         </Label>
-        <div className="flex">
+        <div className="flex gap-2">
           <Input
             id="root-directory"
             disabled={!rootDirEnabled}
@@ -383,6 +340,9 @@ const ImportRepository = ({
           />
           <Button
             variant="outline"
+            aria-label={
+              rootDirEnabled ? "Reset root directory" : "Edit root directory"
+            }
             onClick={() => {
               if (rootDirEnabled) {
                 setRootDir("./");
@@ -405,15 +365,15 @@ const ImportRepository = ({
             value="build"
             className="border-b px-4 last:border-b-0"
           >
-            <AccordionTrigger>Build & Output Settings</AccordionTrigger>
+            <AccordionTrigger>Build settings</AccordionTrigger>
             <AccordionContent className="min-h-max max-h-max">
               <Label
                 htmlFor="build-command"
                 className="my-1 text-muted-foreground"
               >
-                Build Command
+                Build command
               </Label>
-              <div className="flex">
+              <div className="flex gap-2">
                 <Input
                   id="build-command"
                   disabled={!buildCommandEnabled}
@@ -423,6 +383,11 @@ const ImportRepository = ({
                 />
                 <Button
                   variant="outline"
+                  aria-label={
+                    buildCommandEnabled
+                      ? "Reset build command"
+                      : "Edit build command"
+                  }
                   onClick={() => {
                     if (buildCommandEnabled) {
                       setBuildCommand("");
@@ -440,9 +405,9 @@ const ImportRepository = ({
                 htmlFor="output-directory"
                 className="my-1 mt-4 text-muted-foreground"
               >
-                Output Directory
+                Output directory
               </Label>
-              <div className="flex">
+              <div className="flex gap-2">
                 <Input
                   id="output-directory"
                   disabled={!outputDirectoryEnabled}
@@ -453,6 +418,11 @@ const ImportRepository = ({
                 />
                 <Button
                   variant="outline"
+                  aria-label={
+                    outputDirectoryEnabled
+                      ? "Reset output directory"
+                      : "Edit output directory"
+                  }
                   onClick={() => {
                     if (outputDirectoryEnabled) {
                       setOutputDirectory("");
@@ -470,9 +440,9 @@ const ImportRepository = ({
                 htmlFor="install-command"
                 className="my-1 text-muted-foreground"
               >
-                Install Command
+                Install command
               </Label>
-              <div className="flex">
+              <div className="flex gap-2">
                 <Input
                   id="install-command"
                   disabled={!installCommandEnabled}
@@ -482,6 +452,11 @@ const ImportRepository = ({
                 />
                 <Button
                   variant="outline"
+                  aria-label={
+                    installCommandEnabled
+                      ? "Reset install command"
+                      : "Edit install command"
+                  }
                   onClick={() => {
                     if (installCommandEnabled) {
                       setInstallCommand("");
@@ -496,114 +471,10 @@ const ImportRepository = ({
               </div>
             </AccordionContent>
           </AccordionItem>
-          <AccordionItem value="env" className="border-b px-4 last:border-b-0">
-            <AccordionTrigger>Environment Variables</AccordionTrigger>
-            <AccordionContent className="min-h-max max-h-max">
-              {envVarsFields.map((ev) => (
-                <div key={ev}>
-                  <div className="flex items-center">
-                    <Input
-                      id={`key-${ev}`}
-                      className="my-2"
-                      placeholder="Key"
-                      value={envVars[ev]?.key ?? ""}
-                      onChange={(e) => {
-                        if (e.target.value.includes("=")) {
-                          return;
-                        }
-
-                        setEnvVars((prev) => ({
-                          ...prev,
-                          [ev]: {
-                            key: e.target.value,
-                            value: prev[ev]?.value ?? "",
-                          },
-                        }));
-                      }}
-                      onPaste={(e) => {
-                        const pastedText = e.clipboardData.getData("text");
-
-                        // Plain key/value paste
-                        // Example:
-                        // DEV_DATABASE_URL
-                        // some-secret-value
-                        if (!pastedText.trim().includes("=")) {
-                          return;
-                        }
-
-                        importEnvVars(pastedText, ev);
-                      }}
-                    />
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        setEnvVarsFields((prev) =>
-                          prev.filter((evf) => ev !== evf),
-                        )
-                      }
-                    >
-                      <Minus />
-                    </Button>
-                  </div>
-                  <Input
-                    id={`value-${ev}`}
-                    placeholder="Value"
-                    value={envVars[ev]?.value ?? ""}
-                    onChange={(e) =>
-                      setEnvVars((prev) => ({
-                        ...prev,
-                        [ev]: {
-                          key: prev[ev]?.key ?? "",
-                          value: e.target.value,
-                        },
-                      }))
-                    }
-                  />
-                  <Separator className="my-4" />
-                </div>
-              ))}
-              <div className="flex justify-end gap-4 ">
-                <Input
-                  ref={inputRef}
-                  hidden
-                  type="file"
-                  accept=".env,text/plain"
-                  multiple={false}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-
-                    if (!file) return;
-
-                    const fileContent = await file.text();
-
-                    const evid = Math.random();
-                    setEnvVarsFields((prev) => [...prev]);
-
-                    importEnvVars(fileContent, evid);
-                  }}
-                />
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    inputRef.current?.click();
-                  }}
-                >
-                  <File />
-                  Import .env File
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setEnvVarsFields((prev) => [...prev, Math.random()])
-                  }
-                >
-                  <Plus />
-                  Add Env Variable
-                </Button>
-              </div>
-            </AccordionContent>
-          </AccordionItem>
         </Accordion>
+        <p className="mt-4 text-sm text-muted-foreground">
+          Imports do not inherit project secrets.
+        </p>
 
         <div className="my-4">
           <Button

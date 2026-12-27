@@ -3,12 +3,10 @@ import z from "zod";
 import "dotenv/config";
 
 const EnvVarsSchema = z.object({
-  APP_ENV: z.enum(["development", "production"]).default("development"),
   BASE_DOMAIN: z
     .string()
     .nonempty({ error: "BASE_DOMAIN is required." })
     .nonoptional({ error: "BASE_DOMAIN is required." }),
-  DB_ENV: z.enum(["development", "production"]).default("development"),
   DEV_DATABASE_URL: z
     .string()
     .nonempty({ error: "DEV_DATABASE_URL is required." })

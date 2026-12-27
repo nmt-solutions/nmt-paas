@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "passed": ["P10"],
+  "bucket": "nmt-paas-production-artifacts"
+}

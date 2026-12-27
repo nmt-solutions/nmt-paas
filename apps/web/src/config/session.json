@@ -1,0 +1,6 @@
+{
+  "loginSeconds": 600,
+  "sessionSeconds": 3600,
+  "verificationSeconds": 300,
+  "workosConnection": {}
+}

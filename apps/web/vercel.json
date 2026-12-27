@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "node scripts/stage-example.mjs && cd ../.. && npm run build --workspace @nmt/jobs --workspace @repo/database --workspace @repo/api-sdk --workspace @repo/redis --workspace @repo/queues && npm run build --workspace web",
+  "git": {
+    "deploymentEnabled": {
+      "main": false
+    }
+  }
+}

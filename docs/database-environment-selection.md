@@ -8,10 +8,10 @@ Drizzle Kit configuration now share one selected connection:
 | `development` (default when omitted) | `DEV_DATABASE_URL`               | `packages/database/database/development` |
 | `production`                         | `PROD_DATABASE_URL`              | `packages/database/database/production`  |
 
-`APP_ENV` and `NODE_ENV` do not select the database. Set `DB_ENV` explicitly for
-production, and use the same configuration for migrations, web, and worker.
-Restart those processes after changing configuration; selection happens once at
-module initialization.
+Set `DB_ENV` explicitly for production. Use the same configuration for
+migrations, web and worker. The retired `APP_ENV` setting is ignored.
+Restart those processes after changing configuration. Selection happens once
+at module initialization.
 
 Both database URLs and `BASE_DOMAIN` remain required. URLs must use `postgres://`
 or `postgresql://` and include a host; query options such as `sslmode=require`
@@ -22,7 +22,16 @@ configuration is returned. Pool creation is lazy with respect to network access:
 successful startup validation does not prove the server is reachable, credentials
 work, or migrations have been applied. The first query opens a connection.
 
-## Applying migrations
+## Production releases
+
+The [approved production workflow](production-release.md) has a dedicated
+migration step before application deployment. It uses a separate migration
+credential, verifies the target cluster, database and ledger, and applies
+the reviewed SQL in one transaction. It does not run Drizzle Kit against the
+production folder in the table above. Do not run a second migration command
+after the workflow.
+
+## Applying development migrations
 
 Supply credentials through the process environment or an untracked `.env` in the
 working directory. Drizzle commands run from `packages/database` when invoked
@@ -36,10 +45,8 @@ npm run db-mig --workspace=@repo/database
 
 Generation, migration, and Studio all load the same `drizzle.config.ts`. Root
 Turbo commands forward the same required database configuration variables.
-Existing migration directories and records are preserved. The repository
-currently ships the initial development migration; review the selected directory
-and prepare the production migration history before applying production
-migrations.
+The production manifest pins reviewed files from the shared SQL history.
+Append migrations without modifying previously applied files.
 
 Before restarting an existing installation with `DB_ENV=production`, verify its
 `PROD_DATABASE_URL` and migration history. Earlier runtime versions always used
@@ -62,7 +69,7 @@ it, the test rejects remote hosts and connection-string query overrides, creates
 two uniquely named fixture databases, applies the development schema to each,
 and seeds distinguishable projects. Authenticated tRPC project listing and
 deletion must read and write only the database selected by `DB_ENV`, even when
-`APP_ENV` selects the opposite environment. It then drops only those fixture
-databases. No deployed production database, WorkOS request, Docker, or Redis is
-used. Startup/configuration checks run in separate processes with dotenv pointed
-at an absent fixture file, preventing developer `.env` values from participating.
+a legacy `APP_ENV` value names the opposite environment. The test drops only
+those fixture databases. It runs locally without WorkOS, Docker or Redis.
+Startup checks run in separate processes with dotenv pointed at an absent
+fixture file so that local `.env` values cannot affect the result.

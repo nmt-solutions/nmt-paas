@@ -1,0 +1,234 @@
+import "server-only";
+import { productionSites } from "../config/production-sites";
+import activation from "../config/activation.json";
+import artifacts from "../config/artifacts.json";
+import { plansOnly } from "../config/billing-policy";
+import domains from "../config/domains.json";
+import evidence from "../config/hardware-evidence.json";
+import backups from "../config/postgres-backups.json";
+import postgres from "../config/postgresql.json";
+import privateHost from "../config/private-host.json";
+import settings from "../config/releases.json";
+import {
+  hardwareChoices,
+  platformHardware,
+  reviewedProfiles,
+} from "./hardware-profiles";
+import { planNames, planTerms } from "./plan-terms";
+import { approvedPostgres, postgresBackupsEnabled } from "./postgres-admission";
+import { missingReleaseChecks, releasesEnabled } from "./release-policy";
+import { digest, emailScope, receiptScope, signingSecret } from "./resend";
+
+export function separateDatabases(primary: string, custody: string) {
+  function database(value: string) {
+    if (!URL.canParse(value)) return;
+    const url = new URL(value);
+    if (
+      !["postgres:", "postgresql:"].includes(url.protocol) ||
+      !url.hostname ||
+      !/^\/[a-zA-Z0-9_.-]+$/.test(url.pathname) ||
+      ["host", "port", "database", "dbname", "options"].some((key) =>
+        url.searchParams.has(key),
+      ) ||
+      /nmt_web_preview/i.test(url.pathname)
+    )
+      return;
+    // Multiple database names and pooled aliases can share one primary.
+    const host = url.hostname
+      .toLowerCase()
+      .replace(/\.$/, "")
+      .replace(/-pooler(?=\.(?:[^.]+\.)*neon\.tech$)/, "");
+    return host + ":" + (url.port || "5432");
+  }
+  const control = database(primary);
+  const authority = database(custody);
+  return !!control && !!authority && control !== authority;
+}
+
+// Read the same catalog and measured profiles used for placement. Invalid,
+// boot-only and synthetic unmeasured reports cannot create public capacity.
+function hardwareGaps() {
+  const profiles = reviewedProfiles(evidence).filter(
+    (profile) => profile.measurements,
+  );
+  const measured = { ...evidence, profiles };
+  const gaps: string[] = [];
+  for (const name of planNames) {
+    const terms = planTerms(name);
+    const missing: string[] = [];
+    if (!platformHardware(terms, "frontend", "build", measured))
+      missing.push("build");
+    for (const kind of ["frontend", "backend", "database", "job"] as const) {
+      if (!hardwareChoices(terms, kind, measured).length) missing.push(kind);
+    }
+    if (!hardwareChoices(terms, "job", measured, true).length)
+      missing.push("hooks");
+    if (!platformHardware(terms, "database", "maintenance", measured))
+      missing.push("maintenance");
+    if (missing.length)
+      gaps.push(name + " needs measured hardware for " + missing.join(", "));
+  }
+  return gaps;
+}
+
+export function productionSettingsBlockers() {
+  const blockers: string[] = [];
+  if (activation.workos !== true) blockers.push("Hosted sign-in is closed.");
+  if (activation.publicWorkloads !== true)
+    blockers.push("Customer workloads are closed.");
+  if (
+    activation.privateImports !== false ||
+    privateHost.mode !== "disabled" ||
+    privateHost.origin ||
+    privateHost.hostKey ||
+    privateHost.operatorKey ||
+    privateHost.operatorEmailHash
+  ) {
+    blockers.push(
+      "Remove private imports and preview pairing from the release.",
+    );
+  }
+  if (
+    !domains.verification ||
+    !domains.routing ||
+    !domains.publicIngress.length
+  ) {
+    blockers.push("Verify customer DNS, HTTPS and routing.");
+  }
+  if (!releasesEnabled || !settings.taskExecution) {
+    blockers.push("Review source, publication and job execution settings.");
+  }
+  if (missingReleaseChecks.length)
+    blockers.push("Missing release checks " + missingReleaseChecks.join(", "));
+  blockers.push(...hardwareGaps());
+  if (
+    !approvedPostgres(postgres) ||
+    !postgresBackupsEnabled ||
+    !backups.bucket
+  ) {
+    blockers.push("Verify PostgreSQL and its backup and recovery storage.");
+  }
+  if (
+    !artifacts.enabled ||
+    !artifacts.bucket ||
+    !(artifacts.passed as string[]).includes("P10") ||
+    backups.bucket === artifacts.bucket
+  )
+    blockers.push("Verify separate artifact storage.");
+  if (!receiptScope()) {
+    blockers.push("Verify notification delivery.");
+  } else if (!emailScope()) {
+    blockers.push(
+      "Complete notification worker setup and enable outgoing mail.",
+    );
+  }
+  if (!plansOnly) {
+    blockers.push("Keep checkout and payment collection off for this release.");
+  }
+  return blockers;
+}
+
+export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
+  const blockers = productionSettingsBlockers();
+  // Both the console and the task worker store artifacts. Neither should
+  // have the independent database archive or recovery credentials.
+  if (
+    !/^https:\/\/[a-f0-9]{32}(\.(eu|fedramp))?\.r2\.cloudflarestorage\.com$/.test(
+      env.ARTIFACT_ENDPOINT ?? "",
+    ) ||
+    !env.ARTIFACT_ACCESS_KEY ||
+    !env.ARTIFACT_SECRET
+  ) {
+    blockers.push("Configure the private artifact connection.");
+  }
+  if (
+    env.POSTGRES_BACKUP_ACCESS_KEY ||
+    env.POSTGRES_BACKUP_SECRET ||
+    env.POSTGRES_RECOVERY_KEYS
+  ) {
+    blockers.push("Keep database backup credentials on the backup broker.");
+  }
+  if (
+    !productionSites(
+      env.NEXT_PUBLIC_WORKOS_REDIRECT_URI ?? "",
+      env.BASE_DOMAIN ?? "",
+    )
+  ) {
+    blockers.push(
+      "Use the registered deploy.nmtsolutions.in callback and numbered app zone.",
+    );
+  }
+  if (
+    env.DB_ENV !== "production" ||
+    !separateDatabases(
+      env.PROD_DATABASE_URL ?? "",
+      env.SECRET_AUTHORITY_DATABASE_URL ?? "",
+    )
+  ) {
+    blockers.push(
+      "Select the production control database and separate secret authority.",
+    );
+  }
+  if (
+    !separateDatabases(
+      env.PROD_DATABASE_URL ?? "",
+      env.CONTROL_AUTHORITY_DATABASE_URL ?? "",
+    ) ||
+    !separateDatabases(
+      env.SECRET_AUTHORITY_DATABASE_URL ?? "",
+      env.CONTROL_AUTHORITY_DATABASE_URL ?? "",
+    )
+  ) {
+    blockers.push("Configure the independent control authority cluster.");
+  }
+  return blockers;
+}
+
+// Only the worker sends mail. It looks up the owner's verified address in WorkOS.
+export function productionWorkerBlockers(env: NodeJS.ProcessEnv) {
+  const blockers = productionRuntimeBlockers(env);
+  const scope = emailScope();
+  if (
+    scope &&
+    (!env.RESEND_API_KEY ||
+      digest(env.RESEND_API_KEY) !== scope.keyFingerprint ||
+      !signingSecret(env) ||
+      !env.WORKOS_API_KEY ||
+      !env.WORKOS_CLIENT_ID)
+  ) {
+    blockers.push("Configure the notification worker and verified sender.");
+  }
+
+  return blockers;
+}
+
+// Only the web process exchanges OAuth codes and authenticates push deliveries.
+export function productionBlockers(env: NodeJS.ProcessEnv) {
+  const blockers = productionRuntimeBlockers(env);
+
+  if (receiptScope() && !signingSecret(env)) {
+    blockers.push("Configure the notification signing secret.");
+  }
+  if (env.RESEND_API_KEY) {
+    blockers.push("Keep the sending key on the notification worker.");
+  }
+
+  if (
+    !env.WORKOS_API_KEY ||
+    !env.WORKOS_CLIENT_ID ||
+    (env.WORKOS_COOKIE_PASSWORD?.length ?? 0) < 32
+  ) {
+    blockers.push("Configure WorkOS sign-in and the session password.");
+  }
+
+  if (
+    !env.GITHUB_APP_CLIENT_ID ||
+    !env.GITHUB_APP_CLIENT_SECRET ||
+    !env.GITHUB_APP_WEBHOOK_SECRET
+  ) {
+    blockers.push(
+      "Complete GitHub App authorization and signed push delivery.",
+    );
+  }
+  return blockers;
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "UserAccounts" ADD COLUMN "managementWindow" jsonb DEFAULT '[]' NOT NULL;

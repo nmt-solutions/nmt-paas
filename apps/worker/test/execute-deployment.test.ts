@@ -1,7 +1,10 @@
+import { failure, step } from "../src/deployment/operations.js";
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { createDeploymentExecutor } from "../src/deployment/execute-deployment.js";
+import { registerDiagnosticSecrets } from "../src/services/diagnostics.js";
 import {
   deploymentFixture,
   deploymentId,
@@ -55,6 +58,36 @@ test("a fresh executor preserves a recorded start when acquisition fails before 
     JSON.stringify(await fixture.database.getLogs(deploymentId)),
     /fixture-pat/,
   );
+});
+
+test("an imported runtime cannot create a route from ambiguous or unsafe stored names", async (t) => {
+  const fixture = await deploymentFixture();
+  t.after(fixture.close);
+  const deployment = await fixture.database.getDeployment(deploymentId);
+  assert.ok(deployment);
+  const execute = createDeploymentExecutor(fixture.dependencies);
+  for (const domain of [
+    "store.invalid`) || Host(`console.invalid",
+    "127.0.0.1",
+    "store.invalid:80",
+    "*.invalid",
+    "shop.customer.test",
+  ]) {
+    deployment.app.appDomains = [{ domain, env: "production" }];
+    await assert.rejects(
+      execute({ userId, deploymentId }),
+      /Invalid application domain/,
+    );
+  }
+  deployment.app.appDomains = ["a.invalid", "b.invalid"].map((domain) => ({
+    domain,
+    env: "production",
+  }));
+  await assert.rejects(
+    execute({ userId, deploymentId }),
+    /Invalid application domain/,
+  );
+  assert.equal(fixture.images.size, 0);
 });
 
 test("a production deployment starts its image and replaces only its previous runtime", async (t) => {
@@ -273,15 +306,16 @@ test("an unavailable recorded commit fails checkout and preserves the previous r
   );
 });
 
-test("failed builder preparation releases the acquired builder and records the failed attempt", async (t) => {
+test("failed commit checkout releases the acquired builder and records the failed attempt", async (t) => {
   const fixture = await deploymentFixture({
-    failCommand: "apk add --no-cache git docker-cli bash",
+    failCommand:
+      "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
   });
   t.after(fixture.close);
 
   await assert.rejects(
     createDeploymentExecutor(fixture.dependencies)({ userId, deploymentId }),
-    /Prepare builder failed \(exit code 1\)/,
+    /Checkout commit failed \(exit code 1\)/,
   );
 
   assert.equal(
@@ -290,7 +324,7 @@ test("failed builder preparation releases the acquired builder and records the f
   );
   assert.match(
     (await fixture.database.getLogs(deploymentId)).at(-1)!.message,
-    /Prepare builder failed \(exit code 1\)/,
+    /Checkout commit failed \(exit code 1\)/,
   );
   assert.deepEqual(
     (await fixture.docker.listContainers({ all: true }))
@@ -440,9 +474,9 @@ test("an already absent builder counts as cleaned up without adding a cleanup fa
 
 for (const scenario of [
   {
-    name: "base image pull",
-    options: { failPull: true },
-    diagnostic: /Prepare builder: .*fixture pull rejected/,
+    name: "missing release builder",
+    options: { missingBuilder: true },
+    diagnostic: /Prepare builder: .*missing builder image/,
   },
   {
     name: "builder creation",
@@ -531,15 +565,16 @@ test("builder acquisition conflict preserves the container this attempt did not 
   );
 });
 
-test("failed builder cleanup is visible alongside the preparation failure", async (t) => {
+test("failed builder cleanup is visible alongside the checkout failure", async (t) => {
   const fixture = await deploymentFixture({
-    failCommand: "apk add --no-cache git docker-cli bash",
+    failCommand:
+      "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
     failRemove: { "builder-42": "builder removal denied fixture-pat" },
   });
   t.after(fixture.close);
   await assert.rejects(
     createDeploymentExecutor(fixture.dependencies)({ userId, deploymentId }),
-    /Prepare builder failed \(exit code 1\)/,
+    /Checkout commit failed \(exit code 1\)/,
   );
   const logs = (await fixture.database.getLogs(deploymentId))
     .map((log) => log.message)
@@ -548,7 +583,7 @@ test("failed builder cleanup is visible alongside the preparation failure", asyn
     logs,
     /Cleanup failed for builder builder-42: .*builder removal denied \[REDACTED\]/,
   );
-  assert.match(logs, /Prepare builder failed \(exit code 1\)/);
+  assert.match(logs, /Checkout commit failed \(exit code 1\)/);
   assert.doesNotMatch(logs, /fixture-pat/);
   assert.equal(
     (await fixture.docker.getContainer("builder-42").inspect()).State.Running,
@@ -630,9 +665,8 @@ test("a runtime survives unavailable post-start persistence and a fresh executor
   // Simulate worker restart and restored persistence, with repository access gone.
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneUrl: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
   })({ userId, deploymentId });
 
   assert.equal((await storage.getDeployment(deploymentId))?.status, "success");
@@ -641,6 +675,41 @@ test("a runtime survives unavailable post-start persistence and a fresh executor
       .map((container) => container.Id)
       .sort(),
     ["deployment-42", "unrelated"],
+  );
+});
+
+test("recovery after a recorded start cannot restart a stopped or missing replacement", async (t) => {
+  const failRemove = { previous: "temporarily unavailable" };
+  const fixture = await deploymentFixture({ failRemove });
+  t.after(fixture.close);
+  const request = { userId, deploymentId };
+  await assert.rejects(
+    createDeploymentExecutor(fixture.dependencies)(request),
+    /Artifact cleanup incomplete/,
+  );
+  Reflect.deleteProperty(failRemove, "previous");
+  const runtime = fixture.docker.getContainer("deployment-42");
+  await runtime.stop();
+  await assert.rejects(
+    createDeploymentExecutor(fixture.dependencies)(request),
+    /recovery pending/,
+  );
+  assert.equal((await runtime.inspect()).State.Running, false);
+
+  await runtime.remove();
+  await assert.rejects(
+    createDeploymentExecutor(fixture.dependencies)(request),
+    /recovery pending/,
+  );
+  assert.deepEqual(
+    (await fixture.docker.listContainers({ all: true }))
+      .map(({ Id }) => Id)
+      .sort(),
+    ["previous", "unrelated"],
+  );
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "success",
   );
 });
 
@@ -739,10 +808,12 @@ test(
     await fixture.database.createDeployment(45);
     const dependencies = {
       ...fixture.dependencies,
-      getCloneUrl: async (owner: string, repoId: number) => {
+      getCloneSource: (owner: string, repoId: number) => {
         if (owner === "failing-owner")
-          throw new Error("fixture repository unavailable");
-        return fixture.dependencies.getCloneUrl(owner, repoId);
+          return Effect.fail(
+            failure(new Error("fixture repository unavailable")),
+          );
+        return fixture.dependencies.getCloneSource(owner, repoId);
       },
     };
     const execute = createDeploymentExecutor(dependencies);
@@ -790,9 +861,8 @@ test("repeated successful delivery adopts the running runtime and a created owne
   });
   const execute = createDeploymentExecutor({
     ...fixture.dependencies,
-    getCloneUrl: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
   });
   await Promise.all([
     execute({ userId, deploymentId }),
@@ -848,23 +918,19 @@ test("a delivery resumes its committed image when the worker stopped before runt
 
   await createDeploymentExecutor({
     ...fixture.dependencies,
-    fetchEnvVars: async () => [
-      { key: "APP_SECRET", value: "merge-16-image-secret=$HOME\nsecond=line" },
-      { key: "EMPTY_VALUE", value: "" },
-    ],
-    getCloneUrl: async () => {
-      throw new Error("Repository temporarily unavailable");
+    registerLegacyDiagnostics: async () => {
+      registerDiagnosticSecrets("merge-16-image-secret=$HOME\nsecond=line");
     },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
   })({ userId, deploymentId });
   assert.equal(
     (await fixture.docker.getContainer("deployment-42").inspect()).State
       .Running,
     true,
   );
-  assert.deepEqual(
-    (await fixture.docker.getContainer("deployment-42").inspect()).Config.Env,
-    ["APP_SECRET=merge-16-image-secret=$HOME\nsecond=line", "EMPTY_VALUE="],
-  );
+  const runtime = await fixture.docker.getContainer("deployment-42").inspect();
+  assert.equal(runtime.Config.Env?.length ?? 0, 0);
   assert.equal(
     (await fixture.database.getDeployment(deploymentId))?.status,
     "success",
@@ -872,6 +938,7 @@ test("a delivery resumes its committed image when the worker stopped before runt
 });
 
 test("a fresh executor registers structured secrets before reading an adopted runtime without rebuilding", async (t) => {
+  const workerOutput = t.mock.method(process.stdout, "write");
   const fixture = await deploymentFixture({
     source: {
       rootDirectory: "/app",
@@ -885,9 +952,9 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   t.after(fixture.close);
   const dependencies = {
     ...fixture.dependencies,
-    fetchEnvVars: async () => [
-      { key: "APP_SECRET", value: "merge-16-adoption-secret" },
-    ],
+    registerLegacyDiagnostics: async () => {
+      registerDiagnosticSecrets("merge-16-adoption-secret");
+    },
   };
   const waitForOutput = async (offset: number) => {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -906,9 +973,8 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   const image = fixture.images.get("ghcr.io/fixture/42:42");
   await createDeploymentExecutor({
     ...dependencies,
-    getCloneUrl: async () => {
-      throw new Error("Repository temporarily unavailable");
-    },
+    getCloneSource: () =>
+      Effect.fail(failure(new Error("Repository temporarily unavailable"))),
     createBuilderContainer: async () => {
       throw new Error("Adoption must not rebuild");
     },
@@ -916,6 +982,10 @@ test("a fresh executor registers structured secrets before reading an adopted ru
   const logs = await waitForOutput(offset);
   assert.match(logs, /recovered output \[REDACTED\]/);
   assert.doesNotMatch(logs, /merge-16-adoption-secret/);
+  const diagnostics = workerOutput.mock.calls
+    .map((call) => String(call.arguments[0]))
+    .join("");
+  assert.doesNotMatch(diagnostics, /recovered output|fixture output/);
   assert.equal(fixture.images.get("ghcr.io/fixture/42:42"), image);
   assert.deepEqual(image?.environment, []);
   assert.ok(
@@ -1032,3 +1102,133 @@ test("a credential-removal failure prevents image commit and preserves the previ
     true,
   );
 });
+
+for (const headers of ["pending", "sent"]) {
+  test(
+    `closing an executor joins runtime logs with headers ${headers} without stopping the runtime`,
+    { timeout: 5000 },
+    async (t) => {
+      let onOpen!: () => void;
+      let onClose!: () => void;
+      const opened = new Promise<void>((resolve) => {
+        onOpen = resolve;
+      });
+      const closed = new Promise<void>((resolve) => {
+        onClose = resolve;
+      });
+      let expired = false;
+      const fixture = await deploymentFixture({
+        followLogs(response) {
+          if (headers === "sent") response.flushHeaders();
+          const fallback = setTimeout(() => {
+            expired = true;
+            response.end();
+          }, 1500);
+          response.once("close", () => {
+            clearTimeout(fallback);
+            onClose();
+          });
+          onOpen();
+        },
+      });
+      t.after(fixture.close);
+      const execute = createDeploymentExecutor(fixture.dependencies);
+      await execute({ userId, deploymentId });
+      await opened;
+      await execute.close();
+      await closed;
+      assert.equal(expired, false, "shutdown waited for the peer to close");
+      const runtime = await fixture.docker
+        .getContainer("deployment-42")
+        .inspect();
+      assert.ok(runtime.State.Running);
+      assert.equal(
+        (await fixture.database.getDeployment(deploymentId))?.status,
+        "success",
+      );
+    },
+  );
+}
+
+test("a lost start reply preserves the replacement and its image for adoption after restart", async (t) => {
+  const fixture = await deploymentFixture({ loseStartReply: "deployment-42" });
+  t.after(fixture.close);
+  const first = createDeploymentExecutor(fixture.dependencies);
+  await assert.rejects(first({ userId, deploymentId }), /start unconfirmed/i);
+  await first.close();
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "starting",
+  );
+  const replacement = await fixture.docker
+    .getContainer("deployment-42")
+    .inspect();
+  assert.ok(replacement.State.Running);
+  assert.ok(
+    (await fixture.docker.getContainer("previous").inspect()).State.Running,
+  );
+  const retry = createDeploymentExecutor(fixture.dependencies);
+  t.after(retry.close);
+  await retry({ userId, deploymentId });
+  assert.equal(
+    (await fixture.database.getDeployment(deploymentId))?.status,
+    "success",
+  );
+  assert.equal(
+    (await fixture.docker.getContainer(replacement.Id).inspect()).Image,
+    replacement.Image,
+  );
+});
+
+test(
+  "closing during repository authorization joins builder compensation before restart",
+  { timeout: 5000 },
+  async (t) => {
+    const fixture = await deploymentFixture();
+    t.after(fixture.close);
+    let requested!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    const execute = createDeploymentExecutor({
+      ...fixture.dependencies,
+      getCloneSource: () =>
+        step(async (signal) => {
+          requested();
+          await new Promise<void>((resolve) => {
+            const fallback = setTimeout(resolve, 1500);
+            signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(fallback);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          throw new Error("No repository reply");
+        }),
+    });
+    const interrupted = assert.rejects(execute({ userId, deploymentId }));
+    await pending;
+    await execute.close();
+    const survivors = await fixture.docker.listContainers({ all: true });
+    await interrupted;
+    assert.deepEqual(survivors.map(({ Id }) => Id).sort(), [
+      "previous",
+      "unrelated",
+    ]);
+    assert.equal(
+      (await fixture.database.getDeployment(deploymentId))?.status,
+      "cloning",
+    );
+
+    const retry = createDeploymentExecutor(fixture.dependencies);
+    t.after(retry.close);
+    await retry({ userId, deploymentId });
+    assert.equal(
+      (await fixture.database.getDeployment(deploymentId))?.status,
+      "success",
+    );
+  },
+);

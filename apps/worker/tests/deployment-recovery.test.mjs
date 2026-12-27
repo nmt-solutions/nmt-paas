@@ -1,17 +1,20 @@
+import { redisConfiguration } from "../../../tests/redis-configuration.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import test, { mock } from "node:test";
 import { Queue, QueueEvents } from "bullmq";
+import * as Effect from "effect/Effect";
 import pg from "pg";
 import { readHistoryLogs } from "./history.mjs";
 import {
@@ -21,9 +24,9 @@ import {
 } from "../test/fixtures/deployment.ts";
 
 test(
-  "production BullMQ retries reconcile started runtimes after real PostgreSQL status and log failures",
+  "production BullMQ deliveries reconcile durable deployments with PostgreSQL",
   {
-    timeout: 45_000,
+    timeout: 90_000,
     skip:
       !process.env.TEST_DATABASE_URL &&
       "Set TEST_DATABASE_URL to a disposable local PostgreSQL server",
@@ -39,27 +42,15 @@ test(
     const password = "deployment-recovery-fixture";
     // Tool selection for this uncached local integration harness only.
     const redisExecutable = process.env.REDIS_SERVER_BIN || "redis-server";
-    const server = spawn(
-      redisExecutable,
-      [
-        "--bind",
-        "127.0.0.1",
-        "--port",
-        String(port),
-        "--requirepass",
-        password,
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--dir",
-        ".",
-      ],
-      { cwd: directory, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    const server = spawn(redisExecutable, ["-"], {
+      cwd: directory,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    server.stdin.end(redisConfiguration(port, password));
     let launchError;
     let worker;
-    let redis;
+    let closeWorker;
     let queue;
     let events;
     let output = "";
@@ -71,8 +62,7 @@ test(
         output = (output + chunk).slice(-4000);
       });
     t.after(async () => {
-      await worker?.close(true);
-      redis?.disconnect();
+      await closeWorker?.();
       await events?.close();
       await queue?.close();
       if (server.exitCode === null && !launchError) {
@@ -134,7 +124,7 @@ test(
       DB_ENV: "development",
       DEV_DATABASE_URL: url.href,
       PROD_DATABASE_URL: url.href,
-      BASE_DOMAIN: "example.test",
+      BASE_DOMAIN: "invalid",
       GITHUB_APP_ID: "1",
       GITHUB_APP_SLUG: "fixture",
       GITHUB_APP_PRIVATE_KEY: "fixture-private-key",
@@ -147,8 +137,6 @@ test(
     });
     ({ database } = await import("@repo/database"));
     const schema = await import("@repo/database/schema");
-    const { createDeployment } =
-      await import("@repo/database/access-layer/deployment.dal");
     const { getUserApp } = await import("@repo/database/access-layer/apps.dal");
     const [project] = await database
       .insert(schema.Projects)
@@ -214,13 +202,17 @@ test(
     });
     mock.module("octokit", {
       namedExports: {
+        Octokit: { defaults: () => class {} },
         App: class {
           async getInstallationOctokit() {
             return {
               request: async (route) => ({
                 data:
                   route === "GET /repositories/{repository_id}"
-                    ? { clone_url: "https://github.com/fixture/repo.git" }
+                    ? {
+                        id: 123,
+                        clone_url: "https://github.com/fixture/repo.git",
+                      }
                     : { account: { login: "fixture" } },
               }),
               auth: async () => ({ token: "fixture-clone-token" }),
@@ -231,11 +223,98 @@ test(
     });
     // This is the production registration and processor, with actual BullMQ/Redis.
     // Only Docker and GitHub are deterministic service boundaries.
-    ({ worker } = await import("../src/workers/deployment.worker.ts"));
-    ({ redis } = await import("@repo/redis"));
+    const { startDeploymentWorker } =
+      await import("../src/workers/deployment.worker.ts");
+    ({ worker, close: closeWorker } = await startDeploymentWorker());
     const workerErrors = [];
     worker.on("error", (error) => workerErrors.push(error));
     await worker.waitUntilReady();
+
+    await t.test(
+      "a queue delivery cannot select the operator cleanup command",
+      async () => {
+        const job = await queue.add(
+          "deployment-queue",
+          {
+            deploymentId,
+            userId,
+            operation: "cleanup",
+          },
+          { attempts: 1 },
+        );
+        await assert.rejects(
+          job.waitUntilFinished(events, 10000),
+          /Invalid deployment delivery/,
+        );
+      },
+    );
+
+    const {
+      admitDeploymentEffect,
+      getDeploymentSubmission,
+      claimPendingDispatches,
+      finishDispatch,
+    } = await import("@repo/database/access-layer/deployment-dispatch.dal");
+    await t.test(
+      "an unverified installation cannot reserve a deployment or its retry key",
+      async () => {
+        const { InstallationChanged } =
+          await import("@repo/database/access-layer/github.dal");
+        const submission = {
+          userId,
+          submissionId: randomUUID(),
+          requestHash: "checked",
+        };
+        const deployment = {
+          appId: 7,
+          repoId: 123,
+          branch: "release",
+          commit: "a".repeat(40),
+          env: "production",
+          userId,
+          createdBy: userId,
+        };
+        await assert.rejects(
+          Effect.runPromise(admitDeploymentEffect(deployment, submission)),
+          InstallationChanged,
+        );
+        assert.equal(
+          await getDeploymentSubmission(userId, submission.submissionId),
+          undefined,
+        );
+      },
+    );
+    const admit = (id) =>
+      Effect.runPromise(
+        admitDeploymentEffect(
+          {
+            id,
+            appId: 7,
+            repoId: 123,
+            branch: "release",
+            commit: "1234567890abcdef1234567890abcdef12345678",
+            env: "production",
+            userId,
+            createdBy: userId,
+          },
+          { userId, submissionId: randomUUID(), requestHash: "fixture" },
+          1,
+        ),
+      );
+
+    // Evict immediately to exercise the worker independently of Redis retention.
+    async function deliver(id) {
+      const job = await queue.add(
+        "deployment-queue",
+        { userId, deploymentId: id },
+        {
+          jobId: `deployment-${id}`,
+          removeOnComplete: true,
+        },
+      );
+      await job.waitUntilFinished(events, 10_000);
+      assert.equal(await queue.getJob(job.id), undefined);
+    }
 
     for (const kind of ["status", "log"]) {
       await t.test(
@@ -245,7 +324,7 @@ test(
           await database.delete(schema.DeploymentLogs);
           await database.delete(schema.DeploymentPublications);
           await database.delete(schema.Deployments);
-          await createDeployment({
+          await database.insert(schema.Deployments).values({
             id: deploymentId,
             appId: 7,
             repoId: 123,
@@ -377,5 +456,198 @@ test(
         },
       );
     }
+
+    await t.test(
+      "an evicted delivery cannot replace a newer runtime or recreate a cleared runtime",
+      async (t) => {
+        const fixture = await deploymentFixture();
+        t.after(fixture.close);
+        docker = fixture.docker;
+        const containers = async () =>
+          (await docker.listContainers({ all: true }))
+            .map(({ Id, State }) => [Id, State])
+            .sort();
+
+        await admit(43);
+        await admit(44);
+        await deliver(44);
+        await admit(45);
+        await deliver(45);
+        const expected = [
+          ["deployment-45", "running"],
+          ["unrelated", "running"],
+        ];
+        assert.deepEqual(await containers(), expected);
+        const history = await readHistoryLogs(7, 45, userId);
+        await deliver(44);
+        await deliver(43);
+        await deliver(45);
+        assert.deepEqual(await containers(), expected);
+        assert.deepEqual(await readHistoryLogs(7, 45, userId), history);
+        assert.deepEqual(await readHistoryLogs(7, 43, userId), []);
+        await assert.rejects(
+          docker.getImage("ghcr.io/fixture/43:43").inspect(),
+          { statusCode: 404 },
+        );
+
+        await docker.getContainer("deployment-45").remove({ force: true });
+        await deliver(44);
+        await deliver(45);
+        assert.deepEqual(await containers(), [["unrelated", "running"]]);
+        const app = await getUserApp(7, userId);
+        assert.equal(app.desiredGeneration, 3);
+        assert.equal(
+          app.deployments.find(({ id }) => id === 45).status,
+          "success",
+        );
+        assert.equal(
+          app.deployments.find(({ id }) => id === 44).status,
+          "success",
+        );
+        assert.equal(
+          app.deployments.find(({ id }) => id === 43).status,
+          "queued",
+        );
+      },
+    );
+
+    await t.test(
+      "a new admission waits for the current operation to finish replacing a runtime",
+      async (t) => {
+        const entered = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const fixture = await deploymentFixture({
+          beforeRemove: async (id) => {
+            if (id !== "previous") return;
+            entered.resolve();
+            await resume.promise;
+          },
+        });
+        t.after(fixture.close);
+        docker = fixture.docker;
+        const first = await admit(46);
+        const executing = deliver(first.id);
+        await Promise.race([entered.promise, executing]);
+        const replacing = admit(47);
+        try {
+          // Synchronize on PostgreSQL contention or the competing commit,
+          // then read the visible target through the owner's public view.
+          let waiting = false;
+          for (let count = 0; count < 100; count++) {
+            const { rowCount } = await fixtureDb.query(`
+              SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            `);
+            waiting = Boolean(rowCount);
+            const app = await getUserApp(7, userId);
+            if (waiting || app.desiredGeneration !== first.generation) break;
+            await delay(10);
+          }
+          assert.equal(
+            (await getUserApp(7, userId)).desiredGeneration,
+            first.generation,
+          );
+          assert.ok(waiting, "The competing admission did not reach the lock");
+        } finally {
+          resume.resolve();
+          await Promise.all([executing, replacing]);
+        }
+        const second = await replacing;
+        assert.equal(second.generation, first.generation + 1);
+        await deliver(second.id);
+        await deliver(first.id);
+        assert.deepEqual(
+          (await docker.listContainers({ all: true }))
+            .map(({ Id }) => Id)
+            .sort(),
+          ["deployment-47", "unrelated"],
+        );
+      },
+    );
+
+    await t.test("a rejected handoff cannot start a runtime", async (t) => {
+      const fixture = await deploymentFixture();
+      t.after(fixture.close);
+      docker = fixture.docker;
+      const current = await admit(48);
+      const [lease] = await claimPendingDispatches(current.id);
+      assert.ok(lease);
+      await finishDispatch(lease, "rejected");
+      await deliver(current.id);
+      assert.deepEqual(await readHistoryLogs(7, current.id, userId), []);
+      assert.deepEqual(
+        (await docker.listContainers({ all: true })).map(({ Id }) => Id).sort(),
+        ["previous", "unrelated"],
+      );
+    });
+    await t.test(
+      "shutdown cancels a waiting app lock and a new consumer runs the original generation",
+      async (t) => {
+        const fixture = await deploymentFixture();
+        t.after(fixture.close);
+        docker = fixture.docker;
+        const current = await admit(49);
+        const owner = await fixtureDb.connect();
+        try {
+          await owner.query("SELECT pg_advisory_lock(2121, 7)");
+          const job = await queue.add("deployment-queue", {
+            userId,
+            deploymentId: current.id,
+          });
+          const waiting = async () => {
+            const result = await fixtureDb.query(`
+            SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+              AND classid=2121 AND objid=7
+              AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+          `);
+            return result.rowCount;
+          };
+          for (let poll = 0; poll < 200 && !(await waiting()); poll++) {
+            await delay(25);
+          }
+          assert.equal(await waiting(), 1);
+          await closeWorker();
+          assert.equal(await waiting(), 0);
+          assert.equal(await job.getState(), "failed");
+          assert.deepEqual(await readHistoryLogs(7, current.id, userId), []);
+          assert.deepEqual(
+            (await docker.listContainers({ all: true }))
+              .map(({ Id }) => Id)
+              .sort(),
+            ["previous", "unrelated"],
+          );
+        } finally {
+          owner.release(true);
+        }
+        ({ worker, close: closeWorker } = await startDeploymentWorker());
+        await worker.waitUntilReady();
+        await deliver(current.id);
+        const app = await getUserApp(7, userId);
+        assert.equal(app.desiredGeneration, current.generation);
+        assert.equal(
+          app.deployments.find(({ id }) => id === current.id).status,
+          "success",
+        );
+      },
+    );
+
+    await t.test(
+      "a deployment consumer can shut down while Redis is stalled",
+      async () => {
+        const client = await queue.client;
+        await client.call("CLIENT", "PAUSE", 8_000, "ALL");
+        try {
+          const start = performance.now();
+          await closeWorker();
+          assert.ok(
+            performance.now() - start < 5_000,
+            "Shutdown waited for Redis",
+          );
+        } finally {
+          await client.call("CLIENT", "UNPAUSE");
+        }
+        assert.equal(await queue.getWorkersCount(), 0);
+      },
+    );
   },
 );

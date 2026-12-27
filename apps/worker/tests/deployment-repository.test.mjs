@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -56,9 +57,11 @@ test(
       ENV_ENCRYPTION_KEY: "11".repeat(32),
     });
     let repositoryDenied = false;
+    let returnedId = 123;
     let installationUnavailable = false;
     mock.module("octokit", {
       namedExports: {
+        Octokit: { defaults: () => class {} },
         App: class {
           async getInstallationOctokit(installationId) {
             assert.equal(installationId, 81);
@@ -80,7 +83,7 @@ test(
                   }
                   return {
                     data: {
-                      id: 123,
+                      id: returnedId,
                       clone_url:
                         "https://github.com/moved-org/renamed-repository.git",
                     },
@@ -106,7 +109,9 @@ test(
       await import("@repo/database/access-layer/deployment-publication.dal");
     const { createDeploymentLogs } =
       await import("@repo/database/access-layer/deployment-logs.dal");
-    const { getCloneUrl } = await import("../src/services/github.ts");
+    const { withAppLifecycle } =
+      await import("@repo/database/access-layer/lifecycle");
+    const { getCloneSource } = await import("../src/services/github.ts");
     const { createDeploymentExecutor } =
       await import("../src/deployment/execute-deployment.ts");
     const { createDockerCommandAdapter } =
@@ -172,6 +177,53 @@ test(
     };
 
     await t.test(
+      "a repository reply for another ID supplies no clone grant",
+      async () => {
+        returnedId = 456;
+        try {
+          await assert.rejects(
+            Effect.runPromise(getCloneSource(userId, 123)),
+            /Unable to access GitHub repository/,
+          );
+        } finally {
+          returnedId = 123;
+        }
+      },
+    );
+
+    await t.test(
+      "a newer connection without an installation cannot fall back to an older clone grant",
+      async () => {
+        const owner = "reconnecting-owner";
+        await database.insert(schema.GithubAppInstallations).values([
+          {
+            userId: owner,
+            createdBy: owner,
+            installationId: 81,
+            state: "completed",
+          },
+          {
+            userId: owner,
+            createdBy: owner,
+            installationId: null,
+            state: "started",
+          },
+        ]);
+        await assert.rejects(
+          Effect.runPromise(getCloneSource(owner, 123)),
+          /GitHub installation not found.*[Cc]onnect/,
+        );
+      },
+    );
+
+    await t.test("a clone source supplies credentials only once", async () => {
+      const source = await Effect.runPromise(getCloneSource(userId, 123));
+      const credential = source.authorization();
+      credential.fill(0);
+      assert.throws(() => source.authorization(), /already used/);
+    });
+
+    await t.test(
       "app and repository renames retain access to the recorded repository",
       async (t) => {
         const deployment = await createRecordedDeployment();
@@ -179,6 +231,7 @@ test(
         const fixture = await deploymentFixture({
           source: {
             cloneUrl: "https://github.com/moved-org/renamed-repository.git",
+            cloneToken: "fixture-clone-token",
             rootDirectory: "/app",
             head: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
             commits: {
@@ -190,18 +243,24 @@ test(
         t.after(fixture.close);
         const dependencies = {
           ...fixture.dependencies,
+          withAppLifecycle,
           ...publicationPersistence,
           getDeployment,
           updateDeployment,
           saveDeploymentCleanup,
           createDeploymentLogs,
-          getCloneUrl,
+          getCloneSource,
         };
         const execute = createDeploymentExecutor({
           ...dependencies,
           ...createDockerCommandAdapter(dependencies),
         });
         await execute({ userId, deploymentId: deployment.id });
+        assert.deepEqual(fixture.cloneAccess(), {
+          credentialInMetadata: false,
+          cloneAuthenticated: true,
+          checkoutDuringClone: false,
+        });
         const view = await getUserApp(app.id, userId);
         assert.equal(view.deployments[0].status, "success");
         const logs = (await readHistoryLogs(app.id, deployment.id, userId))
@@ -225,12 +284,13 @@ test(
         t.after(fixture.close);
         const dependencies = {
           ...fixture.dependencies,
+          withAppLifecycle,
           ...publicationPersistence,
           getDeployment,
           updateDeployment,
           saveDeploymentCleanup,
           createDeploymentLogs,
-          getCloneUrl,
+          getCloneSource,
         };
         await assert.rejects(
           createDeploymentExecutor(dependencies)({
@@ -273,11 +333,12 @@ test(
         await assert.rejects(
           createDeploymentExecutor({
             ...fixture.dependencies,
+            withAppLifecycle,
             getDeployment,
             updateDeployment,
             saveDeploymentCleanup,
             createDeploymentLogs,
-            getCloneUrl,
+            getCloneSource,
           })({ userId, deploymentId: deployment.id }),
           /GitHub installation unavailable.*[Rr]econnect/,
         );
@@ -313,11 +374,12 @@ test(
         await assert.rejects(
           createDeploymentExecutor({
             ...fixture.dependencies,
+            withAppLifecycle,
             getDeployment,
             updateDeployment,
             saveDeploymentCleanup,
             createDeploymentLogs,
-            getCloneUrl,
+            getCloneSource,
           })({ userId, deploymentId: deployment.id }),
           /GitHub installation not found.*[Cc]onnect/,
         );

@@ -4,12 +4,11 @@ import {
   ArrowUpRight,
   Loader2,
   MoreVertical,
-  PlusCircle,
+  Plus,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import Empty from "@/components/states/empty";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,8 +22,12 @@ import {
 import toast from "@/components/toast/toast";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { deploymentStatusLabel } from "@/utils/deployment-status";
+import { deploymentSummary } from "@/utils/deployment-status";
 import { ProjectRetirementPanel } from "@/components/projects/project-retirement-panel";
+import { ServiceRow } from "@/components/projects/service-fields";
+import { AddServices } from "@/components/projects/add-services";
+import { ServiceRetirements } from "@/components/projects/service-retirement";
+import releases from "@/config/releases.json";
 
 const ProjectsPage = () => {
   const trpc = useTRPC();
@@ -32,12 +35,36 @@ const ProjectsPage = () => {
   const {
     data: projects,
     isLoading,
+    isError,
     refetch,
-  } = useQuery(trpc.project.list.queryOptions());
+  } = useQuery(
+    trpc.project.list.queryOptions(undefined, {
+      refetchInterval: ({ state }) =>
+        state.data?.some((project) =>
+          project.retiredServices.some((service) => service.pending),
+        )
+          ? 5000
+          : false,
+    }),
+  );
+  const statuses = useQuery(
+    trpc.project.appStatuses.queryOptions(undefined, {
+      enabled:
+        projects?.some((project) =>
+          project.services.some((service) => service.source),
+        ) ?? false,
+      retry: false,
+      gcTime: 0,
+      refetchInterval: releases.enabled ? 5000 : false,
+    }),
+  );
+  const [selectedId, setSelectedId] = useState<number>();
+  const selected = projects?.find((project) => project.id === selectedId);
   const [deletingProjectIds, setDeletingProjectIds] = useState<number[]>([]);
   const [projectToDelete, setProjectToDelete] = useState<{
     id: number;
     name: string;
+    hasDatabase: boolean;
   } | null>(null);
 
   const { mutate: deleteProject, isPending } = useMutation(
@@ -46,50 +73,76 @@ const ProjectsPage = () => {
 
   return (
     <div className="w-full space-y-8">
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-primary">Workspace</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-            Projects
-          </h1>
-          <p className="mt-2 text-muted-foreground">
-            Your applications, deployments, and production settings.
-          </p>
+      {isError ? (
+        <div role="alert" className="space-y-3">
+          <p>Couldn’t load your projects.</p>
+          <Button variant="outline" onClick={() => refetch()}>
+            Try again
+          </Button>
         </div>
-        <Link className={buttonVariants()} href="/projects/new">
-          <PlusCircle /> New Project
-        </Link>
-      </div>
-      {isLoading ? (
+      ) : isLoading ? (
         <p className="text-muted-foreground">Loading projects…</p>
       ) : !projects?.length ? (
-        <div className="glass-panel flex min-h-72 items-center justify-center">
-          <Empty title="No Projects Found" />
+        <div className="glass-panel px-5 py-14 text-center">
+          <h2 className="text-xl font-semibold">No projects yet</h2>
+          <Button asChild className="mt-5">
+            <Link href="/projects/new">Create project</Link>
+          </Button>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-5 lg:grid-cols-2">
           {projects.map((project) => (
-            <section key={project.id} className="glass-panel p-5">
+            <section
+              key={project.id}
+              aria-labelledby={`project-${project.id}`}
+              className="glass-panel min-w-0 p-5 sm:p-6"
+            >
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-sm text-muted-foreground">Project</p>
-                  <h2 className="mt-1 text-xl font-semibold">{project.name}</h2>
+                <div className="min-w-0 flex-1">
+                  <h2
+                    id={`project-${project.id}`}
+                    className="text-xl font-semibold"
+                  >
+                    {project.name}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">Production</p>
                 </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedId(project.id)}
+                >
+                  <Plus />
+                  Add service
+                </Button>
                 {isPending && deletingProjectIds.includes(project.id) ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost">
-                        <MoreVertical className="text-primary cursor-pointer" />
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Manage ${project.name}`}
+                      >
+                        <MoreVertical className="text-muted-foreground" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent className="w-40" align="start">
+                    <DropdownMenuContent className="w-40" align="end">
                       <DropdownMenuGroup>
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
                         <DropdownMenuItem
                           variant="destructive"
-                          onClick={() => setProjectToDelete({ id: project.id, name: project.name })}
+                          onClick={() =>
+                            setProjectToDelete({
+                              id: project.id,
+                              name: project.name,
+                              hasDatabase: [
+                                ...project.services,
+                                ...project.retiredServices,
+                              ].some((service) => service.kind === "database"),
+                            })
+                          }
                         >
                           <Trash2 />
                           Delete
@@ -99,7 +152,29 @@ const ProjectsPage = () => {
                   </DropdownMenu>
                 )}
               </div>
-              <div className="mt-6 space-y-2">
+              <div className="mt-4 space-y-2">
+                {!project.apps.length &&
+                  !project.services.length &&
+                  !project.retiredServices.length && (
+                    <p className="text-sm text-muted-foreground">
+                      No services yet
+                    </p>
+                  )}
+                {project.services.map((service) => (
+                  <ServiceRow
+                    key={service.id}
+                    projectId={project.id}
+                    environmentId={project.productionEnvironmentId}
+                    service={service}
+                    appStatus={
+                      statuses.isError
+                        ? { state: "Status unavailable" }
+                        : statuses.isPending
+                          ? { state: "Checking…" }
+                          : statuses.data[service.id]
+                    }
+                  />
+                ))}
                 {project.apps.map((app) => {
                   const latest = [...app.deployments].sort(
                     (a, b) => b.id - a.id,
@@ -111,39 +186,86 @@ const ProjectsPage = () => {
                       className="glass-row group flex items-center justify-between px-3 py-3"
                     >
                       <div>
-                        <p className="font-medium">{app.appName}</p>
+                        <p className="font-brand font-medium">{app.appName}</p>
                         <p className="text-xs text-muted-foreground">
-                          {deploymentStatusLabel(latest?.status ?? "Not deployed")}
+                          {deploymentSummary(latest)}
                         </p>
                       </div>
                       <ArrowUpRight className="size-4 text-muted-foreground transition group-hover:text-primary" />
                     </Link>
                   );
                 })}
+                <ServiceRetirements
+                  production={{
+                    projectId: project.id,
+                    environmentId: project.productionEnvironmentId,
+                  }}
+                  services={project.retiredServices}
+                />
               </div>
             </section>
           ))}
         </div>
       )}
       <ProjectRetirementPanel />
+      {!isError && selected && (
+        <AddServices
+          project={{
+            ...selected,
+            services: [
+              ...selected.services,
+              ...selected.retiredServices.filter((service) => service.pending),
+            ],
+          }}
+          onClose={() => setSelectedId(undefined)}
+        />
+      )}
       <ConfirmDialog
         open={Boolean(projectToDelete)}
         onOpenChange={(open) => !open && setProjectToDelete(null)}
         title={`Delete ${projectToDelete?.name ?? "project"}?`}
-        description="This retires the project and every app, then removes their owned runtimes. Incomplete cleanup stays visible here and can be retried."
+        description={
+          projectToDelete?.hasDatabase
+            ? "This retires the project. Database disks and backups still count toward storage until you delete them under Retired projects."
+            : "This removes the project and its services. If cleanup stops, you can retry it here."
+        }
         confirmLabel="Delete project"
         pending={isPending}
         onConfirm={() => {
           if (!projectToDelete) return;
           const current = projectToDelete;
           setDeletingProjectIds((prev) => [...prev, current.id]);
-          deleteProject({ projectId: current.id }, { onSuccess: (result) => {
-            setDeletingProjectIds((prev) => prev.filter((id) => id !== current.id));
-            setProjectToDelete(null);
-            toast({ title: "Project retired", description: result.retirement?.message ?? "Runtime cleanup pending.", variant: "success" });
-            void queryClient.invalidateQueries({ queryKey: trpc.project.retired.queryKey() });
-            refetch();
-          }, onError: (error) => { setDeletingProjectIds((prev) => prev.filter((id) => id !== current.id)); toast({ title: "Could not delete project", description: error.message, variant: "error" }); }});
+          deleteProject(
+            { projectId: current.id },
+            {
+              onSuccess: (result) => {
+                setDeletingProjectIds((prev) =>
+                  prev.filter((id) => id !== current.id),
+                );
+                setProjectToDelete(null);
+                toast({
+                  title: "Project retired",
+                  description:
+                    result.retirement?.message ?? "Runtime cleanup pending.",
+                  variant: "success",
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: trpc.project.retired.queryKey(),
+                });
+                refetch();
+              },
+              onError: (error) => {
+                setDeletingProjectIds((prev) =>
+                  prev.filter((id) => id !== current.id),
+                );
+                toast({
+                  title: "Could not delete project",
+                  description: error.message,
+                  variant: "error",
+                });
+              },
+            },
+          );
         }}
       />
     </div>

@@ -1,0 +1,15 @@
+[Unit]
+Description=Private preview Docker socket
+After=nmt-replica-vm.service
+Requires=nmt-replica-vm.service
+
+[Service]
+WorkingDirectory=%h/.local/share/nmt-preview/replica/vm
+ExecStart=%h/.local/share/nmt-preview/replica/vm/guest -NT -o StreamLocalBindUnlink=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -L %h/.local/share/nmt-preview/replica/engine.sock:/var/run/docker.sock
+Restart=always
+RestartSec=6
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

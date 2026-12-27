@@ -1,27 +1,43 @@
 import { database } from "..";
-import { eq, InferInsertModel, InferSelectModel } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Deployments, type DeploymentCleanup } from "../schema";
-import { UpdateInput } from "../utils/types";
-import { activeAppEligibility } from "./app-eligibility";
+import {
+  activeAppEligibility,
+  appSettings,
+  writeOwnedDeployment,
+} from "./app-eligibility";
 
 export const getDeployment = async (deploymentId: number, userId: string) => {
-  return database.query.Deployments.findFirst({
+  const deployment = await database.query.Deployments.findFirst({
     where: {
       id: deploymentId,
+      controlFenced: false,
       userId,
       createdBy: userId,
       resourceStatus: "active",
       app: activeAppEligibility(userId),
     },
     with: {
+      dispatch: {
+        where: { userId },
+        columns: { state: true },
+      },
       app: {
-        with: {
-          frameworkConfig: true,
-          appDomains: true,
-        },
+        with: appSettings(userId),
       },
     },
   });
+  if (!deployment) return undefined;
+
+  // Publication and cleanup still need historical deployments. Only ordinary
+  // execution must be the current, unfinished operation.
+  const { dispatch, generation, app } = deployment;
+  const canExecute =
+    generation === app?.desiredGeneration &&
+    !deployment.executionComplete &&
+    (generation === 0 || Boolean(dispatch)) &&
+    dispatch?.state !== "rejected";
+  return { ...deployment, canExecute };
 };
 
 // Operator cleanup only: expose the recorded ledger and its coordination/start
@@ -34,6 +50,7 @@ export const getRecordedDeploymentCleanup = async (
   const record = await database.query.Deployments.findFirst({
     where: {
       id: deploymentId,
+      controlFenced: false,
       userId,
       createdBy: userId,
       app: { createdBy: userId, project: { userId, createdBy: userId } },
@@ -43,29 +60,31 @@ export const getRecordedDeploymentCleanup = async (
   return record?.cleanup ? record : undefined;
 };
 
-export const createDeployment = async (
-  params: InferInsertModel<typeof Deployments>,
-) => {
-  const [deployment] = await database
-    .insert(Deployments)
-    .values(params)
-    .returning();
-
-  return deployment;
-};
-
-export const updateDeployment = async (
-  params: UpdateInput<InferSelectModel<typeof Deployments>, "id">,
+export const updateDeployment = (
+  params: Pick<typeof Deployments.$inferSelect, "id" | "status"> & {
+    executionComplete?: true;
+  },
   updatedBy: string,
-) => {
-  return database
-    .update(Deployments)
-    .set({ ...params, modifiedBy: updatedBy, id: undefined })
-    .where(eq(Deployments.id, params.id));
-};
+) =>
+  writeOwnedDeployment(params.id, updatedBy, "status", async (tx) =>
+    tx
+      .update(Deployments)
+      .set({
+        status: params.status,
+        executionComplete: params.executionComplete,
+        modifiedBy: updatedBy,
+      })
+      .where(eq(Deployments.id, params.id)),
+  );
 
 export const saveDeploymentCleanup = (
   id: number,
   cleanup: DeploymentCleanup,
   updatedBy: string,
-) => updateDeployment({ id, cleanup }, updatedBy);
+) =>
+  writeOwnedDeployment(id, updatedBy, "cleanup", async (tx) =>
+    tx
+      .update(Deployments)
+      .set({ cleanup, modifiedBy: updatedBy })
+      .where(eq(Deployments.id, id)),
+  );

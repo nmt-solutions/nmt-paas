@@ -1,6 +1,9 @@
 import "server-only";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import { createHmac, randomUUID } from "node:crypto";
 import {
+  AdmissionDenied,
   claimPendingDispatches,
   finishDispatch,
   getDeploymentSubmission,
@@ -8,10 +11,12 @@ import {
   type Submission,
 } from "@repo/database/access-layer/deployment-dispatch.dal";
 import { TRPCError } from "@trpc/server";
-import { getDeployment } from "@repo/database/access-layer/deployment.dal";
-import { withAppLifecycleLock } from "@repo/database/access-layer/app-retirement.dal";
-import cpApiClient from "./cp-api-client";
+import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
+import { collectExpiredDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
+import type { GithubError } from "./github";
+import { DeploymentHost } from "./cp-api-client";
 import env from "@/env/vars";
+import { privateImports } from "@/config/deployment-mode";
 
 export function deploymentSubmission(
   userId: string,
@@ -27,140 +32,218 @@ export function deploymentSubmission(
   };
 }
 
-export async function existingSubmission(submission: Submission) {
-  const existing = await getDeploymentSubmission(
+export class SubmissionError extends Data.TaggedError("SubmissionError")<{
+  readonly code:
+    | "BAD_REQUEST"
+    | "BAD_GATEWAY"
+    | "NOT_FOUND"
+    | "CONFLICT"
+    | "TOO_MANY_REQUESTS"
+    | "INTERNAL_SERVER_ERROR";
+  readonly message: string;
+}> {}
+
+// Translate public failures only at the tRPC entry points.
+export function deploymentError(error: SubmissionError | GithubError) {
+  return new TRPCError({ code: error.code, message: error.message });
+}
+
+export function loadSubmission(userId: string, submissionId: string) {
+  return Effect.tryPromise({
+    try: () => getDeploymentSubmission(userId, submissionId),
+    catch: () =>
+      new SubmissionError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Unable to load the saved deployment. Try again.",
+      }),
+  });
+}
+
+export const matchSubmission = Effect.fn("matchSubmission")(function* (
+  submission: Submission,
+) {
+  const existing = yield* loadSubmission(
     submission.userId,
     submission.submissionId,
   );
-  if (existing && existing.dispatch.requestHash !== submission.requestHash)
-    throw admissionError(new SubmissionConflict());
-  if (
-    existing &&
-    !(await getDeployment(existing.deployment.id, submission.userId))
-  )
-    throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
+  if (existing && existing.dispatch.requestHash !== submission.requestHash) {
+    return yield* admissionError(new SubmissionConflict());
+  }
   return existing;
-}
+});
 
 export function admissionError(
   error: unknown,
   message = "Unable to save deployment. Retry using the same submission identity.",
 ) {
+  if (error instanceof AdmissionDenied) {
+    return new SubmissionError({ code: "NOT_FOUND", message: error.message });
+  }
   return error instanceof SubmissionConflict
-    ? new TRPCError({ code: "CONFLICT", message: error.message })
-    : new TRPCError({ code: "INTERNAL_SERVER_ERROR", message });
+    ? new SubmissionError({ code: "CONFLICT", message: error.message })
+    : new SubmissionError({ code: "INTERNAL_SERVER_ERROR", message });
 }
 
-export async function dispatchSubmission(submission: Submission) {
-  const accepted = await getDeploymentSubmission(
-    submission.userId,
-    submission.submissionId,
-  );
-  if (!accepted)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Submission not found" });
-  if (!(await getDeployment(accepted.deployment.id, submission.userId)))
-    throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
-  await recoverPendingDispatches(accepted.deployment.id).catch(() => undefined);
-  // Confirmation persistence can fail after enqueue. Read only durable state;
-  // the lease will expire and the existing producer identity deduplicates retry.
-  const current = await getDeploymentSubmission(
-    submission.userId,
-    submission.submissionId,
-  ).catch(() => undefined);
-  return submissionResult(current ?? accepted);
-}
+const requireSubmission = Effect.fnUntraced(function* (submission: Submission) {
+  const accepted = yield* matchSubmission(submission);
+  if (!accepted) {
+    return yield* new SubmissionError({
+      code: "NOT_FOUND",
+      message: "Submission not found",
+    });
+  }
+  return accepted;
+});
+
+export const handOffSubmission = Effect.fn("handOffSubmission")(function* (
+  submission: Submission,
+) {
+  const accepted = yield* requireSubmission(submission);
+  // An interrupted handoff leaves its committed lease for normal recovery.
+  yield* recoverPendingDispatches(accepted.deployment.id).pipe(Effect.ignore);
+  return submissionResult(yield* requireSubmission(submission));
+});
+
+const outcomes = {
+  dispatched: {
+    outcome: "accepted",
+    message: "Check the deployment logs for progress.",
+  },
+  pending: {
+    outcome: "uncertain",
+    message: "Waiting for confirmation. We’ll retry automatically.",
+  },
+  rejected: {
+    outcome: "rejected",
+    message: "Contact support before retrying.",
+  },
+  superseded: {
+    outcome: "superseded",
+    message: "Select View latest to see its progress.",
+  },
+} as const;
 
 export function submissionResult(
   accepted: NonNullable<Awaited<ReturnType<typeof getDeploymentSubmission>>>,
 ) {
   const state = accepted.dispatch.state;
+  const { generation, status } = accepted.deployment;
+  const { desiredGeneration } = accepted.app;
+  const superseded = generation !== desiredGeneration;
   return {
+    ...outcomes[superseded ? "superseded" : state],
+    generation,
+    desiredGeneration,
+    observedState: status === "queued" ? ("pending" as const) : status,
+    executionComplete: accepted.deployment.executionComplete,
     submissionId: accepted.dispatch.submissionId,
     deploymentId: accepted.deployment.id,
     appId: accepted.app.id,
     projectId: accepted.project.id,
     branch: accepted.deployment.branch,
-    outcome:
-      state === "dispatched"
-        ? ("accepted" as const)
-        : state === "rejected"
-          ? ("rejected" as const)
-          : ("uncertain" as const),
     dispatchState: state,
     attempts: accepted.dispatch.attempts,
     nextAttemptAt:
-      state === "pending"
+      !superseded && state === "pending"
         ? (accepted.dispatch.leaseUntil ?? accepted.dispatch.nextAttemptAt)
         : null,
-    message:
-      state === "dispatched"
-        ? "Deployment queued"
-        : state === "rejected"
-          ? "The deployment host rejected dispatch. This deployment was saved; contact the operator before starting a new submission."
-          : "Deployment saved; queue confirmation pending. Automatic recovery will retry.",
   };
 }
 
-async function recoverPendingDispatches(deploymentId?: number) {
-  const claimed = await claimPendingDispatches(deploymentId);
-  await Promise.all(
-    claimed.map(async (dispatch) => {
-      const deployment = await getDeployment(
-        dispatch.deploymentId,
-        dispatch.userId,
-      );
-      if (!deployment) {
-        await finishDispatch(dispatch, "rejected");
-        return;
-      }
-      // The lease is already committed. Share retirement's session lock, then
-      // reload eligibility after waiting; no DB transaction spans host HTTP.
-      await withAppLifecycleLock(deployment.appId, async () => {
-        let state: "pending" | "dispatched" | "rejected" = "pending";
-        try {
-          if (!(await getDeployment(dispatch.deploymentId, dispatch.userId))) {
-            state = "rejected";
-          } else {
-            const response = await cpApiClient.queueDeployment(
-              dispatch.deploymentId,
-              dispatch.userId,
-            );
-            if (response.status === "success" && response.data === true)
-              state = "dispatched";
-            else if (
-              response.status === "error" &&
-              [400, 409, 422].includes(response.statusCode)
-            )
-              state = "rejected";
-          }
-        } catch {
-          /* HTTP loss is not proof that the job was never queued. */
-        }
-        // Never persist or log raw provider errors, commands, headers or bodies.
-        await finishDispatch(dispatch, state);
-      });
-    }),
+class DispatchUnavailable extends Data.TaggedError("DispatchUnavailable") {}
+
+type Dispatch = Awaited<ReturnType<typeof claimPendingDispatches>>[number];
+
+const deliver = Effect.fn("deliverDeployment")(function* (
+  dispatch: Dispatch,
+  appId: number,
+) {
+  // A lease can expire or a newer admission can win while we wait for the
+  // lifecycle lock. Read the entire owner and generation scope together.
+  const current = yield* Effect.tryPromise({
+    try: () => getDeploymentSubmission(dispatch.userId, dispatch.submissionId),
+    catch: () => new DispatchUnavailable(),
+  });
+  if (
+    !current ||
+    current.app.id !== appId ||
+    current.dispatch.deploymentId !== dispatch.deploymentId ||
+    current.dispatch.lease !== dispatch.lease ||
+    current.dispatch.state !== "pending" ||
+    current.deployment.generation !== current.app.desiredGeneration
+  ) {
+    return;
+  }
+
+  const host = yield* DeploymentHost;
+  const response = yield* host
+    .deploy(dispatch.deploymentId, dispatch.userId)
+    .pipe(Effect.catchTag("HandoffUnavailable", () => Effect.succeed(null)));
+
+  let state: Dispatch["state"] = "pending";
+  if (response?.status === "success" && response.data === true) {
+    state = "dispatched";
+  } else if (
+    response?.status === "error" &&
+    [400, 409, 422].includes(response.statusCode)
+  ) {
+    state = "rejected";
+  }
+  // A lost reply is inconclusive. Never copy an HTTP body into the ledger.
+  yield* Effect.tryPromise({
+    try: () => finishDispatch(dispatch, state),
+    catch: () => new DispatchUnavailable(),
+  }).pipe(Effect.uninterruptible);
+});
+
+const warnDispatch = () =>
+  Effect.sync(() => {
+    console.warn(
+      "Deployment dispatch recovery is unavailable. Saved intents will be retried.",
+    );
+  });
+
+const recoverDispatch = Effect.fn("recoverDispatch")(function* (
+  dispatch: Dispatch,
+) {
+  const accepted = yield* loadSubmission(
+    dispatch.userId,
+    dispatch.submissionId,
   );
-}
+  if (!accepted) return;
+  const appId = accepted.app.id;
+  yield* withAppLifecycle(appId, deliver(dispatch, appId));
+}, Effect.catch(warnDispatch));
 
-const recoveryGlobal = globalThis as typeof globalThis & {
-  deploymentDispatchRecoveryStarted?: boolean;
-};
-export function startDeploymentDispatchRecovery() {
-  if (recoveryGlobal.deploymentDispatchRecoveryStarted) return;
-  recoveryGlobal.deploymentDispatchRecoveryStarted = true;
-  const tick = async () => {
-    try {
-      await recoverPendingDispatches();
-    } catch {
-      console.warn(
-        "Deployment dispatch recovery is unavailable; saved intents will be retried.",
-      );
-    } finally {
-      setTimeout(() => {
-        void tick();
-      }, 5_000).unref();
+const recoverPendingDispatches = Effect.fn("recoverPendingDispatches")(
+  function* (deploymentId?: number) {
+    const claimed = yield* Effect.tryPromise({
+      try: () => claimPendingDispatches(deploymentId),
+      catch: () => new DispatchUnavailable(),
+    }).pipe(Effect.uninterruptible);
+
+    // Each lease is independent. All in-flight deliveries belong to this pass.
+    yield* Effect.forEach(claimed, recoverDispatch, {
+      concurrency: 10,
+      discard: true,
+    });
+  },
+);
+
+export const deploymentRecovery = Effect.gen(function* () {
+  while (true) {
+    yield* Effect.tryPromise(() => collectExpiredDeploymentLogs()).pipe(
+      Effect.uninterruptible,
+      Effect.catch(() =>
+        Effect.sync(() =>
+          console.warn("Deployment log cleanup unavailable. Retrying."),
+        ),
+      ),
+    );
+    // An old queue entry must not restart private Docker work on a public host.
+    if (privateImports) {
+      yield* recoverPendingDispatches().pipe(Effect.catch(warnDispatch));
     }
-  };
-  void tick();
-}
+    yield* Effect.sleep("5 seconds");
+  }
+}).pipe(Effect.provide(DeploymentHost.layer));

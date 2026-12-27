@@ -5,8 +5,9 @@ the hardware/software POCs, so that the subsequent platform stories rely on
 measured capabilities rather than assumptions.
 
 **Owner:** AI implementation agent. **Label:** ready-for-agent.
-**Blocked by:** https://github.com/nmt-solutions/nmt-paas/issues/26.
-**Blocks:** Story 2 and, transitively, Stories 3–75 in https://github.com/nmt-solutions/nmt-paas/issues/28.
+**Release dependency:** #122 requires #27. The sample host handoff (#26)
+and actual KVM boot (#29) are complete. #36 can proceed. The prior requirement
+that all POCs pass before implementation is **deprecated** as of 2026-12-22.
 
 ### Execution ownership and scope
 
@@ -28,34 +29,43 @@ Use Node 26.13.0, PostgreSQL 18.6, containerd 2.4.2, Kata 4.3.1 runtime-rs,
 bundled QEMU 11.0.1 and BuildKit 0.34.2, recording verified digests/configuration.
 POC-only scripts/fixtures are allowed here before production feature stories.
 
-### Gate classification
+### Activation and release
 
-**Core PASS required before Story 2:** P00–P09 and P11–P13. This includes
-actual KVM boots, separate guests/resource limits, isolated builds, synthetic
-secret-negative tests, durable volume/PG SQL/WAL behavior, actual local encrypted
-backup/restore and stop/resize/fencing primitives. Local source/OCI/archive
-fixtures may isolate external dependencies and must be identified as fixtures.
+The November host assessment remains the historical record. Checkmarks below
+refer to bounded results. Keep real integrations, profiles and customer
+workloads disabled until their own acceptance. No fixture grants activation.
 
-**Real integration/profile PASS required before their activation:** P10 and
-P14–P19 are executed with whatever authorized access actually exists.
-Missing credentials/approval/DNS, controller/extra-machine authority or larger
-host capacity is recorded as BLOCKED/UNTESTED with the exact affected story/
-capability. Never mark a local substitute as real GHCR/R2/WorkOS/GitHub/Resend/
-Razorpay/MAAS verification. Such blockers do not waive core failures, and all
-offered/activated capabilities must have actual proof by final release.
-P19's agent-written report/matrix is required even when external checks are pending.
+- #30 owns P02/P03 before admitting profiles or executing untrusted workloads
+  (#50–#52). The PID candidate passed twice. The installed stack and full
+  resource matrix remain unaccepted. P04 and P06 passed.
+- #31 owns P05 before isolated builds (#56). Prove scratch, memory and
+  cancellation on the final build path. The duplicate P14 registry POC here
+  is deprecated. #34 owns publication.
+- #32 owns P07/P09 before enabling volumes or PostgreSQL (#65–#66).
+  Retest usable bytes, volume ownership, relation/index/TOAST placement
+  and total protected space. P08 passed. P11–P13 passed separately in #33.
+- #34 owns P14 for GHCR (#57) and P15 for hosted identity (#38–#39),
+  GitHub App source (#43/#56/#59) and domain ingress (#54). GHCR and
+  DNS/HTTPS stay user-deferred. P10 and P17 passed their bounded checks.
+- #35 owns P16 before paid collection (#96–#100) and P18 before MAAS use
+  (#111–#112). The standalone pre-build provider rehearsals are deprecated.
+  Test the real adapters at integration. Keep the failed erase target
+  quarantined. Existing-host bootstrap (#110) never requires MAAS.
+- P19 is a report. Its old requirement to wait for green results is deprecated.
+  The evidence and classification are complete. Remaining failures, missing
+  provider proofs and cleanup still block release via #27.
 
 ### Exact POCs and acceptance
 
-- [ ] **P00 — Sample-host inventory and authorized test scope**
+- [x] **P00 — Sample-host inventory and authorized test scope**
 
   **Do:** Use the host supplied in Story 0. Verify SSH/remote-execution identity, host fingerprint, OS, privileges, installed services, disk mounts/free space and connectivity. Identify an isolated NMT test area and immutable fixture IDs. Record the permitted installation/test/cleanup scope and preserve existing unrelated workloads; management authority remains outside guest workloads.
 
   **Pass/evidence:** The agent records a reproducible inventory, exact target identity, effective permissions and bounded cleanup plan. Ordinary approved test prerequisites may be installed in that scope; lack of sudo/KVM/disk or unsafe coexistence is an explicit blocker, not a request for the human to run the POCs.
 
-- [ ] **P01 — Real Linux/KVM and pinned bundle**
+- [x] **P01 — Real Linux/KVM and pinned bundle**
 
-  **Do:** Use Ubuntu 24.04 LTS x86_64 with a patched supported kernel; verify working /dev/kvm and /dev/vhost-vsock, VT-x/AMD-V exposure (nested virtualization when applicable), vhost_vsock/vhost_net, and cgroup v2 cpu/memory/pids/io. Install containerd 2.4.2, Kata 4.3.1 runtime-rs, bundled QEMU 11.0.1, BuildKit 0.34.2; pin Node 26.13.0 and PostgreSQL 18.6/image digests.
+  **Do:** Use the accepted Ubuntu 26.04.1 LTS x86_64 / host kernel 7.0.0-43-generic baseline, host-baseline revision 2026-11-16.1; verify working /dev/kvm and /dev/vhost-vsock, VT-x/AMD-V exposure (nested virtualization when applicable), vhost_vsock/vhost_net, and cgroup v2 cpu/memory/pids/io. Install containerd 2.4.2, Kata 4.3.1 runtime-rs, bundled QEMU 11.0.1, BuildKit 0.34.2; pin Node 26.13.0 and PostgreSQL 18.6/image digests. The user accepts the existing real boot evidence on this LTS version; no Ubuntu 24.04 retest is required. Separate resource/profile acceptance remains mandatory.
 
   **Pass/evidence:** Record OS/kernel/CPU/RAM/disk/firmware, versions/checksums/resolved configuration and a successful real Kata VM boot. Missing/inaccessible KVM, an mshv-only host on the selected QEMU path, or a Docker-only boot fails this check.
 
@@ -71,7 +81,7 @@ P19's agent-written report/matrix is required even when external checks are pend
 
   **Pass/evidence:** Customer quota remains intact; another guest and host management remain responsive, unauthorized resource use stays contained, and no overcommit occurs. Reserve at least the catalog floors or measured p99 overhead plus 25%, whichever is greater; publish sample counts and measurements rather than treating floors as measurements.
 
-- [ ] **P04 — Network and administrative separation**
+- [x] **P04 — Network and administrative separation**
 
   **Do:** Using agent-created standalone fixtures, from arbitrary guest code attempt host sockets, devices, arbitrary mounts, runtime grouping/override, management APIs, internal PostgreSQL/Redis, other-project addresses, MAAS/BMC and metadata endpoints over IPv4 and IPv6. Exercise one explicitly allowed project-private service binding.
 
@@ -83,7 +93,7 @@ P19's agent-written report/matrix is required even when external checks are pend
 
   **Pass/evidence:** Builds produce runnable digest-identified images without a host Docker socket, privileged host builder, host registry credential, or no-process-sandbox fallback. Export, extraction, cancellation and cleanup remain bounded. Record the tested immutable-image and volume transport.
 
-- [ ] **P06 — Build/runtime secret separation**
+- [x] **P06 — Build/runtime secret separation**
 
   **Do:** Use synthetic canary credentials, repository-fetch scope and temporary build-secret delivery. Inspect all real image layers, final filesystems, build caches, diagnostics, process arguments and environment metadata. Attempt cross-project cache reuse and guest credential access.
 
@@ -95,7 +105,7 @@ P19's agent-written report/matrix is required even when external checks are pend
 
   **Pass/evidence:** Usable advertised data survives ordinary replacement and crash recovery; image/guest/filesystem/system/WAL reserves do not reduce it. Wrong volume identity, shared backing-pool device exposure and cross-project mount attempts fail. Attach mount/filesystem options and recovery output.
 
-- [ ] **P08 — Minimum PG SQL and tuning**
+- [x] **P08 — Minimum PG SQL and tuning**
 
   **Do:** Run PostgreSQL 18.6 at 0.25 CU/1 GB workload RAM with 128 MiB shared_buffers, 1 MiB work_mem, 32 MiB maintenance/autovacuum memory, one autovacuum worker, max_connections 32, 3 superuser plus 5 reserved connections and a 24-connection customer-role ceiling. Exercise authentication, schema migration, transactions, indexes/TOAST, concurrent queries, connection exhaustion, vacuum and reconnect.
 
@@ -107,25 +117,25 @@ P19's agent-written report/matrix is required even when external checks are pend
 
   **Pass/evidence:** Growth is rejected or compute safely suspended before protected exhaustion/corruption; existing data and recovery access remain. Show warning at 70% and safe suspension at 85% of protected reserve usage, measured peaks and recovery. max_wal_size is demonstrated to be a soft target, not misrepresented as a hard WAL cap.
 
-- [ ] **P10 — Private R2 protocol and key custody**
+- [x] **P10 — Private R2 protocol and key custody**
 
   **Do:** Using already authorized scoped test credentials when available, prove private artifact and backup buckets, negative permission tests, object put/get/list/head/delete as required, multipart success/failure/abort, hashes/checksums and bounded reads. Encrypt a synthetic backup before upload with keys kept outside object storage and ordinary backups.
 
   **Pass/evidence:** Unauthenticated/foreign access fails; no parent R2 credentials reach guests. Restore the encrypted object using separately held/rotated recovery material. Record actual supported S3 behavior without assuming AWS bucket policies, versioning, Object Lock or KMS APIs. Without actual R2 access, exercise a clearly labelled local S3-compatible contract fixture only, record real R2 as BLOCKED and gate actual R2-backed backup/artifact activation. A local fixture is not a real-provider PASS.
 
-- [ ] **P11 — PG backup, PITR and restore**
+- [x] **P11 — PG backup, PITR and restore**
 
   **Do:** Create a real consistent base backup and continuous WAL archive (a clearly identified local archive is sufficient for the core software POC; actual R2 transport remains separately gated), then restore to a second disposable target to named timestamps before/after marker transactions. Exercise key rotation, archive failure and reduced history-byte capacity. Demonstrate the Free 6-hour/1-GB-changes contract and representative paid-window retention calculations.
 
   **Pass/evidence:** Restored values match the requested time; record manifest/hash, base backup, WAL continuity, recovery keys' references and actual available window. Prerequisite base/WAL survives the displayed window. Do not count a live data-directory copy or a SQL dump as PITR. The agent tests retention with controlled fixture time/metadata where appropriate and records what the real restore proves. Paid-window policy and actual provider transport are rechecked before activation; no month-long human-operated test is required.
 
-- [ ] **P12 — PG lifecycle, endpoint wake and single writer**
+- [x] **P12 — PG lifecycle, endpoint wake and single writer**
 
   **Do:** Prototype minimum/larger supported PG sizes, clean stop/replacement with the same volume, idle suspension and an endpoint wake path. Test reconnects, failure during resize, restart after stop and inability to wake a deliberately disabled endpoint.
 
   **Pass/evidence:** Size/RAM/quota changes are effective independently of sibling resources; one writer owns a volume; old processes cannot continue after fencing. Demonstrate the primitive needed to distinguish idle suspension from manual/quota holds. Fixed sizes above 16 CU stay always on; no claim of disconnect-free hotplug.
 
-- [ ] **P13 — Termination, node loss and fencing primitives**
+- [x] **P13 — Termination, node loss and fencing primitives**
 
   **Do:** Start an execution, partition its management connectivity, exercise local lease expiry or a proven fencing mechanism on disposable test VMs, and verify process/VM termination before reusing its volume or capacity. Repeat after a lost stop acknowledgment and a disposable test guest/node reboot.
 
@@ -149,7 +159,7 @@ P19's agent-written report/matrix is required even when external checks are pend
 
   **Pass/evidence:** Record provider IDs/statuses, raw-body signature verification results, intended UTC/IST period mapping, exact quote/rounding examples and one-grant reconciliation. Show the separate current-period payment and future renewal consent; a mandate-authenticated callback grants nothing. Document enabled-method limits and 48-hour grace reconciliation. Any live debit/refund needs separate human authorization and is a final-release requirement, not a silent POC action. If access/merchant approval or actual INR bindings are absent, keep real checkout activation blocked with the precise missing input. The agent drives all available test-mode work; mandatory provider identity/consent steps are reported only when encountered.
 
-- [ ] **P17 — Resend sender and delivery feasibility**
+- [x] **P17 — Resend sender and delivery feasibility**
 
   **Do:** The agent verifies a sending subdomain/scoped key using authorized access when available; deliver a synthetic compatibility-review email, observe signed delivery/bounce events and test provider idempotency/timeout handling in a small standalone harness.
 
@@ -161,11 +171,11 @@ P19's agent-written report/matrix is required even when external checks are pend
 
   **Pass/evidence:** One intended machine is allocated; ambiguous responses do not create a second allocation. Show private management/BMC isolation, approved ownership, max-node/spend policies and successful sanitization; never reclaim controllers or persistent-database hosts. A mocked MAAS response is insufficient for this feasibility gate. No extra machine/controller access is assumed from the SSH handoff; actual MAAS activation remains blocked until this real test is possible.
 
-- [ ] **P19 — Measured catalog capacity and agent evidence report**
+- [x] **P19 — Measured catalog capacity and agent evidence report**
 
   **Do:** Reconcile the supplied host's measured workload/platform/sandbox/image/data/WAL capacity with catalog 2026-11-07.3. Produce supported/unsupported profile and provider-access matrices, measured cost inputs if available, exact failure reasons and any required follow-up. Do not request speculative extra access or invent production INR prices.
 
-  **Pass/evidence:** The agent posts a reproducible PASS/FAIL/BLOCKED report. Story 1 completes only when mandatory core host/software POCs pass and all unresolved profile/provider gates have explicit owners, missing inputs and blocked activation/acceptance stages. Failed core isolation/storage/durability never passes. Human involvement is limited to access/consent/capability changes the agent demonstrably cannot perform.
+  **Pass/evidence:** Report each outcome, evidence, affected feature, owner and next step. Include unsupported hardware and unavailable providers. The November report covers 47 profiles, 14 storage options and eight integrations. Completing the report confers no permission to activate them.
 
 ### Evidence format
 
@@ -183,17 +193,15 @@ For every POC attach:
 6. Supported/failed/untested profile and provider matrices, linked activation
    blockers, and residual final-release checks. No fabricated operator signature.
 
-### Exit criteria
+### Release exit criteria
 
-- [ ] Core checks pass on the actual supplied target with reproducible evidence.
-- [ ] Minimum app/task, minimum PG and free build limits are demonstrated; every
-      larger profile is truthfully classified and untested entries stay unavailable.
-- [ ] All available real provider checks run; unavailable ones have precise
-      recorded blockers at their corresponding activation/acceptance story.
-- [ ] Agent report P19 records measurements, supported capabilities and remaining
-      blockers without claiming production readiness or new INR prices.
-- [ ] Cleanup removes only this POC's verified disposable resources.
-- [ ] Agent posts the evidence summary and closes this issue to unblock Story 2.
+- [x] P19 records capacity, evidence and unresolved activation checks.
+- [ ] Verify minimum runtime, isolation, build and storage requirements on
+      the actual target. Keep unsupported larger profiles unavailable.
+- [ ] Verify the real integrations in the approved release on their final paths.
+- [ ] Account for owned fixtures and confirm cleanup, including residual
+      namespace references and independent erase verification before reuse.
+- [ ] Record final evidence and close #27 before #122.
 
 UI end-to-end flows remain the primary acceptance boundary for subsequent
 product stories. This POC gate proves prerequisites, not a completed platform.

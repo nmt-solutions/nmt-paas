@@ -1,0 +1,19 @@
+[Unit]
+Description=NMT preview deployment queue and worker
+After=nmt-replica-engine.service nmt-preview-postgres.service nmt-preview-redis.service
+Requires=nmt-replica-engine.service nmt-preview-postgres.service nmt-preview-redis.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=75
+WorkingDirectory=%h/.local/share/nmt-preview/web
+ExecStart=%h/.local/share/nmt-preview/libexec/node --import tsx scripts/private-preview/replica.mjs
+NoNewPrivileges=yes
+UMask=0077
+Restart=always
+RestartSec=10
+TasksMax=192
+MemoryMax=768M
+[Install]
+WantedBy=default.target

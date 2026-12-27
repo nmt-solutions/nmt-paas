@@ -1,5 +1,9 @@
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { after, mock, test } from "node:test";
 import type { UserInfo } from "@workos-inc/authkit-nextjs";
@@ -28,7 +32,8 @@ async function observeTransactions(boundary: string) {
   networkTransactions.push({ boundary, count: rows[0]!.count });
 }
 const host = createServer(async (request, response) => {
-  assert.equal(request.headers.authorization, "Bearer fixture-host-key");
+  if (fixtureChallenge(request, response)) return;
+  assert.ok(request.headers.authorization?.startsWith("NMT "));
   assert.equal(request.url, "/deployments/queue");
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
@@ -55,7 +60,6 @@ await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve));
 const address = host.address();
 assert.ok(address && typeof address !== "string");
 Object.assign(process.env, {
-  APP_ENV: "development",
   DB_ENV: "development",
   DOTENV_CONFIG_PATH: "__import_test_no_dotenv__",
   WORKOS_CLIENT_ID: "client_fixture",
@@ -71,14 +75,17 @@ Object.assign(process.env, {
   DEV_DATABASE_URL: process.env.IMPORT_TEST_DATABASE_URL,
   PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
   BASE_DOMAIN: "fixture.localhost",
-  API_KEY: "fixture-host-key",
+  NODE_SIGNING_KEY: signingKey,
   API_BASE_URL: `http://127.0.0.1:${address.port}`,
 });
 const { appRouter } = await import("../src/trpc/routers/_app");
 let branchHead = "a".repeat(40);
+let beforeCommitResponse: ((signal?: AbortSignal) => Promise<void>) | undefined;
 let repositoryUnavailable = false;
+let repositoryName = "fixture-repo";
 let branchUnavailable = false;
-mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+
+async function githubFetch(input: string | URL | Request, init?: RequestInit) {
   const url = new URL(input instanceof Request ? input.url : input.toString());
   assert.equal(
     url.hostname,
@@ -95,6 +102,7 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   if (url.pathname === "/app/installations/456")
     return json({
       id: 456,
+      app_id: 123,
       account: { id: 99, login: "fixture-owner" },
       suspended_by: null,
     });
@@ -104,25 +112,32 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
       201,
     );
   if (
-    url.pathname === "/repos/fixture-owner/fixture-repo" ||
+    url.pathname === "/installation/repositories" ||
     url.pathname === "/repositories/12345"
   ) {
     await observeTransactions("GitHub repository");
     if (repositoryUnavailable)
       return json({ message: "fixture-secret access denied" }, 404);
-    return json({
+    const repository = {
       id: 12345,
-      name: "fixture-repo",
-      owner: { login: "fixture-owner" },
+      name: repositoryName,
+      owner: { id: 99, login: "fixture-owner" },
       html_url: "https://github.com/fixture-owner/fixture-repo",
       default_branch: "main",
-    });
+    };
+    if (url.pathname === "/installation/repositories") {
+      return json({ total_count: 1, repositories: [repository] });
+    }
+    return json(repository);
   }
   if (
     decodeURIComponent(url.pathname) ===
-    "/repos/fixture-owner/fixture-repo/commits/release/candidate"
+    `/repos/fixture-owner/${repositoryName}/commits/release/candidate`
   ) {
     await observeTransactions("GitHub commit");
+    await beforeCommitResponse?.(
+      init?.signal ?? (input instanceof Request ? input.signal : undefined),
+    );
     if (branchUnavailable)
       return json({ message: "fixture-secret missing branch" }, 404);
     return json({ sha: branchHead });
@@ -130,7 +145,10 @@ mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
   if (url.pathname === "/repos/fixture-owner/fixture-repo/commits/main")
     return json({ sha: "b".repeat(40) });
   throw new Error(`Unexpected GitHub fixture request: ${url.pathname}`);
-});
+}
+
+mock.method(globalThis, "fetch", githubFetch);
+
 after(async () => {
   mock.restoreAll();
   await fixtures.end();
@@ -144,6 +162,10 @@ async function owner(userId: string) {
     `INSERT INTO "GithubAppInstallations" ("userId", "createdBy", "installationId", state) VALUES ($1, $1, 456, 'completed')`,
     [userId],
   );
+  return ownerSession(userId);
+}
+
+function ownerSession(userId: string, signal?: AbortSignal) {
   const userInfo: UserInfo = {
     user: {
       object: "user",
@@ -164,7 +186,7 @@ async function owner(userId: string) {
     accessToken: "fixture-authkit-token",
     permissions: [],
   };
-  return appRouter.createCaller({ userInfo });
+  return appRouter.createCaller({ userInfo }, { signal });
 }
 const importInput = {
   repoId: 12345,
@@ -191,6 +213,7 @@ test("first import preserves the submitted name, nondefault branch, and complete
   assert.equal(projects.length, 1);
   assert.equal(projects[0]?.name, "Customer Portal");
   assert.equal(projects[0]?.id, result.projectId);
+  assert.ok(projects[0]?.productionEnvironmentId);
   const app = await caller.app.get({ appId: result.appId });
   assert.equal(app.projectId, result.projectId);
   assert.equal(app.repoId, 12345);
@@ -216,13 +239,8 @@ test("first import preserves the submitted name, nondefault branch, and complete
       value,
     );
   assert.deepEqual(
-    app.appDomains
-      .map(({ domain, env }) => ({ domain, env }))
-      .sort((a, b) => a.env.localeCompare(b.env)),
-    [
-      { domain: "fixture-repo-preview.fixture.localhost", env: "preview" },
-      { domain: "fixture-repo.fixture.localhost", env: "production" },
-    ],
+    app.appDomains.map(({ domain, env }) => ({ domain, env })),
+    [{ domain: "fixture-repo.fixture.localhost", env: "production" }],
   );
   assert.deepEqual(
     app.envVars.map(({ key, env }) => ({ key, env })),
@@ -237,6 +255,199 @@ test("first import preserves the submitted name, nondefault branch, and complete
     { boundary: "GitHub commit", count: 0 },
     { boundary: "deployment host", count: 0 },
   ]);
+});
+
+test("repository punctuation produces one safe generated domain label without changing the app name", async (t) => {
+  repositoryName = "release.v1_store";
+  t.after(() => {
+    repositoryName = "fixture-repo";
+  });
+  const caller = await owner("generated-label");
+  const { appId } = await caller.deployment.deploy({
+    ...importInput,
+    repo: repositoryName,
+  });
+  const app = await caller.app.get({ appId });
+  assert.equal(app.appName, "release.v1_store");
+  assert.equal(app.appDomains[0]?.domain, "release-v1-store.fixture.localhost");
+});
+
+test("an import requires the selected repository ID, owner and name to match the installation", async () => {
+  const caller = await owner("import-identity");
+  const queuedBefore = queued.length;
+  for (const change of [
+    { repoId: 67890 },
+    { owner: "other-owner" },
+    { repo: "other-repo" },
+  ]) {
+    await assert.rejects(
+      caller.deployment.deploy({ ...importInput, ...change }),
+      {
+        code: "BAD_REQUEST",
+        message: "Repository not found",
+      },
+    );
+  }
+  assert.deepEqual(await caller.project.list(), []);
+  assert.equal(queued.length, queuedBefore);
+});
+
+test("an invalid GitHub head cannot create a project or consume the submission", async () => {
+  const caller = await owner("invalid-import-head");
+  const input = { ...importInput, submissionId: crypto.randomUUID() };
+  const original = branchHead;
+  branchHead = "0".repeat(40);
+  try {
+    await assert.rejects(caller.deployment.deploy(input), {
+      code: "BAD_GATEWAY",
+      message: "Unable to get repository commit",
+    });
+    assert.deepEqual(await caller.project.list(), []);
+    assert.equal(
+      await caller.deployment.submission({ submissionId: input.submissionId }),
+      null,
+    );
+  } finally {
+    branchHead = original;
+  }
+  assert.equal((await caller.deployment.deploy(input)).outcome, "accepted");
+});
+
+test("disconnecting during commit lookup cancels the provider request and leaves the import retryable", async () => {
+  const userId = "disconnected-import";
+  const ownerAfterReconnect = await owner(userId);
+  const request = new AbortController();
+  const original = ownerSession(userId, request.signal);
+  const submissionId = crypto.randomUUID();
+  const input = { ...importInput, submissionId };
+  let providerRequest: AbortSignal | undefined;
+
+  // Simulate a client leaving while the provider still has a valid reply.
+  beforeCommitResponse = async (signal) => {
+    providerRequest = signal;
+    request.abort();
+  };
+  try {
+    await assert.rejects(original.deployment.deploy(input));
+    assert.equal(providerRequest?.aborted, true);
+  } finally {
+    beforeCommitResponse = undefined;
+  }
+
+  assert.deepEqual(await ownerAfterReconnect.project.list(), []);
+  assert.equal(
+    await ownerAfterReconnect.deployment.submission({ submissionId }),
+    null,
+  );
+  assert.equal(
+    queued.some((job) => job.userId === userId),
+    false,
+  );
+
+  const accepted = await ownerAfterReconnect.deployment.deploy(input);
+  assert.equal(accepted.outcome, "accepted");
+  assert.deepEqual(
+    queued.filter((job) => job.userId === userId),
+    [{ deploymentId: accepted.deploymentId, userId }],
+  );
+});
+
+test("changing the owner's installation during an import leaves no project or queue entry", async () => {
+  const userId = "owner-switching-installation";
+  const caller = await owner(userId);
+  beforeCommitResponse = async () => {
+    await fixtures.query(
+      `UPDATE "GithubAppInstallations" SET "installationId" = 457 WHERE "userId" = $1`,
+      [userId],
+    );
+  };
+  try {
+    await assert.rejects(caller.deployment.deploy(importInput), {
+      code: "BAD_REQUEST",
+      message: "Repository not found",
+    });
+    assert.deepEqual(await caller.project.list(), []);
+    assert.equal(
+      queued.some((job) => job.userId === userId),
+      false,
+    );
+  } finally {
+    beforeCommitResponse = undefined;
+  }
+});
+
+test("an installation change also blocks a new generation of a linked app", async () => {
+  const userId = "linked-owner-switching-installation";
+  const caller = await owner(userId);
+  const first = await caller.deployment.deploy(importInput);
+  const submissionId = crypto.randomUUID();
+  beforeCommitResponse = async () => {
+    await fixtures.query(
+      `UPDATE "GithubAppInstallations" SET "installationId" = 457 WHERE "userId" = $1`,
+      [userId],
+    );
+  };
+  try {
+    await assert.rejects(
+      caller.deployment.deploy({ ...importInput, submissionId }),
+      {
+        code: "BAD_REQUEST",
+        message: "Repository not found",
+      },
+    );
+  } finally {
+    beforeCommitResponse = undefined;
+  }
+  assert.equal(await caller.deployment.submission({ submissionId }), null);
+  const app = await caller.app.get({ appId: first.appId });
+  assert.deepEqual(
+    app.deployments.map(({ id }) => id),
+    [first.deploymentId],
+  );
+  assert.deepEqual(
+    queued.filter((job) => job.userId === userId),
+    [{ userId, deploymentId: first.deploymentId }],
+  );
+});
+
+test("malformed environment entries do not echo the submitted value", async () => {
+  const caller = await owner("invalid-import-entry");
+  await assert.rejects(
+    caller.deployment.deploy({
+      ...importInput,
+      // @ts-expect-error Exercise a malformed request from an older client.
+      envVars: [{ key: "PRIVATE_TOKEN", value: { text: "sensitive-fixture" } }],
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error && "code" in error);
+      assert.equal(error.code, "BAD_REQUEST");
+      assert.equal(error.message.includes("sensitive-fixture"), false);
+      return true;
+    },
+  );
+  assert.deepEqual(await caller.project.list(), []);
+});
+
+test("imported apps accept only production environment variables", async () => {
+  const caller = await owner("production-only");
+  const { appId } = await caller.deployment.deploy({
+    ...importInput,
+    envVars: [],
+  });
+  const variable = { appId, key: "REGION", value: "test" };
+  for (const env of ["preview", "staging"]) {
+    await assert.rejects(
+      // @ts-expect-error Older clients can still submit unsupported environments.
+      caller.app.addEnvVar({ ...variable, env }),
+      { code: "BAD_REQUEST" },
+    );
+  }
+  await caller.app.addEnvVar(variable);
+  const saved = await caller.app.get({ appId });
+  assert.deepEqual(
+    saved.envVars.map(({ env }) => env),
+    ["production"],
+  );
 });
 
 test("a host outage returns a durable deployment and the same submission recovers that identity", async () => {
@@ -278,11 +489,6 @@ for (const failure of [
     name: "production domain",
     table: "AppDomains",
     condition: `WHEN (NEW.env = 'production')`,
-  },
-  {
-    name: "preview domain",
-    table: "AppDomains",
-    condition: `WHEN (NEW.env = 'preview')`,
   },
   { name: "framework", table: "FrameworkConfig" },
   {
@@ -331,7 +537,7 @@ for (const failure of [
     assert.equal(projects[0]?.apps.length, 1);
     const app = await caller.app.get({ appId: result.appId });
     assert.ok(app.frameworkConfig);
-    assert.equal(app.appDomains.length, 2);
+    assert.equal(app.appDomains.length, 1);
     assert.equal(app.envVars.length, 2);
     assert.equal(app.deployments.length, 1);
     assert.equal(queued.length, queuedBefore + 1);
@@ -367,6 +573,41 @@ test("a reused submission rejects changed content without changing its accepted 
   );
 });
 
+test("a submission accepted before the migration replays without another import", async () => {
+  const userId = "legacy-submission";
+  const caller = await owner(userId);
+  const submissionId = crypto.randomUUID();
+  const input = { ...importInput, envVars: undefined, submissionId };
+  const accepted = await caller.deployment.deploy(input);
+
+  // The old validator serialized branch before projectName and supplied an
+  // empty environment. Seed that persisted value independently of today's parser.
+  const previous = {
+    operation: "deploy",
+    repoId: input.repoId,
+    repo: input.repo,
+    owner: input.owner,
+    branch: input.branch,
+    projectName: input.projectName,
+    frameworkConfig: input.frameworkConfig,
+    envVars: [],
+  };
+  const hash = createHmac("sha256", process.env.ENV_ENCRYPTION_KEY!)
+    .update(JSON.stringify(previous))
+    .digest("hex");
+  const updated = await fixtures.query(
+    `UPDATE "DeploymentDispatches" SET "requestHash" = $1 WHERE "userId" = $2 AND "submissionId" = $3`,
+    [hash, userId, submissionId],
+  );
+  assert.equal(updated.rowCount, 1);
+  const replay = await caller.deployment.deploy(input);
+  assert.equal(replay.deploymentId, accepted.deploymentId);
+  assert.deepEqual(
+    queued.filter((job) => job.userId === userId),
+    [{ userId, deploymentId: accepted.deploymentId }],
+  );
+});
+
 test("owners can find accepted work by submission identity without exposing its internal fingerprint", async () => {
   const caller = await owner("submission-owner");
   const foreign = await owner("submission-foreign");
@@ -385,6 +626,34 @@ test("owners can find accepted work by submission identity without exposing its 
       .createCaller({ userInfo: { user: null } })
       .deployment.submission({ submissionId }),
     { code: "UNAUTHORIZED" },
+  );
+});
+
+test("a failed submission lookup hides storage details and can be retried without another deployment", async () => {
+  const caller = await owner("unavailable-submission");
+  const selection = { submissionId: crypto.randomUUID() };
+  const accepted = await caller.deployment.deploy({
+    ...importInput,
+    ...selection,
+  });
+  await fixtures.query(
+    'ALTER TABLE "DeploymentDispatches" RENAME TO "UnavailableDispatches"',
+  );
+  try {
+    await assert.rejects(caller.deployment.submission(selection), {
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Unable to load the saved deployment. Try again.",
+    });
+  } finally {
+    await fixtures.query(
+      'ALTER TABLE "UnavailableDispatches" RENAME TO "DeploymentDispatches"',
+    );
+  }
+  const saved = await caller.deployment.submission(selection);
+  assert.equal(saved?.deploymentId, accepted.deploymentId);
+  assert.equal(
+    (await caller.app.get({ appId: accepted.appId })).deployments.length,
+    1,
   );
 });
 
@@ -435,8 +704,84 @@ test("simultaneous duplicate imports share one complete admission", async () => 
   assert.equal(projects[0]?.apps.length, 1);
   const app = await caller.app.get({ appId: results[0]!.appId });
   assert.equal(app.deployments.length, 1);
-  assert.equal(app.appDomains.length, 2);
+  assert.equal(app.appDomains.length, 1);
   assert.ok(app.frameworkConfig);
+});
+
+test("a replacement atomically advances the desired generation and fences an older lease and result", async () => {
+  const caller = await owner("operation-owner");
+  const { claimPendingDispatches, finishDispatch } =
+    await import("@repo/database/access-layer/deployment-dispatch.dal");
+  const { updateDeployment } =
+    await import("@repo/database/access-layer/deployment.dal");
+  const request = {
+    ...importInput,
+    submissionId: "429136ae-8018-4971-b76c-0e9c7e236cc3",
+  };
+  hostUnavailable = true;
+  const first = await caller.deployment.deploy(request).finally(() => {
+    hostUnavailable = false;
+  });
+  const replacement = {
+    appId: first.appId,
+    submissionId: "52867856-3713-4dbe-b164-01512dfc582c",
+  };
+  await fixtures.query(`
+    CREATE FUNCTION reject_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'outbox unavailable'; END $$;
+    CREATE TRIGGER reject_outbox BEFORE INSERT ON "DeploymentDispatches"
+      FOR EACH ROW EXECUTE FUNCTION reject_outbox();
+  `);
+  try {
+    await assert.rejects(caller.app.redeploy(replacement), {
+      code: "INTERNAL_SERVER_ERROR",
+    });
+    const unchanged = await caller.app.get({ appId: first.appId });
+    assert.equal(unchanged.desiredGeneration, 1);
+    assert.equal(unchanged.deployments.length, 1);
+  } finally {
+    await fixtures.query(
+      'DROP TRIGGER reject_outbox ON "DeploymentDispatches"; DROP FUNCTION reject_outbox()',
+    );
+  }
+
+  await fixtures.query(
+    'UPDATE "DeploymentDispatches" SET "nextAttemptAt" = now() WHERE "deploymentId" = $1',
+    [first.deploymentId],
+  );
+  const [lease] = await claimPendingDispatches(first.deploymentId);
+  assert.ok(lease);
+  const [second, retry] = await Promise.all([
+    caller.app.redeploy(replacement),
+    caller.app.redeploy(replacement),
+  ]);
+  assert.equal(second.deploymentId, retry.deploymentId);
+  await finishDispatch(lease, "dispatched");
+  await assert.rejects(
+    updateDeployment(
+      { id: first.deploymentId, status: "success" },
+      "operation-owner",
+    ),
+  );
+  await fixtures.query(
+    'UPDATE "DeploymentDispatches" SET "leaseUntil" = now() WHERE "deploymentId" = $1',
+    [first.deploymentId],
+  );
+  assert.deepEqual(await claimPendingDispatches(first.deploymentId), []);
+  const previous = await caller.deployment.deploy(request);
+  assert.equal(previous.deploymentId, first.deploymentId);
+  assert.equal(previous.generation, 1);
+  assert.equal(previous.desiredGeneration, 2);
+  assert.equal(previous.observedState, "pending");
+  assert.equal(previous.dispatchState, "pending");
+  assert.equal(previous.nextAttemptAt, null);
+  assert.equal(second.generation, 2);
+  assert.equal(second.desiredGeneration, 2);
+  assert.equal(second.observedState, "pending");
+  assert.equal(
+    (await caller.app.get({ appId: first.appId })).deployments.length,
+    2,
+  );
 });
 
 test("redeploy retries preserve the recorded fresh head even when GitHub becomes unavailable", async () => {
@@ -542,4 +887,57 @@ test("unauthenticated imports and blank project names create no setup", async ()
   );
   assert.deepEqual(await caller.project.list(), []);
   assert.equal(queued.length, queuedBefore);
+});
+
+test("simultaneous imports, additions and new projects share the final hourly service slot", async () => {
+  const caller = await owner("last-slot");
+  const sync = { name: "Sync", kind: "job" } as const;
+  const existing = await caller.project.create({
+    name: "Existing",
+    services: Array.from({ length: 9 }, () => sync),
+  });
+  const results = await Promise.allSettled([
+    caller.project.addServices({ projectId: existing.id, services: [sync] }),
+    caller.project.create({ name: "More", services: [sync] }),
+    caller.deployment.deploy(importInput),
+  ]);
+  assert.equal(
+    results.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  for (const result of results) {
+    if (result.status === "rejected") {
+      assert.equal(result.reason.code, "TOO_MANY_REQUESTS");
+    }
+  }
+  const projects = await caller.project.list();
+  const total = projects.flatMap((project) => [
+    ...project.services,
+    ...project.apps,
+  ]);
+  assert.equal(total.length, 10);
+  assert.ok(
+    projects.every((project) => project.apps.length || project.services.length),
+  );
+});
+
+test("an imported app counts once even if the submission is replayed at the hourly limit", async () => {
+  const caller = await owner("app-creation-limit");
+  const request = {
+    ...importInput,
+    submissionId: "79fd06d1-3cf6-4293-ad90-f5fde58c2044",
+  };
+  const first = await caller.deployment.deploy(request);
+  const job = { kind: "job", name: "Sync" } as const;
+  const add = (count: number) =>
+    caller.project.addServices({
+      projectId: first.projectId,
+      services: Array.from({ length: count }, () => job),
+    });
+  await assert.rejects(add(10), { code: "TOO_MANY_REQUESTS" });
+  await add(9);
+  const retry = await caller.deployment.deploy(request);
+  assert.equal(retry.deploymentId, first.deploymentId);
+  await assert.rejects(add(1), { code: "TOO_MANY_REQUESTS" });
+  assert.equal((await caller.project.list())[0]?.services.length, 9);
 });

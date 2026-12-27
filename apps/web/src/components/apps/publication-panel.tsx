@@ -3,6 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
+import { VerifyIdentity } from "@/components/auth/verify-identity";
+import { privateImports } from "@/config/deployment-mode";
 
 export function PublicationPanel({ deploymentId }: { deploymentId: number }) {
   const trpc = useTRPC();
@@ -45,7 +47,8 @@ export function PublicationPanel({ deploymentId }: { deploymentId: number }) {
           {publication.lastError}
         </p>
       )}
-      {publication &&
+      {privateImports &&
+        publication &&
         publication.status !== "published" &&
         data?.status === "success" && (
           <Button
@@ -64,10 +67,17 @@ export function PublicationPanel({ deploymentId }: { deploymentId: number }) {
             : "This image is already published."}
         </p>
       )}
-      {retry.isError && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
-          {retry.error.message}
-        </p>
+      {retry.error?.data?.code === "PRECONDITION_REQUIRED" ? (
+        <VerifyIdentity
+          onCancel={retry.reset}
+          onVerified={() => retry.mutate({ deploymentId })}
+        />
+      ) : (
+        retry.isError && (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {retry.error.message}
+          </p>
+        )
       )}
     </section>
   );

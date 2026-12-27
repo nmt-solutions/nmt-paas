@@ -1,7 +1,13 @@
+import {
+  fixtureChallenge,
+  nodeProcessSettings,
+  authorize,
+} from "../tests/node-credentials.mjs";
+import { redisConfiguration } from "./redis-configuration.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHTTPServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -64,15 +70,13 @@ async function until(check, message, timeout = 10000) {
 async function startProducer(kind, redisPort) {
   const apiPort = await port();
   const env = {
-    ...process.env,
+    ...nodeProcessSettings,
     DOTENV_CONFIG_PATH: join(directory, "no-env-file"),
     API_APP_PORT: String(apiPort),
-    API_KEY: password,
     REDIS_HOST: "127.0.0.1",
     REDIS_PORT: String(redisPort),
     REDIS_PASSWORD: password,
     GIN_MODE: "release",
-    NODE_ENV: "test",
   };
   const child =
     kind === "Go"
@@ -98,17 +102,21 @@ async function startProducer(kind, redisPort) {
   return { kind, base, child };
 }
 
-async function submit(
-  producer,
-  body,
-  authorization = `Bearer ${password}`,
-  action = "queue",
-) {
+async function submit(producer, body, authorization, action = "queue") {
   const response = await fetch(`${producer.base}/deployments/${action}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(authorization === null ? {} : { Authorization: authorization }),
+      ...(authorization === null
+        ? {}
+        : {
+            Authorization:
+              authorization ??
+              (await authorize(
+                `${producer.base}/deployments/${action}`,
+                typeof body === "string" ? body : JSON.stringify(body),
+              )),
+          }),
     },
     body: typeof body === "string" ? body : JSON.stringify(body),
     signal: AbortSignal.timeout(5000),
@@ -153,51 +161,50 @@ describe(
     before(
       async () => {
         directory = await mkdtemp(join(tmpdir(), "nmt-queue-contract-"));
-        const go = run(
-          process.env.GO_BIN || "go",
-          [
-            "build",
-            "-o",
-            join(
-              directory,
-              process.platform === "win32"
-                ? "node-manager.exe"
-                : "node-manager",
-            ),
-            ".",
-          ],
-          {
-            cwd: join(root, "apps/node-manager"),
-          },
-        );
-        await until(
-          () => {
-            assert.ifError(go.launchError);
-            return go.exitCode !== null;
-          },
-          "Go build timed out",
-          180000,
-        );
-        assert.equal(go.exitCode, 0, go.output);
+        // Exercise the exact staged binary on a host without the Go toolchain.
+        // Never accept a path from a queue request or application configuration.
+        if (kinds.includes("Go") && process.argv[2] === "--manager") {
+          assert.equal(process.platform, "linux");
+          assert.equal(process.argv.length, 4);
+          await copyFile(
+            resolve(process.argv[3]),
+            join(directory, "node-manager"),
+          );
+        } else if (kinds.includes("Go")) {
+          const go = run(
+            process.env.GO_BIN || "go",
+            [
+              "build",
+              "-o",
+              join(
+                directory,
+                process.platform === "win32"
+                  ? "node-manager.exe"
+                  : "node-manager",
+              ),
+              ".",
+            ],
+            {
+              cwd: join(root, "apps/node-manager"),
+            },
+          );
+          await until(
+            () => {
+              assert.ifError(go.launchError);
+              return go.exitCode !== null;
+            },
+            "Go build timed out",
+            180000,
+          );
+          assert.equal(go.exitCode, 0, go.output);
+        }
         const redisPort = await port();
         const redis = run(
           process.env.REDIS_SERVER_BIN || "redis-server",
-          [
-            "--bind",
-            "127.0.0.1",
-            "--port",
-            String(redisPort),
-            "--requirepass",
-            password,
-            "--save",
-            "",
-            "--appendonly",
-            "no",
-            "--dir",
-            ".",
-          ],
-          { cwd: directory },
+          ["-"],
+          { cwd: directory, stdio: ["pipe", "pipe", "pipe"] },
         );
+        redis.stdin.end(redisConfiguration(redisPort, password));
         await until(
           () =>
             new Promise((done) => {
@@ -252,6 +259,53 @@ describe(
       }
     });
 
+    test("even a signed request cannot reach host administration", async () => {
+      for (const producer of producers) {
+        for (const [method, path] of [
+          ["GET", "/admin/host"],
+          ["GET", "/admin/docker/containers"],
+          ["DELETE", "/admin/docker/images/fixture"],
+          ["POST", "/maas"],
+          ["POST", "/shell"],
+        ]) {
+          const url = producer.base + path;
+          const response = await fetch(url, {
+            method,
+            headers: { authorization: await authorize(url, "", method) },
+          });
+          assert.equal(response.status, 404, producer.kind);
+        }
+      }
+    });
+
+    test("queue and publication grants cannot carry host overrides", async () => {
+      const before = await queue.getWaitingCount();
+      for (const producer of producers) {
+        for (const action of ["queue", "publication"]) {
+          for (const override of [
+            { runtime: "runc" },
+            { mounts: [] },
+            { Devices: [] },
+            { HostConfig: {} },
+            { shell: "id" },
+          ]) {
+            const result = await submit(
+              producer,
+              {
+                userId: "fixture-owner",
+                deploymentId: 47,
+                ...override,
+              },
+              undefined,
+              action,
+            );
+            assert.equal(result.status, 400, producer.kind);
+          }
+        }
+      }
+      assert.equal(await queue.getWaitingCount(), before);
+    });
+
     test("both producers reject a null deployment identifier without queueing work", async () => {
       const before = await queue.getWaitingCount();
       for (const producer of producers) {
@@ -287,21 +341,15 @@ describe(
                 await submit(
                   producer,
                   { ...payload, deploymentId: null },
-                  `Bearer ${password}`,
+                  undefined,
                   "publication",
                 )
               ).status,
               400,
             );
             assert.equal(
-              (
-                await submit(
-                  producer,
-                  payload,
-                  `Bearer ${password}`,
-                  "publication",
-                )
-              ).status,
+              (await submit(producer, payload, undefined, "publication"))
+                .status,
               201,
             );
           }
@@ -372,6 +420,13 @@ describe(
           data: { userId: "fixture-owner-雪", deploymentId: 100 + index },
         })),
       );
+      for (const { child } of producers) {
+        assert.doesNotMatch(
+          child.output,
+          /fixture-owner-/,
+          "Accepted owner data must stay out of producer logs",
+        );
+      }
       for (const { options } of received) {
         assert.equal(options.attempts, 3);
         assert.deepEqual(options.backoff, { type: "exponential", delay: 2000 });
@@ -484,6 +539,7 @@ describe(
         });
         // Forward to the real host, then drop its response on the caller's side.
         const proxy = createHTTPServer((request, response) => {
+          if (fixtureChallenge(request, response)) return;
           request.resume();
           submit(first, payload).then(
             (result) => {
@@ -786,7 +842,12 @@ describe(
 
     test("malformed JSON is rejected consistently without accepting a valid prefix", async () => {
       const before = await queue.getWaitingCount();
-      for (const body of ['{"userId":"owner","deploymentId":1}{}', "{", ""]) {
+      for (const body of [
+        '{"userId":"owner","deploymentId":1}{}',
+        "{",
+        "  ",
+        "",
+      ]) {
         const responses = await Promise.all(
           producers.map((producer) => submit(producer, body)),
         );
@@ -794,6 +855,11 @@ describe(
         for (const result of responses.slice(1))
           assert.deepEqual(responses[0], result);
         assert.equal(responses[0].body.message, "Validation Errors");
+        assert.deepEqual(responses[0].body.errors.formErrors, [
+          body.length === 0
+            ? "Invalid input: expected object, received undefined"
+            : "Invalid input: expected object, received invalid",
+        ]);
       }
       assert.equal(await queue.getWaitingCount(), before);
     });

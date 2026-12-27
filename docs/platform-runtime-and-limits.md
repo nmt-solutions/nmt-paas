@@ -3,6 +3,13 @@
 Decision date: **2026-11-07**. Catalog: **2026-11-07.3**.
 Merchant country: **India**. Settlement and customer billing currency: **INR**.
 
+Host-baseline revision **2026-11-16.1** accepts the real P01 boot evidence on
+**Ubuntu 26.04.1 LTS x86_64**, host kernel **7.0.0-43-generic**. The user selected
+this tested LTS baseline; no Ubuntu 24.04 retest is required. Numeric catalog
+**2026-11-07.3** and runtime/provider selections remain unchanged. See the
+[actual-host results](./poc/actual-host-poc-results-2026-11-16.md) for the separate
+resource/profile failures and remaining activation gates.
+
 These are NMT's selected initial design defaults. The canonical numeric values
 are [platform-defaults.v1.json](./config/platform-defaults.v1.json); the tables
 below summarize that file. They are not enforced by the current application yet.
@@ -18,7 +25,7 @@ FE/BE/DB/build/task compute consumes one owner-wide CU-hour allowance.
 | Responsibility               | Selection                                                               | Contract                                                                                                        |
 | ---------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Workload runtime             | Kata Containers 4.3.1 runtime-rs, bundled QEMU 11.0.1, containerd 2.4.2 | One fresh sandbox VM per build, service runtime, task attempt, or customer-hook attempt; no runc fallback       |
-| Host target                  | Ubuntu 24.04 LTS, x86_64 Linux, KVM, cgroup v2                          | Management stays separate from public workload hosts; host preflight must pass                                  |
+| Host target                  | Ubuntu 26.04.1 LTS / kernel 7.0.0-43-generic, x86_64, KVM, cgroup v2    | Management stays separate from public workload hosts; host preflight must pass                                  |
 | Builds                       | BuildKit 0.34.2 inside a disposable Kata VM                             | OCI output; process sandbox retained; trusted publication outside customer code                                 |
 | SDK task runner              | Node.js 26.13.0                                                         | Plain customer JS/TS modules; Effect is an internal NMT implementation standard                                 |
 | Managed database             | PostgreSQL 18.6                                                         | Dedicated instance, data volume, credentials, and tested resource profile                                       |

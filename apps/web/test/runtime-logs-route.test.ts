@@ -1,9 +1,14 @@
+import {
+  signingKey,
+  verificationKey,
+} from "../../../tests/node-credentials.mjs";
 import assert from "node:assert/strict";
 import { after, before, mock, test } from "node:test";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { EventEmitter, once } from "node:events";
 import pg from "pg";
 import express from "express";
+import { mockSession } from "../tests/fixtures/session";
 import {
   consumeRuntimeLogStream,
   type RuntimeLogEvent,
@@ -15,6 +20,7 @@ let getLogs: typeof import("../src/app/api/apps/[appId]/runtime-logs/route").GET
 const hostEvents = new EventEmitter();
 let mode: "live" | "eof" | "fragmented" | "error" = "live";
 let latestDeploymentId = 7;
+let databaseAvailable = true;
 const subscriptions = new Map<number, ServerResponse>();
 
 function frame(text: string | Buffer, stream = 1) {
@@ -45,8 +51,29 @@ async function within<T>(promise: Promise<T>): Promise<T> {
 
 before(async () => {
   docker = createServer((req, res) => {
-    assert.match(req.url ?? "", /^\/containers\/deployment-\d+\/logs\?/);
-    const deploymentId = Number(/deployment-(\d+)/.exec(req.url ?? "")?.[1]);
+    const inspect = /^\/containers\/deployment-(\d+)\/json$/.exec(
+      req.url ?? "",
+    );
+    if (inspect) {
+      const deployment = inspect[1]!;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          Id: deployment.padStart(64, "0"),
+          Name: "/deployment-" + deployment,
+          Config: {
+            Labels: {
+              "nmt.artifact": "runtime",
+              "nmt.deployment-id": deployment,
+              "nmt.app-id": "1",
+            },
+          },
+        }),
+      );
+      return;
+    }
+    assert.match(req.url ?? "", /^\/containers\/\d{64}\/logs\?/);
+    const deploymentId = Number(/containers\/(\d+)/.exec(req.url ?? "")?.[1]);
     subscriptions.set(deploymentId, res);
     res.once("close", () => subscriptions.delete(deploymentId));
     res.once("close", () => hostEvents.emit("closed"));
@@ -77,7 +104,7 @@ before(async () => {
   Object.assign(process.env, {
     DOCKER_HOST: `http://127.0.0.1:${dockerAddress.port}`,
     API_APP_PORT: "0",
-    API_KEY: "fixture-server-key",
+    NODE_VERIFICATION_KEY: verificationKey,
     REDIS_HOST: "127.0.0.1",
     REDIS_PORT: "1",
     REDIS_PASSWORD: "fixture-unused",
@@ -94,7 +121,8 @@ before(async () => {
   const address = host.address();
   assert.ok(address && typeof address !== "string");
   Object.assign(process.env, {
-    API_KEY: "fixture-server-key",
+    WORKOS_COOKIE_PASSWORD: "fixture".repeat(8),
+    NODE_SIGNING_KEY: signingKey,
     API_BASE_URL: `http://127.0.0.1:${address.port}/api/v1`,
     DEV_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
     PROD_DATABASE_URL: "postgres://fixture:fixture@127.0.0.1:1/unused",
@@ -102,11 +130,31 @@ before(async () => {
   });
   // Only external auth and the PostgreSQL driver are fixtures. The route, DAL,
   // SDK, both HTTP hops, Express handler and Dockerode are the production code.
-  mock.module("@workos-inc/authkit-nextjs", {
-    namedExports: { withAuth: async () => ({ user: { id: "fixture-owner" } }) },
-  });
+  mockSession(() => "fixture-owner");
   class FixturePool {
-    async query() {
+    async connect() {
+      return {
+        release() {},
+        async query(input: string | { text: string }) {
+          const text = typeof input === "string" ? input : input.text;
+          if (text.includes('"ControlPlane"'))
+            return { rows: [{ epoch: null, local: true }] };
+          if (text.includes('select "managementWindow"'))
+            return { rows: [[[]]] };
+          if (text.includes('from "UserAccounts"'))
+            return { rows: [["Free", 1000]] };
+          return { rows: [] };
+        },
+      };
+    }
+
+    async query(query: { text: string }) {
+      // Keep the session lookup available when testing a failed ownership read.
+      if (query.text.includes('"ControlPlane"'))
+        return { rows: [{ epoch: null }] };
+      if (!databaseAvailable) {
+        throw new Error("Private driver diagnostic");
+      }
       return {
         rows: [
           {
@@ -143,6 +191,43 @@ after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   mock.restoreAll();
+});
+
+test("invalid application IDs cannot open a runtime subscription", async () => {
+  for (const appId of ["0", "-1", "1.5", "9007199254740992", "unknown"]) {
+    const response = await getLogs(
+      new Request(`http://web.test/api/apps/${appId}/runtime-logs`),
+      { params: Promise.resolve({ appId }) },
+    );
+    assert.equal(response.status, 400);
+  }
+  assert.equal(subscriptions.size, 0);
+});
+
+test("a failed ownership lookup returns a safe error and opens no subscription", async () => {
+  databaseAvailable = false;
+  try {
+    const response = await getLogs(
+      new Request("http://web.test/api/apps/1/runtime-logs"),
+      { params: Promise.resolve({ appId: "1" }) },
+    );
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), "Runtime logs unavailable");
+    assert.equal(subscriptions.size, 0);
+  } finally {
+    databaseAvailable = true;
+  }
+});
+
+test("an already disconnected browser finishes without a stream or a server error", async () => {
+  const response = await getLogs(
+    new Request("http://web.test/api/apps/1/runtime-logs", {
+      signal: AbortSignal.abort(),
+    }),
+    { params: Promise.resolve({ appId: "1" }) },
+  );
+  assert.equal(response.status, 204);
+  assert.equal(response.body, null);
 });
 
 test("canceling the browser-facing response closes the SDK's upstream HTTP subscription", async () => {
@@ -195,7 +280,13 @@ test("repeated browser request aborts terminate their upstream subscriptions", a
       { params: Promise.resolve({ appId: "1" }) },
     );
     const reader = response.body!.getReader();
-    assert.equal((await within(reader.read())).done, false);
+    // Identity can arrive while the node is still checking Docker ownership.
+    let output = "";
+    while (!output.includes("runtime output")) {
+      const chunk = await within(reader.read());
+      assert.equal(chunk.done, false);
+      output += new TextDecoder().decode(chunk.value);
+    }
     controller.abort();
     assert.equal((await within(reader.read())).done, true);
     await within(closed);

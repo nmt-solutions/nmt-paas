@@ -1,0 +1,1 @@
+ALTER TABLE "TaskReleasePins" ADD COLUMN "apiAtAcceptance" jsonb;
