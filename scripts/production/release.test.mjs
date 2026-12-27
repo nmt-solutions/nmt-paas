@@ -25,6 +25,8 @@ import {
 import { requireApproval } from "./approval.mjs";
 import {
   checkConsoleDomain,
+  checkLogin,
+  matchesHealth,
   stageWeb,
   deployWeb,
   rollout,
@@ -42,7 +44,7 @@ import {
   packSourceBroker,
   packBridgeCheck,
 } from "./pack-worker.mjs";
-import { connectionProfile } from "./runner.mjs";
+import { connectionProfile, consoleProfile } from "./runner.mjs";
 import { startReleaseReport } from "./step.mjs";
 import {
   clusterIdentitySql,
@@ -50,6 +52,38 @@ import {
 } from "../../packages/database/src/access-layer/cluster-identity.ts";
 
 const revision = "a".repeat(40);
+
+test("an enrolled console profile has no host authority", () => {
+  const database = {
+    name: "nmt_production",
+    cluster: "neon-" + "a".repeat(32) + "-" + "b".repeat(32),
+    epoch: "fedec5ad-bb0c-4d98-8ed8-22c1060980bb",
+  };
+  const raw = JSON.stringify({
+    database,
+    privateKeyFile: "ignored",
+    hostname: "ignored",
+  });
+  const profile = consoleProfile(raw, "private", "tools");
+  assert.deepEqual(Object.keys(profile), ["database", "vercelCli"]);
+  assert.deepEqual(profile.database, {
+    ...database,
+    urlFile: join("private", "migration-url"),
+  });
+  assert.throws(() => connectionProfile(raw, "private", "tools"), /pins/);
+  for (const key of Object.keys(database)) {
+    const missing = { ...database, [key]: undefined };
+    assert.throws(
+      () =>
+        consoleProfile(
+          JSON.stringify({ database: missing }),
+          "private",
+          "tools",
+        ),
+      /pins/,
+    );
+  }
+});
 
 test("the hosted runner uses a private SSH listener and fixed credential paths", () => {
   const profile = {
@@ -634,6 +668,18 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
     createHash("sha256").update(probe).digest("hex"),
   );
   await verifyReleaseProbe(dir, prod, probe);
+  const consoleExport = join(dir, "console");
+  const consoleProbe = stageWeb(
+    consoleExport,
+    { name: "prod" },
+    revision,
+    "console",
+  );
+  assert.equal(
+    JSON.parse(read(consoleExport, "release.json")).target,
+    "console",
+  );
+  await verifyReleaseProbe(dir, consoleExport, consoleProbe, "console");
   assert.match(read(prod, "web-build.mjs"), /await checkGitHubApp\(/);
   assert.equal(
     read(prod, "github-app.mjs"),
@@ -728,7 +774,7 @@ test("a successful worker connection check exits without starting recovery", asy
   assert.equal(run("--check-connections", "--start").status, 1);
 });
 
-async function verifyReleaseProbe(dir, prod, probe) {
+async function verifyReleaseProbe(dir, prod, probe, scope = "platform") {
   // Exercise the actual exported route with disposable database and node stubs.
   const stub = join(dir, "probe-dependencies.mjs");
   writeFileSync(
@@ -748,7 +794,7 @@ async function verifyReleaseProbe(dir, prod, probe) {
     }
   `,
   );
-  const outfile = join(dir, "probe-test.mjs");
+  const outfile = join(dir, "probe-test-" + scope + ".mjs");
   await build({
     entryPoints: [join(prod, "apps/web/src/app/api/health/route.ts")],
     tsconfig: "apps/web/tsconfig.json",
@@ -772,6 +818,23 @@ async function verifyReleaseProbe(dir, prod, probe) {
   assert.deepEqual(await (await request()).json(), { release: revision });
   assert.equal((await request("wrong")).status, 403);
   const verified = await request(probe);
+  if (scope === "console") {
+    const result = await verified.json();
+    assert.deepEqual(result, {
+      release: revision,
+      target: "console",
+      publicWorkloads: false,
+    });
+    assert.equal(matchesHealth(result, revision, scope), true);
+    assert.equal(matchesHealth(result, revision, "platform"), false);
+    assert.equal(matchesHealth(result, "wrong", scope), false);
+    assert.equal(
+      matchesHealth({ ...result, publicWorkloads: true }, revision, scope),
+      false,
+    );
+    assert.equal((await request(probe)).status, 200);
+    return;
+  }
   assert.deepEqual(await verified.json(), {
     release: revision,
     workloadTunnel: true,
@@ -965,6 +1028,51 @@ test("web staging cannot assign domains or accept a preview", async () => {
     return JSON.stringify({ target: "preview", readyState: "READY" });
   };
   await assert.rejects(deployWeb(cli), /not ready/);
+});
+
+test("console promotion requires approval, rejects host activation and rolls back a broken login", async () => {
+  const steps = [];
+  let live = "old";
+  const flow = {
+    scope: "console",
+    previous: "old",
+    current: async () => live,
+    stage: async () => "new",
+    approve: async () => steps.push("approval"),
+    promote: async (version) => {
+      steps.push("promote");
+      live = version;
+    },
+    check: () => checkLogin(async () => new Response(null, { status: 503 })),
+    rollback: async (version) => {
+      steps.push("restore");
+      live = version;
+    },
+  };
+  await assert.rejects(
+    rollout({ ...flow, activate: async () => {} }),
+    /cannot activate/,
+  );
+  await assert.rejects(
+    rollout({ ...flow, scope: "platform" }),
+    /requires Linux/,
+  );
+  await assert.rejects(rollout(flow), /sign-in/);
+  assert.deepEqual(steps, ["approval", "promote", "restore"]);
+  assert.equal(live, "old");
+  await checkLogin(async (url, options) => {
+    assert.equal(url, "https://deploy.nmtsolutions.in/api/auth/login");
+    assert.equal(options.redirect, "manual");
+    return new Response(null, {
+      status: 307,
+      headers: {
+        location:
+          "https://api.workos.com/user_management/authorize?redirect_uri=https%3A%2F%2Fdeploy.nmtsolutions.in%2Fapi%2Fauth%2Fcallback&code_challenge=test",
+        "set-cookie":
+          "__Host-nmt-login-fixture=fixture; Secure; HttpOnly; Path=/",
+      },
+    });
+  });
 });
 
 test("promotion waits for Linux health and restores only its own failed deployment", async (t) => {

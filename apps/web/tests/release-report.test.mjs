@@ -5,15 +5,92 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { releaseDecision, reportRelease } from "../scripts/release-report.mjs";
 import {
+  productionBlockers,
+  productionConsoleSettingsBlockers,
   productionSettingsBlockers,
   productionSettingsReport,
 } from "../src/services/production-readiness.ts";
+import activation from "../src/config/activation.json";
+import settings from "../src/config/releases.json";
+import domains from "../src/config/domains.json";
+import postgres from "../src/config/postgresql.json";
+import backups from "../src/config/postgres-backups.json";
+import email from "../src/config/email.json";
 
 const open = {
   publicWorkloads: true,
   configuration: [],
   workloads: [],
 };
+
+test("console approval requires a closed runtime, private imports off and outgoing mail paused", (t) => {
+  for (const [configuration, closed] of [
+    [
+      activation,
+      { workos: true, publicWorkloads: false, privateImports: false },
+    ],
+    [
+      settings,
+      { productionTarget: "console", enabled: false, taskExecution: false },
+    ],
+    [domains, { verification: false, routing: false, publicIngress: [] }],
+    [postgres, { enabled: false }],
+    [backups, { enabled: false }],
+    [email, { enabled: false }],
+  ]) {
+    const previous = { ...configuration };
+    t.after(() => Object.assign(configuration, previous));
+    Object.assign(configuration, closed);
+  }
+  const report = productionSettingsReport();
+  assert.equal(report.target, "console");
+  assert.deepEqual(productionConsoleSettingsBlockers(), []);
+  assert.ok(report.workloads.includes("Customer workloads are closed."));
+  assert.ok(
+    productionBlockers({}, "console").some((reason) =>
+      reason.includes("WorkOS"),
+    ),
+  );
+  assert.ok(productionBlockers({}).includes("Customer workloads are closed."));
+  for (const event of ["push", "workflow_dispatch"]) {
+    assert.equal(releaseDecision(report, event), "console");
+    assert.equal(
+      releaseDecision({ ...report, publicWorkloads: true }, event),
+      "blocked",
+    );
+    assert.equal(
+      releaseDecision({ ...report, outgoingMail: true }, event),
+      "blocked",
+    );
+  }
+  for (const [configuration, key, next] of [
+    [activation, "workos", false],
+    [activation, "publicWorkloads", true],
+    [activation, "privateImports", true],
+    [settings, "enabled", true],
+    [settings, "taskExecution", true],
+    [domains, "verification", true],
+    [domains, "routing", true],
+    [domains, "publicIngress", ["app1.example.org"]],
+    [postgres, "enabled", true],
+    [backups, "enabled", true],
+    [email, "enabled", true],
+    [settings, "productionTarget", "unknown"],
+  ]) {
+    const old = configuration[key];
+    try {
+      configuration[key] = next;
+      assert.ok(productionConsoleSettingsBlockers().length, key);
+      assert.equal(
+        releaseDecision(productionSettingsReport(), "push"),
+        "blocked",
+        key,
+      );
+    } finally {
+      configuration[key] = old;
+    }
+  }
+});
 
 test("only an explicitly closed automatic release can pause", () => {
   const closed = {
@@ -76,6 +153,7 @@ test("the Actions output only authorizes a ready revision", (t) => {
     workloads: ["Missing hardware."],
   };
   for (const [event, settings, expected] of [
+    ["push", { ...closed, target: "console" }, "console"],
     ["push", closed, "paused"],
     ["workflow_dispatch", closed, "blocked"],
     ["push", open, "ready"],
@@ -85,7 +163,12 @@ test("the Actions output only authorizes a ready revision", (t) => {
     assert.equal(reportRelease(settings, event, summary, output), expected);
     assert.equal(readFileSync(output, "utf8"), "state=" + expected + "\n");
     const text = readFileSync(summary, "utf8");
-    if (expected === "ready") {
+    if (expected === "console") {
+      assert.match(text, /Vercel console only/);
+      assert.match(text, /Customer workloads remain closed/);
+      assert.match(text, /Missing hardware/);
+      assert.doesNotMatch(text, /No approval requested/);
+    } else if (expected === "ready") {
       assert.match(text, /ready for approval/);
       assert.doesNotMatch(text, /Outgoing mail is paused/);
     } else {

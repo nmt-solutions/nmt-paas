@@ -108,6 +108,27 @@ function configurationBlockers() {
   if (!plansOnly) {
     blockers.push("Keep checkout and payment collection off for this release.");
   }
+  if (settings.productionTarget === "console") {
+    if (
+      activation.publicWorkloads !== false ||
+      settings.enabled !== false ||
+      settings.taskExecution !== false ||
+      postgres.enabled !== false ||
+      backups.enabled !== false ||
+      domains.verification !== false ||
+      domains.routing !== false ||
+      domains.publicIngress.length !== 0
+    ) {
+      blockers.push(
+        "Close all customer execution and routing for a console release.",
+      );
+    }
+    if (receiptScope()?.enabled !== false) {
+      blockers.push("Pause outgoing mail for a console release.");
+    }
+  } else if (settings.productionTarget !== "platform") {
+    blockers.push("Select a production release target.");
+  }
   return blockers;
 }
 
@@ -139,6 +160,7 @@ function workloadBlockers() {
 // broken console configuration or weaken the strict CLI and runtime checks.
 export function productionSettingsReport() {
   return {
+    target: settings.productionTarget,
     publicWorkloads: activation.publicWorkloads,
     outgoingMail: receiptScope()?.enabled,
     configuration: configurationBlockers(),
@@ -149,6 +171,16 @@ export function productionSettingsReport() {
 export function productionSettingsBlockers() {
   const report = productionSettingsReport();
   return [...report.configuration, ...report.workloads];
+}
+
+// A console release has no worker or host installer. The normal release,
+// worker and CLI still require all independent workload evidence.
+export function productionConsoleSettingsBlockers() {
+  const blockers = configurationBlockers();
+  if (settings.productionTarget !== "console") {
+    blockers.push("This revision is not configured for a console release.");
+  }
+  return blockers;
 }
 
 function runtimeConnectionBlockers(env: NodeJS.ProcessEnv) {
@@ -241,8 +273,17 @@ export function productionWorkerBlockers(env: NodeJS.ProcessEnv) {
 }
 
 // Only the web process exchanges OAuth codes and authenticates push deliveries.
-export function productionBlockers(env: NodeJS.ProcessEnv) {
-  const blockers = productionRuntimeBlockers(env);
+export function productionBlockers(
+  env: NodeJS.ProcessEnv,
+  target: "platform" | "console" = "platform",
+) {
+  const blockers =
+    target === "console"
+      ? [
+          ...productionConsoleSettingsBlockers(),
+          ...runtimeConnectionBlockers(env),
+        ]
+      : productionRuntimeBlockers(env);
 
   if (receiptScope() && !signingSecret(env)) {
     blockers.push("Configure the notification signing secret.");
