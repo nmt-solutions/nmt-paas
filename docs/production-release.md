@@ -268,6 +268,18 @@ only the signing secret for email.
 Keep the archive credentials and recovery key with the backup broker.
 Files ending in `.pending` are staged inputs and do not start services.
 Keep those files separate from the runtime pack and Vercel.
+The worker derives the app zone and console callback from the same pinned
+site configuration as the console. Keep the web session password and GitHub
+App private key out of the recovery service.
+
+For a protected rehearsal, run the packaged `worker.cjs --check-connections`
+as the recovery service user with its pending connections. This checks the
+worker configuration and reads the enrolled database identities. It exits
+without starting recovery, writing a readiness marker or sending mail.
+Use the staging WorkOS key pair only for testing. Before public admission,
+match the worker's WorkOS environment to the production console. Verify
+the callback again and keep preview accounts separate.
+
 The manager listens on loopback port 18082. Its private transport, the
 provisioner, and the Kata canary are independently reviewed executables.
 
