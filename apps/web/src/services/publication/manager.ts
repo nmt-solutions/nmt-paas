@@ -44,6 +44,8 @@ import {
 import { imagePartition, publishManifest, registryClient } from "./registry";
 import { fetchCommit } from "./source";
 import { writeRecipe } from "./recipe";
+import { stageNode, UnsafeNode } from "./node-runtime";
+import images from "../../config/node-images.json";
 import { scanRelease } from "./scanner";
 
 class SourceUnavailable extends Data.TaggedError("SourceUnavailable") {}
@@ -227,6 +229,7 @@ export function releaseManager(adapters: ManagementAdapters) {
               release: releasePayload(release),
               installationId: release.installationId,
               rootDirectory,
+              ...(source.nodeVersion && { nodeVersion: source.nodeVersion }),
               installCommand,
               buildCommand,
               startCommand,
@@ -317,12 +320,41 @@ export function releaseManager(adapters: ManagementAdapters) {
           if (inputs.has(buildCanaryName)) throw new Error();
           const mounts = new Map(inputs);
           mounts.set(buildCanaryName, canary);
+          failure = "runtime";
+          const runtime = await stageNode(
+            context,
+            source.nodeVersion,
+            signal,
+          ).catch((error) => {
+            if (error instanceof UnsafeNode) failure = "runtimeUnsafe";
+            throw error;
+          });
+          failure = "access";
+          const node = runtime ?? {
+            version: images.defaultVersion,
+            digest: (staged.job
+              ? adapters.jobBaseImage
+              : adapters.baseImage
+            ).split("@sha256:")[1]!,
+          };
+          await database.transaction(async (tx) => {
+            const current = await currentBuild(tx, scope, scope);
+            if (
+              current.proof.outcome !== "building" ||
+              current.proof.archive !== staged.archive
+            )
+              throw new Error();
+            await current.inputs();
+            await verifyCustody();
+            await current.save("building", { node });
+          });
           await writeRecipe(
             context,
             source,
             adapters,
             [...mounts.keys()],
             staged.job,
+            runtime,
           );
           for (const [name, value] of mounts) {
             await writeFile(join(secrets, name), value, {

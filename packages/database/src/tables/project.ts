@@ -44,6 +44,7 @@ export type ServiceSource = {
   resolvedBranch: string;
   commit: string;
   rootDirectory: string;
+  nodeVersion?: string;
   installCommand: string;
   buildCommand: string;
   startCommand: string;

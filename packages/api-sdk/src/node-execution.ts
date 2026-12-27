@@ -104,6 +104,9 @@ export const BuildContext = Schema.Struct({
   release: Release,
   installationId: positive,
   rootDirectory: Schema.NonEmptyString.check(Schema.isMaxLength(512)),
+  nodeVersion: Schema.optionalKey(
+    Schema.NonEmptyString.check(Schema.isMaxLength(128)),
+  ),
   installCommand: Schema.String.check(Schema.isMaxLength(1024)),
   buildCommand: Schema.String.check(Schema.isMaxLength(1024)),
   startCommand: Schema.String.check(Schema.isMaxLength(1024)),

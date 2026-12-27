@@ -75,6 +75,33 @@ class CanaryTest(unittest.TestCase):
 
 
 class ReviewInputsTest(unittest.TestCase):
+    def test_runtime_base_keeps_the_inventory_of_all_supplied_os_packages(self):
+        builder = runpy.run_path(str(Path(__file__).with_name("stage-builder.py")))
+        inventory = builder["os_inventory"]
+        names = [b"nodejs-26", b"icu79-data-full", b"libicu79"]
+        packages = [b"glibc", *names, b"busybox", b"npm-12"]
+        installed = b"".join(b"P:" + item + b"\nV:1\n\n" for item in packages)
+        world = b"".join(item + b"=1\n" for item in packages)
+        self.assertEqual(inventory("usr/lib/apk/db/installed", installed),
+                         b"P:glibc\nV:1\n\nP:busybox\nV:1\n\nP:npm-12\nV:1\n\n")
+        self.assertEqual(inventory("etc/apk/world", world), b"glibc=1\nbusybox=1\nnpm-12=1\n")
+        with self.assertRaises(ValueError):
+            inventory("etc/apk/world", b"nodejs-26=1\n")
+
+    def test_job_layer_preserves_the_sdk_path_and_guest_identity(self):
+        builder = runpy.run_path(str(Path(__file__).with_name("stage-builder.py")))
+        layer = builder["job_layer"]()
+        self.assertEqual(layer, builder["job_layer"]())
+        with tarfile.open(fileobj=io.BytesIO(layer)) as contents:
+            self.assertEqual(contents.getnames(), ["usr/local/bin", "nmt", "usr/local/bin/node"])
+            node = contents.getmember("usr/local/bin/node")
+            self.assertTrue(node.issym())
+            self.assertEqual(node.linkname, "../../bin/node")
+            self.assertEqual(contents.getmember("usr/local/bin").uid, 0)
+            output = contents.getmember("nmt")
+            self.assertTrue(output.isdir())
+            self.assertEqual((output.uid, output.gid, output.mode), (1000, 1000, 0o755))
+
     def test_guest_can_read_nested_build_context_under_private_umask(self):
         link = runpy.run_path(str(Path(__file__).with_name("build-link.py")))
         stream = io.BytesIO()

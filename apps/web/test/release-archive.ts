@@ -42,7 +42,9 @@ export async function exportImage(
   const files: { name: string; content: Buffer }[] = [];
   function blob(mediaType: string, content: Buffer) {
     const hash = digest(content);
-    files.push({ name: "blobs/sha256/" + hash.slice(7), content });
+    const name = "blobs/sha256/" + hash.slice(7);
+    if (!files.some((entry) => entry.name === name))
+      files.push({ name, content });
     return {
       mediaType: "application/vnd.oci." + mediaType,
       digest: hash,

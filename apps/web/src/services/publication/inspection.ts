@@ -180,7 +180,10 @@ export async function inspectOutput(
   const [reference] = json(take("index.json"), indexSchema, markers).manifests;
   const blobs = new Map<string, Buffer>();
   function blob(item: typeof descriptor.Type) {
-    const content = take("blobs/sha256/" + item.digest.slice(7));
+    // Identical BuildKit layers share one archive member. Validate each
+    // descriptor and still inspect and charge every occurrence below.
+    const content =
+      blobs.get(item.digest) ?? take("blobs/sha256/" + item.digest.slice(7));
     if (content.length !== item.size || sha256(content) !== item.digest)
       reject();
     blobs.set(item.digest, content);

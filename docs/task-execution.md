@@ -43,6 +43,10 @@ the reservation and settles the attempt.
 
 ## Private guest contract
 
+Choose [the Node.js version](build-bridge.md#choosing-nodejs-for-an-app-or-job)
+in Source or in the repository. Discovery and task execution use the same
+binary in the published image. Changing the version affects new builds.
+
 The reviewed release broker must prepare the pinned image offline, with
 the selected service root at `/app`, Node at `/usr/local/bin/node`, the
 built `@nmt/jobs` package and writable per-VM scratch for UID 1000. The

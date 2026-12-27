@@ -38,12 +38,57 @@ It verified the guest boot ID, completed a Node build and sealed a 59,206,656-by
 archive with the guest frozen. This run did not test a signed customer
 reservation, registry upload, image scan or application startup.
 
+## Choosing Node.js for an app or job
+
+In **Source**, enter a version like `22`, `24.x`, `>=22 <25` or an exact
+patch. Leave it blank to read `.node-version`, then `.nvmrc`, then
+`package.json` → `engines.node` in the service root. The first setting
+wins. An invalid or unavailable setting stops the build. Use an exact
+patch to keep the same runtime on future builds. A range selects the
+highest matching stable Linux x64 release when the build starts.
+`lts/*` selects the newest LTS, and `node` or `latest` selects the newest
+stable release. Without a preference, the cached default is Node 26.15.1.
+
+The source digest covers the saved setting. The signed build request
+repeats it, and the commit pins the repository files. Build history records
+the version and the digest of the selected distribution or cached image.
+Existing deployments, retries of an existing task and rollbacks keep their
+published image. Host management tools retain their own version.
+
+For other releases the management VM needs `/usr/bin/gpgv`, GNU tar and
+HTTPS to `nodejs.org` and `raw.githubusercontent.com`. The broker checks
+[Node core advisories](https://github.com/nodejs/security-wg/tree/main/vuln/core),
+verifies signed checksums with a pinned [Node release keyring](https://github.com/nodejs/release-keys)
+and checks the archive digest before reading the binary and license.
+Only those two files enter the build alongside the service source. The
+base supplies its own scanned npm and node-gyp. A version must work with
+the project's build commands and SDK and pass the existing image scan.
+Rehearse keyring updates before changing the pinned revision and digest.
+
+## Selectable Node.js checks on 2026-12-28
+
+The same candidate on Maryam passed these private Kata builds. Each
+checked the running version, used a synthetic build secret, sealed the
+export, inspected the cache and passed the offline image scan.
+
+| Source setting | Resolved Node.js | Rehearsal          | Image bytes |
+| -------------- | ---------------- | ------------------ | ----------: |
+| `22.24.0`      | 22.24.0          | App build          |  60,857,344 |
+| `24`           | 24.24.0          | Jobs SDK discovery | 109,542,912 |
+| `26.13.0`      | 26.13.0          | Jobs SDK discovery | 114,246,144 |
+
+Each job imported the packaged SDK without a secret mount and returned
+the expected task ID, module and export. The candidate passed the 2, 10
+and 20 GB storage checks. These tests used local dependency fixtures.
+Customer reservations, external dependency downloads, publication and
+execution of these images still require separate checks.
+
 ## Application image check on 2026-12-28
 
 The broker and the private check share the [build instructions](../apps/web/src/services/publication/recipe.ts).
-Applications use the pinned Chainguard Node 26.15.1 image. UID 1000 owns
-the source and receives read-only build secrets. Job discovery keeps the
-separate Node 26.13.0 SDK image, which remains blocked by its scan.
+UID 1000 owns the source and receives read-only build secrets. Job
+discovery runs separately without secrets. The original Debian and Alpine
+images for Node 26.13.0 failed their scans.
 
 The management VM sent a small app with a lockfile, no external packages
 and one synthetic secret. The release helper ran `npm ci --offline` and
@@ -130,17 +175,24 @@ Keep the existing preview and old build artifacts separate.
 
 - Run [stage-builder.py](../scripts/production/stage-builder.py) with
   `<artifact-cache> <app-blobs>` for a fresh offline builder. The first
-  directory supplies containerd, BuildKit and the SDK image. The second
+  directory supplies containerd and BuildKit. The second
   contains the linux/amd64 manifest, configuration and layers from
   `cgr.dev/chainguard/node` named by SHA-256. Its manifest pin is
   `6bfca7f9381ff28b8e2293246673223da0b47e49e187ffbc9b82418536b6a7b0`.
-  Both repacked manifests are verified by digest and retain package
-  inventories. Install the release-built `nmt-build` at
+  In the same cache include [Wolfi libatomic 16.2.0-r5](https://packages.wolfi.dev/os/x86_64/libatomic-16.2.0-r5.apk)
+  under its [installer SHA-256](../scripts/production/stage-builder.py).
+  The official Node 26 binary needs this shared library.
+  Verify the three repacked manifests by digest. The default app and job
+  images share their Node layers. The third image omits Node and its ICU
+  data and keeps the inventory of the installed OS and npm packages.
+  That npm version supports Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
+  Other versions can use compatible project commands.
+  Install the release-built `nmt-build` at
   `offline/guest/nmt/build` with mode `0555`.
-- For an inactive, unapproved builder with only the original SDK image,
-  `stage-builder.py --add-app-base <app-blobs>` verifies both images and
-  updates the index atomically. Repeat the storage and guest checks before
-  reviewing the new root digest. The rehearsal uses the same image store.
+- For an existing builder, run `stage-builder.py --stage-images <app-blobs> <fresh-output>`.
+  Mount the new layout read-only at `/nmt/base` in a disposable guest.
+  Repeat the storage and guest checks before reviewing the new root digest.
+  Staging leaves the installed layout unchanged.
 - Install [the Kata check](../scripts/production/build-guest.py) and
   [the host transfer](../scripts/production/build-link.py) in `/opt/nmt/build`.
   Use the pinned Kata runtime and its QEMU configuration. The check uses
@@ -166,8 +218,12 @@ Keep the existing preview and old build artifacts separate.
   `Group=nmt-bridge`, `RuntimeDirectory=nmt-link`, `RuntimeDirectoryMode=0750`,
   `PrivateTmp=yes`, `ProtectSystem=strict`, `NoNewPrivileges=yes`,
   `RuntimeMaxSec=300` and only `LoadCredential=node-receipt.pub:/etc/nmt/node-receipt.pub`.
-  The [check](../scripts/production/check-bridge.mjs) accepts a single fixed
-  Node fixture. It has no database, GitHub or signing credentials.
+  The [check](../scripts/production/check-bridge.mjs) accepts one fixed
+  fixture. It has no database, GitHub or signing credentials. Use
+  `--node 22` for a selected app version or `--job 24` to check SDK
+  discovery. For jobs, build and pack `packages/jobs` and put the tarball
+  beside the checker as `nmt-jobs.tgz`. Supply the lockfile-verified Effect
+  tarball as `effect.tgz` there too. Both modes skip registry writes.
 - To include the registry, first verify an unused, randomly generated
   `service-<64 lowercase hex digits>` package is absent. Add
   `SupplementaryGroups=nmt-registry` to this transient unit and pass only

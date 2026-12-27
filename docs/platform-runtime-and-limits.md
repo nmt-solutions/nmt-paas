@@ -22,19 +22,19 @@ FE/BE/DB/build/task compute consumes one owner-wide CU-hour allowance.
 
 ## 1. Selected stack
 
-| Responsibility               | Selection                                                               | Contract                                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Workload runtime             | Kata Containers 4.3.1 runtime-rs, bundled QEMU 11.0.1, containerd 2.4.2 | One fresh sandbox VM per build, service runtime, task attempt, or customer-hook attempt; no runc fallback       |
-| Host target                  | Ubuntu 26.04.1 LTS / kernel 7.0.0-48-generic, x86_64, KVM, cgroup v2    | Management stays separate from public workload hosts; host preflight must pass                                  |
-| Builds                       | BuildKit 0.34.2 inside a disposable Kata VM                             | OCI output; process sandbox retained; trusted publication outside customer code                                 |
-| SDK task runner              | Node.js 26.13.0                                                         | Plain customer JS/TS modules; Effect is an internal NMT implementation standard                                 |
-| Managed database             | PostgreSQL 18.6                                                         | Dedicated instance, data volume, credentials, and tested resource profile                                       |
-| India payments               | Razorpay Orders + fixed monthly Subscriptions                           | NMT owns periods/proration/entitlements; separate payment and fresh mandate consent for restricted plan changes |
-| Transactional email          | Resend                                                                  | Verified sending subdomain, scoped key, durable outbox and verified webhook inbox                               |
-| OCI images                   | Private GHCR                                                            | Trusted publisher and image broker; no shared registry PAT on workers or in guests                              |
-| Objects and off-host backups | Private Cloudflare R2                                                   | Separate artifact and backup buckets; authenticated NMT gateway; encrypted backups with separate key custody    |
-| Existing foundations         | WorkOS, GitHub App, Traefik, PostgreSQL/Drizzle, BullMQ/Redis           | Preserve their roles through the plan's restricted interfaces                                                   |
-| Capacity providers           | Existing Linux hosts and MAAS API 2.0                                   | No new public-cloud provisioner in this baseline                                                                |
+| Responsibility               | Selection                                                                     | Contract                                                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Workload runtime             | Kata Containers 4.3.1 runtime-rs, bundled QEMU 11.0.1, containerd 2.4.2       | One fresh sandbox VM per build, service runtime, task attempt, or customer-hook attempt; no runc fallback       |
+| Host target                  | Ubuntu 26.04.1 LTS / kernel 7.0.0-48-generic, x86_64, KVM, cgroup v2          | Management stays separate from public workload hosts; host preflight must pass                                  |
+| Builds                       | BuildKit 0.34.2 inside a disposable Kata VM                                   | OCI output; process sandbox retained; trusted publication outside customer code                                 |
+| App and job runtime          | [Service-selected Node.js](build-bridge.md#choosing-nodejs-for-an-app-or-job) | Each published image retains its resolved version                                                               |
+| Managed database             | PostgreSQL 18.6                                                               | Dedicated instance, data volume, credentials, and tested resource profile                                       |
+| India payments               | Razorpay Orders + fixed monthly Subscriptions                                 | NMT owns periods/proration/entitlements; separate payment and fresh mandate consent for restricted plan changes |
+| Transactional email          | Resend                                                                        | Verified sending subdomain, scoped key, durable outbox and verified webhook inbox                               |
+| OCI images                   | Private GHCR                                                                  | Trusted publisher and image broker; no shared registry PAT on workers or in guests                              |
+| Objects and off-host backups | Private Cloudflare R2                                                         | Separate artifact and backup buckets; authenticated NMT gateway; encrypted backups with separate key custody    |
+| Existing foundations         | WorkOS, GitHub App, Traefik, PostgreSQL/Drizzle, BullMQ/Redis                 | Preserve their roles through the plan's restricted interfaces                                                   |
+| Capacity providers           | Existing Linux hosts and MAAS API 2.0                                         | No new public-cloud provisioner in this baseline                                                                |
 
 The [Kata release](https://github.com/kata-containers/kata-containers/releases/tag/4.3.1)
 and its [packaged manifest](https://github.com/kata-containers/kata-containers/blob/4.3.1/versions.yaml)
@@ -45,8 +45,9 @@ and [BuildKit 0.34.2](https://github.com/moby/buildkit/releases/tag/v0.34.2)
 are the selected release pins. Record binary/image digests in the installation
 bill of materials and retest security updates before deployment.
 
-The [Node release table](https://nodejs.org/en/about/previous-releases) lists
-26.13.0 as LTS, and the [PostgreSQL version table](https://www.postgresql.org/support/versioning/)
+The v1 catalog field `taskRunnerNode` still identifies the Node 26.13.0
+management tools in the host fingerprint. Apps and jobs select Node
+independently. The [PostgreSQL version table](https://www.postgresql.org/support/versioning/)
 lists 18.6 as the current supported minor in the selected major.
 These are design pins, not evidence of NMT integration tests.
 
