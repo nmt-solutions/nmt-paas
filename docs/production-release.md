@@ -3,8 +3,34 @@
 The [release workflow](../.github/workflows/production.yml) verifies each
 push to `main`. When the candidate is ready, **Wafa-Khan-05** approves
 **Production** in GitHub Actions. Wafa can also approve a release she
-started. That approval covers database migrations, the Linux release and
-the console for that commit. There is no second migration step.
+started. The approved commit fixes the release scope in
+[release settings](../apps/web/src/config/releases.json). Both targets share
+the same approval, concurrency group, migration transaction and Vercel rollback.
+
+## Console release
+
+With `productionTarget` set to `console`, the workflow requests approval
+only when WorkOS is configured and customer workloads, private imports,
+source releases, jobs, database hosting, customer routing and outgoing mail
+are closed. The summary still lists every outstanding workload check.
+No launch evidence is granted by this release.
+
+The approved runner verifies the enrolled database identity, migration
+history, Vercel project and DNS before applying pending migrations. It
+builds the console without assigning domains, checks the GitHub App,
+database connections and WorkOS callback, then promotes the deployment.
+It checks the exact revision, database, closed workload settings and
+sign-in redirect. A failed check restores the previous deployment if this
+run still owns the live revision. Committed migrations stay in place.
+
+This job receives no host credentials. It leaves the Linux runtime and
+recovery worker unchanged. Test sign-in, account switching, project setup
+and plan comparison at [NMT Deploy](https://deploy.nmtsolutions.in).
+Do not count this as the public workload rehearsal.
+
+## Full platform release
+
+Set `productionTarget` to `platform` in the reviewed launch revision.
 
 1. Verification runs lint, type checks, disposable PostgreSQL tests, native
    tests, image publication tests and a production configuration check.
@@ -20,7 +46,7 @@ the console for that commit. There is no second migration step.
    connections. It checks binaries, host identity, volume, runtime inputs
    and [Vercel's DNS status](https://vercel.com/docs/rest-api/domains/get-a-domains-configuration)
    for `deploy.nmtsolutions.in` before migrating. The host lock spans the release.
-   Open **Execute the locked production rollout** for the individual operation
+   Open **Release the approved platform with the Linux host lock** for the individual operation
    logs. Each operation also records its result in the run summary. The same
    SSH session must stay open until the installer commits or rolls back.
 3. The runner applies all pending reviewed migrations in one PostgreSQL
@@ -114,6 +140,11 @@ is ready. Keep its only rule set to `http_status:404` until the policy is verifi
 | `NMT_MIGRATION_URL`                                         | Direct TLS connection for the migration role         |
 | `VERCEL_TOKEN`                                              | Deployment credential scoped to NMT Solutions        |
 | `NMT_RELEASE_CONNECTION`                                    | JSON with reviewed connection details as shown below |
+
+For a console release, supply only the enrolled `database` object inside
+`NMT_RELEASE_CONNECTION`. The runner also needs `NMT_MIGRATION_URL` and
+`VERCEL_TOKEN`. The full platform requires all fields below and the separate
+SSH and tunnel credentials.
 
 The host key is the SHA-256 fingerprint of the Ed25519 SSH key in base64
 without a prefix or padding. Replace the example database identity and

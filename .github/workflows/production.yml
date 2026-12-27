@@ -82,9 +82,9 @@ jobs:
         run: node --conditions=react-server --import tsx scripts/release-report.mjs "$GITHUB_EVENT_NAME" "$GITHUB_STEP_SUMMARY" "$GITHUB_OUTPUT"
 
   release:
-    name: Deploy the approved revision
+    name: ${{ needs.verify.outputs.state == 'console' && 'Deploy the approved production console' || 'Deploy the approved production platform' }}
     needs: verify
-    if: needs.verify.outputs.state == 'ready' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (needs.verify.outputs.state == 'ready' || needs.verify.outputs.state == 'console') && github.ref == 'refs/heads/main' && github.run_attempt == 1
     environment: Production
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -99,6 +99,7 @@ jobs:
           node-version: 26.13.0
           package-manager-cache: false
       - name: Install the Go version pinned by the node manager
+        if: needs.verify.outputs.state == 'ready'
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: apps/node-manager/go.mod
@@ -113,13 +114,25 @@ jobs:
         run: node --input-type=module -e 'import { verifyCheckout } from "./scripts/production/approval.mjs"; verifyCheckout()'
       - name: Install Vercel CLI 65.9.0
         run: npm install --prefix "$RUNNER_TEMP/nmt-cli" --ignore-scripts --no-audit --no-fund vercel@65.9.0
+      - name: Release the approved console to deploy.nmtsolutions.in
+        if: needs.verify.outputs.state == 'console'
+        run: node scripts/production/runner.mjs --console
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NMT_RELEASE_CONNECTION: ${{ secrets.NMT_RELEASE_CONNECTION }}
+          NMT_MIGRATION_URL: ${{ secrets.NMT_MIGRATION_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Download cloudflared 2026.12.2
+        if: needs.verify.outputs.state == 'ready'
         run: curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
       - name: Verify the cloudflared SHA-256 checksum
+        if: needs.verify.outputs.state == 'ready'
         run: echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/cloudflared" | sha256sum -c -
       - name: Grant the runner permission to execute cloudflared
+        if: needs.verify.outputs.state == 'ready'
         run: chmod 700 "$RUNNER_TEMP/cloudflared"
-      - name: Execute the locked production rollout
+      - name: Release the approved platform with the Linux host lock
+        if: needs.verify.outputs.state == 'ready'
         run: node scripts/production/runner.mjs
         env:
           GH_TOKEN: ${{ github.token }}

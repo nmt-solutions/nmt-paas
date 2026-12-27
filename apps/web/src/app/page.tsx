@@ -12,6 +12,7 @@ import SignIn, { SwitchAccount } from "@/components/auth/signin";
 import { ToggleTheme } from "@/components/theme/toggle-theme";
 import { Button } from "@/components/ui/button";
 import activation from "@/config/activation.json";
+import { privateImports } from "@/config/deployment-mode";
 import { DeploymentExample } from "./deployment-example";
 
 const steps = [
@@ -95,7 +96,11 @@ export default async function Home() {
               <span className="brand-text">to production.</span>
             </h1>
             <p className="max-w-md text-base leading-8 text-balance text-muted-foreground">
-              Deploy your app, follow the build and check its logs in one place.
+              {activation.workos &&
+              !activation.publicWorkloads &&
+              !privateImports
+                ? "Sign in to create a project and explore plans. App deployments are paused."
+                : "Deploy your app, follow the build and check its logs in one place."}
             </p>
             <div className="flex flex-wrap items-center gap-4">
               <Button size="lg" asChild>

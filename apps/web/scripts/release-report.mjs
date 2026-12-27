@@ -6,6 +6,11 @@ import { productionSettingsReport } from "../src/services/production-readiness.t
 export function releaseDecision(report, event) {
   if (!["push", "workflow_dispatch"].includes(event)) return "blocked";
   if (report.configuration.length) return "blocked";
+  if (report.target === "console") {
+    return report.publicWorkloads === false && report.outgoingMail === false
+      ? "console"
+      : "blocked";
+  }
   if (event === "push" && report.publicWorkloads === false) return "paused";
   if (report.publicWorkloads !== true || report.workloads.length)
     return "blocked";
@@ -16,14 +21,18 @@ export function reportRelease(report, event, summary, output) {
   const state = releaseDecision(report, event);
   const reasons = [...report.configuration, ...report.workloads];
   const title = {
+    console: "Production console ready for approval",
     paused: "Automatic production deployment paused",
     blocked: "Production release blocked",
     ready: "Production settings ready for approval",
   }[state];
-  const message =
-    state === "ready"
-      ? "Only Wafa-Khan-05 can approve this revision."
-      : "No approval requested. No migrations or deployments ran.";
+  let message = "No approval requested. No migrations or deployments ran.";
+  if (state === "ready")
+    message = "Only Wafa-Khan-05 can approve this revision.";
+  if (state === "console") {
+    message =
+      "Wafa-Khan-05 can approve database migrations and the Vercel console only. The Linux host will stay unchanged.";
+  }
   const lines = [
     "## " + title,
     "",
@@ -34,6 +43,9 @@ export function reportRelease(report, event, summary, output) {
           "Outgoing mail is paused. Verify a live signed test receipt before enabling it.",
           "",
         ]
+      : []),
+    ...(state === "console"
+      ? ["### Customer workloads remain closed", ""]
       : []),
     ...reasons.map((reason) => "- " + reason),
   ];

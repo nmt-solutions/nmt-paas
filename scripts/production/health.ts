@@ -6,6 +6,8 @@ import {
 import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
 import release from "../../../../release.json";
+import activation from "../../../config/activation.json";
+import settings from "../../../config/releases.json";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,21 @@ export async function GET(request: Request) {
     }
     // The normal runtime pool also checks the independent control authority.
     await database.execute(sql`select 1`);
+    if (release.target === "console" && probe !== null) {
+      if (
+        settings.productionTarget !== "console" ||
+        activation.publicWorkloads !== false ||
+        activation.privateImports !== false ||
+        settings.enabled !== false ||
+        settings.taskExecution !== false
+      ) {
+        return new Response(null, { status: 503 });
+      }
+      return Response.json(
+        { release: release.id, target: release.target, publicWorkloads: false },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (probe !== null) {
       const signal = AbortSignal.timeout(7000);
       const [ready] = await Promise.all([

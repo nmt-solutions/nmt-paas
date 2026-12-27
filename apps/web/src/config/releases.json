@@ -1,4 +1,5 @@
 {
+  "productionTarget": "console",
   "enabled": false,
   "taskExecution": false,
   "publisherPublicKey": "f61139fbbab4e7c81f385da3ad4e5315be3c3bda35bbb3198bcbb264b423352f",

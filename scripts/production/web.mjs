@@ -21,7 +21,10 @@ const settings = {
   NEXT_PUBLIC_WORKOS_REDIRECT_URI: origin + "/api/auth/callback",
 };
 
-export function stageWeb(destination, database, id) {
+export function stageWeb(destination, database, id, scope = "platform") {
+  if (!["console", "platform"].includes(scope)) {
+    throw Error("Unknown production release target.");
+  }
   if (!/^[0-9a-f]{40}$/.test(id))
     throw Error("Expected an immutable release revision.");
   mkdirSync(destination, { mode: 0o700 });
@@ -36,6 +39,7 @@ export function stageWeb(destination, database, id) {
   json(join(destination, ".vercel/project.json"), project);
   json(join(web, "release.json"), {
     id,
+    target: scope,
     probeDigest: createHash("sha256").update(probe).digest("hex"),
     projectId: project.projectId,
     zone: settings.BASE_DOMAIN,
@@ -172,7 +176,40 @@ export async function deployWeb(cli) {
   return deployment.id;
 }
 
-async function health(id, probe) {
+export function matchesHealth(status, id, scope) {
+  if (status?.release !== id) return false;
+  if (scope === "console") {
+    return status.target === "console" && status.publicWorkloads === false;
+  }
+  return (
+    scope === "platform" &&
+    status.workloadTunnel === true &&
+    status.sourceBroker === true
+  );
+}
+
+export async function checkLogin(request = fetch) {
+  const response = await request(origin + "/api/auth/login", {
+    cache: "no-store",
+    redirect: "manual",
+    signal: AbortSignal.timeout(10000),
+  });
+  const location = response.headers.get("location");
+  const url = location && URL.canParse(location) ? new URL(location) : null;
+  if (
+    response.status !== 307 ||
+    url?.origin !== "https://api.workos.com" ||
+    url.pathname !== "/user_management/authorize" ||
+    url.searchParams.get("redirect_uri") !==
+      settings.NEXT_PUBLIC_WORKOS_REDIRECT_URI ||
+    !url.searchParams.get("code_challenge") ||
+    !response.headers.get("set-cookie")?.includes("__Host-nmt-login-")
+  ) {
+    throw Error("The production sign-in redirect or login cookie is missing.");
+  }
+}
+
+async function health(id, probe, scope) {
   for (let attempt = 0; attempt < 12; attempt++) {
     try {
       const response = await fetch(origin + "/api/health", {
@@ -183,12 +220,7 @@ async function health(id, probe) {
       });
       if (response.ok) {
         const status = await response.json();
-        if (
-          status.release === id &&
-          status.workloadTunnel === true &&
-          status.sourceBroker === true
-        )
-          return;
+        if (matchesHealth(status, id, scope)) return;
       }
     } catch {
       // Allow a brief propagation delay after promotion.
@@ -196,11 +228,14 @@ async function health(id, probe) {
     await delay(2500);
   }
   throw Error(
-    "The production console failed its database, revision, workload tunnel or source broker check.",
+    scope === "console"
+      ? "The production console failed its database, revision or closed workload check."
+      : "The production console failed its database, revision, workload tunnel or source broker check.",
   );
 }
 
 export async function rollout({
+  scope = "platform",
   stage,
   activate,
   current,
@@ -210,6 +245,12 @@ export async function rollout({
   rollback,
   approve,
 }) {
+  if (scope === "console") {
+    if (activate !== undefined)
+      throw Error("A console release cannot activate Linux services.");
+  } else if (scope !== "platform" || typeof activate !== "function") {
+    throw Error("A platform release requires Linux activation.");
+  }
   const candidate = await releaseStep(
     "Build the Vercel deployment without assigning domains",
     stage,
@@ -222,10 +263,12 @@ export async function rollout({
     },
   );
   await releaseStep(
-    "Recheck approval before activating Linux services",
+    scope === "console"
+      ? "Recheck approval before promoting the console"
+      : "Recheck approval before activating Linux services",
     approve,
   );
-  await activate();
+  if (scope === "platform") await activate();
   await releaseStep("Check the live revision before promotion", async () => {
     if ((await current()) !== previous)
       throw Error("Another deployment is live.");
@@ -269,10 +312,10 @@ export async function rollout({
   }
 }
 
-export async function prepareWeb(target, destination) {
+export async function prepareWeb(target, destination, scope = "platform") {
   const id = process.env.GITHUB_SHA;
   const probe = await releaseStep("Prepare the production console source", () =>
-    stageWeb(destination, target.database, id),
+    stageWeb(destination, target.database, id, scope),
   );
   const cli = vercel(target.vercelCli, destination);
   const previous = await releaseStep(
@@ -304,6 +347,7 @@ export async function prepareWeb(target, destination) {
     },
     rollout(activate) {
       return rollout({
+        scope,
         stage: () => deployWeb(cli),
         activate,
         previous,
@@ -311,7 +355,14 @@ export async function prepareWeb(target, destination) {
         approve: () => requireApproval(),
         promote: (version) =>
           cli(["promote", version, "--yes", "--timeout=3m"]),
-        check: () => health(id, probe),
+        check: async () => {
+          await health(id, probe, scope);
+          if (scope === "console") {
+            await releaseStep("Verify the WorkOS sign-in redirect", () =>
+              checkLogin(),
+            );
+          }
+        },
         rollback: (version) =>
           cli(["rollback", version, "--yes", "--timeout=3m"]),
       });

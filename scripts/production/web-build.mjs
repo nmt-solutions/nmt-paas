@@ -31,14 +31,18 @@ npm(
   "@repo/queues",
 );
 npm("run", "check:production", "--workspace", "web");
-// The independent broker must already be accepting work before promotion.
-const { checkSourceBroker } = await import("@repo/api-sdk/node-preflight");
-try {
-  if (!(await checkSourceBroker(AbortSignal.timeout(7000)))) throw Error();
-} catch {
-  throw Error(
-    "The private source broker is unavailable or waiting for activation.",
-  );
+// The console-only build has just verified that every execution path is closed.
+if (config.target === "platform") {
+  const { checkSourceBroker } = await import("@repo/api-sdk/node-preflight");
+  try {
+    if (!(await checkSourceBroker(AbortSignal.timeout(7000)))) throw Error();
+  } catch {
+    throw Error(
+      "The private source broker is unavailable or waiting for activation.",
+    );
+  }
+} else if (config.target !== "console") {
+  throw Error("Unknown production release target.");
 }
 await checkGitHubApp(env, config.callback);
 try {
