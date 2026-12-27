@@ -199,7 +199,7 @@ export async function receiveOutput(reader, root, limits) {
   }
 }
 
-async function handle(socket, publicKey, prepare) {
+export async function serveBuild(socket, publicKey, prepare) {
   const reader = receiver(socket);
   const life = new AbortController();
   const stop = () => socket.destroy();
@@ -212,29 +212,46 @@ async function handle(socket, publicKey, prepare) {
   const ttl = Math.min(scope.expiresAt, scope.leaseExpiresAt) - Date.now();
   if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 2700000)
     throw unavailable();
-  const timer = setTimeout(stop, ttl);
+  let timer = setTimeout(stop, ttl);
+  let transfer;
   socket.setTimeout(0);
   try {
     const receipt = await prepare(scope, {
       publicKey,
       signal: life.signal,
-      async solve({ context, secrets, output, signal }) {
+      async solve({ context, secrets, output, signal, scope: verified }) {
         signal.throwIfAborted();
-        signal.addEventListener("abort", stop, { once: true });
-        try {
-          await sendTree(socket, context, "context");
-          await sendTree(socket, secrets, "secrets");
-          await header(socket, { done: true });
-          await receiveOutput(reader, output, scope.release);
-        } finally {
-          signal.removeEventListener("abort", stop);
+        if (transfer || socket.destroyed) throw unavailable();
+        // Only the local manager can supply an authenticated handoff.
+        // Its signal follows confirmed leases through publication. Keep
+        // the plan cutoff here too, independent of the manager's timer.
+        if (verified) {
+          const remaining = verified.expiresAt - Date.now();
+          if (
+            verified.executionId !== scope.executionId ||
+            verified.expiresAt !== scope.expiresAt ||
+            !Number.isSafeInteger(remaining) ||
+            remaining <= 0 ||
+            remaining > 2_700_000
+          )
+            throw unavailable();
+          clearTimeout(timer);
+          timer = setTimeout(stop, remaining);
         }
+        transfer = signal;
+        signal.addEventListener("abort", stop, { once: true });
+        await sendTree(socket, context, "context");
+        await sendTree(socket, secrets, "secrets");
+        await header(socket, { done: true });
+        await receiveOutput(reader, output, scope.release);
       },
     });
+    transfer?.throwIfAborted();
     if (!receipt) throw unavailable();
     await header(socket, { receipt });
     socket.end();
   } finally {
+    transfer?.removeEventListener("abort", stop);
     clearTimeout(timer);
   }
 }
@@ -251,7 +268,7 @@ export function listener(publicKey, path = socketPath) {
       server.on("connection", (socket) => {
         sockets.add(socket);
         socket.once("close", () => sockets.delete(socket));
-        const job = handle(socket, publicKey, prepare).catch(() =>
+        const job = serveBuild(socket, publicKey, prepare).catch(() =>
           socket.destroy(),
         );
         socket.once("close", () => finished.abort());

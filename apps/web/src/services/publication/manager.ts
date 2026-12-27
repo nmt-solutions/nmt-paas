@@ -35,6 +35,7 @@ import { SecretRoot, withBuildInputs } from "../scoped-secrets";
 import { SecretCustody } from "../secret-custody";
 import { currentBuild, type Target, type Provenance } from "./authority";
 import { extractSource } from "./archive";
+import { watchBuildLease } from "./build-lease";
 import {
   inspectOutput,
   scannerLayout,
@@ -331,7 +332,27 @@ export function releaseManager(adapters: ManagementAdapters) {
         const secrets = join(directory, "secrets");
         const output = join(directory, "output");
         const markers = [canary, ...inputs.values()];
+        const lease = watchBuildLease(
+          scope,
+          () => clock.currentTimeMillisUnsafe(),
+          () =>
+            database.transaction(async (tx) => {
+              const current = await currentBuild(tx, scope, scope);
+              if (
+                !current.run ||
+                current.proof.archive !== staged.archive ||
+                !["building", "publishing"].includes(current.proof.outcome)
+              ) {
+                throw new SourceUnavailable();
+              }
+              await current.inputs();
+              await verifyCustody();
+              return current.run;
+            }),
+        );
+        const bounded = AbortSignal.any([signal, lease.signal]);
         try {
+          bounded.throwIfAborted();
           await mkdir(secrets, { mode: 0o700 });
           await mkdir(output, { mode: 0o700 });
           if (inputs.has(buildCanaryName)) throw new Error();
@@ -371,12 +392,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             });
           }
           failure = "failed";
-          const remaining =
-            Math.min(scope.expiresAt, scope.leaseExpiresAt) -
-            clock.currentTimeMillisUnsafe();
-          if (remaining <= 0) throw new SourceUnavailable();
-          const deadline = AbortSignal.timeout(remaining);
-          const bounded = AbortSignal.any([signal, deadline]);
+          bounded.throwIfAborted();
           await solve({
             scope,
             context,
@@ -385,6 +401,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             signal: bounded,
           });
           await discard(secrets);
+          bounded.throwIfAborted();
           failure = "invalid";
           const inspected = await inspectOutput(
             output,
@@ -472,11 +489,14 @@ export function releaseManager(adapters: ManagementAdapters) {
             if (current.proof.outcome !== "publishing") throw new Error();
             await current.inputs();
             await verifyCustody();
+            bounded.throwIfAborted();
             await current.save("published", { receipt, registration });
           });
+          bounded.throwIfAborted();
           return receipt;
         } finally {
           canary.fill(0);
+          await lease.close();
           await discard(directory);
         }
       },

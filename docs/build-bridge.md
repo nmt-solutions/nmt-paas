@@ -26,9 +26,16 @@ to the measured tree, `releaseBrokerDigest` to the node manager and
 the guest helper or base changes. The storage diagnostic grants no permissions.
 
 The provisioner checks the journal and broker handoff before accepting source.
-It opens one private connection for the initial lease. Longer builds still
-need bridge renewal support. After the guest reports a complete export, the
-provisioner freezes its systemd unit and seals the scratch filesystem read-only.
+It opens one private connection for the build. Only a journaled renewal
+for that same execution can extend the host's five-minute connection limit.
+The broker checks the control database 30 seconds before expiry. It needs
+a confirmed heartbeat for the new lease, the original assignment and
+current access to the same build inputs. A pending renewal leaves the old
+cutoff in place. Neither side can reopen an expired session or exceed the
+plan's build limit. Customer code cannot send lease updates.
+
+After the guest reports a complete export, the provisioner freezes its
+systemd unit and seals the scratch filesystem read-only.
 The manager can still verify the bounded VM during publication. It stops the
 unit before detach. Lost sessions require cleanup and a fresh reservation.
 
@@ -37,6 +44,15 @@ A separate disposable Kata run used the QA base and the new guest helper.
 It verified the guest boot ID, completed a Node build and sealed a 59,206,656-byte
 archive with the guest frozen. This run did not test a signed customer
 reservation, registry upload, image scan or application startup.
+
+## Build lease checks on 2026-12-28
+
+The Linux session tests on Maryam covered renewal, exact retries, a
+different execution, expired authority and cancellation. A disposable
+PostgreSQL rehearsal used an aged start and a simulated confirmed renewal.
+The private broker kept a single transfer open past the first cutoff.
+The bridge tests covered stalled replies, pending renewals and the plan
+deadline. A signed host renewal during a real build still needs verification.
 
 ## Choosing Node.js for an app or job
 
@@ -273,6 +289,7 @@ Keep the existing preview and old build artifacts separate.
   interruption, inspect running units and mounts before retrying.
 
 The check cannot admit customers. Production still needs independent review
-of the Linux provisioner, lease renewal and recovery evidence, the serving
-guest handoff and a complete signed release with all [acceptance checks](source-releases.md).
+of the Linux provisioner, a full signed renewal and recovery rehearsal,
+the serving guest handoff and a complete signed release with all
+[acceptance checks](source-releases.md).
 Do not install the rehearsal as the production provisioner or transport.

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { Duplex } from "node:stream";
 import {
   lstat,
   mkdir,
@@ -15,11 +16,13 @@ import { join } from "node:path";
 import { gateway } from "./registry-gateway.mjs";
 import {
   registryAccess,
+  serveBuild,
   receiveOutput,
   baseImage,
   jobBaseImage,
 } from "./bridge.mjs";
 import { writeRecipe } from "../../apps/web/src/services/publication/recipe.ts";
+import { watchBuildLease } from "../../apps/web/src/services/publication/build-lease.ts";
 import { stagePackages } from "../../apps/web/src/services/publication/npm-packages.ts";
 import images from "../../apps/web/src/config/node-images.json" with { type: "json" };
 import {
@@ -29,6 +32,174 @@ import {
   checkAdvisories,
   verifiedArchive,
 } from "../../apps/web/src/services/publication/node-runtime.ts";
+
+function runningBuild(issued) {
+  return {
+    state: "running",
+    pending: false,
+    bootId: "guest",
+    credentialId: "identity",
+    leaseIssuedAt: issued,
+    leaseExpiresAt: issued + 300_000,
+    heartbeatAt: issued + 500,
+  };
+}
+
+function leaseFixture(t, read, limit = 600_000) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 });
+  const lease = watchBuildLease(
+    { issuedAt: 1_000, leaseExpiresAt: 301_000, expiresAt: 1_000 + limit },
+    Date.now,
+    read,
+  );
+  t.after(() => lease.close());
+  return lease;
+}
+
+test("a confirmed renewal keeps a single build alive until its immutable limit", async (t) => {
+  let reads = 0;
+  const lease = leaseFixture(t, async () => {
+    reads++;
+    return runningBuild(Date.now() - 1_000);
+  });
+  t.mock.timers.tick(270_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_001);
+  assert.equal(reads, 1);
+  assert.equal(lease.signal.aborted, false);
+  t.mock.timers.tick(238_999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 2);
+  t.mock.timers.tick(60_999);
+  assert.equal(lease.signal.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(lease.signal.aborted, true);
+});
+
+test("an unconfirmed lease cannot extend a build", async (t) => {
+  const lease = leaseFixture(t, async () => ({
+    ...runningBuild(250_000),
+    pending: true,
+  }));
+  t.mock.timers.tick(270_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  assert.equal(lease.signal.aborted, true);
+});
+
+test("a late response cannot bring an expired lease back", async (t) => {
+  const reply = Promise.withResolvers();
+  const lease = leaseFixture(t, () => reply.promise);
+  t.mock.timers.tick(270_000);
+  t.mock.timers.tick(30_000);
+  assert.equal(lease.signal.aborted, true);
+  reply.resolve(runningBuild(250_000));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lease.signal.aborted, true);
+});
+
+test("a changed guest cancels the transfer", async (t) => {
+  const lease = leaseFixture(t, async () => ({
+    ...runningBuild(250_000),
+    guestChanged: true,
+  }));
+  t.mock.timers.tick(270_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lease.signal.aborted, true);
+});
+
+test("closing a completed build cancels all scheduled lease reads", async (t) => {
+  let reads = 0;
+  const lease = leaseFixture(t, async () => {
+    reads++;
+    throw Error();
+  });
+  await lease.close();
+  t.mock.timers.tick(600_001);
+  assert.equal(reads, 0);
+});
+
+test("a verified transfer crosses the first lease and still closes on cancellation", async (t) => {
+  const lease = leaseFixture(t, async () => runningBuild(Date.now() - 1_000));
+  const dir = await mkdtemp(join(tmpdir(), "lease-bridge-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const scope = {
+    action: "start",
+    workload: "build",
+    executionId: randomUUID(),
+    leaseExpiresAt: 301_000,
+    expiresAt: 601_000,
+    release: { archiveLimit: 1024, unpackedLimit: 1024 },
+  };
+  const ready = Promise.withResolvers();
+  const socket = new Duplex({
+    read() {},
+    write(chunk, _, done) {
+      ready.resolve(JSON.parse(chunk.subarray(4).toString()));
+      done();
+    },
+  });
+  socket.setTimeout = () => socket;
+  t.after(() => socket.destroy());
+  const body = Buffer.from(JSON.stringify(scope));
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(body.length);
+  socket.push(Buffer.concat([header, body]));
+  const controller = new AbortController();
+  const work = serveBuild(socket, "fixture", async (input, peer) => {
+    await peer.solve({
+      scope: input,
+      context: dir,
+      secrets: dir,
+      output: dir,
+      signal: AbortSignal.any([controller.signal, lease.signal]),
+    });
+    throw Error("Expected cancellation");
+  });
+  const rejected = assert.rejects(work);
+  assert.deepEqual(await ready.promise, { done: true });
+  t.mock.timers.tick(270_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_001);
+  assert.equal(socket.destroyed, false);
+  controller.abort();
+  await rejected;
+  assert.equal(socket.destroyed, true);
+});
+
+test("a pending grant is retried and only a later acknowledged lease extends the deadline", async (t) => {
+  let pending = true;
+  const lease = leaseFixture(t, async () => ({
+    ...runningBuild(250_000),
+    pending,
+  }));
+  t.mock.timers.tick(270_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  pending = false;
+  t.mock.timers.tick(5_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(25_001);
+  assert.equal(lease.signal.aborted, false);
+});
+
+test("loss of authority closes a running build without waiting for expiry", async (t) => {
+  const lease = leaseFixture(t, async () => {
+    throw Error("Revoked");
+  });
+  t.mock.timers.tick(270_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lease.signal.aborted, true);
+});
+
+test("a completed publication drains an outstanding check without losing the receipt", async (t) => {
+  const read = Promise.withResolvers();
+  const lease = leaseFixture(t, () => read.promise);
+  t.mock.timers.tick(270_000);
+  const closing = lease.close();
+  read.reject(new Error("Already published"));
+  await closing;
+  assert.equal(lease.signal.aborted, false);
+});
 
 const packageBytes = Buffer.from("fixture tarball");
 const packageHash = createHash("sha512").update(packageBytes).digest();
