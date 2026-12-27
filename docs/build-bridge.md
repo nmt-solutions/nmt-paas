@@ -4,6 +4,40 @@ The management VM handles GitHub, the source directory, signing and GHCR.
 The host starts a separate Kata VM per build. A customer build has no
 network route, SSH key, container daemon socket or registry credential.
 
+## Build provisioner candidate
+
+Preparation compiles a separate [Linux provisioner](../apps/node-manager/provisioner_linux.go)
+and places it in the inactive release. The release runner never uploads that
+candidate for activation. Only an independently pinned runtime can supply it.
+This version handles builds only. It refuses application, job and database
+requests. Leave production admission closed.
+
+Run `unshare --mount --net --propagation private ./nmt-provisioner check-storage`
+as root from the inactive release directory on the dedicated host. The check
+needs the offline builder under `/opt/nmt/build/offline/guest` and the capacity
+mount. It copies the candidate guest helper, prints the proposed builder root
+digest, verifies all three disk quotas as the guest UID, seals synthetic
+inputs and checks cleanup. It opens no management connection.
+
+For review, compare the builder files, mapping helpers and base image with
+the trusted source. The execution approval must bind `builderRootDigest`
+to the measured tree, `releaseBrokerDigest` to the node manager and
+`provisionerDigest` to the separate executable. Recheck the tree whenever
+the guest helper or base changes. The storage diagnostic grants no permissions.
+
+The provisioner checks the journal and broker handoff before accepting source.
+It opens one private connection for the initial lease. Longer builds still
+need bridge renewal support. After the guest reports a complete export, the
+provisioner freezes its systemd unit and seals the scratch filesystem read-only.
+The manager can still verify the bounded VM during publication. It stops the
+unit before detach. Lost sessions require cleanup and a fresh reservation.
+
+On December 28 the Linux candidate passed the 2, 10 and 20 GB quota checks.
+A separate disposable Kata run used the QA base and the new guest helper.
+It verified the guest boot ID, completed a Node build and sealed a 59,206,656-byte
+archive with the guest frozen. This run did not test a signed customer
+reservation, registry upload, image scan or application startup.
+
 ## Rehearsal result on 2026-12-27
 
 The management VM sent a fixed Node service and one synthetic build secret

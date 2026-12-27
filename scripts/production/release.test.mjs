@@ -31,7 +31,12 @@ import {
   production,
 } from "./web.mjs";
 import { checkGitHubApp } from "./github-app.mjs";
-import { installAndDeploy, runtimeFiles, runtimePins } from "./host.mjs";
+import {
+  artifacts,
+  installAndDeploy,
+  runtimeFiles,
+  runtimePins,
+} from "./host.mjs";
 import {
   packWorker,
   packSourceBroker,
@@ -775,6 +780,33 @@ async function verifyReleaseProbe(dir, prod, probe) {
   assert.equal((await request(probe)).status, 503);
   assert.equal((await request(probe)).status, 503);
 }
+
+test("only preparation uploads the unreviewed provisioner", async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "nmt-prepare-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const name of [
+    "node-manager",
+    "nmt-check",
+    "nmt-build",
+    "node-manager.test",
+    "nmt-build.test",
+    "nmt-provisioner",
+    "worker.cjs",
+  ]) {
+    writeFileSync(join(folder, name), name);
+  }
+  const target = { uuid: "host", runtimeDigest: "a".repeat(64) };
+  const candidate = await artifacts(folder, target, "prepare");
+  assert.equal(
+    candidate.paths["nmt-provisioner"],
+    join(folder, "nmt-provisioner"),
+  );
+  const release = await artifacts(folder, target, "release");
+  assert.equal(release.hostRuntime, target.runtimeDigest);
+  assert.ok(!Object.hasOwn(release.files, "nmt-provisioner"));
+  assert.ok(!Object.hasOwn(release.paths, "nmt-provisioner"));
+  assert.notEqual(candidate.version, release.version);
+});
 
 test("runtime input inventory is independently pinned", (t) => {
   assert.ok(runtimeFiles.includes("nmt-workload-tunnel.service"));

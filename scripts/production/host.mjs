@@ -58,6 +58,9 @@ export async function artifacts(folder, target, mode) {
     "nmt-build.test",
     "worker.cjs",
   ];
+  // Rehearsal produces a candidate. Activation always uses the independently
+  // pinned executable from the reviewed runtime.
+  if (mode === "prepare") compiled.push("nmt-provisioner");
   for (const name of [...compiled, ...Object.keys(pins)]) {
     const file = join(pins[name] ? target.runtime : folder, name);
     const hash = createHash("sha256");

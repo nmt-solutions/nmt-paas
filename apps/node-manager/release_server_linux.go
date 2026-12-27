@@ -83,15 +83,18 @@ func brokerAuthority(base string, request brokerRequest, approved func(execution
 // Never substitute a journal record for a physical observation.
 func brokerExchange(conn *net.UnixConn, manager, provisioner releaseBroker, base string, approved func(executionCommand) bool) {
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-	if conn.SetDeadline(deadline) != nil || !manager.trusted(conn) {
+	if conn.SetDeadline(time.Now().Add(5*time.Second)) != nil || !manager.trusted(conn) {
 		return
 	}
 	line, err := bufio.NewReaderSize(conn, 8192).ReadSlice('\n')
 	var request brokerRequest
 	if err != nil || !strictJSON(bytes.NewReader(line), &request) || !brokerAuthority(base, request, approved) {
+		return
+	}
+	deadline := time.Now().Add(brokerTimeout(request.Action, request.Scope))
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	if conn.SetDeadline(deadline) != nil {
 		return
 	}
 	// Persist before sending any request that can deliver inputs. After a
@@ -126,8 +129,14 @@ func runReleaseBroker() error {
 		return errUnconfirmed
 	}
 	provisioner := releaseBroker{socket: "/run/nmt/provisioner.sock", digest: review.Provisioner}
+	return serveReleaseSocket(manager.socket, func(conn *net.UnixConn) {
+		brokerExchange(conn, manager, provisioner, executionBase, review.permits)
+	})
+}
+
+func serveReleaseSocket(path string, exchange func(*net.UnixConn)) error {
 	unix.Umask(0077)
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: manager.socket, Net: "unix"})
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return errUnconfirmed
 	}
@@ -142,7 +151,7 @@ func runReleaseBroker() error {
 		case busy <- struct{}{}:
 			go func() {
 				defer func() { <-busy }()
-				brokerExchange(conn, manager, provisioner, executionBase, review.permits)
+				exchange(conn)
 			}()
 		default:
 			conn.Close()

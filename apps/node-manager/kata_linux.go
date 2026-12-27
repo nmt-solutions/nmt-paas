@@ -113,8 +113,12 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 	if err := allocate(image, cmd.scratchBytes()/4096*4096); err != nil {
 		return err
 	}
+	inodeRatio := "1048576"
+	if cmd.Workload == "build" && cmd.Release != nil {
+		inodeRatio = "65536"
+	}
 	err := local(ctx, "/usr/sbin/mkfs.ext4",
-		"-q", "-F", "-m", "0", "-i", "1048576",
+		"-q", "-F", "-m", "0", "-i", inodeRatio,
 		"-E", "nodiscard", "-O", "^has_journal", image)
 	if err != nil {
 		return err
@@ -173,9 +177,9 @@ func allocate(path string, size int64) error {
 }
 
 func (cmd executionCommand) scratchBytes() int64 {
-	// A database has two filesystems. Keep half of the measured overhead
-	// for the durable volume, including its metadata and final partial page.
-	if cmd.Postgres != nil {
+	// Databases and builds have a second, independently quota-limited
+	// filesystem. Reserve half of the measured overhead for each disk.
+	if cmd.Postgres != nil || (cmd.Workload == "build" && cmd.Release != nil) {
 		return cmd.Filesystem / 2
 	}
 	return cmd.Storage + cmd.Filesystem
