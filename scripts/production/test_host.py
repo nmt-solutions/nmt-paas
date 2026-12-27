@@ -174,6 +174,81 @@ class ReviewInputsTest(unittest.TestCase):
             self.assertNotIn("root", execution)
 
 
+class WorkloadTunnelTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.review = root / "runtime"
+        self.review.mkdir()
+        self.unit = root / "nmt-workload-tunnel.service"
+        self.unit.write_text("reviewed service")
+        self.unit.chmod(0o644)
+        (self.review / self.unit.name).write_bytes(self.unit.read_bytes())
+        self.token = root / "workload-tunnel.token"
+        self.token.write_text("test")
+        self.token.chmod(0o600)
+        (root / "tools").mkdir()
+        binary = root / "tools/cloudflared"
+        binary.write_text("reviewed binary")
+        binary.chmod(0o755)
+        self.binary = binary
+        self.status = {
+            "ActiveState": "active", "SubState": "running", "UnitFileState": "enabled",
+            "DropInPaths": "", "NeedDaemonReload": "no", "MainPID": "42",
+            "FragmentPath": str(self.unit),
+        }
+        self.connections = 4
+        patches = patch.multiple(host, ROOT=root, UNITS=root, CONFIG=root,
+                                 CLOUDFLARED_SHA=host.sha(binary), run=self.command)
+        patches.start()
+        self.addCleanup(patches.stop)
+
+    def command(self, *args, **kwargs):
+        if args[:2] == ("systemctl", "show"):
+            self.assertIn(self.unit.name, args)
+            return "\n".join(key + "=" + value for key, value in self.status.items())
+        self.assertEqual(args[0], "curl")
+        self.assertEqual(args[-1], "http://127.0.0.1:21982/ready")
+        return json.dumps({"status": 200, "readyConnections": self.connections})
+
+    def verify(self):
+        # Test runs are unprivileged. Only the fixture owner's ID is trusted.
+        with patch.object(host, "ROOT_UID", self.unit.stat().st_uid), \
+                patch.object(Path, "samefile", return_value=True):
+            host.verify_workload_tunnel(self.review)
+
+    def test_reuse_the_existing_connector_without_restarting_it(self):
+        self.assertIn(self.unit.name, host.RUNTIME_FILES)
+        self.assertNotIn("transport", host.SERVICES)
+        self.verify()
+        self.connections = 0
+        with self.assertRaisesRegex(RuntimeError, "connections"):
+            self.verify()
+
+    def test_reject_changed_service_or_binary(self):
+        self.status["DropInPaths"] = "override.conf"
+        with self.assertRaisesRegex(RuntimeError, "service"):
+            self.verify()
+        self.status["DropInPaths"] = ""
+        self.binary.write_text("changed")
+        with self.assertRaisesRegex(RuntimeError, "binary"):
+            self.verify()
+        self.binary.write_text("reviewed binary")
+        self.unit.write_text("changed")
+        with self.assertRaisesRegex(RuntimeError, "unit"):
+            self.verify()
+
+    def test_refuse_readable_token_and_stale_process(self):
+        self.token.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "token"):
+            self.verify()
+        self.token.chmod(0o600)
+        self.status["MainPID"] = "0"
+        with self.assertRaisesRegex(RuntimeError, "service"):
+            self.verify()
+
+
 class ProductionHostTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

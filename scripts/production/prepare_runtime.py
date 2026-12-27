@@ -205,6 +205,8 @@ def prepare(directory):
         canary = Path(__file__).with_name("canary.py")
         shutil.copyfile(canary, candidate / "nmt-canary")
         (candidate / "nmt-canary").chmod(0o700)
+        unit = Path(__file__).with_name("nmt-workload-tunnel.service")
+        shutil.copyfile(unit, candidate / unit.name)
         (candidate / "runtime-versions").write_text(VERSION + "\n")
         pins = {path.name: sha(path) for path in sorted(candidate.iterdir())}
         # Deliberately distinct from the independently approved manifest.

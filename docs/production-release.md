@@ -158,6 +158,11 @@ customer domains. Leave the preview manager on its own listener.
    using the verified `/opt/nmt/tools/cloudflared` executable. Check
    `http://127.0.0.1:21982/ready` on the host. This only checks connectivity
    to Cloudflare. The manager starts during the approved Linux release.
+   The installer verifies the unit against the reviewed copy, checks token
+   ownership and permissions, matches the running executable to the pinned
+   binary and requires a ready connection before migrations. It repeats
+   those checks after staging and during the Linux health check. The
+   existing connector stays up across releases and rollbacks.
 4. Set the protected Production value of
    [`WORKLOAD_NODE_CONNECTIONS`](private-node-placement.md#management-connections)
    in Vercel. Store the Access pair inside the matching node record.
@@ -280,8 +285,8 @@ Use the staging WorkOS key pair only for testing. Before public admission,
 match the worker's WorkOS environment to the production console. Verify
 the callback again and keep preview accounts separate.
 
-The manager listens on loopback port 18082. Its private transport, the
-provisioner and the [Kata canary](../scripts/production/canary.py) are
+The manager listens on loopback port 18082 behind the [workload tunnel](#workload-tunnel).
+The provisioner and the [Kata canary](../scripts/production/canary.py) are
 independently reviewed executables. The canary uses a dedicated containerd
 service and a read-only diagnostic guest. Its service has fixed CPU, memory,
 file and task limits. Reserve those resources before assigning workloads.
@@ -323,7 +328,7 @@ for the remaining acceptance criteria.
 
 To prepare the review inputs on the Linux host, run
 `python3 scripts/production/prepare_runtime.py <private-directory>` with
-Python 3.14. Keep `canary.py` alongside the preparation script. The tool
+Python 3.14. Keep `canary.py` and `nmt-workload-tunnel.service` alongside the preparation script. The tool
 verifies the archive and OCI digests, extracts only the named files, disables
 Kata annotation overrides, restores the tested guest overhead, preserves the
 file descriptor limit for virtiofsd and validates both containerd configurations.
