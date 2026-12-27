@@ -130,6 +130,9 @@ func (p *buildProvisioner) handle(ctx context.Context, req brokerRequest) (broke
 			return reply, errUnconfirmed
 		}
 		proof, err := p.active.observe(ctx, dir, cmd)
+		if err == nil && proof.State == "running" && cmd.Action == "renew" && !p.active.lease.renew(cmd) {
+			return reply, errUnconfirmed
+		}
 		reply.State = "observed"
 		reply.Guest = proof
 		return reply, err

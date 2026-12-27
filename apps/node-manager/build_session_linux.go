@@ -10,11 +10,54 @@ import (
 	"time"
 )
 
+// The provisioner serializes observations. The timer can only cancel
+// this connection, never open a replacement or outlive the build limit.
+type buildLease struct {
+	life    context.Context
+	cancel  context.CancelFunc
+	cutoff  *time.Timer
+	current executionCommand
+}
+
+func startBuildLease(cmd executionCommand) *buildLease {
+	life, cancel := context.WithDeadline(context.Background(), time.UnixMilli(cmd.ExpiresAt))
+	cutoff := time.AfterFunc(time.Until(time.UnixMilli(cmd.deadline())), cancel)
+	return &buildLease{life: life, cancel: cancel, cutoff: cutoff, current: cmd}
+}
+
+func (lease *buildLease) close() {
+	lease.cutoff.Stop()
+	lease.cancel()
+}
+
+// The broker already matched this command against the durable journal.
+// Also check the prior live lease so a delayed renewal cannot revive SSH.
+func (lease *buildLease) renew(cmd executionCommand) bool {
+	now := time.Now().UnixMilli()
+	if lease.life.Err() != nil || now >= lease.current.deadline() || cmd.Action != "renew" ||
+		!cmd.valid(now) || !sameExecution(lease.current, cmd) || !lease.current.accepts(cmd, now) {
+		return false
+	}
+	if cmd.Sequence == lease.current.Sequence {
+		return true
+	}
+	if !lease.cutoff.Stop() {
+		return false
+	}
+	if time.Now().UnixMilli() >= lease.current.deadline() || lease.life.Err() != nil {
+		lease.cancel()
+		return false
+	}
+	lease.current = cmd
+	lease.cutoff.Reset(time.Until(time.UnixMilli(cmd.deadline())))
+	return true
+}
+
 // A session owns exactly one connection to the management VM. No host
 // credential, registry socket or management network enters the guest.
 type buildSession struct {
 	scope            executionCommand
-	cancel           context.CancelFunc
+	lease            *buildLease
 	ssh              *exec.Cmd
 	input            io.ReadCloser
 	output           io.WriteCloser
@@ -24,8 +67,8 @@ type buildSession struct {
 }
 
 func openBuildSession(ctx context.Context, fs string, cmd executionCommand) (*buildSession, error) {
-	life, cancel := context.WithDeadline(context.Background(), time.UnixMilli(cmd.deadline()))
-	ssh := exec.CommandContext(life, "/usr/bin/ssh", "-F", "/dev/null", "-T",
+	lease := startBuildLease(cmd)
+	ssh := exec.CommandContext(lease.life, "/usr/bin/ssh", "-F", "/dev/null", "-T",
 		"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
 		"-o", "UserKnownHostsFile=/etc/nmt/bridge_known_hosts", "-o", "GlobalKnownHostsFile=/dev/null",
 		"-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=10",
@@ -33,21 +76,21 @@ func openBuildSession(ctx context.Context, fs string, cmd executionCommand) (*bu
 	ssh.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	output, err := ssh.StdinPipe()
 	if err != nil {
-		cancel()
+		lease.close()
 		return nil, errUnconfirmed
 	}
 	input, err := ssh.StdoutPipe()
 	if err != nil {
-		cancel()
+		lease.close()
 		output.Close()
 		return nil, errUnconfirmed
 	}
 	if ssh.Start() != nil {
-		cancel()
+		lease.close()
 		return nil, errUnconfirmed
 	}
-	session := &buildSession{scope: cmd, ssh: ssh, input: input, output: output, cancel: cancel}
-	stop := context.AfterFunc(ctx, cancel)
+	session := &buildSession{scope: cmd, ssh: ssh, input: input, output: output, lease: lease}
+	stop := context.AfterFunc(ctx, lease.close)
 	if writeBridgeFrame(output, cmd) != nil || receiveBuildInputs(input, fs) != nil ||
 		sealBuildMount(fs+"/context") != nil || sealBuildMount(fs+"/secrets") != nil || !stop() {
 		session.close()
@@ -57,7 +100,7 @@ func openBuildSession(ctx context.Context, fs string, cmd executionCommand) (*bu
 }
 
 func (s *buildSession) close() {
-	s.cancel()
+	s.lease.close()
 	if s.done != nil {
 		<-s.done
 	} else {
@@ -67,12 +110,11 @@ func (s *buildSession) close() {
 
 func (s *buildSession) publish(data string) {
 	defer close(s.done)
-	defer s.cancel()
 	var reply struct {
 		Receipt publication `json:"receipt"`
 	}
 	if sendBuildFiles(s.output, data, s.scope.Release) != nil || readBridgeFrame(s.input, &reply) != nil || !reply.Receipt.valid(s.scope) {
-		s.cancel()
+		s.lease.close()
 		s.ssh.Wait()
 		return
 	}
@@ -137,7 +179,7 @@ func (s *buildSession) observe(ctx context.Context, dir string, cmd executionCom
 		go s.publish(data)
 	}
 	if !frozenBuild(cmd) {
-		s.cancel()
+		s.lease.close()
 		return nil, errUnconfirmed
 	}
 	select {

@@ -13,6 +13,73 @@ import (
 	"time"
 )
 
+func TestBuildSessionLeaseFollowsOnlyTheSameRenewal(t *testing.T) {
+	cmd := sampleBuild()
+	cmd.IssuedAt -= 60000
+	cmd.LeaseIssuedAt = cmd.IssuedAt
+	cmd.LeaseExpiresAt = cmd.IssuedAt + 300000
+	cmd.ExpiresAt = cmd.IssuedAt + 600000
+	lease := startBuildLease(cmd)
+	defer lease.close()
+	renew := cmd
+	renew.Action = "renew"
+	renew.Sequence++
+	renew.OperationID = "a77aec51-b5bb-4189-8efa-65e26f128c41"
+	renew.LeaseIssuedAt = time.Now().UnixMilli()
+	renew.LeaseExpiresAt = renew.LeaseIssuedAt + 300000
+	if !renew.valid(renew.LeaseIssuedAt) {
+		t.Fatal("invalid fixture")
+	}
+	wrong := renew
+	wrong.ExecutionID = "b77aec51-b5bb-4189-8efa-65e26f128c41"
+	if lease.renew(wrong) {
+		t.Fatal("accepted another execution")
+	}
+	heartbeat := renew
+	heartbeat.Action = "heartbeat"
+	if lease.renew(heartbeat) {
+		t.Fatal("heartbeat extended the session")
+	}
+	if !lease.renew(renew) || !lease.renew(renew) || lease.current.deadline() != renew.deadline() {
+		t.Fatal("valid renewal or exact retry failed")
+	}
+	stale := renew
+	stale.Sequence--
+	if lease.renew(stale) {
+		t.Fatal("accepted stale renewal")
+	}
+	if limit, ok := lease.life.Deadline(); !ok || limit.UnixMilli() != cmd.ExpiresAt {
+		t.Fatal("lost hard build deadline")
+	}
+	lease.close()
+	if lease.renew(renew) || lease.life.Err() == nil {
+		t.Fatal("session revived after close")
+	}
+}
+
+func TestBuildSessionLeaseExpiresWithoutRenewal(t *testing.T) {
+	cmd := sampleBuild()
+	cmd.IssuedAt -= 299950
+	cmd.LeaseIssuedAt = cmd.IssuedAt
+	cmd.LeaseExpiresAt = cmd.IssuedAt + 300000
+	cmd.ExpiresAt = cmd.IssuedAt + 600000
+	lease := startBuildLease(cmd)
+	defer lease.close()
+	select {
+	case <-lease.life.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("ssh survived the initial lease")
+	}
+	renew := cmd
+	renew.Action = "renew"
+	renew.Sequence++
+	renew.LeaseIssuedAt = time.Now().UnixMilli()
+	renew.LeaseExpiresAt = renew.LeaseIssuedAt + 300000
+	if lease.renew(renew) {
+		t.Fatal("late renewal reopened expired session")
+	}
+}
+
 func TestBuildNeedsAnIndependentlyPinnedBuilder(t *testing.T) {
 	cmd := sampleBuild()
 	review := executionApproval{
