@@ -117,13 +117,15 @@ function NodeRow({ node, stale }: { node: NodeInfo; stale: boolean }) {
                 Resume
               </Button>
             )}
-            <Button
-              variant="ghost"
-              disabled={operation.isPending}
-              onClick={() => setConfirm("revoke")}
-            >
-              Revoke
-            </Button>
+            {node.canRevoke && (
+              <Button
+                variant="ghost"
+                disabled={operation.isPending}
+                onClick={() => setConfirm("revoke")}
+              >
+                Revoke
+              </Button>
+            )}
           </div>
         )}
       </div>

@@ -1,6 +1,7 @@
 """Run only through the pinned SSH release session. Never partition or format disks."""
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import platform
 import re
 import select
 import shutil
+import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -260,6 +263,32 @@ def verify_workload_tunnel(runtime):
             and data["readyConnections"] > 0, "No active workload tunnel connections")
 
 
+def verify_private_peer(runtime):
+    # Use only the locally provisioned address. Never dial an endpoint
+    # supplied by an upload before migrations.
+    folder = CONFIG / "private-peer"
+    if not os.path.lexists(folder):
+        return
+    address = ipaddress.ip_address((folder / "peer").read_text().strip())
+    require(address.is_private and not address.is_loopback and not address.is_unspecified,
+            "Expected a private management peer")
+    identity = json.loads((runtime / "preflight.json").read_text())
+    endpoint = f"[{address}]:443" if address.version == 6 else f"{address}:443"
+    require(identity["networkPeer"] == endpoint, "Private peer address changed")
+    pem = (folder / "peer.crt").read_text()
+    require(pem.count("-----BEGIN CERTIFICATE-----") == 1, "Expected one peer certificate")
+    pinned = ssl.PEM_cert_to_DER_cert(pem)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_verify_locations(cadata=pem)
+    try:
+        with socket.create_connection((str(address), 443), timeout=3) as stream:
+            with context.wrap_socket(stream, server_hostname=str(address)) as peer:
+                require(peer.getpeercert(binary_form=True) == pinned, "Private peer changed")
+    except OSError as exc:
+        raise RuntimeError("Check the private management peer TLS connection") from exc
+
+
 def verify_review(candidate, runtime=None):
     runtime = runtime or candidate
     approval = json.loads((runtime / "executions.json").read_text())
@@ -283,6 +312,7 @@ def verify_review(candidate, runtime=None):
         require(stat.S_ISREG(meta.st_mode) and meta.st_uid == 0 and
                 meta.st_mode & 0o077 == 0 and meta.st_size, "Invalid service credentials")
     require((runtime / "node").is_file(), "Missing Node runtime")
+    verify_private_peer(runtime)
 
 
 def atomic_link(target, path):

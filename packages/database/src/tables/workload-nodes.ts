@@ -2,6 +2,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -26,3 +27,17 @@ export const WorkloadNodes = pgTable("WorkloadNodes", {
   drainingAt: timestamp({ withTimezone: true }),
   revokedAt: timestamp({ withTimezone: true }),
 });
+
+// Inventory administrators grant access to a single machine. The immutable
+// operator identity remains the one used in signed node requests.
+export const WorkloadNodeAdmins = pgTable(
+  "WorkloadNodeAdmins",
+  {
+    nodeId: uuid()
+      .notNull()
+      .references(() => WorkloadNodes.id),
+    userId: text().notNull(),
+    grantedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.nodeId, table.userId] })],
+);

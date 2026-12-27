@@ -53,6 +53,15 @@ export const appRoutes: Route[] = [
     isSidebarItem: true,
   },
   {
+    label: "Nodes",
+    path: "/nodes",
+    icon: Server,
+    isProtected: true,
+    sidebar: true,
+    isSidebarItem: true,
+    sidebarPermission: "nodes:manage",
+  },
+  {
     label: "Admin",
     path: "/admin",
     icon: Server,

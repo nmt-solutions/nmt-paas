@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -29,8 +30,7 @@ func missingBundleFiles(root string) []string {
 	return missing
 }
 
-// This only checks local prerequisites. It cannot enroll a node, issue an
-// execution approval or establish the separately authenticated private link.
+// Check the provisioned link without loading enrollment or signing credentials.
 func checkHost(out io.Writer) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -49,6 +49,14 @@ func checkHost(out io.Writer) bool {
 	require(usableKVM(), "KVM and guest network device access for this service account")
 	measureStorage("/var/lib/nmt/capacity", &host)
 	require(host.Storage && host.DiskAvailableBytes > 0, "Dedicated writable ext4 or XFS capacity mount")
+	if _, err := os.Lstat(privatePeerDir); !os.IsNotExist(err) {
+		address := contents(filepath.Join(privatePeerDir, "peer"))
+		if networkHealthy(ctx, net.JoinHostPort(address, "443")) {
+			fmt.Fprintln(out, "Verified private peer over TLS 1.3")
+		} else {
+			require(false, "Private peer TLS handshake")
+		}
+	}
 	for _, path := range missingBundleFiles("/") {
 		require(false, "Missing or unreadable "+path)
 	}

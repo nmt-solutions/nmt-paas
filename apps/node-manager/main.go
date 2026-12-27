@@ -50,6 +50,13 @@ func response(status, code int, message string, data, errs any) apiResponse {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "check-workload-tunnel" {
+		if err := checkWorkloadTunnel(); err != nil {
+			fmt.Fprintln(os.Stderr, "Workload tunnel rehearsal failed")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "production" {
 		// The public workload listener has no Docker or legacy queue routes.
 		router := productionManager(os.Getenv("NODE_VERIFICATION_KEY"))

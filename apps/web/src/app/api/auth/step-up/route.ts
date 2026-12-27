@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { auditIdentity } from "@/services/security-audit";
 import {
   ConsoleIdentity,
+  needsOperatorVerification,
   readConsoleSession,
   cookieOptions,
   identityRequest,
@@ -20,7 +21,7 @@ export function POST(request: Request) {
     if (!session) {
       return new NextResponse("Log in again.", { status: 401 });
     }
-    if (!session.permissions?.includes("admin")) {
+    if (!needsOperatorVerification(session.permissions)) {
       return new NextResponse("Operator access required.", { status: 403 });
     }
     const refusal = yield* managementLimit(session.user.id);

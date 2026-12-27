@@ -162,7 +162,19 @@ const reservations = sql<number>`(
       and ${starts.state} in ('reserved', 'recovery')
   )`.mapWith(Number);
 
-export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
+// Grants come from the inventory administrator, never from a request. Use
+// the same predicate for each write, including completion after node I/O.
+function managedBy(userId: string) {
+  return or(
+    eq(nodes.ownerId, userId),
+    sql`exists (
+      select 1 from "WorkloadNodeAdmins" a
+      where a."nodeId" = ${nodes.id} and a."userId" = ${userId}
+    )`,
+  );
+}
+
+export const listNodes = Effect.fn("listNodes")(function* (userId: string) {
   const items = yield* persist(() =>
     database
       .select({
@@ -175,7 +187,7 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       })
       .from(nodes)
       .leftJoin(retirements, eq(retirements.nodeId, nodes.id))
-      .where(eq(nodes.ownerId, ownerId))
+      .where(managedBy(userId))
       .orderBy(nodes.name, nodes.id),
   );
   const result = [];
@@ -192,6 +204,7 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
       id,
       name,
       revision,
+      canRevoke: node.ownerId === userId,
       enrolled: !!node.enrolledAt,
       revoked: !!node.revokedAt,
       draining: !!node.drainingAt,
@@ -254,13 +267,13 @@ export const listNodes = Effect.fn("listNodes")(function* (ownerId: string) {
 });
 
 export const manageNode = Effect.fn("manageNode")(function* (
-  ownerId: string,
+  userId: string,
   input: typeof NodeSelection.Type,
 ) {
   const { id, action, revision } = input;
   const owned = and(
     eq(nodes.id, id),
-    eq(nodes.ownerId, ownerId),
+    action === "revoke" ? eq(nodes.ownerId, userId) : managedBy(userId),
     isNull(nodes.revokedAt),
     action === "revoke"
       ? undefined
@@ -339,7 +352,9 @@ export const manageNode = Effect.fn("manageNode")(function* (
   );
   if (!claim?.challenge) return yield* new NodeUnavailable();
 
-  const { challenge, hostId, publicKey } = claim;
+  // Co-admins act on the registered operator's node. The guest must see
+  // exactly the immutable owner ID installed on the host.
+  const { challenge, hostId, ownerId, publicKey } = claim;
   const receipt = yield* requestPreflight(
     { nodeId: id, hostId, ownerId, challenge, action },
     publicKey,

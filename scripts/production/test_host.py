@@ -74,6 +74,31 @@ class CanaryTest(unittest.TestCase):
 
 
 class ReviewInputsTest(unittest.TestCase):
+    def test_private_peer_only_permits_host_to_vm_tls(self):
+        policy = runpy.run_path(str(Path(__file__).with_name("private-peer.py")))["policy"]
+        for role, local, peer in (("host", "10.42.0.1", "10.42.0.2"),
+                                  ("vm", "10.42.0.2", "10.42.0.1")):
+            rules = policy(role, local, peer)
+            self.assertIn(f'ip daddr {local} iifname != "nmt-peer" drop', rules)
+            self.assertEqual(rules.count('iifname "nmt-peer" drop'), 2)
+            self.assertEqual(rules.count('oifname "nmt-peer" drop'), 2)
+            request = 'oifname' if role == "host" else 'iifname'
+            self.assertIn(f'{request} "nmt-peer" ip saddr 10.42.0.1 ip daddr 10.42.0.2 tcp dport 443 accept', rules)
+            self.assertIn('tcp sport 443 ct state established accept', rules)
+            self.assertEqual('iifname != "lo" udp dport 51946 drop' in rules, role == "host")
+
+    def test_uploaded_address_cannot_redirect_management_check(self):
+        with tempfile.TemporaryDirectory() as name, patch.object(host, "CONFIG", Path(name)), \
+                patch.object(host.socket, "create_connection") as connect:
+            runtime = Path(name)
+            peer = runtime / "private-peer"
+            peer.mkdir()
+            (peer / "peer").write_text("10.42.0.2\n")
+            (runtime / "preflight.json").write_text('{"networkPeer":"10.42.0.3:443"}')
+            with self.assertRaisesRegex(RuntimeError, "address changed"):
+                host.verify_private_peer(runtime)
+            connect.assert_not_called()
+
     def test_guest_and_shim_must_match_the_same_review(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)

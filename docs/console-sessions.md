@@ -61,6 +61,11 @@ An administrator must have both the signed `admin` permission and a signed
 `amr` array containing `mfa`. A missing assertion denies administrator
 sign-in. Ordinary owners can still use their own account without this role.
 
+The narrower `nodes:manage` permission requires a verified email and the
+same signed MFA assertion. It grants access to [assigned nodes](node-enrollment.md)
+only. Node changes require the same five-minute verification as admin changes.
+Release approval remains a separate GitHub permission.
+
 Initializing a disposable target, retrying cleanup, operating an approved
 test runtime or recovering another owner's publication requires a fresh
 authenticator code. Without verification the mutation stops with HTTP 428
