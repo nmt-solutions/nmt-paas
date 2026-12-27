@@ -442,7 +442,7 @@ export async function checkSourceBroker(signal: AbortSignal) {
 
 export async function contextPost(input: unknown, signal: AbortSignal) {
   const { baseUrl, signingKey, cloudflare } = sourceConnection();
-  return postOptions(
+  const request = postOptions(
     await signedRequest(
       baseUrl,
       signingKey,
@@ -453,6 +453,9 @@ export async function contextPost(input: unknown, signal: AbortSignal) {
       cloudflare,
     ),
   );
+  // Only staging waits for the dependency scan and verified downloads.
+  // Allow the broker's 75 second deadline to expire before the client.
+  return { ...request, timeout: 80_000 };
 }
 
 function postOptions({

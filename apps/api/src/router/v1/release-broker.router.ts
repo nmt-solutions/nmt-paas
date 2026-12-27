@@ -51,7 +51,7 @@ export function releaseBrokerRouter(
       joinedRequest({
         try: (signal) => prepare(input.value, signal),
         catch: () => new BrokerUnavailable(),
-      }).pipe(Effect.timeout("12 seconds"), Effect.result),
+      }).pipe(Effect.timeout("75 seconds"), Effect.result),
     );
     if (!result) return;
     if (result._tag === "Failure") {

@@ -106,6 +106,7 @@ test("source custody requires the dedicated tunnel and a fresh signed ready resp
   assert.equal(await checkSourceBroker(signal), true);
   const grant = await stage();
   assert.equal(grant.url, origin + path);
+  assert.equal(grant.timeout, 80_000);
   assert.equal(grant.proxy, false);
   assert.equal(grant.maxRedirects, 0);
   assert.equal(

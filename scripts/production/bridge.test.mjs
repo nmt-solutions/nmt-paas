@@ -1,8 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gateway } from "./registry-gateway.mjs";
@@ -13,6 +20,7 @@ import {
   jobBaseImage,
 } from "./bridge.mjs";
 import { writeRecipe } from "../../apps/web/src/services/publication/recipe.ts";
+import { stagePackages } from "../../apps/web/src/services/publication/npm-packages.ts";
 import images from "../../apps/web/src/config/node-images.json" with { type: "json" };
 import {
   requestedNode,
@@ -21,6 +29,170 @@ import {
   checkAdvisories,
   verifiedArchive,
 } from "../../apps/web/src/services/publication/node-runtime.ts";
+
+const packageBytes = Buffer.from("fixture tarball");
+const packageHash = createHash("sha512").update(packageBytes).digest();
+const tarball = {
+  version: "1.2.3",
+  resolved: "https://registry.npmjs.org/@org/module/-/module-1.2.3.tgz",
+  integrity: "sha512-" + packageHash.toString("base64"),
+};
+
+async function packageContext(t, packages) {
+  const context = await mkdtemp(join(tmpdir(), "npm-stage-"));
+  t.after(() => rm(context, { recursive: true, force: true }));
+  await mkdir(join(context, "source"));
+  await writeFile(
+    join(context, "source", "package-lock.json"),
+    JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...packages } }),
+  );
+  return context;
+}
+
+test("verified packages are staged once and mounted outside the app and job layers", async (t) => {
+  const context = await packageContext(t, {
+    "node_modules/alias": tarball,
+    "node_modules/parent/node_modules/@org/module": tarball,
+    "node_modules/local": { resolved: "file:local.tgz" },
+    "node_modules/workspace": { link: true, resolved: "packages/workspace" },
+    "node_modules/parent/node_modules/bundled": { inBundle: true },
+    "node_modules/mac": {
+      optional: true,
+      os: ["darwin"],
+      resolved: "https://not-used.invalid",
+    },
+  });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push([url, options.redirect, options.credentials]);
+    return new Response(packageBytes);
+  });
+  assert.equal(await stagePackages(context, AbortSignal.timeout(2000)), true);
+  assert.deepEqual(requests, [[tarball.resolved, "error", "omit"]]);
+  const hex = packageHash.toString("hex");
+  const file = join(
+    context,
+    "npm",
+    "_cacache",
+    "content-v2",
+    "sha512",
+    hex.slice(0, 2),
+    hex.slice(2, 4),
+    hex.slice(4),
+  );
+  assert.deepEqual(await readFile(file), packageBytes);
+  await writeRecipe(
+    context,
+    {},
+    { baseImage, jobBaseImage },
+    ["NMT_CANARY"],
+    { modules: [] },
+    undefined,
+    true,
+  );
+  const recipe = await readFile(join(context, "Dockerfile"), "utf8");
+  const [inputs, app] = recipe.split("\nFROM nmt-base\n");
+  assert.ok(inputs.startsWith("FROM " + jobBaseImage + "\n"));
+  assert.match(inputs, /FROM scratch AS npm-packages/);
+  assert.match(inputs, /COPY --chown=1000:1000 npm\//);
+  assert.doesNotMatch(app, /COPY .* npm\//);
+  assert.match(
+    app,
+    /--mount=type=bind,from=npm-packages,[^\n]+target=\/tmp\/\.npm,rw .+npm ci --offline/,
+  );
+  assert.doesNotMatch(
+    app.split("\n").find((line) => line.includes("discover.js")),
+    /--mount/,
+  );
+});
+
+test("reject the entire lock before requesting any untrusted or unpinned package", async (t) => {
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    return new Response(packageBytes);
+  });
+  for (const changed of [
+    { resolved: "http://registry.npmjs.org/foo/-/foo-1.2.3.tgz" },
+    {
+      resolved: "https://registry.npmjs.org@other.invalid/foo/-/foo-1.2.3.tgz",
+    },
+    { resolved: tarball.resolved + "?x=secret" },
+    { resolved: tarball.resolved.replace("module/", "%2e%2e/") },
+    { version: "1.2.4" },
+    {
+      version: " 1.2.3",
+      resolved: tarball.resolved.replace("1.2.3", " 1.2.3"),
+    },
+    { integrity: "sha1-invalid" },
+    { integrity: undefined },
+  ]) {
+    const context = await packageContext(t, {
+      "node_modules/ok": tarball,
+      "node_modules/x": { ...tarball, ...changed },
+    });
+    await assert.rejects(stagePackages(context, AbortSignal.timeout(2000)));
+  }
+  assert.equal(requests, 0);
+});
+
+test("shrinkwrap takes precedence and local-only projects need no download", async (t) => {
+  const context = await packageContext(t, { "node_modules/x": tarball });
+  t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected network");
+  });
+  await writeFile(
+    join(context, "source", "npm-shrinkwrap.json"),
+    JSON.stringify({
+      lockfileVersion: 2,
+      packages: {
+        "": {},
+        "node_modules/local": { resolved: "file:local.tgz" },
+      },
+    }),
+  );
+  assert.equal(await stagePackages(context, AbortSignal.timeout(2000)), false);
+  await rm(join(context, "source", "package-lock.json"));
+  await rm(join(context, "source", "npm-shrinkwrap.json"));
+  assert.equal(await stagePackages(context, AbortSignal.timeout(2000)), false);
+});
+
+test("deny changed tarballs, redirects, oversized responses and aborted staging", async (t) => {
+  const context = await packageContext(t, { "node_modules/x": tarball });
+  const responses = [
+    new Response("different"),
+    Response.redirect("https://example.org/"),
+    new Response(packageBytes, { headers: { "Content-Length": "999999999" } }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => responses.shift());
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(stagePackages(context, AbortSignal.timeout(2000)));
+  }
+  await assert.rejects(stagePackages(context, AbortSignal.abort()));
+  await assert.rejects(lstat(join(context, "npm")), { code: "ENOENT" });
+});
+
+test("a bad package cancels its siblings before the context can be discarded", async (t) => {
+  const context = await packageContext(t, {
+    "node_modules/one": tarball,
+    "node_modules/two": {
+      ...tarball,
+      resolved: "https://registry.npmjs.org/two/-/two-1.2.3.tgz",
+      integrity:
+        "sha512-" + createHash("sha512").update("other").digest("base64"),
+    },
+  });
+  let finished = false;
+  t.mock.method(globalThis, "fetch", async (url, { signal }) => {
+    if (url === tarball.resolved) return new Response("changed");
+    await once(signal, "abort");
+    await new Promise((resolve) => setImmediate(resolve));
+    finished = true;
+    throw Error("cancelled");
+  });
+  await assert.rejects(stagePackages(context, AbortSignal.timeout(2000)));
+  assert.equal(finished, true);
+});
 
 test("source override, .node-version, .nvmrc and engines.node take priority in that order", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "node-source-"));
