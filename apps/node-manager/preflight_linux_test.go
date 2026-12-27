@@ -107,6 +107,23 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 	if !activeKata(root) {
 		t.Fatal("rejected the approved canary")
 	}
+	const resolved = "/opt/kata/share/kata-containers/vmlinux-6.18.56-208"
+	write("/proc/21/cmdline", "qemu\x00-kernel\x00"+resolved+"\x00")
+	write(resolved, "test")
+	if activeKata(root) {
+		t.Fatal("accepted a different kernel with identical bytes")
+	}
+	if err := os.Remove(filepath.Join(root, guestKernel)); err != nil {
+		t.Fatal(err)
+	}
+	link(guestKernel, filepath.Base(resolved))
+	if !activeKata(root) {
+		t.Fatal("rejected Kata's resolved kernel symlink")
+	}
+	write("/proc/21/cmdline", "qemu\x00-kernel\x00"+resolved+"\x00-kernel\x00/other\x00")
+	if activeKata(root) {
+		t.Fatal("accepted ambiguous kernel arguments")
+	}
 	write("/proc/21/cmdline", "qemu\x00-kernel\x00/other\x00")
 	if activeKata(root) {
 		t.Fatal("accepted another guest kernel")

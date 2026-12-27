@@ -281,7 +281,12 @@ match the worker's WorkOS environment to the production console. Verify
 the callback again and keep preview accounts separate.
 
 The manager listens on loopback port 18082. Its private transport, the
-provisioner, and the Kata canary are independently reviewed executables.
+provisioner and the [Kata canary](../scripts/production/canary.py) are
+independently reviewed executables. The canary uses a dedicated containerd
+service and a read-only diagnostic guest. Its service has fixed CPU, memory,
+file and task limits. Reserve those resources before assigning workloads.
+The supervisor refuses to replace an existing task. After an interrupted
+launch inspect the `nmt-preflight` namespace and PID files before recovery.
 
 Keep the reviewed runtime under `/opt/nmt/runtime/<runtimeDigest>/` owned
 by root. Pin its manifest digest independently in root-only
@@ -297,9 +302,11 @@ off on its own isolation or capacity.
 
 To prepare the review inputs on the Linux host, run
 `python3 scripts/production/prepare_runtime.py <private-directory>` with
-Python 3.14. The tool verifies the archive and OCI digests, extracts only
-the named files, disables Kata annotation overrides, restores the tested
-guest overhead and validates both containerd configurations. The PostgreSQL
+Python 3.14. Keep `canary.py` alongside the preparation script. The tool
+verifies the archive and OCI digests, extracts only the named files, disables
+Kata annotation overrides, restores the tested guest overhead, preserves the
+file descriptor limit for virtiofsd and validates both containerd configurations.
+Review the supervisor digest alongside the other runtime files. The PostgreSQL
 binary is an inventory copy from the approved image. It runs inside the
 guest with the image's libraries. Keep `inventory.json` for review. It does
 not authorize execution or replace the signed-off release manifest.

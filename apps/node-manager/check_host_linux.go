@@ -12,7 +12,7 @@ import (
 )
 
 const approvedUbuntu = "26.04.1"
-const approvedKernel = "7.0.0-43-generic"
+const approvedKernel = "7.0.0-48-generic"
 
 func approvedBaseline(host preflightEvidence) bool {
 	return host.Ubuntu == approvedUbuntu && host.Kernel == approvedKernel

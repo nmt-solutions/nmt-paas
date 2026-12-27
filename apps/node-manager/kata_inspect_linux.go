@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,7 +16,7 @@ import (
 
 func inGroup(pid int, cmd executionCommand) bool {
 	location := contents("/proc/" + strconv.Itoa(pid) + "/cgroup")
-	return location == "0::/system.slice/"+unit(cmd)
+	return location == "0::/system.slice/"+unit(cmd)+"/control"
 }
 
 func boundedGroup(cmd executionCommand) bool {
@@ -36,14 +37,49 @@ func boundedFiles(pid int, cmd executionCommand) bool {
 	return false
 }
 
+// The service retains the hard limits. systemd puts containerd in control
+// and Kata manages sandbox inside that same private cgroup namespace.
+func executionProcesses(base string) []int {
+	var processes []int
+	seen := make(map[int]bool)
+	for _, name := range []string{"", "control", "sandbox"} {
+		dir := filepath.Join(base, name)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil
+		}
+		for _, entry := range entries {
+			if entry.IsDir() && (name != "" || (entry.Name() != "sandbox" && entry.Name() != "control")) {
+				return nil
+			}
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+		if err != nil {
+			return nil
+		}
+		fields := strings.Fields(string(data))
+		if (name == "") != (len(fields) == 0) {
+			return nil
+		}
+		for _, field := range fields {
+			pid, err := strconv.Atoi(field)
+			if err != nil || pid <= 1 || seen[pid] {
+				return nil
+			}
+			seen[pid] = true
+			processes = append(processes, pid)
+		}
+	}
+	return processes
+}
+
 func runningSandbox(cmd executionCommand) bool {
 	if !boundedGroup(cmd) {
 		return false
 	}
 	shim, qemu := 0, 0
-	for _, field := range strings.Fields(contents(group(cmd) + "/cgroup.procs")) {
-		pid, err := strconv.Atoi(field)
-		if err != nil || !boundedFiles(pid, cmd) {
+	for _, pid := range executionProcesses(group(cmd)) {
+		if !boundedFiles(pid, cmd) {
 			return false
 		}
 		if runningBinary("/", pid, shimBinary) {

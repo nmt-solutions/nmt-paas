@@ -12,6 +12,50 @@ from unittest.mock import patch
 
 import host
 import prepare_runtime
+import canary
+
+
+class CanaryTest(unittest.TestCase):
+    def test_probe_has_no_host_mount_or_customer_input(self):
+        spec = canary.specification(Path("/guest"))
+        self.assertTrue(spec["root"]["readonly"])
+        self.assertEqual(spec["process"]["args"], ["/check", "--canary"])
+        self.assertEqual(spec["process"]["user"]["uid"], 1000)
+        self.assertTrue(spec["process"]["noNewPrivileges"])
+        self.assertFalse(any(spec["process"]["capabilities"].values()))
+        self.assertFalse(any(mount["type"] == "bind" for mount in spec["mounts"]))
+        self.assertIn({"type": "network"}, spec["linux"]["namespaces"])
+        self.assertEqual(spec["linux"]["cgroupsPath"], "/sandbox")
+
+    def test_existing_container_is_never_claimed(self):
+        with patch.object(canary, "SOCKET") as socket, patch.object(canary, "ctr") as ctr:
+            socket.is_socket.return_value = True
+            ctr.return_value = "nmt-preflight\n"
+            with self.assertRaisesRegex(RuntimeError, "existing canary"):
+                canary.supervise(None)
+            ctr.assert_called_once_with("containers", "list", "--quiet")
+
+    def test_lost_identity_withdraws_both_markers(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(canary, "RUN", Path(folder)):
+            first = {"shim": "11", "qemu": "12"}
+            second = {"shim": "11", "qemu": "13"}
+            with patch.object(canary, "identities", side_effect=[first, second]), \
+                    patch.object(canary, "running", return_value=True), \
+                    patch.object(canary.threading, "Event") as stopping:
+                stopping.wait.return_value = False
+                with self.assertRaisesRegex(RuntimeError, "changed identity"):
+                    canary.monitor(stopping)
+                self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_canary_daemon_isolated_and_delegated(self):
+        unit = host.service("containerd", "/bin/containerd", None, "test")
+        self.assertIn("ProtectControlGroups=private", unit)
+        self.assertIn("PrivateNetwork=yes", unit)
+        self.assertIn("DelegateSubgroup=control", unit)
+        self.assertIn("LimitNOFILE=1024", unit)
+        self.assertIn("TasksMax=128", unit)
+        self.assertIn("Requires=nmt-production-containerd.service",
+                      host.service("canary", "/bin/check", "containerd", "test"))
 
 
 class ReviewInputsTest(unittest.TestCase):
@@ -63,6 +107,9 @@ class ReviewInputsTest(unittest.TestCase):
                 prepare_runtime.configure(folder)
             config.write_text('enable_annotations = ["kernel_params"]\n'
                               'overhead_memory = 32\noverhead_vcpus = 0.2\n')
+            with self.assertRaisesRegex(ValueError, "virtio_fs_extra_args"):
+                prepare_runtime.configure(folder)
+            config.write_text(config.read_text() + "virtio_fs_extra_args = []\n")
             with patch.object(prepare_runtime.subprocess, "run") as run:
                 prepare_runtime.configure(folder)
                 self.assertEqual(run.call_count, 2)
@@ -70,6 +117,9 @@ class ReviewInputsTest(unittest.TestCase):
             self.assertEqual(kata["enable_annotations"], [])
             self.assertEqual(kata["overhead_memory"], 256)
             self.assertEqual(kata["overhead_vcpus"], 0.25)
+            self.assertEqual(kata["virtio_fs_extra_args"], [
+                "--rlimit-nofile=0", "--thread-pool-size=1", "-o", "announce_submounts",
+            ])
             execution = tomllib.loads((folder / "execution-containerd.toml").read_text())
             self.assertEqual(execution["imports"], [])
             self.assertNotIn("grpc", execution)

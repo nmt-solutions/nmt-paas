@@ -10,13 +10,15 @@ import (
 )
 
 func TestHostCheckRequiresReviewedKernel(t *testing.T) {
-	host := preflightEvidence{Ubuntu: "26.04.1", Kernel: "7.0.0-43-generic"}
+	host := preflightEvidence{Ubuntu: "26.04.1", Kernel: "7.0.0-48-generic"}
 	if !approvedBaseline(host) {
 		t.Fatal("reviewed baseline rejected")
 	}
-	host.Kernel = "7.0.0-48-generic"
-	if approvedBaseline(host) {
-		t.Fatal("unreviewed kernel accepted")
+	for _, other := range []string{"7.0.0-43-generic", "7.0.0-49-generic", ""} {
+		host.Kernel = other
+		if approvedBaseline(host) {
+			t.Fatal("unexpected kernel accepted", other)
+		}
 	}
 }
 

@@ -138,7 +138,15 @@ func verifyVM(root string, shim, qemu int, name string) bool {
 	}
 	args := strings.Split(contents(filepath.Join(proc, "cmdline")), "\x00")
 	kernel := slices.Index(args, "-kernel")
-	if kernel < 0 || kernel+1 >= len(args) || args[kernel+1] != guestKernel {
+	if kernel < 0 || kernel+1 >= len(args) || slices.Contains(args[kernel+1:], "-kernel") {
+		return false
+	}
+	// Kata resolves the installed symlink before invoking QEMU. Only the
+	// pinned path and its exact canonical target identify this kernel.
+	actual := args[kernel+1]
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, guestKernel))
+	if err != nil || !filepath.IsAbs(actual) || filepath.Clean(actual) != actual ||
+		(actual != guestKernel && filepath.Join(root, actual) != resolved) {
 		return false
 	}
 	image, err := os.Stat(filepath.Join(root, guestImage))

@@ -116,6 +116,16 @@ def prerequisites():
 def service(name, executable, previous, uuid):
     after = "network-online.target"
     extra = ""
+    if name == "containerd":
+        # Only the boot canary runs on this daemon. Customer executions use
+        # separate private daemons and their own measured service limits.
+        extra = "\n".join([
+            "Environment=PATH=/opt/kata/runtime-rs/bin:/usr/local/bin:/usr/sbin:/usr/bin",
+            "PrivateNetwork=yes", "ProtectControlGroups=private",
+            "Delegate=yes", "DelegateSubgroup=control",
+            "MemoryMax=1329741824", "MemorySwapMax=0", "TasksMax=128",
+            "LimitNOFILE=1024", "CPUQuota=75%", "CPUQuotaPeriodSec=100ms",
+        ])
     if previous:
         after += " nmt-production-" + previous + ".service"
     if name == "manager":
@@ -129,9 +139,11 @@ def service(name, executable, previous, uuid):
             "ProtectHome=yes", "ProtectSystem=strict", "NoNewPrivileges=yes",
             "EnvironmentFile=/etc/nmt/recovery.env",
         ])
+    dependency = "Requires=nmt-production-containerd.service" if name == "canary" else ""
     return f"""[Unit]
 Description=NMT production {name}
 After={after}
+{dependency}
 RequiresMountsFor=/var/lib/nmt/capacity
 ConditionPathIsMountPoint=/var/lib/nmt/capacity
 
@@ -229,7 +241,7 @@ def verify_review(candidate, runtime=None):
         require(approval[key] == sha(folder / name), "Independent approval required for " + name)
     require(approval["profiles"] and Path("/dev/kvm").is_char_device(),
             "Measured hardware and KVM required")
-    require(platform.release() == "7.0.0-43-generic" and
+    require(platform.release() == "7.0.0-48-generic" and
             "Ubuntu 26.04.1 LTS" in Path("/etc/os-release").read_text(),
             "Host differs from the reviewed baseline")
     for name in ["manager.env", "recovery.env"]:

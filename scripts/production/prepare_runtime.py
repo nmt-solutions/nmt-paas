@@ -136,8 +136,15 @@ def configure(candidate):
     # Leave the installed copy under /opt/kata unchanged.
     kata = candidate / "configuration.toml"
     config = kata.read_text()
-    for key, value in {"enable_annotations": "[]", "overhead_memory": "256",
-                       "overhead_vcpus": "0.25"}.items():
+    # The default virtiofsd raises its file limit to one million descriptors.
+    # Zero preserves the hard and soft limits inherited from the service.
+    settings = {
+        "enable_annotations": "[]",
+        "overhead_memory": "256",
+        "overhead_vcpus": "0.25",
+        "virtio_fs_extra_args": '["--rlimit-nofile=0", "--thread-pool-size=1", "-o", "announce_submounts"]',
+    }
+    for key, value in settings.items():
         config, count = re.subn("^" + key + r"\s*=.*$", key + " = " + value,
                                 config, flags=re.MULTILINE)
         if count != 1:
@@ -175,6 +182,9 @@ def prepare(directory):
         postgres(cache, candidate)
         print("Verified PostgreSQL 18.6 linux/amd64", flush=True)
         configure(candidate)
+        canary = Path(__file__).with_name("canary.py")
+        shutil.copyfile(canary, candidate / "nmt-canary")
+        (candidate / "nmt-canary").chmod(0o700)
         (candidate / "runtime-versions").write_text(VERSION + "\n")
         pins = {path.name: sha(path) for path in sorted(candidate.iterdir())}
         # Deliberately distinct from the independently approved manifest.

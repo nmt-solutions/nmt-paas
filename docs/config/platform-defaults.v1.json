@@ -19,13 +19,13 @@
   "runtime": {
     "hostTarget": "ubuntu-26.04-lts-x86_64-linux-kvm-cgroup-v2",
     "hostBaseline": {
-      "revision": "2026-11-16.1",
+      "revision": "2026-12-27.1",
       "osVersion": "26.04.1",
-      "kernelRelease": "7.0.0-43-generic",
+      "kernelRelease": "7.0.0-48-generic",
       "architecture": "x86_64",
       "pocId": "P01",
       "pocStatus": "PASS",
-      "evidence": "docs/poc/actual-host-poc-results-2026-11-16.md",
+      "evidence": "docs/poc/kata-boot-2026-12-27.md",
       "scope": "Real KVM/Kata boot and pinned bundle; resource/profile acceptance remains separately gated"
     },
     "containerd": "2.4.2",
