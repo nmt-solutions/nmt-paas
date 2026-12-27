@@ -335,6 +335,38 @@ test("an operator verifies a new session, inspects and stops an owned test runti
   await expect(page.getByRole("button", { name: "Verify" })).toHaveCount(0);
 });
 
+test("node operators must sign in with MFA", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.permissions.add("nodes:manage");
+  host.identity.mfa = false;
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in" }).first().click();
+  await expect(
+    page.getByText(/Log in with multi-factor authentication/),
+  ).toBeVisible();
+  const result = await page.request.get(origin + "/api/trpc/admin.nodes");
+  expect(result.status()).toBe(401);
+});
+
+test("node operators can open Nodes without platform admin access", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.permissions.add("nodes:manage");
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Workload nodes" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Admin", exact: true }),
+  ).toHaveCount(0);
+  const result = await page.request.get(origin + "/api/trpc/admin.targets");
+  expect(result.status()).toBe(403);
+});
+
 test("an administrator needs MFA to sign in, while a regular owner can use password sign-in", async ({
   page,
   consoleApp: { origin, host },

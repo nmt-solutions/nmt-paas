@@ -1,6 +1,7 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import {
   ConsoleIdentity,
+  needsOperatorVerification,
   readConsoleSession,
 } from "@/services/console-session";
 import { hasVerification } from "@/services/admin-verification";
@@ -12,7 +13,7 @@ import superjson from "superjson";
 export const createTRPCContext = () => {
   const context = Effect.gen(function* () {
     const userInfo = (yield* readConsoleSession) ?? { user: null };
-    if (userInfo.user && userInfo.permissions?.includes("admin")) {
+    if (userInfo.user && needsOperatorVerification(userInfo.permissions)) {
       return {
         userInfo,
         verified: yield* hasVerification(userInfo),
@@ -71,19 +72,28 @@ export const authenticatedProcedure = t.procedure.use(async (opts) => {
   });
 });
 
-export const adminProcedure = authenticatedProcedure.use(async (opts) => {
-  if (!opts.ctx.userInfo.permissions?.includes("admin")) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Operator access required.",
-    });
-  }
-  if (opts.type === "mutation" && !opts.ctx.verified) {
-    throw verificationRequired();
-  }
+function operatorProcedure(nodeAccess: boolean) {
+  return authenticatedProcedure.use(async (opts) => {
+    const permissions = opts.ctx.userInfo.permissions;
+    const allowed = nodeAccess
+      ? needsOperatorVerification(permissions)
+      : permissions?.includes("admin");
+    if (!allowed) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Operator access required.",
+      });
+    }
+    if (opts.type === "mutation" && !opts.ctx.verified) {
+      throw verificationRequired();
+    }
 
-  return opts.next(opts);
-});
+    return opts.next(opts);
+  });
+}
+
+export const adminProcedure = operatorProcedure(false);
+export const nodeAdminProcedure = operatorProcedure(true);
 
 export function verificationRequired() {
   return new TRPCError({

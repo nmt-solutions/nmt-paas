@@ -61,6 +61,51 @@ func TestWorkloadChallengeProvesNodeBeforeDelivery(t *testing.T) {
 	}
 }
 
+func TestPrivatePeerRehearsalAcceptsOnlyPreflightChallenges(t *testing.T) {
+	pin, secret, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NODE_RECEIPT_SIGNING_KEY", base64.StdEncoding.EncodeToString(secret.Seed()))
+	router := workloadProbe(testKey())
+	const path = "/api/v1/node/preflight"
+	nonce := fmt.Sprintf("%064x", 17)
+	for _, test := range []struct {
+		method, route, nonce string
+		status               int
+	}{
+		{"HEAD", path, nonce, 204},
+		{"HEAD", path, "", 400},
+		{"HEAD", path + "?unexpected=true", nonce, 400},
+		{"HEAD", path + "/", nonce, 404},
+		{"POST", path, nonce, 404},
+		{"GET", "/api/v1/health", nonce, 404},
+		{"HEAD", "/api/v1/node/executions", nonce, 404},
+		{"POST", "/api/v1/node/executions", nonce, 404},
+	} {
+		req := httptest.NewRequest(test.method, test.route, nil)
+		req.Header.Set("NMT-Nonce", test.nonce)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		id := res.Header().Get("NMT-Challenge")
+		proof := res.Header().Get("NMT-Peer")
+		if res.Code != test.status {
+			t.Fatalf("%s %s returned %d, expected %d", test.method, test.route, res.Code, test.status)
+		}
+		if test.status != 204 {
+			if id != "" || proof != "" {
+				t.Fatal("rejected request received a challenge")
+			}
+			continue
+		}
+		signature, err := base64.RawURLEncoding.DecodeString(proof)
+		message := fmt.Sprintf("nmt-peer-v1\n%s\n%s\n%s", nonce, id, path)
+		if err != nil || len(id) != 36 || !ed25519.Verify(pin, []byte(message), signature) {
+			t.Fatal("invalid workload peer proof")
+		}
+	}
+}
+
 func TestGrantScopeAndRestart(t *testing.T) {
 	router := func() *gin.Engine {
 		r := gin.New()

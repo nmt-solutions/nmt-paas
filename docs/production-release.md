@@ -178,6 +178,48 @@ The [source broker](source-broker.md) uses a separate Access application
 and a separate management VM. Its HTTP API does not run on the workload
 listener.
 
+Before first activation, use `node-manager check-workload-tunnel` on a
+free loopback port 18082 with the manager's credentials and a restricted
+service account. It answers only the signed preflight HEAD challenge.
+Run the SDK tunnel check and stop the listener. It exits after one minute
+and cannot accept enrollment, start work or supervise executions.
+
+## Private preflight peer
+
+The workload host checks an independent TLS listener on the existing
+management VM. The VM initiates WireGuard through QEMU user networking
+to the host gateway on UDP 51946. Only loopback can reach that port.
+The link routes one address each way and permits only host-initiated
+TCP connections to the VM on 443. Both ends drop forwarding.
+
+1. Install WireGuard tools, nftables and Python 3 on both machines. Choose
+   two unused private IPv4 addresses outside all existing networks. In
+   root-only `/etc/nmt/private-peer`, write each machine's address to
+   `local` and the other address to `peer`, without a prefix or port.
+2. Generate a unique WireGuard key on each machine at
+   `/etc/wireguard/nmt-peer.key` with mode 0600. Exchange public keys over
+   the verified management connection. Store the remote key in `peer.pub`.
+3. On the VM, create a self-signed server certificate with the VM's link
+   address as its IP SAN and CA set to false. Keep `peer.key` on the VM.
+   Install `peer.crt` in the private peer directory on both machines.
+   Replace both certificate copies before expiry and restart the VM's TLS
+   service. The manager trusts this certificate only for the configured IP.
+4. Install [private-peer.py](../scripts/production/private-peer.py) in
+   `/opt/nmt/tools` and the [link unit](../scripts/production/nmt-peer@.service)
+   in `/etc/systemd/system` on both machines. Install the
+   [TLS unit](../scripts/production/nmt-peer-tls.service) on the VM only.
+   Reload systemd. Start `nmt-peer@host` on the host and `nmt-peer@vm`
+   followed by `nmt-peer-tls` on the VM.
+5. Set the approved `preflight.json` network peer to the VM address on
+   port 443. Run `node-manager check-host` and check the TLS result.
+   Verify SSH over the link is blocked. Enable the units at boot after
+   validation. For rollback, stop and disable the TLS unit first, then
+   each link unit. Keep the original management SSH forward available.
+
+The installer checks the approved address and TLS 1.3 handshake before
+migrations and activation. This check cannot authorize an execution profile
+or prove that a customer app is reachable.
+
 ## Database
 
 Use a dedicated production primary with a unique cluster name and a direct

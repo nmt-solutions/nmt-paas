@@ -9,7 +9,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -106,6 +108,40 @@ func privateNetworkPeer(peer string, local []net.Addr) (netip.AddrPort, bool) {
 	return target, true
 }
 
+const privatePeerDir = "/etc/nmt/private-peer"
+
+func peerTLS(target netip.AddrPort, dir string) (*tls.Config, error) {
+	ip := target.Addr().String()
+	config := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: ip}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		// Existing peers with a certificate issued by a system CA.
+		return config, nil
+	} else if err != nil {
+		return nil, err
+	}
+
+	// A provisioned peer must never fall back to a system root or trust
+	// this certificate for any other connection made by the manager.
+	if contents(filepath.Join(dir, "peer")) != ip {
+		return nil, errors.New("private peer address mismatch")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "peer.crt"))
+	if err != nil {
+		return nil, err
+	}
+	block, rest := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("expected a single private peer certificate")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.IsCA || leaf.VerifyHostname(ip) != nil {
+		return nil, errors.New("invalid private peer certificate")
+	}
+	config.RootCAs = x509.NewCertPool()
+	config.RootCAs.AddCert(leaf)
+	return config, nil
+}
+
 func networkHealthy(ctx context.Context, peer string) bool {
 	local, err := net.InterfaceAddrs()
 	if err != nil {
@@ -117,7 +153,11 @@ func networkHealthy(ctx context.Context, peer string) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	dialer := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13}}
+	config, err := peerTLS(target, privatePeerDir)
+	if err != nil {
+		return false
+	}
+	dialer := tls.Dialer{Config: config}
 	conn, err := dialer.DialContext(ctx, "tcp", target.String())
 	if err != nil {
 		return false

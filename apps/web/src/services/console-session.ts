@@ -239,6 +239,12 @@ export const authenticate = Effect.fn("authenticate")(function* (
   return result;
 });
 
+export function needsOperatorVerification(permissions?: readonly string[]) {
+  return !!permissions?.some(
+    (value) => value === "admin" || value === "nodes:manage",
+  );
+}
+
 const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
   // Only inspect claims after the WorkOS SDK has verified the JWT signature.
   const claims = yield* Effect.try({
@@ -250,11 +256,22 @@ const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
     return yield* new SignInFailed();
   }
 
-  const admin = claims.permissions?.includes("admin") ?? false;
-  if (admin !== (identity.permissions?.includes("admin") ?? false)) {
+  for (const permission of ["admin", "nodes:manage"]) {
+    const granted = claims.permissions?.includes(permission) ?? false;
+    if (granted !== (identity.permissions?.includes(permission) ?? false)) {
+      return yield* new SignInFailed();
+    }
+  }
+  if (
+    claims.permissions?.includes("nodes:manage") &&
+    !identity.user.emailVerified
+  ) {
     return yield* new SignInFailed();
   }
-  if (admin && !claims.amr?.includes("mfa")) {
+  if (
+    needsOperatorVerification(claims.permissions) &&
+    !claims.amr?.includes("mfa")
+  ) {
     return yield* new MfaRequired();
   }
 

@@ -233,7 +233,11 @@ export async function withHost(target, bundle, mode, deploy) {
           throw Error(reason || "Linux release stopped before " + marker + ".");
         }
         if (value === marker) return;
-        if (/^(INSTALLED |BLOCKED |Ubuntu |Local prerequisites)/.test(value))
+        if (
+          /^(INSTALLED |BLOCKED |Ubuntu |Verified private peer over TLS 1\.3$|Local prerequisites)/.test(
+            value,
+          )
+        )
           console.log(value);
       }
     }
