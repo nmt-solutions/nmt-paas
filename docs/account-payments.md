@@ -1,5 +1,10 @@
 # Captured Orders and account allowance
 
+The current release shows Free, Starter and Pro under **Account → Compare plans**.
+Signups use Free. Checkout, extensions, plan changes, payment callbacks and
+renewals are closed. The payment flows below are for isolated tests with
+synthetic prices and a local provider.
+
 ## Approved acceptance boundaries for Story 57
 
 - Chromium drives sign-in and Account → Billing against an isolated console.

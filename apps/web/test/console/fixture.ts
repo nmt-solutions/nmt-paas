@@ -270,7 +270,12 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "artifacts" || suite === "taskExecution"
             ? cleanup.use(await artifactBucket())
             : undefined;
-        if (artifacts) {
+        if (!artifacts) {
+          await writeFile(
+            join(dir, "src/config/artifacts.json"),
+            JSON.stringify({ enabled: false, passed: [], bucket: null }),
+          );
+        } else {
           await writeFile(
             join(dir, "src/config/artifacts.json"),
             JSON.stringify({
@@ -310,7 +315,16 @@ export const test = base.extend<object, ConsoleWorker>({
             JSON.stringify(payments?.settings ?? quotePrices),
           );
         }
-        if (integrations !== "pending") {
+        if (integrations === "pending") {
+          await writeFile(
+            join(dir, "src/config/activation.json"),
+            JSON.stringify({
+              workos: false,
+              privateImports: false,
+              publicWorkloads: false,
+            }),
+          );
+        } else {
           // Only the temporary copy can use the loopback identity provider.
           await writeFile(
             join(dir, "src/config/activation.json"),

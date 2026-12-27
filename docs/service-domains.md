@@ -19,6 +19,22 @@ the original host. Never forward directly to a guest, the preview listener
 or the [workload manager](production-release.md#workload-tunnel). Avoid a
 zone wildcard because the console and other NMT products share the zone.
 
+The original disposable DNS test uses an exact hostname, a proxied CNAME
+to the tunnel and a final `http_status:404` rule. Retain those constraints.
+Its HTTP test listener and temporary ownership record cannot route an app.
+Use the HTTPS loopback address returned by the [guest listener](../apps/web/src/services/attachment-listeners.ts)
+and set the tunnel's origin server name to the exact verified hostname.
+Keep certificate validation enabled. The current ownership record is
+`_nmt.<hostname>`. Withdraw the route when the attachment expires.
+
+For a dedicated customer tunnel, call `cloudflareRoute(hostname, tunnelId)`
+on the live management ingress listener. It checks the certificate name,
+current binding and serving guest before returning a tunnel configuration
+and proxied record. The private transport must own that tunnel exclusively,
+apply the configuration, check HTTPS and withdraw its own record and route
+on revocation. The method makes no provider requests. Never put its two
+rules on a shared tunnel or overwrite an existing record.
+
 [Domain settings](../apps/web/src/config/domains.json) keep verification and
 routing paused by default. Owners can still prepare their records. A key or
 connection setting cannot enable verification or traffic.

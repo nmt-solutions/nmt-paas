@@ -1,6 +1,8 @@
+import errno
 import hashlib
 import io
 import json
+import runpy
 import tarfile
 import tempfile
 import tomllib
@@ -13,6 +15,24 @@ import prepare_runtime
 
 
 class ReviewInputsTest(unittest.TestCase):
+    def test_scratch_requires_all_bytes_and_a_quota_denial(self):
+        bridge = runpy.run_path(str(Path(__file__).with_name("build-link.py")))
+        check = bridge["check_scratch_limit"]
+        with patch("os.posix_fallocate") as allocate:
+            allocate.side_effect = [None, OSError(errno.EDQUOT, "quota")]
+            check(5, 2_000_000_000, 2_000_003_072, 4096)
+            self.assertEqual(allocate.call_args_list[0].args, (5, 0, 2_000_000_000))
+            self.assertEqual(allocate.call_args_list[1].args, (5, 2_000_003_072, 4096))
+            allocate.side_effect = [None, OSError(errno.ENOSPC, "volume full")]
+            with self.assertRaises(OSError):
+                check(5, 4096, 4096, 4096)
+            allocate.side_effect = [OSError(errno.EDQUOT, "insufficient")]
+            with self.assertRaises(OSError):
+                check(5, 4096, 4096, 4096)
+            allocate.side_effect = [None, None]
+            with self.assertRaises(ValueError):
+                check(5, 4096, 4096, 4096)
+
     def test_pinned_archive_only_extracts_named_regular_files(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)

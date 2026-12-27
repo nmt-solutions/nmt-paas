@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "node scripts/stage-example.mjs && npm run build",
   "git": {
     "deploymentEnabled": {
       "main": false

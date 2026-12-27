@@ -1,7 +1,7 @@
 # Operational readiness for Story 74
 
 [Story 74](https://github.com/nmt-solutions/nmt-paas/issues/121) remains
-open. Public admission and hosted identity stay closed.
+open. The release enables WorkOS sign-in. Public admission remains closed.
 
 ## Approved test boundaries
 
@@ -187,7 +187,8 @@ denied results, recovery and verified cleanup to each new acceptance record.
   defaults off with four slots and zero spend. P18 failed independent erase
   verification. Keep the [failed disk](worker-retirement.md) quarantined
   wherever attached. A controller status cannot clear it.
-- **Merchant.** P16 needs merchant and product approval, enabled INR methods
+- **Future paid release.** The current release only compares plans. Before
+  enabling payments, P16 needs merchant and product approval, enabled INR methods
   and limits, price and plan bindings, restricted account permissions and
   test-mode capture, callbacks, unknown outcomes and duplicate settlement
   checks. Independently verify separate renewal consent, replacement,

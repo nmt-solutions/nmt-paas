@@ -32,8 +32,8 @@ export function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex");
 }
 
-export function signingSecret() {
-  const secret = process.env.RESEND_WEBHOOK_SECRET;
+export function signingSecret(env: NodeJS.ProcessEnv = process.env) {
+  const secret = env.RESEND_WEBHOOK_SECRET;
   if (!secret || !/^whsec_[A-Za-z0-9+/]{24,}={0,2}$/.test(secret)) return;
   return Buffer.from(secret.slice(6), "base64");
 }

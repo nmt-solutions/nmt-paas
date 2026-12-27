@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
+import { plansOnly } from "@/config/billing-policy";
 import { ownerNotices } from "@/services/owner-notices";
 import { beginCheckout, checkPayment, Checkout } from "@/services/payments";
 import {
@@ -35,7 +36,18 @@ function review(
   );
 }
 
-const renewalProcedure = authenticatedProcedure.input(
+const billingProcedure = authenticatedProcedure.use(({ next }) => {
+  if (plansOnly) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Payments are unavailable.",
+    });
+  }
+
+  return next();
+});
+
+const renewalProcedure = billingProcedure.input(
   Schema.toStandardSchemaV1(Checkout, {
     parseOptions: { onExcessProperty: "error" },
   }),
@@ -83,7 +95,7 @@ export const accountRouter = createTRPCRouter({
         { signal },
       ),
     ),
-  schedulePlanChange: authenticatedProcedure
+  schedulePlanChange: billingProcedure
     .input(
       Schema.toStandardSchemaV1(QuoteSelection, {
         parseOptions: { onExcessProperty: "error" },
@@ -101,7 +113,7 @@ export const accountRouter = createTRPCRouter({
   checkRenewal: renewalProcedure.mutation(({ ctx, input, signal }) =>
     renewalResult(checkRenewal(ctx.userInfo.user.id, input.quoteId), signal),
   ),
-  checkout: authenticatedProcedure
+  checkout: billingProcedure
     .input(
       Schema.toStandardSchemaV1(Checkout, {
         parseOptions: { onExcessProperty: "error" },
@@ -122,7 +134,7 @@ export const accountRouter = createTRPCRouter({
         { signal },
       ),
     ),
-  checkPayment: authenticatedProcedure
+  checkPayment: billingProcedure
     .input(
       Schema.toStandardSchemaV1(Checkout, {
         parseOptions: { onExcessProperty: "error" },
@@ -142,10 +154,10 @@ export const accountRouter = createTRPCRouter({
         { signal },
       ),
     ),
-  billing: authenticatedProcedure
+  billing: billingProcedure
     .input(Schema.toStandardSchemaV1(Schema.Undefined))
     .query(({ ctx, signal }) => review(ctx.userInfo.user.id, signal)),
-  createQuote: authenticatedProcedure
+  createQuote: billingProcedure
     .input(
       Schema.toStandardSchemaV1(QuoteSelection, {
         parseOptions: { onExcessProperty: "error" },

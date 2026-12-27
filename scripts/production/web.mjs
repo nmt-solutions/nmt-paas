@@ -122,6 +122,10 @@ export async function production(cli, checkConnections = false) {
       "WORKLOAD_NODE_CONNECTIONS",
       "RELEASE_BROKER_SIGNING_KEY",
       "RELEASE_BROKER_CONNECTION",
+      "ARTIFACT_ENDPOINT",
+      "ARTIFACT_ACCESS_KEY",
+      "ARTIFACT_SECRET",
+      "RESEND_WEBHOOK_SECRET",
     ];
     const missing = required.filter((key) => !configured.has(key));
     if (missing.length)

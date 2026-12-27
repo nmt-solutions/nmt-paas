@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -11,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync, createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { PGlite } from "@electric-sql/pglite";
 import {
@@ -374,6 +375,45 @@ test("a direct Vercel production build cannot ship the unstaged console", () => 
   assert.match(result.stderr, /Use the approved production workflow/);
 });
 
+test("the ordinary Git preview stays separate from both release exports", (t) => {
+  const web = new URL("../../apps/web/", import.meta.url);
+  const config = JSON.parse(readFileSync(new URL("vercel.json", web), "utf8"));
+  assert.equal(
+    config.buildCommand,
+    "node scripts/stage-example.mjs && npm run build",
+  );
+  const cwd = mkdtempSync(join(tmpdir(), "nmt-example-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, "src/config"), { recursive: true });
+  const script = new URL("scripts/stage-example.mjs", web);
+  const stage = (target) =>
+    spawnSync(process.execPath, [fileURLToPath(script)], {
+      cwd,
+      env: {
+        ...process.env,
+        VERCEL_ENV: target,
+        VERCEL_URL: "nmt-preview-fixture.vercel.app",
+      },
+    }).status;
+  assert.equal(stage("production"), 1);
+  assert.equal(stage("preview"), 0);
+  const read = (name) =>
+    JSON.parse(readFileSync(join(cwd, "src/config", name), "utf8"));
+  assert.deepEqual(read("activation.json"), {
+    workos: false,
+    privateImports: false,
+    publicWorkloads: false,
+  });
+  assert.equal(read("artifacts.json").enabled, false);
+  assert.equal(read("email.json").sender, null);
+  assert.doesNotMatch(
+    readFileSync(join(cwd, "src/instrumentation.ts"), "utf8"),
+    /services\/recovery/,
+  );
+  writeFileSync(join(cwd, "private-schema.sql"), "");
+  assert.equal(stage("preview"), 1);
+});
+
 test("both Vercel exports share the proxy and have distinct settings", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "nmt-export-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -420,6 +460,21 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
     JSON.parse(read(preview, "src/config/private-host.json")).mode,
     "operator",
   );
+  const activation = JSON.parse(read(prod, "src/config/activation.json"));
+  assert.equal(activation.workos, true);
+  assert.equal(activation.privateImports, false);
+  const artifacts = JSON.parse(read(prod, "src/config/artifacts.json"));
+  const backups = JSON.parse(read(prod, "src/config/postgres-backups.json"));
+  assert.ok(artifacts.enabled && artifacts.passed.includes("P10"));
+  assert.ok(artifacts.bucket && backups.bucket);
+  assert.notEqual(artifacts.bucket, backups.bucket);
+  const previewStorage = JSON.parse(read(preview, "src/config/artifacts.json"));
+  assert.equal(previewStorage.enabled, false);
+  assert.equal(previewStorage.bucket, "");
+  const previewMail = JSON.parse(read(preview, "src/config/email.json"));
+  assert.equal(previewMail.enabled, false);
+  assert.equal(previewMail.sender, null);
+  assert.equal(previewMail.keyFingerprint, null);
   assert.doesNotMatch(read(prod, "release.json"), /must-stay-private/);
   assert.ok(!existsSync(join(preview, "apps/web/release.json")));
   assert.equal(
@@ -645,6 +700,10 @@ test("web staging cannot assign domains or accept a preview", async () => {
     production(async () => JSON.stringify(project), true),
     (error) => {
       assert.match(error.message, /Missing production connections/);
+      assert.match(error.message, /ARTIFACT_ENDPOINT/);
+      assert.match(error.message, /ARTIFACT_ACCESS_KEY/);
+      assert.match(error.message, /ARTIFACT_SECRET/);
+      assert.match(error.message, /RESEND_WEBHOOK_SECRET/);
       assert.doesNotMatch(error.message, /redacted-test-value/);
       return true;
     },

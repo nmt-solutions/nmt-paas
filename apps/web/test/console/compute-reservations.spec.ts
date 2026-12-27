@@ -133,9 +133,8 @@ test("an exhausted owner can sign back in and review usage, billing and the next
   await page.reload();
   await expect(page.getByText(/Usage quota exhausted/)).toBeVisible();
   await expect(page.getByText(/^Resets .*00:00 UTC$/)).toBeVisible();
-  await page.getByText("Billing", { exact: true }).click();
   await expect(page.getByText(/Starter.*2,000 CU-hours/)).toBeVisible();
-  await expect(page.getByText(/Upgrades are unavailable/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Billing" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     375,
   );

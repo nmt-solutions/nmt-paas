@@ -35,6 +35,9 @@ jobs:
       - run: npm run check-types
       - run: npm run lint
       - run: npm run test:production
+      - name: Test production settings and customer tunnel routing
+        working-directory: apps/web
+        run: node --import ./tests/server-only.mjs --import tsx --test tests/production-readiness.test.mjs tests/customer-tunnel.test.mjs
       - run: npm run test:image-publication --workspace web
       - run: python3 -B scripts/production/test_host.py
       - run: go test -mod=readonly ./...

@@ -2,9 +2,8 @@ import "server-only";
 import { productionSites } from "../config/production-sites";
 import activation from "../config/activation.json";
 import artifacts from "../config/artifacts.json";
-import billing from "../config/billing.json";
+import { plansOnly } from "../config/billing-policy";
 import domains from "../config/domains.json";
-import email from "../config/email.json";
 import evidence from "../config/hardware-evidence.json";
 import backups from "../config/postgres-backups.json";
 import postgres from "../config/postgresql.json";
@@ -18,6 +17,7 @@ import {
 import { planNames, planTerms } from "./plan-terms";
 import { approvedPostgres, postgresBackupsEnabled } from "./postgres-admission";
 import { missingReleaseChecks, releasesEnabled } from "./release-policy";
+import { digest, emailScope, signingSecret } from "./resend";
 
 export function separateDatabases(primary: string, custody: string) {
   function database(value: string) {
@@ -115,16 +115,33 @@ export function productionSettingsBlockers() {
     backups.bucket === artifacts.bucket
   )
     blockers.push("Verify separate artifact storage.");
-  if (!email.enabled || !email.signedWebhooks)
-    blockers.push("Verify notification delivery.");
-  if (!billing.merchantApproved || !billing.rateCard || !billing.checkout) {
-    blockers.push("Review merchant approval and billing settings.");
+  if (!emailScope()) blockers.push("Verify notification delivery.");
+  if (!plansOnly) {
+    blockers.push("Keep checkout and payment collection off for this release.");
   }
   return blockers;
 }
 
 export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
   const blockers = productionSettingsBlockers();
+  // Both the console and the task worker store artifacts. Neither should
+  // have the independent database archive or recovery credentials.
+  if (
+    !/^https:\/\/[a-f0-9]{32}(\.(eu|fedramp))?\.r2\.cloudflarestorage\.com$/.test(
+      env.ARTIFACT_ENDPOINT ?? "",
+    ) ||
+    !env.ARTIFACT_ACCESS_KEY ||
+    !env.ARTIFACT_SECRET
+  ) {
+    blockers.push("Configure the private artifact connection.");
+  }
+  if (
+    env.POSTGRES_BACKUP_ACCESS_KEY ||
+    env.POSTGRES_BACKUP_SECRET ||
+    env.POSTGRES_RECOVERY_KEYS
+  ) {
+    blockers.push("Keep database backup credentials on the backup broker.");
+  }
   if (
     !productionSites(
       env.NEXT_PUBLIC_WORKOS_REDIRECT_URI ?? "",
@@ -161,9 +178,42 @@ export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
   return blockers;
 }
 
+// Only the worker sends mail. It looks up the owner's verified address in WorkOS.
+export function productionWorkerBlockers(env: NodeJS.ProcessEnv) {
+  const blockers = productionRuntimeBlockers(env);
+  const scope = emailScope();
+  if (
+    scope &&
+    (!env.RESEND_API_KEY ||
+      digest(env.RESEND_API_KEY) !== scope.keyFingerprint ||
+      !signingSecret(env) ||
+      !env.WORKOS_API_KEY ||
+      !env.WORKOS_CLIENT_ID)
+  ) {
+    blockers.push("Configure the notification worker and verified sender.");
+  }
+
+  return blockers;
+}
+
 // Only the web process exchanges OAuth codes and authenticates push deliveries.
 export function productionBlockers(env: NodeJS.ProcessEnv) {
   const blockers = productionRuntimeBlockers(env);
+
+  if (emailScope() && !signingSecret(env)) {
+    blockers.push("Configure the notification signing secret.");
+  }
+  if (env.RESEND_API_KEY) {
+    blockers.push("Keep the sending key on the notification worker.");
+  }
+
+  if (
+    !env.WORKOS_API_KEY ||
+    !env.WORKOS_CLIENT_ID ||
+    (env.WORKOS_COOKIE_PASSWORD?.length ?? 0) < 32
+  ) {
+    blockers.push("Configure WorkOS sign-in and the session password.");
+  }
 
   if (
     !env.GITHUB_APP_CLIENT_ID ||

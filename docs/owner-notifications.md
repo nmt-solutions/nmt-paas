@@ -63,6 +63,15 @@ receipt. A bounce takes precedence over delayed delivery or sent events.
 
 ## Activation remains closed
 
+The production sender is staged as `notices@notify.nmtsolutions.in`. Resend
+verified the DKIM and SPF records and reported the expected delivery and
+bounce for its test addresses. Signed events still need a dedicated callback.
+Until then the console keeps notices in Account and the worker sends no mail.
+
+Keep the sending key on the worker. It also needs the WorkOS client ID and API
+key to resolve verified recipients. Both the console and the worker check
+the webhook signing secret. The paired preview clears the sender settings.
+
 P17 passed a bounded feasibility check. Production email remains disabled
 in the web application's reviewed email configuration. Activation requires
 the verified transactional subdomain, its exact sender, a matching

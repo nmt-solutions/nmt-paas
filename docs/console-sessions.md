@@ -76,5 +76,8 @@ The loopback fixtures supply signed synthetic claims and a disposable
 provider. [P15](https://github.com/nmt-solutions/nmt-paas/issues/34)
 still needs to verify hosted sign-in, the signed MFA assertion, factor
 enrollment and verification, provider rate limits, revocation and ingress.
-[Hosted WorkOS and public workloads](../apps/web/src/config/activation.json)
-remain disabled.
+The [release settings](../apps/web/src/config/activation.json) enable WorkOS
+and keep public workloads and the private Docker importer closed. The existing
+console redirected to AuthKit with the registered production callback on
+December 27, 2026. Repeat the full sign-in and revocation flow on the staged
+release before accepting P15.

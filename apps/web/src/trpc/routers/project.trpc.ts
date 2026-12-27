@@ -122,8 +122,7 @@ function definitionError(
   if (error._tag === "TransferLimit") {
     return new TRPCError({
       code: "TOO_MANY_REQUESTS",
-      message:
-        "Monthly transfer limit reached. Upgrade or wait for the UTC reset.",
+      message: "Monthly transfer limit reached. Try again after the UTC reset.",
     });
   }
   if (error._tag === "SourceChanged") {
@@ -170,8 +169,7 @@ function definitionError(
   if (error._tag === "ResizeUnavailable") {
     const reasons = {
       host: "Not enough host capacity. Try again later.",
-      storage:
-        "Not enough persistent storage. Release unused capacity or upgrade.",
+      storage: "Not enough persistent storage. Release unused capacity.",
       account:
         "Not enough account capacity. Stop another service or choose a smaller size.",
       allowance:

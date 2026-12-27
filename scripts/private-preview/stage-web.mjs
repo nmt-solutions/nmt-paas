@@ -78,6 +78,18 @@ config("src/config/activation.json", {
   privateImports: false,
   publicWorkloads: false,
 });
+// The paired QA account must never publish into a production bucket.
+config("src/config/artifacts.json", { enabled: false, passed: [], bucket: "" });
+config("src/config/email.json", {
+  enabled: false,
+  p17Passed: false,
+  signedWebhooks: false,
+  sender: null,
+  verifiedDomain: null,
+  keyDomain: null,
+  permission: null,
+  keyFingerprint: null,
+});
 config("src/config/private-host.json", {
   mode: "operator",
   origin: "",

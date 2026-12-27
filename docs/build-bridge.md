@@ -95,10 +95,22 @@ Keep the existing preview and old build artifacts separate.
 - Install [the Kata check](../scripts/production/build-guest.py) and
   [the host transfer](../scripts/production/build-link.py) in `/opt/nmt/build`.
   Use the pinned Kata runtime and its QEMU configuration. The check uses
-  UID 1000, a separate network and cgroup namespace, a 2 GB scratch disk,
+  UID 1000, a separate network and cgroup namespace, a 2 GB scratch quota,
   guest-only mapping helpers on a host `nosuid` mount, and a bounded volatile
   overlayfs worker. The worker exports a complete local cache. No cache is
-  reused. Production requires independently measured resource accounting.
+  reused. The host reserves filesystem overhead separately. Before boot,
+  it measures the extent blocks on the new disk and runs an allocation as
+  UID 1000. The complete allowance must fit and the next block must return
+  `EDQUOT`. A full backing device fails this check.
+
+  The December 27, 2026 rehearsal passed that boundary for 2, 10 and 20 GB
+  volumes. The Free check also built the fixed Node application in Kata.
+  The sealed image measured 59,207,680 bytes, passed the offline scan and
+  left no build mounts or active guest. This checks a single allocation
+  and one QA build. Admission still requires independent measurements of
+  multi-file workloads, CPU, memory, process limits and recovery for the
+  reviewed production runtime.
+
 - On the management VM install the output of `packBridgeCheck` as
   `/opt/nmt/source/check-bridge.cjs`. Stop if the active broker already owns
   the socket. Run the check as a transient unit with `DynamicUser=yes`,

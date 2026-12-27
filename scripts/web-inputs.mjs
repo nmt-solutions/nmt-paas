@@ -45,6 +45,7 @@ export function copyWeb(destination, migrationBytes) {
     "apps/web/src/services/private-host.ts",
     "apps/web/src/config/deployment-mode.ts",
     "apps/web/src/config/production-sites.ts",
+    "apps/web/src/config/billing-policy.ts",
     "apps/web/scripts/check-production.ts",
     "apps/web/src/services/production-readiness.ts",
     "apps/web/src/services/release-policy.ts",

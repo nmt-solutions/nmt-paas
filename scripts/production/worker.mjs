@@ -1,11 +1,11 @@
 import { start } from "../../apps/web/src/services/recovery";
 import { writeFileSync } from "node:fs";
 import { checkConnections } from "./connections.mjs";
-import { productionRuntimeBlockers } from "../../apps/web/src/services/production-readiness";
+import { productionWorkerBlockers } from "../../apps/web/src/services/production-readiness";
 
 // A successful database checkout and worker startup precede the health marker.
 async function main() {
-  if (productionRuntimeBlockers(process.env).length) {
+  if (productionWorkerBlockers(process.env).length) {
     throw Error("Worker settings incomplete.");
   }
   await checkConnections(productionDatabase, process.env);

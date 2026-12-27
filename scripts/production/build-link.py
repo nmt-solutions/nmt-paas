@@ -1,4 +1,6 @@
 """Pinned host transport and a separate, administrator-only Kata rehearsal."""
+import errno
+import inspect
 import json
 import os
 from pathlib import Path
@@ -129,6 +131,62 @@ def run(*args):
     subprocess.run(args, check=True, timeout=20)
 
 
+def check_scratch_limit(fd, requested, rounded, block):
+    os.posix_fallocate(fd, 0, requested)
+    try:
+        os.posix_fallocate(fd, rounded, block)
+    except OSError as error:
+        if error.errno != errno.EDQUOT:
+            raise
+        return
+    raise ValueError("Scratch quota did not stop the next block")
+
+
+def mount_scratch(work, mounts, requested):
+    # Each rehearsal owns a fresh filesystem. Keep the journal and inode
+    # tables outside the builder's quota, including on the smallest plan.
+    require(work.parent == ROOT and work.resolve(strict=True) == work)
+    require(requested in (2_000_000_000, 10_000_000_000, 20_000_000_000))
+    disk = work / "disk"
+    data = work / "data"
+    data.mkdir()
+    with disk.open("xb") as image:
+        os.posix_fallocate(image.fileno(), 0, requested + 512 * 1024 * 1024)
+    run("mkfs.ext4", "-q", "-F", "-m", "0", "-b", "4096", "-i", "32768",
+        "-O", "quota,project", "-E", "nodiscard,quotatype=prjquota", disk)
+    run("mount", "-t", "ext4", "-o", "loop,nosuid,nodev,prjquota", disk, data)
+    mounts.append(data)
+    os.chown(data, 1000, 1000)
+    data.chmod(0o700)
+
+    # The project ID is local to this disposable filesystem. Account for
+    # extent metadata measured on the actual device as well as file data.
+    project = "1002"
+    run("chattr", "-p", project, "+P", data)
+    block = os.statvfs(data).f_frsize
+    require(block == 4096)
+    rounded = (requested + block - 1) // block * block
+    with tempfile.TemporaryFile(dir=data) as probe:
+        os.posix_fallocate(probe.fileno(), 0, requested)
+        os.fsync(probe.fileno())
+        allocated = os.fstat(probe.fileno()).st_blocks * 512
+    require(rounded <= allocated <= rounded + 1024 * 1024)
+    baseline = data.stat().st_blocks * 512
+    hard_kib = (baseline + allocated) // 1024
+    run("setquota", "-P", project, "0", str(hard_kib), "0", "0", data)
+    # Root can exceed a quota. Verify the byte allowance as the guest UID
+    # through a single inherited descriptor before handing over the mount.
+    with tempfile.TemporaryFile(dir=data) as probe:
+        fd = probe.fileno()
+        code = ("import os, errno, sys\n" + inspect.getsource(check_scratch_limit)
+                + "\ncheck_scratch_limit(*map(int, sys.argv[1:]))\n")
+        subprocess.run(["/usr/bin/python3", "-I", "-B", "-",
+                        str(fd), str(requested), str(rounded), str(block)],
+                       input=code, text=True, check=True, pass_fds=[fd], user=1000, group=1000,
+                       extra_groups=[], timeout=30)
+    return hard_kib
+
+
 def rehearse():
     require(os.geteuid() == 0)
     run("mountpoint", "-q", ROOT.parent)
@@ -151,15 +209,7 @@ def rehearse():
             run("mount", "-t", "tmpfs", "-o",
                 "mode=0700,uid=1000,gid=1000,nodev,nosuid,noexec,size=" + size, "tmpfs", path)
             mounts.append(path)
-        disk = work / "disk"
-        data = work / "data"
-        data.mkdir()
-        run("fallocate", "-l", "2000000000", disk)
-        run("mkfs.ext4", "-q", "-F", "-m", "0", "-E", "nodiscard", disk)
-        run("mount", "-o", "loop,nosuid,nodev", disk, data)
-        mounts.append(data)
-        os.chown(data, 1000, 1000)
-        data.chmod(0o700)
+        mount_scratch(work, mounts, 2_000_000_000)
         result = handoff(work, scope, solve)
         require(result["executionId"] == scope["executionId"] and result["checked"] is True)
         print("Private Kata build, sealed transfer and offline scan verified.")

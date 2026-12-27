@@ -12,7 +12,9 @@ approved testing boundaries in #28.
 - Private transport and adapter tests use synthetic, isolated peers. They
   cannot verify real providers, host enforcement or independent assessment.
 
-Hosted identity and public execution remain closed.
+Hosted identity and public execution were closed on that review base.
+For the current release see [sign-in](console-sessions.md) and
+[production verification](production-release.md).
 
 ## Specification findings
 
