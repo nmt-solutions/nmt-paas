@@ -59,6 +59,17 @@ export function validateBatch(changes) {
   }
 }
 
+export function reviewMigrations() {
+  const history = migrations();
+  validateBatch(history);
+  console.log(
+    "Reviewed migration history",
+    history.length,
+    "through",
+    history.at(-1).id,
+  );
+}
+
 export function verifyTarget(row, target) {
   if (
     !target.cluster ||

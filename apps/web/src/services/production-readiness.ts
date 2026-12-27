@@ -16,7 +16,11 @@ import {
 } from "./hardware-profiles";
 import { planNames, planTerms } from "./plan-terms";
 import { approvedPostgres, postgresBackupsEnabled } from "./postgres-admission";
-import { missingReleaseChecks, releasesEnabled } from "./release-policy";
+import {
+  missingReleaseChecks,
+  releaseChecks,
+  releaseKeysValid,
+} from "./release-policy";
 import { digest, emailScope, receiptScope, signingSecret } from "./resend";
 
 export function separateDatabases(primary: string, custody: string) {
@@ -71,11 +75,9 @@ function hardwareGaps() {
   return gaps;
 }
 
-export function productionSettingsBlockers() {
+function configurationBlockers() {
   const blockers: string[] = [];
   if (activation.workos !== true) blockers.push("Hosted sign-in is closed.");
-  if (activation.publicWorkloads !== true)
-    blockers.push("Customer workloads are closed.");
   if (
     activation.privateImports !== false ||
     privateHost.mode !== "disabled" ||
@@ -88,25 +90,10 @@ export function productionSettingsBlockers() {
       "Remove private imports and preview pairing from the release.",
     );
   }
-  if (
-    !domains.verification ||
-    !domains.routing ||
-    !domains.publicIngress.length
-  ) {
-    blockers.push("Verify customer DNS, HTTPS and routing.");
-  }
-  if (!releasesEnabled || !settings.taskExecution) {
-    blockers.push("Review source, publication and job execution settings.");
-  }
-  if (missingReleaseChecks.length)
-    blockers.push("Missing release checks " + missingReleaseChecks.join(", "));
-  blockers.push(...hardwareGaps());
-  if (
-    !approvedPostgres(postgres) ||
-    !postgresBackupsEnabled ||
-    !backups.bucket
-  ) {
-    blockers.push("Verify PostgreSQL and its backup and recovery storage.");
+  if (!releaseKeysValid) {
+    blockers.push(
+      "Use distinct signing keys for the source broker and image publisher.",
+    );
   }
   if (
     !artifacts.enabled ||
@@ -117,15 +104,54 @@ export function productionSettingsBlockers() {
     blockers.push("Verify separate artifact storage.");
   if (!receiptScope()) {
     blockers.push("Verify notification delivery.");
-  } else if (!emailScope()) {
-    blockers.push(
-      "Complete notification worker setup and enable outgoing mail.",
-    );
   }
   if (!plansOnly) {
     blockers.push("Keep checkout and payment collection off for this release.");
   }
   return blockers;
+}
+
+function workloadBlockers() {
+  const blockers: string[] = [];
+  if (activation.publicWorkloads !== true)
+    blockers.push("Customer workloads are closed.");
+  if (domains.verification !== true)
+    blockers.push("Verify customer DNS ownership.");
+  if (!domains.publicIngress.length)
+    blockers.push("Verify the customer HTTPS endpoint.");
+  if (domains.routing !== true)
+    blockers.push("Verify customer traffic routing.");
+  if (settings.enabled !== true) blockers.push("Source releases are disabled.");
+  if (settings.taskExecution !== true)
+    blockers.push("Job execution is disabled.");
+  for (const id of missingReleaseChecks) {
+    blockers.push(id + " · " + releaseChecks[id] + ".");
+  }
+  blockers.push(...hardwareGaps());
+  if (!approvedPostgres(postgres))
+    blockers.push("Verify the PostgreSQL workload image and limits.");
+  if (!postgresBackupsEnabled || !backups.bucket)
+    blockers.push("Verify PostgreSQL backup recovery.");
+  if (receiptScope() && !emailScope())
+    blockers.push(
+      "Complete notification worker setup and enable outgoing mail.",
+    );
+  return blockers;
+}
+
+// A closed launch can pause automatic deployment. It must never hide a
+// broken console configuration or weaken the strict CLI and runtime checks.
+export function productionSettingsReport() {
+  return {
+    publicWorkloads: activation.publicWorkloads,
+    configuration: configurationBlockers(),
+    workloads: workloadBlockers(),
+  };
+}
+
+export function productionSettingsBlockers() {
+  const report = productionSettingsReport();
+  return [...report.configuration, ...report.workloads];
 }
 
 export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
