@@ -1,20 +1,28 @@
 # Production releases from main
 
 The [release workflow](../.github/workflows/production.yml) verifies each
-push to `main`. After the checks pass, **Wafa-Khan-05** approves
+push to `main`. When the candidate is ready, **Wafa-Khan-05** approves
 **Production** in GitHub Actions. Wafa can also approve a release she
 started. That approval covers database migrations, the Linux release and
 the console for that commit. There is no second migration step.
 
 1. Verification runs lint, type checks, disposable PostgreSQL tests, native
    tests, image publication tests and a production configuration check.
-   If the configuration check fails, the workflow lists the blockers in the
-   run summary and stops before requesting approval or applying migrations.
+   The run summary lists the outstanding checks. A push with customer
+   workloads explicitly closed in [activation settings](../apps/web/src/config/activation.json)
+   reports **Automatic production deployment paused** and skips the deployment
+   job. A successful verification alone never indicates a live deployment.
+   A manual release with outstanding checks fails. Broken tests, changes
+   to reviewed migrations and invalid console settings fail both kinds of run.
+   An open launch must pass every check to request approval.
 2. The release job checks the [approval for this run](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run),
    the current head of `main`, the clean checkout, Vercel project and production
    connections. It checks binaries, host identity, volume, runtime inputs
    and [Vercel's DNS status](https://vercel.com/docs/rest-api/domains/get-a-domains-configuration)
    for `deploy.nmtsolutions.in` before migrating. The host lock spans the release.
+   Open **Execute the locked production rollout** for the individual operation
+   logs. Each operation also records its result in the run summary. The same
+   SSH session must stay open until the installer commits or rolls back.
 3. The runner applies all pending reviewed migrations in one PostgreSQL
    transaction. A failed statement, lock timeout, unknown history or changed
    checksum stops the release before configuration or activation. Check the

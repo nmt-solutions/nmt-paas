@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { requireApproval, verifyCheckout } from "./approval.mjs";
 import { release } from "./release.mjs";
+import { releaseStep, startReleaseReport } from "./step.mjs";
 
 const localHost = "127.0.0.1";
 const localPort = 22222;
@@ -78,8 +79,15 @@ async function waitForListener(client) {
 }
 
 async function main() {
-  await requireApproval();
-  verifyCheckout();
+  startReleaseReport(process.env.GITHUB_STEP_SUMMARY);
+  await releaseStep(
+    "Recheck approval before opening the private connection",
+    () => requireApproval(),
+  );
+  await releaseStep(
+    "Verify the runner checkout before connecting",
+    verifyCheckout,
+  );
   const env = process.env;
   const keys = [
     "NMT_RELEASE_CONNECTION",
@@ -89,16 +97,24 @@ async function main() {
     "TUNNEL_SERVICE_TOKEN_SECRET",
     "VERCEL_TOKEN",
   ];
-  const missing = keys.filter((key) => !env[key]);
-  if (missing.length)
-    throw Error("Missing protected release credentials " + missing.join(", "));
+  await releaseStep("Check the protected release credentials", () => {
+    const missing = keys.filter((key) => !env[key]);
+    if (missing.length)
+      throw Error(
+        "Missing protected release credentials " + missing.join(", "),
+      );
+  });
   const directory = mkdtempSync(join(env.RUNNER_TEMP, "nmt-release-"));
   let client;
   try {
-    const { hostname, target } = connectionProfile(
-      env.NMT_RELEASE_CONNECTION,
-      directory,
-      env.RUNNER_TEMP,
+    const { hostname, target } = await releaseStep(
+      "Validate the production connection profile",
+      () =>
+        connectionProfile(
+          env.NMT_RELEASE_CONNECTION,
+          directory,
+          env.RUNNER_TEMP,
+        ),
     );
     writeFileSync(
       target.privateKeyFile,
@@ -128,16 +144,20 @@ async function main() {
         },
       },
     );
-    try {
-      await once(client, "spawn");
-    } catch {
-      throw Error("Could not launch the Cloudflare Access client.");
-    }
+    await releaseStep("Start the Cloudflare Access client", async () => {
+      try {
+        await once(client, "spawn");
+      } catch {
+        throw Error("Could not launch the Cloudflare Access client.");
+      }
+    });
     // The SSH library authenticates the pinned server key before uploading.
     for (const key of keys) {
       if (key !== "VERCEL_TOKEN") delete env[key];
     }
-    await waitForListener(client);
+    await releaseStep("Confirm the private SSH listener is available", () =>
+      waitForListener(client),
+    );
     await release([], target);
   } finally {
     if (client?.pid && client.exitCode === null) client.kill();

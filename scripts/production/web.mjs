@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { copyWeb } from "../web-inputs.mjs";
 import { requireApproval, verifyCheckout } from "./approval.mjs";
 import { migrate, migrationBytes } from "./database.mjs";
+import { releaseStep } from "./step.mjs";
 
 const project = {
   projectId: "prj_IMAGsgCoyf3XhkcMCHBeTDEQSQeW",
@@ -209,26 +210,56 @@ export async function rollout({
   rollback,
   approve,
 }) {
-  const candidate = await stage();
-  if ((await current()) !== previous || candidate === previous)
-    throw Error("Production changed during staging.");
-  await approve();
+  const candidate = await releaseStep(
+    "Build the Vercel deployment without assigning domains",
+    stage,
+  );
+  await releaseStep(
+    "Check for a competing deployment during staging",
+    async () => {
+      if ((await current()) !== previous || candidate === previous)
+        throw Error("Production changed during staging.");
+    },
+  );
+  await releaseStep(
+    "Recheck approval before activating Linux services",
+    approve,
+  );
   await activate();
-  if ((await current()) !== previous)
-    throw Error("Another deployment is live.");
+  await releaseStep("Check the live revision before promotion", async () => {
+    if ((await current()) !== previous)
+      throw Error("Another deployment is live.");
+  });
   try {
-    await promote(candidate);
-    await check();
-    if ((await current()) !== candidate)
-      throw Error("Production promotion was not confirmed.");
+    await releaseStep("Promote the staged Vercel deployment", () =>
+      promote(candidate),
+    );
+    await releaseStep("Check deploy.nmtsolutions.in/api/health", check);
+    await releaseStep(
+      "Confirm Vercel serves the promoted revision",
+      async () => {
+        if ((await current()) !== candidate)
+          throw Error("Production promotion was not confirmed.");
+      },
+    );
   } catch (error) {
     // A timed-out promotion may already have taken effect. Never undo a
     // different release, and never try to reverse a committed migration.
-    const live = await current();
+    const live = await releaseStep(
+      "Identify the live deployment before rollback",
+      current,
+    );
     if (live === candidate) {
-      await rollback(previous);
-      if ((await current()) !== previous)
-        throw Error("Verify production rollback immediately.");
+      await releaseStep("Restore the previous Vercel deployment", () =>
+        rollback(previous),
+      );
+      await releaseStep(
+        "Confirm the previous Vercel deployment is live",
+        async () => {
+          if ((await current()) !== previous)
+            throw Error("Verify production rollback immediately.");
+        },
+      );
     } else if (live !== previous) {
       throw Error(
         "Production changed independently. Verify the live revision.",
@@ -240,17 +271,36 @@ export async function rollout({
 
 export async function prepareWeb(target, destination) {
   const id = process.env.GITHUB_SHA;
-  const probe = stageWeb(destination, target.database, id);
+  const probe = await releaseStep("Prepare the production console source", () =>
+    stageWeb(destination, target.database, id),
+  );
   const cli = vercel(target.vercelCli, destination);
-  const previous = await production(cli, true);
+  const previous = await releaseStep(
+    "Verify the production Vercel project configuration",
+    () => production(cli, true),
+  );
   return {
     async migrate() {
-      await requireApproval();
-      verifyCheckout();
-      if ((await production(cli)) !== previous)
-        throw Error("Production changed before migration.");
-      await checkConsoleDomain(cli);
-      await migrate(target.database);
+      await releaseStep("Recheck approval before database migration", () =>
+        requireApproval(),
+      );
+      await releaseStep(
+        "Verify the checkout before database migration",
+        verifyCheckout,
+      );
+      await releaseStep(
+        "Confirm the live revision before database migration",
+        async () => {
+          if ((await production(cli)) !== previous)
+            throw Error("Production changed before migration.");
+        },
+      );
+      await releaseStep("Verify DNS for deploy.nmtsolutions.in", () =>
+        checkConsoleDomain(cli),
+      );
+      await releaseStep("Apply pending PostgreSQL migrations", () =>
+        migrate(target.database),
+      );
     },
     rollout(activate) {
       return rollout({

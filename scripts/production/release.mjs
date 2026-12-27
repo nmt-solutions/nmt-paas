@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { artifacts, runtimePins, withHost } from "./host.mjs";
 import { packWorker } from "./pack-worker.mjs";
 import { requireApproval, verifyCheckout } from "./approval.mjs";
-import { migrations, validateBatch } from "./database.mjs";
+import { reviewMigrations } from "./database.mjs";
+import { releaseStep } from "./step.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const profile = join(homedir(), ".config", "nmt-paas", "production.json");
@@ -29,28 +30,31 @@ export async function release(args, connection) {
     );
   const mode = args[0]?.slice(2) ?? "release";
   if (mode === "release") {
-    await requireApproval();
-    verifyCheckout();
+    await releaseStep("Recheck approval before packaging", () =>
+      requireApproval(),
+    );
+    await releaseStep(
+      "Verify the source revision before packaging",
+      verifyCheckout,
+    );
   }
   if (mode !== "prepare") {
-    const history = migrations();
-    validateBatch(history);
-    console.log(
-      "Reviewed migration history",
-      history.length,
-      "through",
-      history.at(-1).id,
+    await releaseStep(
+      "Validate migration files before packaging",
+      reviewMigrations,
     );
-    run(
-      [
-        "--conditions=react-server",
-        "--import",
-        "tsx",
-        "scripts/check-production.ts",
-        "--required",
-        "--settings-only",
-      ],
-      { cwd: join(root, "apps/web") },
+    await releaseStep("Enforce production settings before packaging", () =>
+      run(
+        [
+          "--conditions=react-server",
+          "--import",
+          "tsx",
+          "scripts/check-production.ts",
+          "--required",
+          "--settings-only",
+        ],
+        { cwd: join(root, "apps/web") },
+      ),
     );
     if (mode === "plan") {
       console.log(
@@ -85,9 +89,16 @@ export async function release(args, connection) {
     delete env.VERCEL_TOKEN;
     delete env.GH_TOKEN;
     if (target.goBin) env.PATH = target.goBin + delimiter + env.PATH;
-    run(["scripts/production/stage.mjs", folder], { env });
-    await packWorker(join(folder, "worker.cjs"), target.database);
-    const bundle = await artifacts(folder, target, mode);
+    await releaseStep("Compile the approved Linux binaries", () =>
+      run(["scripts/production/stage.mjs", folder], { env }),
+    );
+    await releaseStep("Bundle the recovery worker", () =>
+      packWorker(join(folder, "worker.cjs"), target.database),
+    );
+    const bundle = await releaseStep(
+      "Calculate release artifact checksums",
+      () => artifacts(folder, target, mode),
+    );
     let deploy;
     if (mode === "release") {
       const { prepareWeb } = await import("./web.mjs");

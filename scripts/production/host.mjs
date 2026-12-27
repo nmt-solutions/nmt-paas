@@ -5,6 +5,7 @@ import { createReadStream, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { releaseStep } from "./step.mjs";
 
 export const runtimeFiles = [
   "runtime-versions",
@@ -73,16 +74,25 @@ export async function artifacts(folder, target, mode) {
 }
 
 export async function installAndDeploy(deploy, expect, send) {
-  await expect("READY");
+  await releaseStep(
+    "Verify the host runtime against the approved manifest",
+    () => expect("READY"),
+  );
   await deploy.migrate();
-  send("INSTALL");
-  await expect("STAGED");
-  await deploy.rollout(async () => {
-    send("ACTIVATE");
-    await expect("HEALTHY");
+  await releaseStep("Stage the Linux release", async () => {
+    send("INSTALL");
+    await expect("STAGED");
   });
-  send("COMMIT");
-  await expect("COMMITTED");
+  await deploy.rollout(async () => {
+    await releaseStep("Request Linux service activation", () =>
+      send("ACTIVATE"),
+    );
+    await releaseStep("Confirm Linux service health", () => expect("HEALTHY"));
+  });
+  await releaseStep("Commit the Linux release", async () => {
+    send("COMMIT");
+    await expect("COMMITTED");
+  });
 }
 
 function exec(client, command) {
@@ -137,31 +147,34 @@ export async function withHost(target, bundle, mode, deploy) {
         ? { password }
         : { privateKey: readFileSync(target.privateKeyFile) }),
     });
-    await ready;
-    const sftp = await promisify(client.sftp.bind(client))();
-    await promisify(sftp.mkdir.bind(sftp))(source, { mode: 0o700 });
-    created = true;
-    for (const [name, file] of Object.entries(paths)) {
-      await promisify(sftp.fastPut.bind(sftp))(file, source + "/" + name, {
-        mode: 0o700,
-      });
-    }
-    sftp.end();
+    await releaseStep("Authenticate the pinned Linux SSH host", () => ready);
+    await releaseStep("Upload the release artifacts over SFTP", async () => {
+      const sftp = await promisify(client.sftp.bind(client))();
+      await promisify(sftp.mkdir.bind(sftp))(source, { mode: 0o700 });
+      created = true;
+      for (const [name, file] of Object.entries(paths)) {
+        await promisify(sftp.fastPut.bind(sftp))(file, source + "/" + name, {
+          mode: 0o700,
+        });
+      }
+      sftp.end();
+    });
     // Only fixed names and SHA-256 strings enter the command. Tests never get
     // the sudo credential or deployment environment.
     const checks = ["node-manager.test", "nmt-build.test"]
       .map((name) => files[name] + "  " + name)
       .join("\n");
-    await command(
-      client,
-      "cd " +
-        source +
-        " && echo '" +
-        checks +
-        "' | sha256sum -c - && env -i PATH=/usr/bin:/bin HOME=$PWD ./node-manager.test" +
-        " && env -i PATH=/usr/bin:/bin HOME=$PWD ./nmt-build.test",
+    const enter = "cd " + source + " && ";
+    const test = enter + "env -i PATH=/usr/bin:/bin HOME=$PWD ./";
+    await releaseStep("Verify uploaded test binary checksums", () =>
+      command(client, enter + "echo '" + checks + "' | sha256sum -c -"),
     );
-    console.log("Native manager and builder checks passed.");
+    await releaseStep("Test the node manager on the deployment host", () =>
+      command(client, test + "node-manager.test"),
+    );
+    await releaseStep("Test the builder on the deployment host", () =>
+      command(client, test + "nmt-build.test"),
+    );
     const script = Buffer.concat([
       installer,
       Buffer.from("\nrelease(" + JSON.stringify(request) + ")\n"),

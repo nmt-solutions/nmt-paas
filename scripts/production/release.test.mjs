@@ -38,6 +38,7 @@ import {
   packBridgeCheck,
 } from "./pack-worker.mjs";
 import { connectionProfile } from "./runner.mjs";
+import { startReleaseReport } from "./step.mjs";
 import {
   clusterIdentitySql,
   storageIdentity,
@@ -727,7 +728,15 @@ test("web staging cannot assign domains or accept a preview", async () => {
   await assert.rejects(deployWeb(cli), /not ready/);
 });
 
-test("promotion waits for Linux health and restores only its own failed deployment", async () => {
+test("promotion waits for Linux health and restores only its own failed deployment", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "nmt-rollout-"));
+  const summary = join(dir, "summary.md");
+  t.after(() => {
+    startReleaseReport(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lines = t.mock.method(console, "log", () => {});
+  const errors = t.mock.method(console, "error", () => {});
   for (const failure of [
     "none",
     "stage",
@@ -742,6 +751,7 @@ test("promotion waits for Linux health and restores only its own failed deployme
       steps.push(name);
       if (name === failure) throw Error(name);
     }
+    startReleaseReport(failure === "check" ? summary : undefined);
     const task = rollout({
       previous: "old",
       current: async () => live,
@@ -777,6 +787,20 @@ test("promotion waits for Linux health and restores only its own failed deployme
     if (["stage", "approval", "activate"].includes(failure))
       assert.ok(!steps.includes("promote"));
     assert.equal(steps.includes("rollback"), failure === "check");
+    if (failure === "check") {
+      const report = readFileSync(summary, "utf8");
+      assert.match(
+        report,
+        /Failed · Check deploy\.nmtsolutions\.in\/api\/health/,
+      );
+      assert.match(report, /Passed · Restore the previous Vercel deployment/);
+      assert.equal(errors.mock.callCount(), 1);
+      const messages = lines.mock.calls.map((call) => call.arguments[0]);
+      assert.equal(
+        messages.filter((line) => line.startsWith("::group::")).length,
+        messages.filter((line) => line === "::endgroup::").length,
+      );
+    }
     assert.equal(
       live,
       failure === "none"
