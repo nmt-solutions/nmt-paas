@@ -1,180 +1,159 @@
-import { saveEnvVars } from "@/services/env-vars";
 import {
-  getAppLatestDeployment,
-  getUserApp,
-  updateApp,
-} from "@repo/database/access-layer/apps.dal";
-import {
-  deactivateEnvVar,
-  getEnvVarKeys,
-} from "@repo/database/access-layer/env-vars.dal";
-import { updateFrameworkConfig } from "@repo/database/access-layer/framework-config.dal";
+  AppChanges,
+  AppConfig,
+  AppVariable,
+  RemoveVariable,
+} from "@/services/app-changes";
 import { TRPCError } from "@trpc/server";
-import z from "zod";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
-import { retireApp, retirementStatus } from "@/services/apps";
-import { redeployApp } from "@/services/projects";
+import { retireApp, retirementStatus, runRetirement } from "@/services/apps";
+import { importLayer, redeploy } from "@/services/projects";
+import { deploymentError } from "@/services/deployment-dispatch";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import {
-  deploymentSubmission,
-  dispatchSubmission,
-  existingSubmission,
-} from "@/services/deployment-dispatch";
-import { readDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
-import {
-  DEPLOYMENT_LOG_MAX_PAGE_SIZE,
-  DEPLOYMENT_LOG_PAGE_SIZE,
-} from "@repo/database/access-layer/deployment-log-limits";
+  AppSelection,
+  DeploymentReads,
+  HistorySelection,
+  inspectApp,
+  inspectHistory,
+  latestRuntime,
+  type InspectionNotFound,
+  type InspectionUnavailable,
+} from "@/services/deployment-inspection";
 
-const appIdInput = z.object({ appId: z.number().int().positive() });
+function runInspection<A>(
+  program: Effect.Effect<
+    A,
+    InspectionNotFound | InspectionUnavailable,
+    DeploymentReads
+  >,
+  signal?: AbortSignal,
+) {
+  return Effect.runPromise(
+    program.pipe(
+      Effect.provide(DeploymentReads.layer),
+      Effect.mapError((error) =>
+        error._tag === "InspectionNotFound"
+          ? new TRPCError({
+              code: "NOT_FOUND",
+              message: `${error.resource} not found`,
+            })
+          : new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Deployment details are unavailable.",
+            }),
+      ),
+    ),
+    { signal },
+  );
+}
 
-const requireApp = async (appId: number, userId: string) => {
-  const app = await getUserApp(appId, userId);
-  if (!app)
-    throw new TRPCError({ code: "NOT_FOUND", message: "App not found" });
-  return app;
-};
+const appIdInput = Schema.toStandardSchemaV1(
+  Schema.Struct({ appId: AppSelection.fields.appId }),
+);
+
+function changeApp(
+  operation: (
+    changes: AppChanges["Service"],
+  ) => ReturnType<AppChanges["Service"]["configure"]>,
+  signal?: AbortSignal,
+) {
+  return Effect.runPromise(
+    Effect.flatMap(AppChanges, operation).pipe(
+      Effect.provide(AppChanges.layer),
+      Effect.mapError((error) =>
+        error._tag === "SettingMissing"
+          ? new TRPCError({ code: "NOT_FOUND", message: error.message })
+          : new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Unable to save changes. Reload and try again.",
+            }),
+      ),
+    ),
+    { signal },
+  );
+}
 
 export const appRouter = createTRPCRouter({
   deploymentLogs: authenticatedProcedure
-    .input(
-      appIdInput
-        .extend({
-          deploymentId: z.number().int().positive(),
-          limit: z
-            .number()
-            .int()
-            .min(1)
-            .max(DEPLOYMENT_LOG_MAX_PAGE_SIZE)
-            .default(DEPLOYMENT_LOG_PAGE_SIZE),
-          before: z.number().int().positive().optional(),
-          after: z.number().int().nonnegative().optional(),
-        })
-        .refine(
-          (input) => input.before === undefined || input.after === undefined,
-          {
-            message: "Choose either before or after",
-          },
-        ),
-    )
-    .query(async ({ ctx, input }) => {
-      const page = await readDeploymentLogs({
-        ...input,
-        userId: ctx.userInfo.user.id,
-      });
-      if (!page)
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Deployment not found",
-        });
-      return page;
-    }),
+    .input(Schema.toStandardSchemaV1(HistorySelection))
+    .query(({ ctx, input, signal }) =>
+      runInspection(inspectHistory(input, ctx.userInfo.user.id), signal),
+    ),
   get: authenticatedProcedure
-    .input(appIdInput)
-    .query(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      return { ...app, envVars: await getEnvVarKeys(app.projectId) };
-    }),
+    .input(Schema.toStandardSchemaV1(AppSelection))
+    .query(({ ctx, input, signal }) =>
+      runInspection(inspectApp(input, ctx.userInfo.user.id), signal),
+    ),
   updateConfig: authenticatedProcedure
-    .input(
-      appIdInput.extend({
-        appName: z.string().min(1).max(80),
-        rootDirectory: z.string().min(1),
-        installCommand: z.string().min(1),
-        buildCommand: z.string().min(1),
-        startCommand: z.string().min(1),
-        outputDirectory: z.string().min(1),
-        port: z.number().int().min(1).max(65535),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      await requireApp(input.appId, ctx.userInfo.user.id);
-      await updateApp(input.appId, ctx.userInfo.user.id, {
-        appName: input.appName,
-      });
-      await updateFrameworkConfig(input.appId, ctx.userInfo.user.id, input);
-      return { success: true };
-    }),
+    .input(Schema.toStandardSchemaV1(AppConfig))
+    .mutation(({ ctx, input, signal }) =>
+      changeApp(
+        (changes) => changes.configure(ctx.userInfo.user.id, input),
+        signal,
+      ),
+    ),
   addEnvVar: authenticatedProcedure
     .input(
-      appIdInput.extend({
-        key: z.string().min(1),
-        value: z.string(),
-        env: z.enum(["production", "preview"]).default("production"),
+      Schema.toStandardSchemaV1(AppVariable, {
+        leafHook: () => "Invalid environment variable.",
+        checkHook: () => "Invalid environment variable.",
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      await saveEnvVars(
-        [{ key: input.key, value: input.value }],
-        app.projectId,
-        input.env,
-        ctx.userInfo.user.id,
-      );
-      return { success: true };
-    }),
+    .mutation(({ ctx, input, signal }) =>
+      changeApp((changes) => changes.add(ctx.userInfo.user.id, input), signal),
+    ),
   deleteEnvVar: authenticatedProcedure
-    .input(
-      z.object({
-        appId: z.number().int().positive(),
-        envVarId: z.number().int().positive(),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      const keys = await getEnvVarKeys(app.projectId);
-      if (!keys.some((item) => item.id === input.envVarId))
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Environment variable not found",
-        });
-      await deactivateEnvVar(input.envVarId, ctx.userInfo.user.id);
-      return { success: true };
-    }),
+    .input(Schema.toStandardSchemaV1(RemoveVariable))
+    .mutation(({ ctx, input, signal }) =>
+      changeApp(
+        (changes) => changes.remove(ctx.userInfo.user.id, input),
+        signal,
+      ),
+    ),
   delete: authenticatedProcedure
     .input(appIdInput)
-    .mutation(async ({ ctx, input }) => {
-      return retireApp(input.appId, ctx.userInfo.user.id);
-    }),
+    .mutation(({ ctx, input, signal }) =>
+      runRetirement(
+        retireApp(input.appId, ctx.userInfo.user.id),
+        "app",
+        signal,
+      ),
+    ),
   retirementStatus: authenticatedProcedure
-    .input(appIdInput)
-    .query(({ ctx, input }) =>
-      retirementStatus(input.appId, ctx.userInfo.user.id),
+    .input(Schema.toStandardSchemaV1(AppSelection))
+    .query(({ ctx, input, signal }) =>
+      runRetirement(
+        retirementStatus(input.appId, ctx.userInfo.user.id, input.projectId),
+        "app",
+        signal,
+      ),
     ),
   redeploy: authenticatedProcedure
-    .input(appIdInput.extend({ submissionId: z.uuid().optional() }))
-    .mutation(async ({ ctx, input }) => {
-      const app = await requireApp(input.appId, ctx.userInfo.user.id);
-      const submission = deploymentSubmission(
-        ctx.userInfo.user.id,
-        input.submissionId,
-        { operation: "redeploy", appId: input.appId },
-      );
-      if (await existingSubmission(submission))
-        return dispatchSubmission(submission);
-      const previousDeployment = [...app.deployments].sort(
-        (a, b) => b.id - a.id,
-      )[0];
-      if (!previousDeployment) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This app has no previous deployment to redeploy.",
-        });
-      }
-      await redeployApp({
-        submission,
-        userId: ctx.userInfo.user.id,
-        appId: app.id,
-        repoId: app.repoId,
-        branch: previousDeployment.branch,
-      });
-      return dispatchSubmission(submission);
-    }),
+    .input(
+      Schema.toStandardSchemaV1(
+        Schema.Struct({
+          appId: AppSelection.fields.appId,
+          submissionId: Schema.optional(Schema.String.check(Schema.isUUID())),
+        }),
+      ),
+    )
+    .mutation(({ ctx, input, signal }) =>
+      Effect.runPromise(
+        redeploy(ctx.userInfo.user.id, input.appId, input.submissionId).pipe(
+          Effect.provide(importLayer),
+          Effect.mapError(deploymentError),
+        ),
+        { signal },
+      ),
+    ),
   getLatestSuccessDeployment: authenticatedProcedure
-    .input(appIdInput)
-    .query(async ({ ctx, input }) => {
-      const appId = input.appId;
-      const userId = ctx.userInfo.user.id;
-
-      return getAppLatestDeployment(appId, userId);
-    }),
+    .input(Schema.toStandardSchemaV1(AppSelection))
+    .query(({ ctx, input, signal }) =>
+      runInspection(
+        latestRuntime(input.appId, ctx.userInfo.user.id, input.projectId),
+        signal,
+      ),
+    ),
 });

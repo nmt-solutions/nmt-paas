@@ -1,0 +1,1 @@
+ALTER TABLE "WorkloadNodes" ADD COLUMN "drainingAt" timestamp with time zone;

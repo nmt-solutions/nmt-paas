@@ -1,65 +1,45 @@
-import { database } from "..";
+import { eq } from "drizzle-orm";
+import type { AdmissionTransaction } from "./deployment-dispatch.dal";
 import env from "../env/vars";
-import { AppDomains } from "../schema";
+import { AppDomains, DomainNames } from "../schema";
 import { generateReadableRandomText } from "../utils/readable-random-text";
 
-export const getAppDomains = async (appId: number) => {
-  return await database.query.AppDomains.findMany({
-    where: { appId: appId, resourceStatus: "active" },
-  });
-};
+// Repository names may contain punctuation and exceed the DNS label limit.
+// The app retains its original name. Only its generated label is normalized.
+function label(value: string) {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .slice(0, 63)
+      .replace(/^-+|-+$/g, "") || "app"
+  );
+}
 
-export const createAppDomains = async (
+export const createProductionDomain = async (
   appId: number,
   appName: string,
   userId: string,
-  connection: Pick<typeof database, "query" | "insert"> = database,
+  connection: AdmissionTransaction,
 ) => {
-  let newDomainNames = {
-    production: `${appName}.${env.variables.BASE_DOMAIN}`,
-    preview: `${appName}-preview.${env.variables.BASE_DOMAIN}`,
-  };
-
-  while (true) {
-    const existingAppDomains = await connection.query.AppDomains.findFirst({
-      where: {
-        domain: { OR: [newDomainNames.production, newDomainNames.preview] },
-      },
-    });
-
-    if (!existingAppDomains) {
-      const appDomains = await connection
+  const base = env.variables.BASE_DOMAIN.toLowerCase().replace(/\.$/, "");
+  const prefix = label(appName);
+  let domain = `${prefix}.${base}`;
+  for (;;) {
+    const [reserved] = await connection
+      .select({ domain: DomainNames.domain })
+      .from(DomainNames)
+      .where(eq(DomainNames.domain, domain));
+    if (!reserved) {
+      const [created] = await connection
         .insert(AppDomains)
-        .values([
-          {
-            appId,
-            domain: newDomainNames.production,
-            env: "production",
-            userId: userId,
-            createdBy: userId,
-          },
-          {
-            appId,
-            domain: newDomainNames.preview,
-            env: "preview",
-            userId: userId,
-            createdBy: userId,
-          },
-        ])
+        .values({ appId, domain, env: "production", userId, createdBy: userId })
+        .onConflictDoNothing({ target: AppDomains.domain })
         .returning();
-
-      return appDomains;
+      if (created) return created;
     }
 
-    newDomainNames = generateDomainNames(appName);
+    const suffix = label(generateReadableRandomText()).slice(0, 32);
+    domain = `${label(prefix.slice(0, 62 - suffix.length) + "-" + suffix)}.${base}`;
   }
-};
-
-const generateDomainNames = (appName: string) => {
-  const randomPart = generateReadableRandomText();
-
-  return {
-    production: `${appName}-${randomPart}.${env.variables.BASE_DOMAIN}`,
-    preview: `${appName}-${randomPart}-preview.${env.variables.BASE_DOMAIN}`,
-  };
 };

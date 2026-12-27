@@ -1,46 +1,76 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import type { PropsWithChildren } from "react";
-import { AppSidebar } from "@/components/app-sidebar/app-sidebar";
+import { useEffect, type PropsWithChildren } from "react";
+import { AppSidebar, type Profile } from "@/components/app-sidebar/app-sidebar";
 import { SiteHeader } from "@/components/app-sidebar/site-header";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { getActiveRoute } from "@/routes";
+import SignIn, { SwitchAccount } from "@/components/auth/signin";
 
-const AppSidebarProvider = ({ children }: PropsWithChildren) => {
-  const pathname = usePathname();
+export default function AppSidebarProvider({
+  children,
+  profile,
+}: PropsWithChildren<{ profile: Profile | null }>) {
+  const activeRoute = getActiveRoute(usePathname());
+  const ownerId = profile?.id ?? null;
 
-  const activeRoute = getActiveRoute(pathname);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
 
-  if (!activeRoute?.sidebar) {
+    // The server decides who is signed in. A change in another tab only
+    // triggers a fresh load, discarding open dialogs and cached owner data.
+    const channel = new BroadcastChannel("nmt-console-owner");
+    channel.onmessage = ({ data }) => {
+      if (
+        ownerId &&
+        data !== ownerId &&
+        getActiveRoute(window.location.pathname)?.sidebar
+      ) {
+        window.location.reload();
+      }
+    };
+    channel.postMessage(ownerId);
+    return () => channel.close();
+  }, [ownerId]);
+
+  if (!profile && activeRoute?.isProtected) {
+    return (
+      <main className="mx-auto grid min-h-screen w-full max-w-md content-center p-5">
+        <div className="glass-panel space-y-5 p-6">
+          <h1 className="text-xl font-semibold">
+            Your session ended. Log in again.
+          </h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <SignIn />
+            <SwitchAccount />
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!activeRoute?.sidebar || !profile) {
     return <>{children}</>;
   }
 
   return (
-    <SidebarProvider
-      style={
-        {
-          "--sidebar-width": "17rem",
-          "--header-height": "calc(var(--spacing) * 12)",
-        } as React.CSSProperties
-      }
-    >
-      <AppSidebar
-        variant="inset"
-        className="border-r border-white/35 bg-sidebar/60 backdrop-blur-2xl dark:border-white/8"
-      />
-      <SidebarInset>
+    <SidebarProvider>
+      <AppSidebar profile={profile} />
+      <SidebarInset className="min-w-0 bg-transparent p-3 sm:p-4">
         <SiteHeader />
-        <div className="flex flex-1 flex-col">
-          <div className="@container/main flex flex-1 flex-col gap-2">
-            <div className="flex flex-col gap-4 p-4 md:gap-6 md:p-8">
-              {children}
+        <div className="@container/main mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 pt-5 pb-8 sm:p-4 sm:pt-8 lg:px-7">
+          {activeRoute.path === "/account" && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm wrap-anywhere text-muted-foreground">
+                Signed in as {profile.email}
+              </p>
+              <SwitchAccount />
             </div>
-          </div>
+          )}
+          {children}
         </div>
       </SidebarInset>
     </SidebarProvider>
   );
-};
-
-export default AppSidebarProvider;
+}

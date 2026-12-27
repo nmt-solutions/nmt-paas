@@ -1,7 +1,7 @@
 # Runtime log text, outcomes, and reconnect
 
 The Go node manager and supported Express host implement the same authenticated
-`GET /api/v1/logs/stream/:deploymentId` protocol. The web route resolves the
+`GET /api/v1/logs/stream/:appId/:deploymentId` protocol. The web route resolves the
 authenticated owner's latest successful deployment once, then follows that
 deployment for the entire subscription. Deploying a replacement does not retarget
 an open subscription.
@@ -39,7 +39,7 @@ event callback for callers that handle typed outcomes.
 
 The web route forwards those event types and the selected identity. A failure
 before host metadata arrives is reported against the already selected deployment
-with a generic error and error termination. The host bearer key remains in the
+with a generic error and error termination. The node signing key remains in the
 server-side client and is never part of the browser request, response, or shared
 protocol module. Deploy the updated host together with the SDK/web protocol;
 older hosts without identity/termination events do not satisfy this contract.
@@ -53,7 +53,7 @@ application text. Routine app polling does not reconnect the log panel.
 **Reconnect** explicitly starts a new subscription, clears the previous live
 output, and resolves the latest successful deployment again. The newly emitted
 identity labels the fresh output. There is no automatic reconnect, runtime
-migration, Last-Event-ID replay, or guarantee of lossless resume. Each connection
+migration, Last-Event-ID replay, or guarantee of lossless resume. Each connection is limited to five minutes and 1 MiB of Docker frames. It
 requests Docker timestamps and `tail=100` for stdout/stderr, so reconnect may
 repeat recent lines. Container start remains the deployment success criterion.
 

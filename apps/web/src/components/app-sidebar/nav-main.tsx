@@ -1,56 +1,51 @@
 "use client";
 
-import { CirclePlusIcon } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
-  SidebarGroup,
-  SidebarGroupContent,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
-import { appRoutes, getActiveRoute } from "@/routes";
-import { usePathname } from "next/navigation";
+import { appRoutes } from "@/routes";
 
-export function NavMain() {
-  const navItems = appRoutes.filter((route) => route.isSidebarItem);
+const navItems = appRoutes.filter((route) => route.isSidebarItem);
 
+export function NavMain({ permissions }: { permissions?: string[] }) {
   const pathname = usePathname();
-  const activeRoute = getActiveRoute(pathname);
+  const { setOpenMobile } = useSidebar();
+  const visibleItems = navItems.filter(
+    (item) =>
+      !item.sidebarPermission || permissions?.includes(item.sidebarPermission),
+  );
 
   return (
-    <SidebarGroup>
-      <SidebarGroupContent className="flex flex-col gap-2">
-        <SidebarMenu>
-          <SidebarMenuItem className="flex items-center gap-2">
-            <SidebarMenuButton
-              asChild
-              tooltip="New project"
-              className="min-w-8 bg-primary text-primary-foreground duration-200 ease-linear hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground"
-            >
-              <Link href="/projects/new">
-                <CirclePlusIcon />
-                <span>New project</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-        <SidebarMenu>
-          {navItems.map((item) => (
-            <Link key={item.path} href={item.path}>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip={item.label}
-                  isActive={item.path === activeRoute?.path}
+    <nav aria-label="Workspace">
+      <SidebarMenu className="gap-1">
+        {visibleItems.map((item) => {
+          const active =
+            item.path === pathname || pathname.startsWith(item.path + "/");
+          return (
+            <SidebarMenuItem key={item.path}>
+              <SidebarMenuButton
+                asChild
+                className="h-11 gap-3 rounded-lg px-3 font-heading text-sm text-muted-foreground"
+                isActive={active}
+              >
+                <Link
+                  href={item.path}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setOpenMobile(false)}
                 >
                   <item.icon />
                   <span>{item.label}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </Link>
-          ))}
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          );
+        })}
+      </SidebarMenu>
+    </nav>
   );
 }

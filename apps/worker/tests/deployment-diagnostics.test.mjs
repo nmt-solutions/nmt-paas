@@ -4,7 +4,8 @@ import console from "node:console";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
-import { Readable } from "node:stream";
+import { Duplex, Readable, Writable } from "node:stream";
+import Docker from "dockerode";
 import { format } from "node:util";
 import test, { mock } from "node:test";
 import pg from "pg";
@@ -77,12 +78,14 @@ test(
             super();
             processJob = processor;
           }
+          async close() {}
         },
       },
     });
     mock.module("ioredis", { defaultExport: class {} });
     mock.module("octokit", {
       namedExports: {
+        Octokit: { defaults: () => class {} },
         App: class {
           async getInstallationOctokit() {
             return {
@@ -90,6 +93,7 @@ test(
                 data:
                   route === "GET /repositories/{repository_id}"
                     ? {
+                        id: 1,
                         clone_url:
                           "https://github.com/fixture-owner/fixture-app.git",
                       }
@@ -111,7 +115,7 @@ test(
           "Local build/start must not authenticate with a registry",
         );
       },
-      pull: (_image, callback) => callback(null, Readable.from([])),
+      pull: async () => Readable.from([]),
       listContainers: async () => [],
       getContainer: (id) => builders.get(id),
       getImage: () => ({
@@ -136,9 +140,10 @@ test(
                 ? command.includes("git clone")
                 : command.includes("npm run build");
             if (fails && failureStage === "environment") {
-              assert.ok(Env.includes("APP_PASSWORD=fixture-app-secret-value"));
+              assert.equal(Env?.length ?? 0, 0);
             }
             return {
+              modem: new Docker().modem,
               start: async () => {
                 const chunks =
                   fails && failureStage === "environment"
@@ -153,7 +158,7 @@ test(
                         ]
                       : ["command completed\n"];
                 // Docker exec without TTY sends multiplex headers between frames.
-                return Readable.from(
+                const readable = Readable.from(
                   chunks.map((chunk) => {
                     if (Tty) return chunk;
                     const header = Buffer.alloc(8);
@@ -162,6 +167,15 @@ test(
                     return Buffer.concat([header, Buffer.from(chunk)]);
                   }),
                 );
+                if (Tty) return readable;
+                return Duplex.from({
+                  readable,
+                  writable: new Writable({
+                    write(_chunk, _encoding, done) {
+                      done();
+                    },
+                  }),
+                });
               },
               inspect: async () => ({ ExitCode: fails ? 128 : 0 }),
             };
@@ -242,7 +256,16 @@ test(
     t.mock.method(console, "error", (...args) => output.push(format(...args)));
     // Deliver through the production BullMQ callback; only vendor boundaries
     // (queue, Docker and GitHub) are deterministic. Persistence is PostgreSQL.
-    await import("../src/workers/deployment.worker.ts");
+    const { startDeploymentWorker } =
+      await import("../src/workers/deployment.worker.ts");
+    const consumer = await startDeploymentWorker();
+    t.after(consumer.close);
+    await assert.rejects(
+      processJob({
+        data: { userId: "fixture-user", deploymentId, operation: "cleanup" },
+      }),
+      /Invalid deployment delivery/,
+    );
     let failure;
     await assert.rejects(
       processJob({ data: { userId: "fixture-user", deploymentId } }),

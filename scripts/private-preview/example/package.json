@@ -1,0 +1,12 @@
+{
+  "name": "team-clock",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc clock.ts --target es2022 --module commonjs --outDir dist --strict",
+    "start": "node dist/clock.js"
+  },
+  "devDependencies": {
+    "typescript": "5.9.2"
+  }
+}

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { database } from "..";
 import {
   Apps,
@@ -6,17 +7,26 @@ import {
   FrameworkConfig,
   Projects,
 } from "../schema";
-import { createAppDomains } from "./app-domains.dal";
+import { createProductionDomain } from "./app-domains.dal";
+import { lockUserInstallation } from "./github.dal";
 import {
+  AdmissionDenied,
   lockDeploymentSubmission,
   recordDeploymentDispatch,
+  type AdmissionTransaction,
   type Submission,
 } from "./deployment-dispatch.dal";
 
 /** Commit the related local setup together; callers resolve GitHub before this
  * operation and contact the deployment host only after it commits. */
 export const createProjectImport = (params: {
+  checkServiceCreations: (
+    tx: AdmissionTransaction,
+    ownerId: string,
+    count: number,
+  ) => Promise<void>;
   userId: string;
+  installationId: number;
   repoId: number;
   projectName: string;
   appName: string;
@@ -35,9 +45,13 @@ export const createProjectImport = (params: {
   submission: Submission;
 }) =>
   database.transaction(async (tx) => {
+    if (params.submission.userId !== params.userId) throw new AdmissionDenied();
     const existing = await lockDeploymentSubmission(tx, params.submission);
     if (existing) return existing;
     const { userId, repoId } = params;
+    await lockUserInstallation(tx, userId, params.installationId);
+    await params.checkServiceCreations(tx, userId, 1);
+
     const [project] = await tx
       .insert(Projects)
       .values({ name: params.projectName, userId, createdBy: userId })
@@ -49,15 +63,24 @@ export const createProjectImport = (params: {
       .values({
         repoId,
         projectId: project.id,
+        desiredGeneration: 1,
         appName: params.appName,
         gitProvider: "github",
         createdBy: userId,
+        createdAt: sql`statement_timestamp()`,
       })
       .returning();
     if (!app) throw new Error("App creation failed");
 
-    const domains = await createAppDomains(app.id, app.appName, userId, tx);
-    if (domains.length !== 2) throw new Error("Domain creation failed");
+    const domain = await createProductionDomain(
+      app.id,
+      app.appName,
+      userId,
+      tx,
+    );
+    if (!domain) {
+      throw new Error("Domain creation failed");
+    }
 
     const [framework] = await tx
       .insert(FrameworkConfig)
@@ -90,6 +113,7 @@ export const createProjectImport = (params: {
         createdBy: userId,
         branch: params.branch,
         commit: params.commit,
+        generation: app.desiredGeneration,
         env: "production",
       })
       .returning();

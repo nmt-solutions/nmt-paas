@@ -1,13 +1,14 @@
 "use client";
 
-import { useAuth } from "@workos-inc/authkit-nextjs/components";
+import type { Profile } from "./app-sidebar";
+import Link from "next/link";
 import {
-  BellIcon,
   CircleUserRoundIcon,
-  CreditCardIcon,
   EllipsisVerticalIcon,
   LogOutIcon,
+  UsersRoundIcon,
 } from "lucide-react";
+import { switchAccountPath } from "@/components/auth/signin";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -25,15 +26,11 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 
-export function NavUser() {
-  const { isMobile } = useSidebar();
-  const { user, signOut } = useAuth();
+export function NavUser({ user }: { user: Profile }) {
+  const { isMobile, setOpenMobile } = useSidebar();
 
-  if (!user) {
-    return null;
-  }
-
-  const name = `${user.firstName ?? ""} ${user.lastName}`;
+  const name =
+    [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
 
   return (
     <SidebarMenu>
@@ -42,12 +39,15 @@ export function NavUser() {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="h-14 rounded-lg data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
               <Avatar className="h-8 w-8 rounded-lg grayscale">
-                <AvatarImage src={user.profilePictureUrl ?? ""} alt={name} />
+                <AvatarImage
+                  src={user.profilePictureUrl ?? undefined}
+                  alt={name}
+                />
                 <AvatarFallback className="rounded-lg">
-                  {name.at(0) ? name.at(0) : user.email.at(0)}
+                  {name.at(0)}
                 </AvatarFallback>
               </Avatar>
               <div className="grid flex-1 text-left text-sm leading-tight">
@@ -68,9 +68,12 @@ export function NavUser() {
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
                 <Avatar className="h-8 w-8 rounded-lg">
-                  <AvatarImage src={user.profilePictureUrl ?? ""} alt={name} />
+                  <AvatarImage
+                    src={user.profilePictureUrl ?? undefined}
+                    alt={name}
+                  />
                   <AvatarFallback className="rounded-lg">
-                    {name.at(0) ? name.at(0) : user.email.at(0)}
+                    {name.at(0)}
                   </AvatarFallback>
                 </Avatar>
                 <div className="grid flex-1 text-left text-sm leading-tight">
@@ -83,24 +86,26 @@ export function NavUser() {
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuItem>
-                <CircleUserRoundIcon />
-                Account
-              </DropdownMenuItem>
-              <DropdownMenuItem>
-                <CreditCardIcon />
-                Billing
-              </DropdownMenuItem>
-              <DropdownMenuItem>
-                <BellIcon />
-                Notifications
+              <DropdownMenuItem asChild>
+                <Link href="/account" onClick={() => setOpenMobile(false)}>
+                  <CircleUserRoundIcon />
+                  Account
+                </Link>
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => signOut()}>
-              <LogOutIcon />
-              Log out
+            <DropdownMenuItem asChild>
+              <a href={switchAccountPath}>
+                <UsersRoundIcon /> Switch account
+              </a>
             </DropdownMenuItem>
+            <form method="post" action="/api/auth/logout">
+              <DropdownMenuItem asChild>
+                <button className="w-full" type="submit">
+                  <LogOutIcon /> Log out
+                </button>
+              </DropdownMenuItem>
+            </form>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>

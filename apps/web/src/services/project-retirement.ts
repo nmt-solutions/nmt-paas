@@ -1,10 +1,8 @@
 import "server-only";
-import { TRPCError } from "@trpc/server";
-import {
-  deactivateOwnedProject,
-  getOwnedProjectRetirement,
-  getOwnedRetiredProjects,
-} from "@repo/database/access-layer/project-retirement.dal";
+import * as Effect from "effect/Effect";
+import { serviceLists } from "@repo/database/access-layer/project.dal";
+import type { getOwnedProjectRetirement } from "@repo/database/access-layer/project-retirement.dal";
+import { retireApp, RetirementMissing, RetirementStore } from "./apps";
 
 function outcome(
   project: NonNullable<Awaited<ReturnType<typeof getOwnedProjectRetirement>>>,
@@ -17,6 +15,7 @@ function outcome(
   );
   return {
     ...project,
+    ...serviceLists(project.services, project.productionEnvironmentId),
     // A manually linked foreign child cannot grant access through its parent.
     // Keep it in the completion check, but never expose its identity/outcome.
     apps: project.apps
@@ -39,45 +38,36 @@ function outcome(
   };
 }
 
-export async function retiredProjects(userId: string) {
-  return (await getOwnedRetiredProjects(userId)).map((project) =>
-    outcome(project, userId),
-  );
-}
+export const listRetiredProjects = Effect.fn("listRetiredProjects")(function* (
+  userId: string,
+) {
+  const store = yield* RetirementStore;
+  const projects = yield* store.list(userId);
+  return projects.map((project) => outcome(project, userId));
+});
 
-export async function projectRetirementStatus(
+export const projectRetirementStatus = Effect.fn("projectRetirementStatus")(
+  function* (projectId: number, userId: string) {
+    const store = yield* RetirementStore;
+    const project = yield* store.project(projectId, userId);
+    if (!project) return yield* new RetirementMissing({ resource: "Project" });
+    return outcome(project, userId);
+  },
+);
+
+export const retireProjectEffect = Effect.fn("retireProject")(function* (
   projectId: number,
   userId: string,
 ) {
-  const project = await getOwnedProjectRetirement(projectId, userId);
-  if (!project)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-  return outcome(project, userId);
-}
+  yield* projectRetirementStatus(projectId, userId);
+  const store = yield* RetirementStore;
+  const appIds = yield* store.hideProject(projectId, userId);
+  if (!appIds) return yield* new RetirementMissing({ resource: "Project" });
 
-export async function retireProject(projectId: number, userId: string) {
-  await projectRetirementStatus(projectId, userId);
-  let appIds: number[] | undefined;
-  try {
-    appIds = await deactivateOwnedProject(projectId, userId);
-  } catch {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Unable to retire project. Check its status before retrying.",
-    });
-  }
-  if (!appIds)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-  // Visibility is committed and all multi-app locks are released before calling
-  // app retirement, which takes its own lock and owns host/outcome recovery.
+  // The visibility scope has released every lock. Each app now has its own
+  // scope. Failed writes leave it pending without preventing sibling cleanup.
   for (const appId of appIds) {
-    try {
-      const { retireApp } = await import("./apps");
-      await retireApp(appId, userId);
-    } catch {
-      // One failed host acknowledgement or outcome write cannot skip siblings.
-      // Its committed pending state remains available for a fresh owner retry.
-    }
+    yield* retireApp(appId, userId).pipe(Effect.ignore);
   }
-  return projectRetirementStatus(projectId, userId);
-}
+  return yield* projectRetirementStatus(projectId, userId);
+});

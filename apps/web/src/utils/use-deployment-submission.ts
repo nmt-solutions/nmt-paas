@@ -4,10 +4,13 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import toast from "@/components/toast/toast";
+import type { submissionResult } from "@/services/deployment-dispatch";
 import {
   clearDeploymentSubmissionId,
   getDeploymentSubmissionId,
 } from "./deployment-submission";
+
+export type DeploymentSubmissionResult = ReturnType<typeof submissionResult>;
 
 // Both admission screens share lookup, identity lifetime and safe presentation.
 // Mutation inputs and navigation stay with the screen that owns them.
@@ -17,9 +20,9 @@ export function useDeploymentSubmission(scope: string, acceptedTitle: string) {
   const [isResolving, setIsResolving] = useState(false);
   const unconfirmed = () =>
     toast({
-      title: "Could not confirm submission",
+      title: "Could not confirm deployment",
       description:
-        "Its outcome is unknown. Retry to check the same submission; your retry will keep its identity.",
+        "Try again to check the same request without creating a duplicate.",
       variant: "warning",
     });
   const resolve = async () => {
@@ -38,18 +41,16 @@ export function useDeploymentSubmission(scope: string, acceptedTitle: string) {
       setIsResolving(false);
     }
   };
-  const present = (result: {
-    outcome: "accepted" | "uncertain" | "rejected";
-    message: string;
-  }) => {
+  const present = (result: DeploymentSubmissionResult) => {
     if (result.outcome !== "uncertain") clearDeploymentSubmissionId(scope);
+    const titles = {
+      accepted: acceptedTitle,
+      rejected: "Deployment rejected",
+      uncertain: "Deployment saved",
+      superseded: "A newer deployment was requested",
+    };
     toast({
-      title:
-        result.outcome === "accepted"
-          ? acceptedTitle
-          : result.outcome === "rejected"
-            ? "Dispatch rejected"
-            : "Deployment saved; confirmation pending",
+      title: titles[result.outcome],
       description: result.message,
       variant: result.outcome === "accepted" ? "success" : "warning",
     });

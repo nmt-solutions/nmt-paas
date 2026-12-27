@@ -1,6 +1,11 @@
 import "server-only";
-import { ControlPanelAPIClient } from "@repo/api-sdk/client";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import { deploymentCommands } from "@repo/api-sdk/client";
 
-const cpApiClient = new ControlPanelAPIClient();
-
-export default cpApiClient;
+export class DeploymentHost extends Context.Service<
+  DeploymentHost,
+  typeof deploymentCommands
+>()("web/services/DeploymentHost") {
+  static readonly layer = Layer.succeed(DeploymentHost, deploymentCommands);
+}

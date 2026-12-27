@@ -18,7 +18,7 @@ type retirementContainer struct {
 	Labels map[string]string `json:"Labels"`
 }
 
-// The server-held bearer authenticates the control plane; the application has
+// The scoped request signature authenticates the control plane; the application has
 // already authorized the owner and persisted retirement. Never accept arbitrary
 // Docker IDs or fall back to host-wide deletion here.
 func appRetirementHandler(client *http.Client) gin.HandlerFunc {
@@ -27,7 +27,7 @@ func appRetirementHandler(client *http.Client) gin.HandlerFunc {
 		var body struct {
 			DeploymentIDs []int64 `json:"deploymentIds"`
 		}
-		if err != nil || appID <= 0 || c.ShouldBindJSON(&body) != nil || body.DeploymentIDs == nil {
+		if err != nil || appID <= 0 || !strictJSON(c.Request.Body, &body) || body.DeploymentIDs == nil {
 			c.JSON(400, response(400, 400, "Invalid app retirement", nil, nil))
 			return
 		}

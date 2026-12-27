@@ -1,22 +1,66 @@
-import { Worker } from "bullmq";
-import type { DeploymentRequest } from "../deployment/execute-deployment.js";
-import { executeDeployment } from "../deployment/production-executor.js";
-import { redis } from "@repo/redis";
-import { safeDiagnosticError } from "../services/diagnostics.js";
+import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import { workerConnection } from "@repo/redis/connection";
+import { closeQueue } from "@repo/redis/shutdown";
+import { database } from "@repo/database";
+import { sql } from "@repo/database/drizzle-orm";
+import { consumeDeployments } from "./consume-deployments.js";
+import { createProductionExecutor } from "../deployment/production-executor.js";
 
-export const worker = new Worker<DeploymentRequest>(
-  "deployment-queue",
+class WorkerUnavailable extends Data.TaggedError("WorkerUnavailable") {}
 
-  async (job) => executeDeployment(job.data),
-
-  {
-    connection: redis as object,
-    concurrency: 5,
-  },
-);
-
-worker.on("error", (error) => {
-  console.error("Deployment worker error:", safeDiagnosticError(error));
+const acquire = Effect.gen(function* () {
+  // Each subsequent claim checks the fence again through the pool.
+  yield* Effect.tryPromise({
+    try: () => database.execute(sql`select 1`),
+    catch: () => new WorkerUnavailable(),
+  }).pipe(Effect.uninterruptible);
+  const execute = yield* Effect.acquireRelease(
+    Effect.sync(() => createProductionExecutor()),
+    (executor) => executor.shutdown,
+  );
+  const shutdown = new AbortController();
+  return yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => consumeDeployments(workerConnection, execute, shutdown.signal),
+      catch: () => new WorkerUnavailable(),
+    }),
+    (worker) =>
+      Effect.gen(function* () {
+        shutdown.abort();
+        yield* closeQueue(worker);
+      }),
+  );
 });
 
-console.log("Deployment worker started");
+class DeploymentConsumer extends Context.Service<
+  DeploymentConsumer,
+  Effect.Success<typeof acquire>
+>()("worker/DeploymentConsumer") {
+  static readonly layer = Layer.effect(DeploymentConsumer, acquire);
+}
+
+export const serveDeployments = Effect.gen(function* () {
+  const worker = yield* DeploymentConsumer;
+  yield* Effect.tryPromise({
+    try: () => worker.waitUntilReady(),
+    catch: () => new WorkerUnavailable(),
+  });
+  yield* Effect.logInfo("Deployment worker started");
+  yield* Effect.never;
+}).pipe(Effect.provide(DeploymentConsumer.layer));
+
+// Embedders can start a fresh consumer after the previous one has drained.
+export async function startDeploymentWorker() {
+  const runtime = ManagedRuntime.make(DeploymentConsumer.layer);
+  try {
+    const worker = await runtime.runPromise(DeploymentConsumer);
+    return { worker, close: () => runtime.dispose() };
+  } catch {
+    await runtime.dispose();
+    throw new WorkerUnavailable();
+  }
+}

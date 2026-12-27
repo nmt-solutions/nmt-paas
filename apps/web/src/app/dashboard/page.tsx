@@ -1,210 +1,191 @@
 "use client";
 
 import Link from "next/link";
-import {
-  Activity,
-  ArrowRight,
-  Box,
-  CircleCheck,
-  Clock3,
-  GitCommitHorizontal,
-  Plus,
-} from "lucide-react";
+import { Box, ChevronRight, Folder, GitCommitHorizontal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
-import { deploymentStatusLabel } from "@/utils/deployment-status";
+import { deploymentSummary } from "@/utils/deployment-status";
+
+function statusColor(status?: string, dispatch?: string) {
+  if (status === "success") return "bg-success";
+  if (status === "failed" || dispatch === "rejected") return "bg-destructive";
+  return "bg-muted-foreground";
+}
 
 export default function Dashboard() {
   const trpc = useTRPC();
-  const { data: projects, isLoading } = useQuery(
-    trpc.project.list.queryOptions(),
+  const projects = useQuery(trpc.project.list.queryOptions());
+
+  if (projects.isPending) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading projects…
+      </p>
+    );
+  }
+
+  if (projects.isError) {
+    return (
+      <div role="alert" className="space-y-3">
+        <p>Couldn’t load your projects.</p>
+        <Button variant="outline" onClick={() => projects.refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  const apps = projects.data.flatMap((project) =>
+    project.apps.map((app) => ({
+      ...app,
+      projectName: project.name,
+      latest: [...app.deployments].sort((a, b) => b.id - a.id)[0],
+    })),
   );
-  const apps =
-    projects?.flatMap((project) =>
-      project.apps.map((app) => ({
-        ...app,
-        projectName: project.name,
-        projectId: project.id,
-      })),
-    ) ?? [];
-  const deployments = apps.flatMap((app) => app.deployments);
-  const containerStarts = deployments.filter(
-    (deployment) => deployment.status === "success",
-  ).length;
-  return (
-    <div className="mx-auto w-full max-w-7xl space-y-8">
-      <section className="flex flex-wrap items-end justify-between gap-5">
-        <div>
-          <p className="text-sm font-medium text-primary">Overview</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-            Good {greeting()}, deployer.
-          </h1>
-          <p className="mt-2 text-muted-foreground">
-            Deployment history across your workspace. Application readiness has
-            not been checked.
-          </p>
-        </div>
-        <Button asChild>
-          <Link href="/projects/new">
-            <Plus />
-            New project
-          </Link>
+  apps.sort((a, b) => (b.latest?.id ?? 0) - (a.latest?.id ?? 0));
+
+  if (!projects.data.length) {
+    return (
+      <section className="glass-panel p-8 text-center sm:py-16">
+        <Box className="mx-auto size-7 text-primary" />
+        <h2 className="mt-4 text-xl font-semibold">No projects yet</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Start with an empty project or choose services now.
+        </p>
+        <Button className="mt-6" asChild>
+          <Link href="/projects/new">Create project</Link>
         </Button>
       </section>
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric
-          icon={<Box />}
-          label="Applications"
-          value={String(apps.length)}
-          helper="in your workspace"
-        />
-        <Metric
-          icon={<CircleCheck />}
-          label="Container starts"
-          value={String(containerStarts)}
-          helper="recorded across deployment history"
-        />
-        <Metric
-          icon={<GitCommitHorizontal />}
-          label="Deployments"
-          value={String(deployments.length)}
-          helper="all-time history"
-        />
-        <Metric
-          icon={<Activity />}
-          label="Container start rate"
-          value={
-            deployments.length
-              ? `${Math.round((containerStarts / deployments.length) * 100)}%`
-              : "—"
-          }
-          helper="of recorded deployments"
-        />
-      </section>
-      <section className="grid gap-6 xl:grid-cols-[1.4fr_.6fr]">
-        <div className="glass-panel overflow-hidden">
-          <div className="flex items-center justify-between border-b border-emerald-950/10 px-5 py-4 dark:border-white/10">
-            <div>
-              <h2 className="font-semibold">Your applications</h2>
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                The latest deployment result for each app.
-              </p>
-            </div>
-            <Link className="text-sm font-medium text-primary" href="/projects">
-              View all
-            </Link>
-          </div>
-          {isLoading ? (
-            <div className="p-6 text-sm text-muted-foreground">
-              Loading workspace…
-            </div>
-          ) : apps.length ? (
-            <div className="divide-y divide-emerald-950/10 dark:divide-white/10">
-              {apps.slice(0, 5).map((app) => {
-                const latest = [...app.deployments].sort(
-                  (a, b) => b.id - a.id,
-                )[0];
-                return (
-                  <Link
-                    key={app.id}
-                    href={`/projects/${app.projectId}/apps/${app.id}`}
-                    className="group flex items-center gap-4 px-5 py-4 transition hover:bg-emerald-500/5"
-                  >
-                    <span
-                      className={`size-2 rounded-full ${latest?.status === "success" ? "bg-emerald-500" : "bg-amber-400"}`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium">{app.appName}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {app.projectName} ·{" "}
-                        {latest?.commit.slice(0, 8) ?? "No deployments"}
-                      </p>
-                    </div>
-                    <span className="hidden rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 sm:block dark:text-emerald-300">
-                      {deploymentStatusLabel(latest?.status ?? "idle")}
-                    </span>
-                    <ArrowRight className="size-4 text-muted-foreground transition group-hover:text-primary" />
-                  </Link>
-                );
-              })}
-            </div>
-          ) : (
-            <EmptyWorkspace />
-          )}
-        </div>
-        <aside className="glass-panel p-5">
-          <div className="flex items-center gap-2">
-            <Clock3 className="size-4 text-primary" />
-            <h2 className="font-semibold">Start shipping</h2>
-          </div>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Your first deployment takes only a few moments. We’ll detect the
-            framework and keep every release tied to an exact commit.
-          </p>
-          <ol className="mt-6 space-y-4 text-sm">
-            <Step number="01" text="Connect GitHub" />
-            <Step number="02" text="Choose a repository" />
-            <Step number="03" text="Deploy to production" />
-          </ol>
-          <Button className="mt-7 w-full" variant="outline" asChild>
-            <Link href="/projects/new">
-              Import repository <ArrowRight />
-            </Link>
-          </Button>
-        </aside>
-      </section>
-    </div>
-  );
-}
+    );
+  }
 
-function greeting() {
-  const hour = new Date().getHours();
-  return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-}
-function Metric({
-  icon,
-  label,
-  value,
-  helper,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  helper: string;
-}) {
-  return (
-    <div className="glass-panel p-5">
-      <div className="flex items-center justify-between text-muted-foreground">
-        <span className="text-sm">{label}</span>
-        <span className="text-primary">{icon}</span>
-      </div>
-      <p className="mt-5 text-3xl font-semibold tracking-tight">{value}</p>
-      <p className="mt-1 text-xs text-muted-foreground">{helper}</p>
-    </div>
+  const deployments = apps.flatMap((app) => app.deployments);
+  const services = projects.data.reduce(
+    (total, project) => total + project.services.length,
+    apps.length,
   );
-}
-function Step({ number, text }: { number: string; text: string }) {
+  const totals = [
+    { label: "Projects", count: projects.data.length, icon: Folder },
+    { label: "Services", count: services, icon: Box },
+    {
+      label: "Deployments",
+      count: deployments.length,
+      icon: GitCommitHorizontal,
+    },
+  ];
+  const starts = deployments.filter(
+    (deployment) => deployment.status === "success",
+  ).length;
+  const startRate = deployments.length
+    ? Math.round((starts / deployments.length) * 100)
+    : 0;
+
   return (
-    <li className="flex items-center gap-3">
-      <span className="grid size-7 place-items-center rounded-full bg-primary/10 font-mono text-xs text-primary">
-        {number}
-      </span>
-      {text}
-    </li>
-  );
-}
-function EmptyWorkspace() {
-  return (
-    <div className="px-5 py-12 text-center">
-      <Box className="mx-auto size-7 text-primary" />
-      <p className="mt-3 font-medium">Your workspace is ready.</p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Import a repository to create the first app.
-      </p>
-      <Button className="mt-5" size="sm" asChild>
-        <Link href="/projects/new">Import repository</Link>
-      </Button>
-    </div>
+    <>
+      <dl className="glass-panel grid grid-cols-3 divide-x py-5 sm:py-7">
+        {totals.map(({ label, count, icon: Icon }) => (
+          <div key={label} className="px-3 sm:px-7">
+            <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:text-sm">
+              <Icon className="hidden size-4 text-primary sm:block" />
+              {label}
+            </dt>
+            <dd className="mt-2 font-brand text-2xl font-medium tracking-tight tabular-nums sm:text-3xl">
+              {count}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <section className="glass-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-5 sm:px-7">
+          <h2 className="text-lg font-semibold sm:text-xl">
+            {apps.length ? "Recent apps" : "Recent projects"}
+          </h2>
+          <Link
+            className="font-heading text-sm font-medium text-primary hover:underline"
+            href="/projects"
+          >
+            All projects
+          </Link>
+        </div>
+        <ul className="divide-y">
+          {!apps.length &&
+            projects.data.slice(0, 5).map((project) => (
+              <li
+                key={project.id}
+                className="flex items-center justify-between gap-3 px-5 py-5 sm:px-7"
+              >
+                <span className="font-brand font-medium">{project.name}</span>
+                <span className="shrink-0 text-sm text-muted-foreground">
+                  {project.services.length === 1
+                    ? "1 service"
+                    : `${project.services.length} services`}
+                </span>
+              </li>
+            ))}
+          {apps.slice(0, 5).map((app) => (
+            <li key={app.id}>
+              <Link
+                href={`/projects/${app.projectId}/apps/${app.id}`}
+                className="group flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-5 transition-colors hover:bg-accent/40 sm:px-7"
+              >
+                <span className="hidden size-10 shrink-0 place-items-center rounded-lg bg-muted text-primary sm:grid">
+                  <Box className="size-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-brand font-medium">{app.appName}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {app.projectName}
+                  </p>
+                </div>
+                {app.latest && (
+                  <span className="hidden items-center gap-1.5 font-mono text-xs text-muted-foreground lg:flex">
+                    <GitCommitHorizontal className="size-4" />
+                    {app.latest.commit.slice(0, 8)}
+                  </span>
+                )}
+                <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:text-sm">
+                  <span
+                    className={`size-2 shrink-0 rounded-full ${statusColor(app.latest?.status, app.latest?.dispatch?.state)}`}
+                  />
+                  {deploymentSummary(app.latest)}
+                </span>
+                <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+        {deployments.length > 0 && (
+          <details className="border-t px-5 py-4 text-sm sm:px-7">
+            <summary className="cursor-pointer font-heading font-medium text-muted-foreground">
+              Deployment history
+            </summary>
+            <dl className="my-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <dt className="font-medium">Container starts</dt>
+                <dd className="mt-1 text-muted-foreground">
+                  <strong className="mr-2 font-brand text-lg text-foreground">
+                    {starts}
+                  </strong>
+                  <span>recorded across deployment history</span>
+                </dd>
+              </div>
+              <div>
+                <dt className="font-medium">Container start rate</dt>
+                <dd className="mt-1 text-muted-foreground">
+                  <strong className="mr-2 font-brand text-lg text-foreground">
+                    {startRate}%
+                  </strong>
+                  <span>of recorded deployments</span>
+                </dd>
+              </div>
+            </dl>
+            <p className="text-muted-foreground">
+              Application readiness has not been checked.
+            </p>
+          </details>
+        )}
+      </section>
+    </>
   );
 }

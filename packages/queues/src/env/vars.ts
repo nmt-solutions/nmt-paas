@@ -3,7 +3,6 @@ import z from "zod";
 import "dotenv/config";
 
 const EnvVarsSchema = z.object({
-  APP_ENV: z.enum(["development", "production"]).default("development"),
   REDIS_HOST: z.string().nonempty(),
   REDIS_PORT: z
     .string()

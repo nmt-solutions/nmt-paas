@@ -25,7 +25,6 @@ const databaseUrl = (name: string) =>
     );
 
 const EnvVarsSchema = z.object({
-  APP_ENV: z.enum(["development", "production"]).default("development"),
   DB_ENV: z.enum(["development", "production"]).default("development"),
   DEV_DATABASE_URL: databaseUrl("DEV_DATABASE_URL"),
   PROD_DATABASE_URL: databaseUrl("PROD_DATABASE_URL"),

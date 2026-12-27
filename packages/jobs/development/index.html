@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Local development · NMT Jobs</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/client.js"></script>
+  </head>
+  <body>
+    <main>
+      <header><strong>NMT Jobs</strong><span>Local development</span></header>
+      <h1>Run a task</h1>
+      <p id="pair" hidden>
+        Check that your terminal shows <b aria-label="Pairing code"></b>, then
+        press Enter there to connect.
+      </p>
+      <form hidden autocomplete="off">
+        <label>Task<select required></select></label>
+        <label
+          >JSON input<textarea required rows="4" spellcheck="false">
+{}</textarea
+          >
+        </label>
+        <div>
+          <button disabled>Run locally</button>
+          <small>Use test data only.</small>
+        </div>
+      </form>
+      <p role="alert" hidden></p>
+      <section aria-label="Latest local run" hidden>
+        <h2 aria-live="polite"></h2>
+        <p></p>
+        <pre hidden></pre>
+        <code></code>
+      </section>
+    </main>
+  </body>
+</html>

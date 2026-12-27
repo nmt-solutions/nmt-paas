@@ -1,0 +1,127 @@
+# Isolated builds and private images
+
+The management VM handles GitHub, the source directory, signing and GHCR.
+The host starts a separate Kata VM per build. A customer build has no
+network route, SSH key, container daemon socket or registry credential.
+
+## Rehearsal result on 2026-12-27
+
+The management VM sent a fixed Node service and one synthetic build secret
+to a disposable Kata guest on maryam. The build checked for the secret and
+rejected non-loopback interfaces and container daemon sockets. The host
+stopped the guest and remounted its output read-only before handing back
+the OCI archive and exported cache. The broker inspected those files and
+passed the verified blobs to Trivy in an OCI layout.
+
+The 59,207,680-byte archive passed the offline scan. GHCR accepted a private
+image with manifest digest
+`sha256:41c8db96fddd6b3caaba19bf2860143ec8213b6f698effc4fb1f3d41d530d35d`.
+The gateway pulled the manifest and every blob by digest. The temporary
+package was deleted and its lookup returned 404. No test mounts, scratch
+directories or guest units remained.
+
+This check covered a fixed application on the rehearsal base. It did not
+exercise a customer reservation, a GitHub push or a serving VM. The
+production base remains blocked by its scan.
+
+## Registry
+
+Run [the registry gateway](../scripts/production/registry-gateway.mjs) at
+`/opt/nmt/source/registry-gateway.mjs` on the management VM. Use the
+[systemd unit](../scripts/production/nmt-registry.service), a system group
+`nmt-registry` and the root-only systemd credential
+`/etc/nmt/ghcr-management.json`. Its fields are `login` and `token`.
+Use a [classic package token](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-with-a-personal-access-token-classic)
+authorized for the organization. Publication needs package write access.
+The service has no package deletion operation.
+
+Only this service exchanges the management token with GHCR. The upstream
+bearer can contain the original credential. Keep both inside the gateway.
+The broker connects to `/run/nmt-registry/access.sock` using a dedicated
+group. The gateway binds each random two-minute handle to one
+`nmt-solutions/service-<partition>` repository and a reader or publisher role.
+It hides upload URLs and never forwards credentials to the download CDN.
+A server restart invalidates handles.
+
+A disposable package passed private publication and pull by digest. The
+gateway refused reader writes and cross-repository reads. Anonymous access
+returned 401. Cleanup verified the exact test digest and confirmed the
+temporary package was absent afterward. The shared management token remains
+valid. This exercise establishes gateway enforcement. Independent provider
+credentials and revocation testing remain separate acceptance items.
+
+## Private build transport
+
+1. Keep `/etc/nmt/bridge_ed25519` on the Linux host root-only. Pin the
+   management VM host key under `[127.0.0.1]:18322` in
+   `/etc/nmt/bridge_known_hosts`. Keep the VM forwarding rule loopback-only.
+2. In the VM, create a dedicated system account and group named `nmt-bridge`
+   with a root-owned home, no usable password and one root-managed authorized
+   key. Limit the host public key with `restrict,from="10.0.2.2",command="/opt/nmt/tools/node /opt/nmt/source/bridge-relay.mjs"`
+   for the QEMU user network. [The relay](../scripts/production/bridge-relay.mjs)
+   has one fixed Unix socket. Install it and [the management bridge](../scripts/production/bridge.mjs)
+   root-owned and read-only to service users. Copy the enrolled host's
+   `node-receipt.pub` to the VM's root-only `/etc/nmt`.
+3. The broker takes the peer identity from this credential and validates the
+   execution through the existing private broker before sending files.
+   Each connection is limited to one build. The host receives context and
+   secret files into separate fresh tmpfs mounts, remounts them read-only
+   and starts the guest. After stopping the guest it seals scratch read-only
+   and transfers only the OCI archive and exported cache.
+4. The management VM enforces its own path and byte checks. It accepts one
+   build at a time, with a 120 MiB archive cap and 160 MiB exported cache cap.
+   Larger plan sizes require capacity verification and a larger staging area.
+   Any failed check stops publication.
+
+## Administrator rehearsal
+
+Use a fresh directory under `/opt/nmt/build` on the host and the root-only
+directory `/var/lib/nmt/capacity/bridge` on the dedicated capacity volume.
+Keep the existing preview and old build artifacts separate.
+
+- [Stage the builder](../scripts/production/stage-builder.py) once using the
+  verified local artifact cache. It checks the pinned BuildKit and Node
+  manifests and their blobs, and the containerd download. The Node base is
+  repacked with relative symlinks, regular files in place of hard links and
+  a pinned OCI manifest. The Debian package inventory is retained. Install
+  the release-built `nmt-build` at `offline/guest/nmt/build` with mode `0555`.
+- For the rehearsal only, run the same installer with `--rehearsal` and a
+  directory containing the pinned linux/amd64 manifest, config and blobs
+  from `cgr.dev/chainguard/node` by SHA-256. The manifest pin is
+  `6bfca7f9381ff28b8e2293246673223da0b47e49e187ffbc9b82418536b6a7b0`.
+  The installer validates every digest and the final layout. The check uses
+  Node 26.15.1 as UID 65532. The production Node 26.13.0 Debian base failed
+  scanning with 59 high and one critical finding. Keep it blocked.
+- Install [the Kata check](../scripts/production/build-guest.py) and
+  [the host transfer](../scripts/production/build-link.py) in `/opt/nmt/build`.
+  Use the pinned Kata runtime and its QEMU configuration. The check uses
+  UID 1000, a separate network and cgroup namespace, a 2 GB scratch disk,
+  guest-only mapping helpers on a host `nosuid` mount, and a bounded volatile
+  overlayfs worker. The worker exports a complete local cache. No cache is
+  reused. Production requires independently measured resource accounting.
+- On the management VM install the output of `packBridgeCheck` as
+  `/opt/nmt/source/check-bridge.cjs`. Stop if the active broker already owns
+  the socket. Run the check as a transient unit with `DynamicUser=yes`,
+  `Group=nmt-bridge`, `RuntimeDirectory=nmt-link`, `RuntimeDirectoryMode=0750`,
+  `PrivateTmp=yes`, `ProtectSystem=strict`, `NoNewPrivileges=yes`,
+  `RuntimeMaxSec=300` and only `LoadCredential=node-receipt.pub:/etc/nmt/node-receipt.pub`.
+  The [check](../scripts/production/check-bridge.mjs) accepts a single fixed
+  Node fixture. It has no database, GitHub or signing credentials.
+- To include the registry, first verify an unused, randomly generated
+  `service-<64 lowercase hex digits>` package is absent. Add
+  `SupplementaryGroups=nmt-registry` to this transient unit and pass only
+  the hex digits as its argument. The check must pass inspection and Trivy
+  before publishing. It reads back every blob and verifies its digest.
+  Without the argument, it performs no registry operations. After the test,
+  verify the private package name and exact digest before removing only
+  that disposable package and confirming its absence.
+- While the check listens, run `python3 -I /opt/nmt/build/build-link.py` as
+  host root under a 285-second systemd deadline. Require successful exits
+  on both sides, a measured manifest digest, a clean offline scan and no
+  remaining guest, mounts, runtime socket or scratch directory. After any
+  interruption, inspect running units and mounts before retrying.
+
+The check cannot admit customers. Production still needs the reviewed Linux
+provisioner, lease enforcement and crash recovery, the serving guest handoff
+and a complete signed release with all [acceptance checks](source-releases.md).
+Do not install the rehearsal as the production provisioner or transport.

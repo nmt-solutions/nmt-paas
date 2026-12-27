@@ -1,29 +1,30 @@
 # Deployment configuration and image credentials
 
-Saved project values are selected for the Deployment's environment (`production`
-or `preview`) and active resource state. Redeploy after changing them. The worker
-continues to read AES-256-GCM values with the existing 32-byte hex
-`ENV_ENCRYPTION_KEY` and colon-separated base64 `iv:authTag:ciphertext` format. No
-key rotation, database migration, or re-encryption is required. An empty plaintext
-has an empty ciphertext segment and remains authenticated by its GCM tag.
+Imported numeric apps have no inferred service type, environment instance
+or secret consumer. The console no longer collects project values at import
+or in app settings. Only owners with saved project values see the list
+of names. Removing the last value hides the list.
+Older API submissions still store encrypted project values and retain their
+original dispatch fingerprint and replay behavior. No prefix makes a value
+public. Install, build, runtime and image recovery receive none of these
+values. Use [production service settings](scoped-secrets.md) for independent
+public configuration and private bindings.
 
-The worker supplies each value directly through Docker's exec environment for
-installation and build, then through the runtime container's `Env` configuration.
-Values containing spaces, quotes, equals signs, shell syntax, or newlines remain
-literal values. Commands read configuration from their process environment; the
-worker does not generate or source an `.env` file. Update application commands
-that explicitly require a platform-generated file to read environment variables.
-Install, build, and startup retain the configured root, including subdirectories
-such as `/app/services/api`. Runtime configuration is attached when creating the
-container; it is not baked into the committed image's environment settings.
+The worker retains the existing 32-byte hex `ENV_ENCRYPTION_KEY` and
+AES-256-GCM `iv:authTag:ciphertext` format for legacy diagnostic redaction.
+An adopted image or runtime may still print a value from a past deployment.
+Redaction is scoped to the active owner, project and deployment environment.
+The worker never joins the service secrets or frontend configuration tables
+to this path. Changes do not scrub previously published artifacts or alter
+running containers. Review historical exposure separately before reuse.
 
-Retry reconciliation retains the same structured configuration path. A fresh
-execution that adopts an identified runtime reloads and registers configured
-secrets before attaching output, without cloning or rebuilding. Reusing an
-identified image supplies the selected values through the new runtime's `Env`.
-Neither recovery path generates an environment file or changes an adopted
-runtime's existing configuration. Owner eligibility is rechecked inside the
-existing per-app execution turn before artifact access.
+Each repository fetch can supply the installation credential once to the
+temporary clone process through a non-terminal input stream. The worker
+validates the GitHub location and supplies a host-scoped HTTP header through transient Git
+configuration. The credential stays out of the URL, command, Docker exec
+metadata and saved Git configuration. The worker skips the default branch
+checkout during clone. It checks out the recorded revision only after
+the authenticated process exits. The worker keeps registry access separate.
 
 After the recorded revision has been built, the worker removes `/app/.git`,
 including the clone URL, repository config, reflogs, and nested metadata, before
@@ -35,17 +36,10 @@ runtime creation, marks the attempt failed, rejects delivery for the existing
 retry policy, removes the temporary builder, and leaves the previous runtime
 serving. Check the builder filesystem's permissions when this stage fails.
 
-All configured values and clone credentials participate in the existing
-execution-wide diagnostic redaction, including install/build output, failures,
-and background runtime logs. Operator access to the Docker API still exposes a
-container's runtime environment. Use the existing host access controls.
-
-Removing credential files cannot make an intentionally public value secret.
-Frameworks can compile values such as `NEXT_PUBLIC_*` or `VITE_*` into browser
-assets. Those values remain in the application artifacts by design. Application
-build scripts can also write private values into files; the worker does not scan
-or rewrite arbitrary application output or repository-supplied configuration.
-Keep private credentials out of public variables and build-generated assets.
+Private values intentionally supplied by customers in repository files or
+commands can still reach artifacts. Keep credentials out of those sources.
+Real image inspection, isolated build delivery and cache verification
+remain separate work.
 
 ## Verification
 
@@ -65,13 +59,12 @@ npx turbo run build --filter=worker
 
 Use a disposable local PostgreSQL server whose fixture user can create/drop
 databases. The environment workflow creates a unique database and applies every
-ordered development migration. It stores fixture ciphertext in the existing web
-writer's format, reads it through the production environment adapter, and calls
-the shared executor. It observes literal runtime values, root and subdirectory
-working directories, environment selection, empty values, diagnostics, and the
-committed filesystem's retained application artifacts and removed credentials.
-The public fixture value deliberately survives in a compiled asset. The default
-execution suite also covers credential-removal failure before image commit.
+ordered development migration. It supplies synthetic legacy values,
+including a name with a public prefix, and observes the builder, committed
+filesystem, subdirectory runtime, image reuse and recovery. The repository
+test observes clone authentication on the input stream and checks that
+the credential is absent from Docker request metadata. The diagnostics
+workflow checks redaction even when the source prints a legacy value.
 
 PostgreSQL persistence is real. Docker command transport, filesystem snapshots,
 build artifacts, and application responses in these workflows are deterministic

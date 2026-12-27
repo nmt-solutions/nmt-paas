@@ -1,0 +1,30 @@
+[Unit]
+Description=NMT source build broker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+RuntimeDirectory=nmt-source
+RuntimeDirectoryMode=0700
+LoadCredential=broker-client.pub:/etc/nmt/broker-client.pub
+LoadCredential=broker-identity.pem:/etc/nmt/broker-identity.pem
+ExecStart=/opt/nmt/tools/node /opt/nmt/source/broker.cjs
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+LimitCORE=0
+MemoryMax=1400M
+TasksMax=96
+
+[Install]
+WantedBy=multi-user.target

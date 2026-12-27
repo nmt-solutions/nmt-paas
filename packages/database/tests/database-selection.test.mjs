@@ -32,7 +32,6 @@ async function fixture(fixtureName, environment, args = []) {
         NODE_OPTIONS: "",
         DOTENV_CONFIG_PATH: path.join(fixtureDir, "absent.env"),
         TSX_TSCONFIG_PATH: path.join(packageDir, "tests/tsconfig.json"),
-        APP_ENV: "development",
         DB_ENV: "development",
         DEV_DATABASE_URL:
           "postgresql://fixture:fixture@127.0.0.1:1/development",
@@ -148,7 +147,7 @@ test("runtime and migration startup reject malformed database URLs without expos
   }
 });
 
-test("migration configuration and runtime startup honor DB_ENV independently of APP_ENV", async () => {
+test("runtime and migration connections ignore the retired APP_ENV setting", async () => {
   for (const [environment, applicationEnvironment, expected] of [
     [
       "development",
@@ -168,7 +167,7 @@ test("migration configuration and runtime startup honor DB_ENV independently of 
     ],
     [
       undefined,
-      "production",
+      "unused",
       {
         out: "./database/development",
         url: "postgresql://fixture:fixture@127.0.0.1:1/development",
@@ -230,7 +229,6 @@ test("root database commands forward configured database environment variables",
       command,
     ]);
     assert.deepEqual(JSON.parse(stdout), [
-      "APP_ENV",
       "BASE_DOMAIN",
       "DB_ENV",
       "DEV_DATABASE_URL",

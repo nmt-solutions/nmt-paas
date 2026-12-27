@@ -21,8 +21,10 @@ Inspect the job outcome and deployment history together.
 Docker identity remains discoverable even if both database writes fail. A fresh
 executor finds the exact deployment runtime name and checks both `nmt.app-id` and
 `nmt.deployment-id` labels. A running runtime is adopted without restarting or
-rebuilding it. An identified created/stopped runtime is started in place. A
-failed inspection preserves the existing runtime for another attempt.
+rebuilding it. Before a recorded start, an identified created/stopped runtime
+can start in place. After a recorded start, a stopped or missing runtime leaves
+recovery pending. Recovery cannot restart it or remove the previous runtime.
+A failed inspection preserves the existing runtime for another attempt.
 Recovery reloads configured environment secrets into its fresh diagnostic scope
 before attaching runtime output, including when it reuses an image without a
 build. If that read fails, a running runtime is preserved and the delivery retries.
@@ -40,7 +42,7 @@ Registry publication and runtime log capture retain their background behavior.
 
 | Discoverable artifact                                                        | Retry behavior                                                                                                         |
 | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `deployment-<id>`, matching app/deployment labels                            | Adopt the running container, or start the same stopped container, then retry confirmation and retirement.              |
+| `deployment-<id>`, matching app/deployment labels                            | Adopt the running container to retry confirmation and retirement. Start in place only before a recorded start.         |
 | Deployment image tag with matching deployment label and `nmt.artifact=image` | Reuse the committed image and create the runtime without cloning/building again.                                       |
 | `builder-<id>` with matching deployment label and `nmt.artifact=builder`     | Remove a partial builder before a fresh build; remove it during finalization if a runtime/image can already be reused. |
 | Conflicting runtime/image identity, or an unlabeled/foreign builder          | Preserve it and report the conflict; deterministic names alone do not authorize acquisition.                           |
@@ -69,13 +71,21 @@ concurrent BullMQ processors. Its per-app FIFO coordination covers artifact
 inspection, building, start, persistence, retirement, and failure reporting. Each
 attempt releases coordination in `finally`; the last waiter removes its entry.
 Another app can proceed while one app waits on Docker or persistence. Locks order
-execution attempts as they arrive, including delayed retries; they do not promise
-submission-time ordering. These FIFO locks are process-local. Production execution
+execution attempts as they arrive, including delayed retries. These FIFO locks
+are process-local. Production execution
 also takes the per-app PostgreSQL lifecycle lock shared with owner retirement and
 cleanup recovery, publication recovery and background publication; see
 [app retirement](app-retirement-operations.md). The supported
 model remains one worker process per host; this increment does not establish a
 multi-worker scheduler or distributed delivery guarantee.
+
+An admission for the same app takes this lock before advancing the desired
+generation. Once inside the lock, ordinary execution reloads current ownership,
+generation, handoff eligibility and completion. An older or completed delivery
+does no Docker work. A rejected handoff cannot authorize execution. Status
+writes also recheck the current generation inside their transaction.
+Authorized publication, recorded cleanup and history remain independent.
+See [operation state and replacement](deployment-dispatch-recovery.md#operation-state-and-replacement).
 
 ## Verification
 

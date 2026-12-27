@@ -1,0 +1,16 @@
+[Unit]
+Description=NMT private application routes
+After=nmt-replica-vm.service
+
+[Service]
+WorkingDirectory=%h/.local/share/nmt-preview/web
+ExecStart=%h/.local/share/nmt-preview/libexec/node scripts/private-preview/ingress.mjs
+NoNewPrivileges=yes
+UMask=0077
+Restart=always
+RestartSec=5
+TasksMax=64
+MemoryMax=192M
+
+[Install]
+WantedBy=default.target

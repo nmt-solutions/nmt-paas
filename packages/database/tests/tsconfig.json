@@ -2,6 +2,7 @@
   "compilerOptions": {
     "baseUrl": "../../..",
     "paths": {
+      "@/*": ["apps/web/src/*"],
       "@repo/database": ["packages/database/src/index.ts"],
       "@repo/database/access-layer/*": [
         "packages/database/src/access-layer/*.ts"

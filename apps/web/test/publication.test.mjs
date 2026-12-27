@@ -1,3 +1,8 @@
+import {
+  fixtureChallenge,
+  signingKey,
+} from "../../../tests/node-credentials.mjs";
+import { redisConfiguration } from "../../../tests/redis-configuration.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
@@ -41,27 +46,15 @@ test(
     const password = "deployment-publication-fixture";
     // Tool selection for this uncached local integration harness only.
     const redisExecutable = process.env.REDIS_SERVER_BIN || "redis-server";
-    const server = spawn(
-      redisExecutable,
-      [
-        "--bind",
-        "127.0.0.1",
-        "--port",
-        String(port),
-        "--requirepass",
-        password,
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--dir",
-        ".",
-      ],
-      { cwd: directory, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    const server = spawn(redisExecutable, ["-"], {
+      cwd: directory,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    server.stdin.end(redisConfiguration(port, password));
     let launchError;
     let worker;
-    let redis;
+    let closeWorker;
     let queue;
     let events;
     let output = "";
@@ -73,8 +66,7 @@ test(
         output = (output + chunk).slice(-4000);
       });
     t.after(async () => {
-      await worker?.close(true);
-      redis?.disconnect();
+      await closeWorker?.();
       await events?.close();
       await queue?.close();
       if (server.exitCode === null && !launchError) {
@@ -133,10 +125,15 @@ test(
       );
     }
     Object.assign(process.env, {
+      DOTENV_CONFIG_PATH: join(directory, "absent.env"),
       DB_ENV: "development",
       DEV_DATABASE_URL: url.href,
       PROD_DATABASE_URL: url.href,
       BASE_DOMAIN: "example.test",
+      WORKOS_CLIENT_ID: "fixture",
+      WORKOS_API_KEY: randomBytes(24).toString("hex"),
+      WORKOS_COOKIE_PASSWORD: "fixture".repeat(8),
+      NEXT_PUBLIC_WORKOS_REDIRECT_URI: "http://localhost/callback",
       GITHUB_APP_ID: "1",
       GITHUB_APP_SLUG: "fixture",
       GITHUB_APP_PRIVATE_KEY: "fixture-private-key",
@@ -149,8 +146,6 @@ test(
     });
     ({ database } = await import("@repo/database"));
     const schema = await import("@repo/database/schema");
-    const { createDeployment } =
-      await import("@repo/database/access-layer/deployment.dal");
     const [project] = await database
       .insert(schema.Projects)
       .values({ name: "recovery-fixture", userId, createdBy: userId })
@@ -165,7 +160,7 @@ test(
     });
     await database.insert(schema.AppDomains).values({
       appId: 7,
-      domain: "fixture.invalid",
+      domain: "fixture.example.test",
       env: "production",
       userId,
       createdBy: userId,
@@ -223,7 +218,10 @@ test(
               request: async (route) => ({
                 data:
                   route === "GET /repositories/{repository_id}"
-                    ? { clone_url: "https://github.com/fixture/repo.git" }
+                    ? {
+                        id: 123,
+                        clone_url: "https://github.com/fixture/repo.git",
+                      }
                     : { account: { login: "fixture" } },
               }),
               auth: async () => ({ token: "fixture-clone-token" }),
@@ -243,19 +241,17 @@ test(
     docker = fixture.docker;
     // This is the production registration and processor, with actual BullMQ/Redis.
     // Only Docker and GitHub are deterministic service boundaries.
-    ({ worker } =
-      await import("../../worker/src/workers/deployment.worker.ts"));
-    ({ redis } = await import("@repo/redis"));
+    const { startDeploymentWorker } =
+      await import("../../worker/src/workers/deployment.worker.ts");
+    ({ worker, close: closeWorker } = await startDeploymentWorker());
     const workerErrors = [];
     worker.on("error", (error) => workerErrors.push(error));
     await worker.waitUntilReady();
 
     let recoveryJob;
     const host = createHTTPServer(async (request, response) => {
-      assert.equal(
-        request.headers.authorization,
-        "Bearer publication-host-key",
-      );
+      if (fixtureChallenge(request, response)) return;
+      assert.ok(request.headers.authorization?.startsWith("NMT "));
       assert.equal(request.url, "/deployments/publication");
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -279,16 +275,17 @@ test(
     await once(host, "listening");
     t.after(() => new Promise((resolve) => host.close(resolve)));
     process.env.API_BASE_URL = `http://127.0.0.1:${host.address().port}`;
-    process.env.API_KEY = "publication-host-key";
+    process.env.NODE_SIGNING_KEY = signingKey;
     mock.module("server-only", { namedExports: {} });
     const { deploymentRouter } =
       await import("../src/trpc/routers/deployment.trpcs.ts");
-    const caller = (id, permissions = []) =>
+    const caller = (id, permissions = [], verified = false) =>
       deploymentRouter.createCaller({
         userInfo: { user: id ? { id } : null, permissions },
+        verified,
       });
     const owner = caller(userId);
-    await createDeployment({
+    await database.insert(schema.Deployments).values({
       id: deploymentId,
       appId: 7,
       repoId: 123,
@@ -322,8 +319,10 @@ test(
         "Registry authentication unavailable fixture-registry-token",
       );
     });
-    const { executeDeployment: reconcile } =
+    const { createProductionExecutor } =
       await import("../../worker/src/deployment/production-executor.ts?local-reconciliation");
+    const reconcile = createProductionExecutor();
+    t.after(reconcile.close);
     await reconcile({ deploymentId, userId });
     await assert.rejects(
       reconcile({ deploymentId, userId, operation: "publish" }),
@@ -368,13 +367,12 @@ test(
         code: "NOT_FOUND",
       });
     }
-    await worker.close();
-    // Import a fresh registration/executor with the same persisted database and image.
-    ({ worker } =
-      await import("../../worker/src/workers/deployment.worker.ts?publication-restart"));
+    await closeWorker();
+    // Start a fresh registration and executor over the same durable state.
+    ({ worker, close: closeWorker } = await startDeploymentWorker());
     await worker.waitUntilReady();
     denyPublication = false;
-    const administrator = caller("administrator", ["admin"]);
+    const administrator = caller("administrator", ["admin"], true);
     assert.equal(
       (await administrator.publication({ deploymentId })).publication.status,
       "failed",

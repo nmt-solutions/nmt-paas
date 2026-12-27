@@ -1,0 +1,10 @@
+{
+  "verification": false,
+  "routing": false,
+  "nameservers": [],
+  "trustedProxies": [],
+  "publicIngress": [],
+  "ports": { "frontend": 3000, "backend": 8080 },
+  "proofHours": 24,
+  "reservedZones": ["nmtsolutions.in"]
+}

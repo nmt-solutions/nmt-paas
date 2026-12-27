@@ -3,18 +3,25 @@
 The import screen submits its editable project name and selected branch through
 the authenticated `deployment.deploy` workflow. Project names are trimmed,
 nonempty, and at most 80 characters. An explicitly supplied branch must be
-nonempty. The repository still determines the app name and generated domains.
+nonempty. The repository still determines the app name and generated domain.
 Older callers that omit the project name or branch retain the repository-derived
 project name and repository default branch. Existing-app redeploy resolves a fresh
 GitHub commit from the previous deployment's branch; it does not reuse its old SHA.
 
-GitHub installation/repository access and the selected branch's current commit
-are resolved before opening a PostgreSQL transaction. Environment values are
+The repository ID, owner and name must match a repository listed by the
+owner's GitHub installation. The console resolves the selected branch's
+current commit before opening a PostgreSQL transaction. The console no longer
+collects project-wide variables. Values from legacy API clients are
 encrypted using the existing AES-256-GCM `iv:authTag:ciphertext` format and the
-existing encryption key. One transaction creates the project, app, production
-and preview domains, framework configuration, production environment values, and
-initial deployment with the resolved commit. Domain collision selection uses the
-same transaction. There is no schema migration for this increment.
+existing encryption key. They have [no workload binding](deployment-environment-credentials.md).
+One transaction creates the project with its single
+[production environment](project-services.md), app, production domain,
+framework configuration, any legacy production values and initial deployment
+with the resolved commit. Domain collision selection uses the same transaction.
+
+The app overview puts deployment and application logs before settings.
+The browser check verifies that deletion stays below the logs even on
+wide screens. A fresh import shows no empty list of project values.
 
 A rejected local write, including a deferred constraint rejection at commit,
 rolls the whole setup back. Setup errors return `INTERNAL_SERVER_ERROR` with
@@ -57,8 +64,9 @@ visibility into its own `pg_stat_activity` entries. Turbo also supports
 The suite uses real PostgreSQL and the production Drizzle adapter through the
 authenticated tRPC caller. GitHub HTTP responses and host enqueue acknowledgments
 are fixtures. Coverage includes a nondefault branch with a slash, the submitted
-name and full configuration, both domain writes, every other setup write,
+name and full configuration, the production domain, every other setup write,
 deferred commit rejection, rollback/retry, inaccessible repository/branch, fresh
-redeploy commits, input/auth rejection, legacy defaults, and absence of an open
+redeploy commits, mismatched repository identities, input/auth rejection,
+legacy defaults, and absence of an open
 database transaction at repository/commit/host network boundaries. It is not a
 live WorkOS/GitHub, real Redis/BullMQ, Docker, or browser interaction test.

@@ -2,11 +2,13 @@ import { defineRelations } from "drizzle-orm";
 
 import {
   Apps,
+  DeploymentDispatches,
   DeploymentLogs,
   Deployments,
   EnvVars,
   AppDomains,
   Projects,
+  ProjectServices,
   FrameworkConfig,
   GithubAppInstallations,
 } from "./schema";
@@ -15,17 +17,27 @@ export const relations = defineRelations(
   {
     Apps,
     AppDomains,
+    DeploymentDispatches,
     Deployments,
     DeploymentLogs,
     EnvVars,
     FrameworkConfig,
     GithubAppInstallations,
     Projects,
+    ProjectServices,
   },
   (r) => ({
     Projects: {
       apps: r.many.Apps(),
+      services: r.many.ProjectServices(),
       envVars: r.many.EnvVars(),
+    },
+
+    ProjectServices: {
+      project: r.one.Projects({
+        from: r.ProjectServices.projectId,
+        to: r.Projects.id,
+      }),
     },
 
     Apps: {
@@ -49,6 +61,10 @@ export const relations = defineRelations(
     },
 
     Deployments: {
+      dispatch: r.one.DeploymentDispatches({
+        from: r.Deployments.id,
+        to: r.DeploymentDispatches.deploymentId,
+      }),
       app: r.one.Apps({
         from: r.Deployments.appId,
         to: r.Apps.id,

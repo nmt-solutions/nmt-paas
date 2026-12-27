@@ -45,10 +45,10 @@ and Docker-socket access controls. It introduces no unauthenticated HTTP endpoin
 and no host-administrator API changes. Use the recorded deployment owner's user
 ID; a different owner or unavailable deployment is rejected.
 
-Ordinary execution, queued cleanup (`action: "cleanup"`), publication, admission
-and log access still require active owned ancestry. The OS-authorized operator
-uses the distinct `operation: "cleanup"` path and a limited historical reader for
-an already recorded ledger, including after app or project retirement. That read
+Ordinary execution, publication, admission and log access require active
+owned ancestry. BullMQ rejects cleanup requests. The OS-authorized operator
+command supplies a limited historical reader for `operation: "cleanup"`.
+It can retry an existing ledger after app or project retirement. That read
 requires the deployment's owner and creator, app creator, and project's owner and
 creator to match. It returns only app coordination identity, owner, start status
 and cleanup ledger. It is not an inactive-data option on ordinary reads. Both

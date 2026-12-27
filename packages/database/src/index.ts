@@ -1,17 +1,16 @@
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool, type PoolConfig } from "pg";
-import * as schema from "./schema";
-import { relations } from "./relations";
+import type { PoolConfig } from "pg";
+import { controlPool } from "./access-layer/control-plane";
+import { databaseFor } from "./access-layer/connection";
 import env from "./env/vars";
 
 const config: PoolConfig = {
   connectionString: env.databaseUrl,
 };
 
-const pool = new Pool(config);
+const pool = controlPool(config);
 
-export const database = drizzle({
-  client: pool,
-  schema,
-  relations,
-});
+export const database = databaseFor(pool);
+
+export type Transaction = Parameters<
+  Parameters<typeof database.transaction>[0]
+>[0];

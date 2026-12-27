@@ -2,40 +2,46 @@
 import z from "zod";
 import "dotenv/config";
 
-const EnvVarsSchema = z.object({
-  API_KEY: z
-    .string()
-    .nonempty({ error: "API_KEY is required." })
-    .nonoptional({ error: "API_KEY is required." }),
-  API_BASE_URL: z
-    .string()
-    .nonempty({ error: "API_BASE_URL is required." })
-    .nonoptional({ error: "API_BASE_URL is required." }),
+const nodeConnection = z.object({
+  NODE_SIGNING_KEY: z.string().nonempty(),
+  API_BASE_URL: z.string().nonempty(),
 });
 
-const {
-  success,
-  data: variables,
-  error,
-} = EnvVarsSchema.safeParse(process.env);
+const workloadConnections = z.object({
+  WORKLOAD_NODE_CONNECTIONS: z.string().optional(),
+  RELEASE_BROKER_SIGNING_KEY: z.string().optional(),
+});
 
-if (!success) {
-  const errorTree = z.treeifyError(error);
-
-  const errorMessages = Object.entries(errorTree.properties ?? {}).map(
-    ([key, value]) => {
-      const messages = value.errors.map((err) => `${key}: ${err}`);
-      return messages.join(", ");
-    },
-  );
-
-  throw new Error(
-    `Invalid environment variables:\n${errorMessages.join("\n")}`,
-  );
+export function readWorkloadConnections() {
+  return workloadConnections.parse(process.env);
 }
 
-const env = { variables };
+const releaseConnection = z
+  .object({
+    NODE_SIGNING_KEY: z.string().nonempty().optional(),
+    RELEASE_BROKER_SIGNING_KEY: z.string().nonempty(),
+    RELEASE_BROKER_URL: z.string().nonempty().optional(),
+    RELEASE_BROKER_CONNECTION: z.string().nonempty().optional(),
+  })
+  .refine(
+    (settings) =>
+      Boolean(settings.RELEASE_BROKER_URL) !==
+      Boolean(settings.RELEASE_BROKER_CONNECTION),
+  );
 
-export default env;
+export function readReleaseConnection() {
+  const result = releaseConnection.safeParse(process.env);
+  if (!result.success) {
+    throw new Error("Source broker connection settings are missing");
+  }
+  return result.data;
+}
 
-export type EnvVars = z.infer<typeof EnvVarsSchema>;
+// The console build imports the SDK without access to the signing key.
+export function readNodeConnection() {
+  const result = nodeConnection.safeParse(process.env);
+  if (!result.success) {
+    throw new Error("Node connection settings are missing");
+  }
+  return result.data;
+}

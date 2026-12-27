@@ -2,6 +2,37 @@ import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { database } from "..";
 import { GithubAppInstallations } from "../schema";
 
+type Transaction = Parameters<Parameters<typeof database.transaction>[0]>[0];
+
+export class InstallationChanged extends Error {}
+
+// Provider I/O finishes before the transaction. Hold the current connection
+// until commit so a concurrent callback cannot replace the verified installation.
+export async function lockUserInstallation(
+  tx: Transaction,
+  userId: string,
+  installationId: number,
+) {
+  const [connection] = await tx
+    .select({ installationId: GithubAppInstallations.installationId })
+    .from(GithubAppInstallations)
+    .where(
+      and(
+        eq(GithubAppInstallations.userId, userId),
+        eq(GithubAppInstallations.resourceStatus, "active"),
+      ),
+    )
+    .orderBy(desc(GithubAppInstallations.id))
+    .limit(1)
+    .for("share");
+  if (
+    !connection?.installationId ||
+    connection.installationId !== installationId
+  ) {
+    throw new InstallationChanged();
+  }
+}
+
 export const getUserAppInstall = (userId: string) => {
   return database.query.GithubAppInstallations.findFirst({
     where: { userId, resourceStatus: "active" },

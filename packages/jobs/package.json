@@ -1,0 +1,33 @@
+{
+  "name": "@nmt/jobs",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "development"
+  ],
+  "bin": {
+    "nmt-jobs-dev": "dist/dev.js"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./contract": "./dist/contract.js",
+    "./owner": "./dist/owner.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint --max-warnings 0",
+    "check-types": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "*",
+    "@repo/typescript-config": "*",
+    "@types/node": "^20",
+    "eslint": "^9.39.1",
+    "typescript": "5.9.2"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}

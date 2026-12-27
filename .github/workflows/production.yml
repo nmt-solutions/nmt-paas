@@ -1,0 +1,94 @@
+name: Production release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nmt-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'nmt-solutions/nmt-paas' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: apps/node-manager/go.mod
+          cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build --workspace @nmt/jobs --workspace @repo/database --workspace @repo/api-sdk --workspace @repo/redis --workspace @repo/queues
+      - run: npm run check-types
+      - run: npm run lint
+      - run: npm run test:production
+      - run: npm run test:image-publication --workspace web
+      - run: python3 -B scripts/production/test_host.py
+      - run: go test -mod=readonly ./...
+        working-directory: apps/node-manager
+      - run: npm run stage:production -- "$RUNNER_TEMP/native"
+      - name: Check production readiness before requesting approval
+        shell: bash
+        run: |
+          set -o pipefail
+          report="$RUNNER_TEMP/production-plan.log"
+          if ! npm run release:production -- --plan 2>&1 | tee "$report"; then
+            {
+              echo '## Production release blocked'
+              echo 'No migrations or deployments ran. Resolve these checks before requesting approval.'
+              echo
+              sed -n 's/^Blocked · /- /p' "$report"
+              echo
+              echo 'See the verification log for the full result.'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: Production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: apps/node-manager/go.mod
+          cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install pinned deployment clients
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nmt-cli" --ignore-scripts --no-audit --no-fund vercel@65.9.0
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/cloudflared" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/cloudflared"
+      - name: Verify approval, migrate, deploy and check health
+        run: node scripts/production/runner.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NMT_RELEASE_CONNECTION: ${{ secrets.NMT_RELEASE_CONNECTION }}
+          NMT_RELEASE_SSH_KEY: ${{ secrets.NMT_RELEASE_SSH_KEY }}
+          NMT_MIGRATION_URL: ${{ secrets.NMT_MIGRATION_URL }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.TUNNEL_SERVICE_TOKEN_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.TUNNEL_SERVICE_TOKEN_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

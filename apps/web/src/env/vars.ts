@@ -2,8 +2,6 @@ import z from "zod";
 import "dotenv/config";
 
 const EnvVarsSchema = z.object({
-  APP_ENV: z.enum(["development", "production"]).default("development"),
-  DB_ENV: z.enum(["development", "production"]).default("development"),
   WORKOS_CLIENT_ID: z
     .string()
     .nonempty({ error: "WORKOS_CLIENT_ID is required." })
@@ -31,6 +29,7 @@ const EnvVarsSchema = z.object({
     .nonoptional({ error: "GITHUB_APP_SLUG is required." }),
   GITHUB_APP_CLIENT_ID: z.string().min(1).optional(),
   GITHUB_APP_CLIENT_SECRET: z.string().min(1).optional(),
+  GITHUB_APP_WEBHOOK_SECRET: z.string().min(1).optional(),
   GITHUB_APP_PRIVATE_KEY: z
     .string()
     .nonempty({ error: "GITHUB_APP_PRIVATE_KEY is required." })

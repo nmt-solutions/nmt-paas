@@ -12,7 +12,7 @@ all apply this rule. Project lists omit ineligible children. App-ID requests
 return `NOT_FOUND`; latest-success returns no deployment; runtime-log requests
 return 404. Unauthenticated requests return `UNAUTHORIZED` or HTTP 401. Requests
 rejected at their initial eligibility check do not fetch GitHub configuration or
-contact the deployment host. The host bearer key remains in the server-only SDK
+contact the deployment host. The node signing key remains in the server-only SDK
 client and is never returned to the browser.
 
 Repository admission distinguishes an owner's retired app link from a repository
@@ -51,8 +51,7 @@ cleanup/recovery, stop a build already executing, or revoke an already-establish
 runtime-log subscription. Retirement orchestration and in-flight reconciliation
 remain separate lifecycle work. A database check is not an atomic lock spanning
 GitHub/Redis/Docker; execution still checks eligibility independently of admission.
-Existing log cancellation/EOF behavior and separately permissioned host-wide
-administration are preserved.
+The [private node contract](scoped-node-operations.md) preserves log cancellation and EOF handling.
 
 ## Local verification
 
