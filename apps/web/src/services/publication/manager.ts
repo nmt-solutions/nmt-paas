@@ -44,7 +44,8 @@ import {
 import { imagePartition, publishManifest, registryClient } from "./registry";
 import { fetchCommit } from "./source";
 import { writeRecipe } from "./recipe";
-import { stageNode, UnsafeNode } from "./node-runtime";
+import { stageNode, UnsafeNode, type NodeRuntime } from "./node-runtime";
+import { stagePackages } from "./npm-packages";
 import images from "../../config/node-images.json";
 import { scanRelease } from "./scanner";
 
@@ -120,6 +121,8 @@ export function releaseManager(adapters: ManagementAdapters) {
       directory: string;
       source: ServiceSource;
       archive: string;
+      runtime?: NodeRuntime;
+      packages: boolean;
       job?: JobBuild;
     }
   >();
@@ -145,7 +148,8 @@ export function releaseManager(adapters: ManagementAdapters) {
         signal,
       );
       const archive = sha256(bytes);
-      const selected = join(directory, "context", "source");
+      const context = join(directory, "context");
+      const selected = join(context, "source");
       outcome = "source";
       const files = await extractSource(bytes, source.rootDirectory, selected);
       outcome = "dependencies";
@@ -158,6 +162,19 @@ export function releaseManager(adapters: ManagementAdapters) {
         ))
       )
         throw new Error();
+      // Resolve external inputs before claiming a guest or opening secrets.
+      // The signed handoff has a much shorter deadline and stays offline.
+      const packages = await stagePackages(context, signal);
+      outcome = "runtime";
+      const runtime = await stageNode(
+        context,
+        source.nodeVersion,
+        signal,
+      ).catch((error) => {
+        if (error instanceof UnsafeNode) outcome = "runtimeUnsafe";
+        throw error;
+      });
+      outcome = "access";
       signal.throwIfAborted();
       const job = await database.transaction(async (tx) => {
         const build = await currentBuild(tx, target);
@@ -185,7 +202,7 @@ export function releaseManager(adapters: ManagementAdapters) {
           ),
         );
       });
-      contexts.set(id, { directory, source, archive, job });
+      contexts.set(id, { directory, source, archive, job, runtime, packages });
       schedule(Effect.sleep("60 seconds").pipe(Effect.ensuring(expire)));
     } catch {
       await discard(directory);
@@ -308,7 +325,7 @@ export function releaseManager(adapters: ManagementAdapters) {
         if (contexts.get(id) !== staged) throw new SourceUnavailable();
         delivered = true;
         contexts.delete(id);
-        const { directory, source } = staged;
+        const { directory, source, runtime } = staged;
         const canary = Buffer.from(randomBytes(32).toString("hex"));
         const context = join(directory, "context");
         const secrets = join(directory, "secrets");
@@ -320,16 +337,6 @@ export function releaseManager(adapters: ManagementAdapters) {
           if (inputs.has(buildCanaryName)) throw new Error();
           const mounts = new Map(inputs);
           mounts.set(buildCanaryName, canary);
-          failure = "runtime";
-          const runtime = await stageNode(
-            context,
-            source.nodeVersion,
-            signal,
-          ).catch((error) => {
-            if (error instanceof UnsafeNode) failure = "runtimeUnsafe";
-            throw error;
-          });
-          failure = "access";
           const node = runtime ?? {
             version: images.defaultVersion,
             digest: (staged.job
@@ -355,6 +362,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             [...mounts.keys()],
             staged.job,
             runtime,
+            staged.packages,
           );
           for (const [name, value] of mounts) {
             await writeFile(join(secrets, name), value, {

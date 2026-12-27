@@ -171,7 +171,10 @@ const manager = implementation.releaseManager({
   async runScanner(args) {
     const type = args[0] === "fs" ? "dependencies" : "image";
     const path = args.at(-1)!;
-    const file = await readFile(type === "image" ? path : join(path, "index"));
+    // Trivy reads an OCI layout for images and the service root for source.
+    const file = await readFile(
+      join(path, type === "image" ? "index.json" : "index"),
+    );
     if (!file.length) throw new Error();
     return JSON.stringify({
       SchemaVersion: 2,

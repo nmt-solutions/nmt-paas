@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { prepareBuildContext } from "@repo/api-sdk/node-execution";
@@ -901,6 +902,9 @@ export const stageSource = Effect.fn("stageSource")(
       !isDeepStrictEqual(verified.source, source)
     )
       return false;
+    const now = yield* Clock.currentTimeMillis;
+    const remaining = item.deadline.getTime() - now;
+    if (remaining <= 0) return false;
     return yield* prepareBuildContext(
       {
         ownerId: item.ownerId,
@@ -916,9 +920,9 @@ export const stageSource = Effect.fn("stageSource")(
         startCommand: source.startCommand,
       },
       settings.sourcePublicKey,
-    );
+    ).pipe(Effect.timeout(remaining));
   },
-  Effect.timeout("20 seconds"),
+  Effect.timeout("100 seconds"),
   Effect.catch(() => Effect.succeed(false)),
 );
 
@@ -1183,7 +1187,8 @@ function publicationStatus(build: Start) {
     selected: "Waiting for source verification",
     staged: "Source and dependencies checked",
     building: "Dependencies checked",
-    dependencies: "Dependency scan failed. Check the lockfile and try again.",
+    dependencies:
+      "Couldn’t verify dependencies. Check the lockfile and try again.",
     runtime:
       "Couldn’t verify a matching Node.js release. Check the version in Source or your repository and retry.",
     runtimeUnsafe:

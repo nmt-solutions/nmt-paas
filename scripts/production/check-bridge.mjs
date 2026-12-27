@@ -17,6 +17,7 @@ import {
 } from "./bridge.mjs";
 import { writeRecipe } from "../../apps/web/src/services/publication/recipe.ts";
 import { stageNode } from "../../apps/web/src/services/publication/node-runtime.ts";
+import { stagePackages } from "../../apps/web/src/services/publication/npm-packages.ts";
 import images from "../../apps/web/src/config/node-images.json" with { type: "json" };
 import {
   publishManifest,
@@ -107,6 +108,7 @@ async function roundTrip(partition, measured, signal) {
 async function check() {
   const job = process.argv[2] === "--job";
   const nodeCheck = process.argv[2] === "--node";
+  const npmCheck = process.argv[2] === "--npm";
   const publicKey = (
     await readFile(
       join(process.env.CREDENTIALS_DIRECTORY, "node-receipt.pub"),
@@ -130,21 +132,24 @@ async function check() {
     const source = join(context, "source");
     await mkdir(source);
     const pkg = { name: "private-rehearsal", version: "1.0.0" };
-    if ((job || nodeCheck) && process.argv[3]) {
+    if ((job || nodeCheck || npmCheck) && process.argv[3]) {
       await writeFile(join(source, ".node-version"), process.argv[3]);
     }
     const runtime = await stageNode(context, undefined, lifetime);
     const version = runtime?.version ?? images.defaultVersion;
     console.log("Selected Node.js", version);
     const fixture = job ? await jobFixture(source, pkg, version) : undefined;
-    await writeRecipe(
-      context,
-      {},
-      { baseImage, jobBaseImage },
-      ["NMT_CANARY"],
-      fixture,
-      runtime,
-    );
+    const packages = fixture?.packages ?? {};
+    if (npmCheck) {
+      pkg.dependencies = { picocolors: "1.1.1" };
+      packages["node_modules/picocolors"] = {
+        version: "1.1.1",
+        resolved:
+          "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+        integrity:
+          "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==",
+      };
+    }
     await writeFile(
       join(source, "package.json"),
       JSON.stringify({
@@ -159,21 +164,46 @@ async function check() {
     await writeFile(
       join(source, "package-lock.json"),
       JSON.stringify({
-        ...pkg,
+        name: pkg.name,
+        version: pkg.version,
         lockfileVersion: 3,
-        packages: { "": pkg, ...fixture?.packages },
+        requires: true,
+        packages: { "": pkg, ...packages },
       }),
     );
     await writeFile(
       join(source, job ? "probe.cjs" : "probe.js"),
       [
         'const fs = require("node:fs")',
+        ...(npmCheck
+          ? [
+              'if (require("picocolors").createColors(false).green("ok") !== "ok") process.exit(1)',
+              'if (!fs.existsSync("/tmp/.npm/_cacache/content-v2/sha512") || fs.existsSync("/nmt/npm")) process.exit(1)',
+            ]
+          : []),
         `if (process.versions.node !== "${version}") process.exit(1)`,
         'if (process.getuid() !== 1000 || !fs.readFileSync("/run/secrets/NMT_CANARY").length) process.exit(1)',
         'if (fs.existsSync("/var/run/docker.sock") || fs.existsSync("/run/containerd/containerd.sock")) process.exit(1)',
         'if (Object.values(require("node:os").networkInterfaces()).flat().some(address => !address.internal)) process.exit(1)',
         `fs.writeFileSync("/app/server.js", 'require("node:http").createServer((req,res)=>res.end("OK")).listen(8080)')`,
       ].join("\n"),
+    );
+    if (npmCheck) {
+      if (!(await scanRelease("dependencies", source, lifetime))) {
+        throw Error("Dependency scan failed");
+      }
+      console.log("Offline scanner accepted locked dependencies");
+    }
+    const staged = await stagePackages(context, lifetime);
+    if (staged !== npmCheck) throw Error("Unexpected package staging");
+    await writeRecipe(
+      context,
+      {},
+      { baseImage, jobBaseImage },
+      ["NMT_CANARY"],
+      fixture,
+      runtime,
+      staged,
     );
     await link.attach(async (scope, peer) => {
       if (
@@ -221,7 +251,9 @@ async function check() {
         lifetime,
       );
       console.log("Offline scanner accepted image", clean);
-      if (clean && !job && !nodeCheck && process.argv[2]) {
+      if (clean && npmCheck)
+        console.log("Verified offline npm install and import");
+      if (clean && !job && !nodeCheck && !npmCheck && process.argv[2]) {
         await roundTrip(process.argv[2], measured, lifetime);
       }
       checked = clean;

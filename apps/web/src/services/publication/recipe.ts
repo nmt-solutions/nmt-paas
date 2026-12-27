@@ -14,6 +14,7 @@ export async function writeRecipe(
   names: string[],
   job?: JobBuild,
   runtime?: NodeRuntime,
+  packages = false,
 ) {
   // Source and temporary secrets must be readable by the same guest UID.
   const base = runtime
@@ -23,13 +24,32 @@ export async function writeRecipe(
       : images.baseImage;
   if (runtime && !/^\d+\.\d+\.\d+$/.test(runtime.version))
     throw new Error("Invalid Node.js version");
-  const mounts = names
-    .map((name) => "--mount=type=secret,required=true,id=" + name + ",uid=1000")
-    .join(" ");
+  const mounts = names.map(
+    (name) => "--mount=type=secret,required=true,id=" + name + ",uid=1000",
+  );
+  if (packages) {
+    // Both commands see the verified content. Writes to this bind mount
+    // disappear after each RUN and never become a published image layer.
+    mounts.unshift(
+      "--mount=type=bind,from=npm-packages,source=/nmt/npm,target=/tmp/.npm,rw",
+    );
+  }
   const run = (command: string) =>
-    "RUN " + mounts + " " + JSON.stringify(["/bin/sh", "-ec", command]);
+    "RUN " +
+    mounts.join(" ") +
+    " " +
+    JSON.stringify(["/bin/sh", "-ec", command]);
   const lines = [
     "FROM " + base,
+    // Keep the first line for the guest's manifest check. BuildKit requires
+    // a named stage for bind mounts and treats a number as a registry image.
+    ...(packages
+      ? [
+          "FROM scratch AS npm-packages",
+          "COPY --chown=1000:1000 npm/ /nmt/npm/",
+          "FROM nmt-base",
+        ]
+      : []),
     "USER 1000:1000",
     "ENV HOME=/tmp",
     ...(runtime

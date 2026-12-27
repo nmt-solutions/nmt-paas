@@ -65,6 +65,39 @@ base supplies its own scanned npm and node-gyp. A version must work with
 the project's build commands and SDK and pass the existing image scan.
 Rehearse keyring updates before changing the pinned revision and digest.
 
+## Installing locked npm packages
+
+Commit a version 2 or 3 `package-lock.json` in the service root.
+`npm-shrinkwrap.json` takes precedence. The default install runs
+`npm ci --offline` in a fresh guest. A custom command must also work
+offline. Private registries, Git dependencies and packages that download
+additional files during installation need a different build input.
+
+After the dependency scan, the management VM fetches public tarballs from
+`https://registry.npmjs.org` and verifies each SHA-512 hash against the lock.
+It never runs npm, follows redirects, reads project registry credentials
+or unpacks the tarballs. Local packages and workspace links stay in the
+source tree. Only the guest runs scripts. Both install and build commands
+mount a fresh cache at `/tmp/.npm`. The cache stays out of the final image
+and the guest cannot fetch missing packages.
+
+The broker accepts a lockfile up to 4 MiB and up to 2,048 distinct downloads.
+Each package is limited to 32 MiB and the combined downloads to 64 MiB.
+The existing transfer, image and scratch limits still apply. Package
+downloads have 45 seconds within the 75-second staging deadline. Staging
+must finish before the reservation expires and before build secrets or a
+guest lease are issued.
+
+## Locked dependency check on 2026-12-28
+
+The management VM scanned a version 3 lockfile, verified `picocolors@1.1.1`
+and supplied the package to an isolated Kata build on Maryam. The build ran
+`npm ci --offline` with Node 22.24.0 and imported the installed package.
+The probe verified UID 1000, loopback-only networking and access to one
+synthetic secret. The 60,859,392-byte sealed export passed layer and cache
+inspection and the offline image scan. The guest and its scratch space
+were removed. This rehearsal used a fixed app and made no registry writes.
+
 ## Selectable Node.js checks on 2026-12-28
 
 The same candidate on Maryam passed these private Kata builds. Each
@@ -80,8 +113,8 @@ export, inspected the cache and passed the offline image scan.
 Each job imported the packaged SDK without a secret mount and returned
 the expected task ID, module and export. The candidate passed the 2, 10
 and 20 GB storage checks. These tests used local dependency fixtures.
-Customer reservations, external dependency downloads, publication and
-execution of these images still require separate checks.
+Customer reservations, publication and execution of these images still
+require separate checks.
 
 ## Application image check on 2026-12-28
 
@@ -220,10 +253,11 @@ Keep the existing preview and old build artifacts separate.
   `RuntimeMaxSec=300` and only `LoadCredential=node-receipt.pub:/etc/nmt/node-receipt.pub`.
   The [check](../scripts/production/check-bridge.mjs) accepts one fixed
   fixture. It has no database, GitHub or signing credentials. Use
-  `--node 22` for a selected app version or `--job 24` to check SDK
-  discovery. For jobs, build and pack `packages/jobs` and put the tarball
+  `--node 22` for a selected app version, `--npm 22.24.0` for a locked
+  public dependency or `--job 24` to check SDK discovery.
+  For jobs, build and pack `packages/jobs` and put the tarball
   beside the checker as `nmt-jobs.tgz`. Supply the lockfile-verified Effect
-  tarball as `effect.tgz` there too. Both modes skip registry writes.
+  tarball as `effect.tgz` there too. All three modes skip registry writes.
 - To include the registry, first verify an unused, randomly generated
   `service-<64 lowercase hex digits>` package is absent. Add
   `SupplementaryGroups=nmt-registry` to this transient unit and pass only
