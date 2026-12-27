@@ -66,14 +66,19 @@ type buildSession struct {
 	receipt          *publication
 }
 
-func openBuildSession(ctx context.Context, fs string, cmd executionCommand) (*buildSession, error) {
-	lease := startBuildLease(cmd)
-	ssh := exec.CommandContext(lease.life, "/usr/bin/ssh", "-F", "/dev/null", "-T",
+func bridgeCommand(ctx context.Context) *exec.Cmd {
+	ssh := exec.CommandContext(ctx, "/usr/bin/ssh", "-F", "/dev/null", "-T",
 		"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
 		"-o", "UserKnownHostsFile=/etc/nmt/bridge_known_hosts", "-o", "GlobalKnownHostsFile=/dev/null",
 		"-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=10",
 		"-o", "ServerAliveCountMax=2", "-i", "/etc/nmt/bridge_ed25519", "-p", "18322", "nmt-bridge@127.0.0.1")
 	ssh.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+	return ssh
+}
+
+func openBuildSession(ctx context.Context, fs string, cmd executionCommand) (*buildSession, error) {
+	lease := startBuildLease(cmd)
+	ssh := bridgeCommand(lease.life)
 	output, err := ssh.StdinPipe()
 	if err != nil {
 		lease.close()

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -108,7 +109,8 @@ async function roundTrip(partition, measured, signal) {
 async function check() {
   const job = process.argv[2] === "--job";
   const nodeCheck = process.argv[2] === "--node";
-  const npmCheck = process.argv[2] === "--npm";
+  const guestCheck = process.argv[2] === "--guest";
+  const npmCheck = process.argv[2] === "--npm" || guestCheck;
   const publicKey = (
     await readFile(
       join(process.env.CREDENTIALS_DIRECTORY, "node-receipt.pub"),
@@ -119,6 +121,9 @@ async function check() {
   const root = await mkdtemp(join(tmpdir(), "nmt-check-"));
   let started = false;
   let checked = false;
+  let guestImage;
+  let delivered = false;
+  const guestClosed = new AbortController();
   const lifetime = AbortSignal.timeout(265000);
   try {
     const context = join(root, "context");
@@ -206,6 +211,19 @@ async function check() {
       staged,
     );
     await link.attach(async (scope, peer) => {
+      // Keep the socket listening between the two connections. Reopening it
+      // after clearing the scanner output can lose the host's next request.
+      if (guestImage) {
+        const image = guestImage;
+        guestImage = undefined;
+        peer.signal.addEventListener("abort", () => guestClosed.abort(), {
+          once: true,
+        });
+        if (peer.publicKey !== publicKey) throw Error();
+        await checkGuest(scope, peer, image, lifetime);
+        delivered = true;
+        return null;
+      }
       if (
         started ||
         peer.publicKey !== publicKey ||
@@ -257,14 +275,48 @@ async function check() {
         await roundTrip(process.argv[2], measured, lifetime);
       }
       checked = clean;
+      if (guestCheck && clean) {
+        guestImage = measured;
+        console.log("Waiting for one private image transfer");
+        return {
+          executionId: scope.executionId,
+          checked,
+          image: measured.image,
+        };
+      }
       return { executionId: scope.executionId, checked };
     });
     console.log("Waiting for one isolated build");
     await link.finished(lifetime);
     if (!checked) throw Error();
+    if (guestCheck) {
+      if (!guestClosed.signal.aborted)
+        await once(guestClosed.signal, "abort", { signal: lifetime });
+      if (!delivered) throw Error();
+      console.log("Verified image delivery and sealed synthetic input");
+    }
   } finally {
     await link.close();
     await rm(root, { force: true, recursive: true });
+  }
+}
+
+async function checkGuest(scope, peer, image, lifetime) {
+  // This deliberately incomplete command cannot pass production
+  // authorization. Only the image from the preceding fixed build is sent.
+  if (
+    scope.sequence !== 0 ||
+    scope.workload !== "backend" ||
+    scope.release.image !== image.image
+  )
+    throw Error();
+  const signal = AbortSignal.any([lifetime, peer.signal]);
+  const marker = randomBytes(32);
+  try {
+    await peer.stage(scope, image);
+    await peer.seal(scope, new Map([["RUNTIME_CHECK", marker]]), signal);
+  } finally {
+    marker.fill(0);
   }
 }
 check().catch(() => {

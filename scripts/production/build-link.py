@@ -223,6 +223,10 @@ def rehearse():
         result = handoff(work, scope, solve)
         require(result["executionId"] == scope["executionId"] and result["checked"] is True)
         print("Private Kata build, sealed transfer and offline scan verified.")
+        if "image" in result:
+            require(re.fullmatch(r"sha256:[0-9a-f]{64}", result["image"]))
+            print("Guest rehearsal image", result["image"])
+            return result["image"]
     finally:
         for path in reversed(mounts):
             run("umount", path)
