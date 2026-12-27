@@ -92,6 +92,7 @@ const manager = implementation.releaseManager({
   sourceKey: source.privateKey,
   publisherKey: publisher.privateKey,
   baseImage: "node@sha256:" + "1".repeat(64),
+  jobBaseImage: "node@sha256:" + "2".repeat(64),
   async githubAppJwt() {
     return "synthetic-app";
   },

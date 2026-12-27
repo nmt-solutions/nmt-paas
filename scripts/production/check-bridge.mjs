@@ -2,7 +2,13 @@ import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { listener, registryAccess } from "./bridge.mjs";
+import {
+  baseImage,
+  jobBaseImage,
+  listener,
+  registryAccess,
+} from "./bridge.mjs";
+import { writeRecipe } from "../../apps/web/src/services/publication/recipe.ts";
 import {
   publishManifest,
   pullManifest,
@@ -47,8 +53,6 @@ async function roundTrip(partition, measured, signal) {
 
 // The check accepts no source paths, commands or credentials from the host.
 // Its reply is a diagnostic, never a production publication signature.
-const baseImage =
-  "nmt-base@sha256:e6f781f824f86c85afad5476484ebd937cdf75be32b2528aaf868982e9c16269";
 async function check() {
   const publicKey = (
     await readFile(
@@ -70,22 +74,31 @@ async function check() {
     await mkdir(output);
     await mkdir(secrets);
     await writeFile(join(secrets, "NMT_CANARY"), marker, { mode: 0o400 });
+    const source = join(context, "source");
+    await mkdir(source);
+    await writeRecipe(context, {}, { baseImage, jobBaseImage }, ["NMT_CANARY"]);
+    const pkg = { name: "private-rehearsal", version: "1.0.0" };
     await writeFile(
-      join(context, "Dockerfile"),
-      [
-        "FROM " + baseImage,
-        "WORKDIR /app",
-        "COPY --chown=65532:65532 probe.js /app/",
-        'RUN --mount=type=secret,id=NMT_CANARY,uid=65532,required=true ["/usr/bin/node","/app/probe.js"]',
-        'ENTRYPOINT ["/usr/bin/node","/app/server.js"]',
-        "",
-      ].join("\n"),
+      join(source, "package.json"),
+      JSON.stringify({
+        ...pkg,
+        private: true,
+        scripts: { build: "node probe.js", start: "node server.js" },
+      }),
     );
     await writeFile(
-      join(context, "probe.js"),
+      join(source, "package-lock.json"),
+      JSON.stringify({
+        ...pkg,
+        lockfileVersion: 3,
+        packages: { "": pkg },
+      }),
+    );
+    await writeFile(
+      join(source, "probe.js"),
       [
         'const fs = require("node:fs")',
-        'if (!fs.existsSync("/run/secrets/NMT_CANARY")) process.exit(1)',
+        'if (process.getuid() !== 1000 || !fs.readFileSync("/run/secrets/NMT_CANARY").length) process.exit(1)',
         'if (fs.existsSync("/var/run/docker.sock") || fs.existsSync("/run/containerd/containerd.sock")) process.exit(1)',
         'if (Object.values(require("node:os").networkInterfaces()).flat().some(address => !address.internal)) process.exit(1)',
         `fs.writeFileSync("/app/server.js", 'require("node:http").createServer((req,res)=>res.end("OK")).listen(8080)')`,

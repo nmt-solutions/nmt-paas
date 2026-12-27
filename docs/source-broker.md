@@ -82,8 +82,10 @@ do not start the listener or authorize builds.
 
 See [the build bridge and registry](build-bridge.md) for the VM handoff,
 offline base, credential separation and rehearsal. The root-owned
-`/opt/nmt/source/bridge.mjs` exports `connect()` with `baseImage`,
+`/opt/nmt/source/bridge.mjs` exports `connect()` with `baseImage`, `jobBaseImage`,
 `publishToken`, `pullToken`, `registryRequest`, `attach(prepare)` and `close()`.
+The broker selects the application or job pin from the signed build context.
+Stage the bridge and broker from the same revision. An absent pin blocks startup.
 The tokens are local handles. Only the separate gateway talks to GHCR.
 The bridge must bind the authenticated handoff before opening the listener.
 Activation still requires the approved provisioner, an image handoff for

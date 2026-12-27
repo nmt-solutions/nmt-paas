@@ -43,6 +43,7 @@ import {
 } from "./inspection";
 import { imagePartition, publishManifest, registryClient } from "./registry";
 import { fetchCommit } from "./source";
+import { writeRecipe } from "./recipe";
 import { scanRelease } from "./scanner";
 
 class SourceUnavailable extends Data.TaggedError("SourceUnavailable") {}
@@ -60,6 +61,7 @@ export type ManagementAdapters = {
   sourceKey: KeyObject;
   publisherKey: KeyObject;
   baseImage: string;
+  jobBaseImage: string;
   githubAppJwt: () => Promise<string>;
   registryBearer: (repository: string, signal: AbortSignal) => Promise<string>;
   registryRequest?: typeof fetch;
@@ -85,54 +87,6 @@ function contextKey(target: Target) {
   return imagePartition(target) + ":" + target.requestId;
 }
 
-async function recipe(
-  directory: string,
-  source: ServiceSource,
-  base: string,
-  names: string[],
-  job?: JobBuild,
-) {
-  const mounts = names
-    .map((name) => "--mount=type=secret,required=true,id=" + name)
-    .join(" ");
-  const run = (command: string) =>
-    "RUN " + mounts + " " + JSON.stringify(["/bin/sh", "-ec", command]);
-  const lines = [
-    "FROM " + base,
-    "WORKDIR /app",
-    "COPY source/ /app/",
-    run(source.installCommand || "npm ci --offline"),
-    run(
-      source.buildCommand ||
-        (job ? "npm run build --if-present" : "npm run build"),
-    ),
-    "COPY --chmod=0555 entry /nmt/entry",
-    'ENTRYPOINT ["/nmt/entry"]',
-  ];
-  if (job) {
-    await writeFile(
-      join(directory, "modules.json"),
-      JSON.stringify(job.modules),
-      { flag: "wx" },
-    );
-    // The guest sees only original source paths. This step receives no
-    // secret mounts and its last layer is covered by the image digest.
-    lines.push(
-      'RUN --mount=type=bind,source=modules.json,target=/nmt/modules.json ["node","node_modules/@nmt/jobs/dist/discover.js","/nmt/modules.json","/nmt/tasks.json"]',
-    );
-  }
-  await writeFile(join(directory, "Dockerfile"), lines.join("\n") + "\n", {
-    flag: "wx",
-  });
-  await writeFile(
-    join(directory, "entry"),
-    "#!/bin/sh\ncd /app || exit 1\n" +
-      (source.startCommand || "npm start") +
-      "\n",
-    { flag: "wx" },
-  );
-}
-
 // Install only in the private management process. The context endpoint is
 // behind the SDK's one-use request verifier. Never expose a browser route.
 export function releaseManager(adapters: ManagementAdapters) {
@@ -142,7 +96,9 @@ export function releaseManager(adapters: ManagementAdapters) {
     adapters.publisherKey.asymmetricKeyType !== "ed25519" ||
     pin(adapters.sourceKey) !== settings.sourcePublicKey ||
     pin(adapters.publisherKey) !== settings.publisherPublicKey ||
-    !/^[a-z0-9./_-]+@sha256:[a-f0-9]{64}$/.test(adapters.baseImage)
+    ![adapters.baseImage, adapters.jobBaseImage].every((image) =>
+      /^[a-z0-9./_-]+@sha256:[a-f0-9]{64}$/.test(image),
+    )
   )
     throw new Error("Publication unavailable");
   // The signed context request and the build are separate requests. Their
@@ -361,10 +317,10 @@ export function releaseManager(adapters: ManagementAdapters) {
           if (inputs.has(buildCanaryName)) throw new Error();
           const mounts = new Map(inputs);
           mounts.set(buildCanaryName, canary);
-          await recipe(
+          await writeRecipe(
             context,
             source,
-            adapters.baseImage,
+            adapters,
             [...mounts.keys()],
             staged.job,
           );

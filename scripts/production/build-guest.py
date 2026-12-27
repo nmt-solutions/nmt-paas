@@ -76,12 +76,9 @@ def solve(work):
     def exclude(path, names):
         if Path(path) == OFFLINE / "guest/dev":
             return names
-        if Path(path) == OFFLINE / "guest/nmt":
-            return ("base",)
         return ()
 
     shutil.copytree(OFFLINE / "guest", work / "guest", symlinks=True, ignore=exclude)
-    shutil.copytree(OFFLINE / "qa-base", work / "guest/nmt/base")
     # virtiofs does not forward the file capabilities. Only the disposable
     # guest copy on the host's nosuid volume may use the mapping helpers.
     for helper in ("newuidmap", "newgidmap"):

@@ -145,6 +145,7 @@ async function start() {
     attach: (prepare) => bridge.attach(prepare),
     directory: "/run/nmt-source",
     baseImage: bridge.baseImage,
+    jobBaseImage: bridge.jobBaseImage,
     registryRequest: bridge.registryRequest,
     registryBearer: (repository, signal) =>
       bridge.publishToken(repository, signal),
