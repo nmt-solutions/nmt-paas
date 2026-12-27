@@ -910,6 +910,7 @@ export const stageSource = Effect.fn("stageSource")(
         release: releasePayload(release),
         installationId: verified.installationId,
         rootDirectory: source.rootDirectory,
+        ...(source.nodeVersion && { nodeVersion: source.nodeVersion }),
         installCommand: source.installCommand,
         buildCommand: source.buildCommand,
         startCommand: source.startCommand,
@@ -1183,6 +1184,10 @@ function publicationStatus(build: Start) {
     staged: "Source and dependencies checked",
     building: "Dependencies checked",
     dependencies: "Dependency scan failed. Check the lockfile and try again.",
+    runtime:
+      "Couldn’t verify a matching Node.js release. Check the version in Source or your repository and retry.",
+    runtimeUnsafe:
+      "This Node.js version has a security issue. Choose a patched version in Source.",
     source: "Source archive rejected. Check the source root and links.",
     access: "Build access changed. Review your plan, source and build secrets.",
     secret:
@@ -1222,13 +1227,22 @@ function publicationStatus(build: Start) {
       allowanceDenied ||
       sourceDenied ||
       publicationFailed ||
-      ["dependencies", "source", "access", "failed"].includes(outcome),
+      [
+        "dependencies",
+        "runtime",
+        "runtimeUnsafe",
+        "source",
+        "access",
+        "failed",
+      ].includes(outcome),
   };
 }
 
 function logFor(build: Start) {
   const run = build.execution;
   const lines = ["Requested commit " + build.release!.commit];
+  const node = build.release?.provenance?.node;
+  if (node) lines.push("Node.js " + node.version);
   if (run) lines.push("Rootless BuildKit requested");
   if (run?.bootId) lines.push("Build VM started");
   if (

@@ -1,5 +1,12 @@
-import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -9,6 +16,8 @@ import {
   registryAccess,
 } from "./bridge.mjs";
 import { writeRecipe } from "../../apps/web/src/services/publication/recipe.ts";
+import { stageNode } from "../../apps/web/src/services/publication/node-runtime.ts";
+import images from "../../apps/web/src/config/node-images.json" with { type: "json" };
 import {
   publishManifest,
   pullManifest,
@@ -19,6 +28,48 @@ import {
   scannerLayout,
 } from "../../apps/web/src/services/publication/inspection";
 import { scanRelease } from "../../apps/web/src/services/publication/scanner";
+import jobs from "../../packages/jobs/package.json" with { type: "json" };
+
+// Only the operator's two local packages are used. The disposable guest
+// installs them offline and imports the real SDK during task discovery.
+async function jobFixture(source, pkg, version) {
+  const dependencies = {};
+  const packages = {};
+  for (const [name, file, version] of [
+    ["@nmt/jobs", "nmt-jobs.tgz", jobs.version],
+    ["effect", "effect.tgz", jobs.dependencies.effect],
+  ]) {
+    const bytes = await readFile(join(__dirname, file));
+    await writeFile(join(source, file), bytes, { flag: "wx" });
+    const resolved = "file:" + file;
+    dependencies[name] = resolved;
+    packages["node_modules/" + name] = {
+      version,
+      resolved,
+      integrity:
+        "sha512-" + createHash("sha512").update(bytes).digest("base64"),
+      ...(name === "@nmt/jobs"
+        ? { dependencies: jobs.dependencies, bin: jobs.bin }
+        : {}),
+    };
+  }
+  const module = "tasks/check.js";
+  await mkdir(join(source, "tasks"));
+  await writeFile(
+    join(source, module),
+    [
+      'import { task } from "@nmt/jobs"',
+      'import { existsSync } from "node:fs"',
+      `if (process.getuid() !== 1000 || process.versions.node !== "${version}") throw Error()`,
+      'if (existsSync("/run/secrets/NMT_CANARY")) throw Error()',
+      'export const probe = task({ id: "offline-check", run: async () => "ok" })',
+      "",
+    ].join("\n"),
+  );
+  pkg.dependencies = dependencies;
+  pkg.type = "module";
+  return { modules: [module], packages };
+}
 
 // This partition is supplied by the administrator after checking that the
 // test package does not exist. No request from the host can choose it.
@@ -54,6 +105,8 @@ async function roundTrip(partition, measured, signal) {
 // The check accepts no source paths, commands or credentials from the host.
 // Its reply is a diagnostic, never a production publication signature.
 async function check() {
+  const job = process.argv[2] === "--job";
+  const nodeCheck = process.argv[2] === "--node";
   const publicKey = (
     await readFile(
       join(process.env.CREDENTIALS_DIRECTORY, "node-receipt.pub"),
@@ -76,14 +129,31 @@ async function check() {
     await writeFile(join(secrets, "NMT_CANARY"), marker, { mode: 0o400 });
     const source = join(context, "source");
     await mkdir(source);
-    await writeRecipe(context, {}, { baseImage, jobBaseImage }, ["NMT_CANARY"]);
     const pkg = { name: "private-rehearsal", version: "1.0.0" };
+    if ((job || nodeCheck) && process.argv[3]) {
+      await writeFile(join(source, ".node-version"), process.argv[3]);
+    }
+    const runtime = await stageNode(context, undefined, lifetime);
+    const version = runtime?.version ?? images.defaultVersion;
+    console.log("Selected Node.js", version);
+    const fixture = job ? await jobFixture(source, pkg, version) : undefined;
+    await writeRecipe(
+      context,
+      {},
+      { baseImage, jobBaseImage },
+      ["NMT_CANARY"],
+      fixture,
+      runtime,
+    );
     await writeFile(
       join(source, "package.json"),
       JSON.stringify({
         ...pkg,
         private: true,
-        scripts: { build: "node probe.js", start: "node server.js" },
+        scripts: {
+          build: job ? "node probe.cjs" : "node probe.js",
+          start: "node server.js",
+        },
       }),
     );
     await writeFile(
@@ -91,13 +161,14 @@ async function check() {
       JSON.stringify({
         ...pkg,
         lockfileVersion: 3,
-        packages: { "": pkg },
+        packages: { "": pkg, ...fixture?.packages },
       }),
     );
     await writeFile(
-      join(source, "probe.js"),
+      join(source, job ? "probe.cjs" : "probe.js"),
       [
         'const fs = require("node:fs")',
+        `if (process.versions.node !== "${version}") process.exit(1)`,
         'if (process.getuid() !== 1000 || !fs.readFileSync("/run/secrets/NMT_CANARY").length) process.exit(1)',
         'if (fs.existsSync("/var/run/docker.sock") || fs.existsSync("/run/containerd/containerd.sock")) process.exit(1)',
         'if (Object.values(require("node:os").networkInterfaces()).flat().some(address => !address.internal)) process.exit(1)',
@@ -119,12 +190,30 @@ async function check() {
         output,
         signal: AbortSignal.any([peer.signal, lifetime]),
       });
-      console.log("Received sealed export and cache");
+      const archive = await stat(join(output, "export.oci"));
+      console.log(
+        "Received sealed export and cache. Image bytes",
+        archive.size,
+      );
       const measured = await inspectOutput(
         output,
         { archiveLimit: 120000000, unpackedLimit: 1000000000 },
         [marker],
+        job,
       );
+      console.log("Verified image layers and cache");
+      if (job) {
+        const tasks = measured.discovery?.tasks;
+        if (
+          tasks?.length !== 1 ||
+          tasks[0].module !== fixture.modules[0] ||
+          tasks[0].exportName !== "probe" ||
+          tasks[0].id !== "offline-check"
+        ) {
+          throw Error("Task discovery failed");
+        }
+        console.log("Verified isolated SDK task discovery");
+      }
       console.log("Measured image", measured.image, "bytes", measured.bytes);
       const clean = await scanRelease(
         "image",
@@ -132,7 +221,7 @@ async function check() {
         lifetime,
       );
       console.log("Offline scanner accepted image", clean);
-      if (clean && process.argv[2]) {
+      if (clean && !job && !nodeCheck && process.argv[2]) {
         await roundTrip(process.argv[2], measured, lifetime);
       }
       checked = clean;

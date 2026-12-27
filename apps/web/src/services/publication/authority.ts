@@ -190,7 +190,7 @@ export async function currentBuild(
       outcome: Provenance["outcome"],
       extra?: Pick<
         Provenance,
-        "archive" | "receipt" | "registration" | "taskProblem"
+        "archive" | "receipt" | "registration" | "taskProblem" | "node"
       >,
     ) {
       await tx

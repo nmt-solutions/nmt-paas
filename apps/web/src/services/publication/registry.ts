@@ -181,6 +181,11 @@ export async function pullManifest(
   const blobs = new Map<string, Buffer>();
   let remaining = limit - manifest.length;
   for (const descriptor of [config, ...layers]) {
+    const existing = blobs.get(descriptor.digest);
+    if (existing) {
+      if (existing.length !== descriptor.size) throw invalid();
+      continue;
+    }
     if (descriptor.size > remaining) throw invalid();
     const bytes = await verifiedContent(
       await request(new URL("blobs/" + descriptor.digest, base), "GET"),

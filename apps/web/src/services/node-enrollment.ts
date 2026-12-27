@@ -100,6 +100,7 @@ const stack = [
   `Kata ${runtime.kataContainers} ${runtime.kataRuntime}`,
   `${runtime.vmm} ${runtime.bundledQemu}`,
   `BuildKit ${runtime.buildKit}`,
+  // The v1 catalog field measures the host tools. Customer versions live in each image.
   `Node ${runtime.taskRunnerNode}`,
   `PostgreSQL ${runtime.postgresql}`,
 ].join(" / ");

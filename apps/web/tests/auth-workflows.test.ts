@@ -391,7 +391,7 @@ test("only the active app owner can change its port and a command edit preserves
   const app = project?.services.find((service) => service.kind === "backend");
   assert.ok(app);
   const source = { ...input, serviceId: app.id, rootDirectory: "api" };
-  await caller.project.saveSource({ ...source, port: 8123 });
+  await caller.project.saveSource({ ...source, port: 8123, nodeVersion: "22" });
 
   for (const port of [0, 1023, 65536, 8080.5]) {
     await assert.rejects(caller.project.saveSource({ ...source, port }), {
@@ -416,6 +416,17 @@ test("only the active app owner can change its port and a command edit preserves
   )?.source;
   assert.equal(selection?.startCommand, "node api.js");
   assert.equal(selection.port, 8123);
+  assert.equal(selection.nodeVersion, "22");
+});
+
+test("a job owner can set a Node range, pin a patch or return to repository settings", async () => {
+  const { caller, input, saved } = await sourceProject("job-node");
+  for (const nodeVersion of ["22.x", "24.12.0", ">=20 <23", "lts/*"]) {
+    await caller.project.saveSource({ ...input, nodeVersion });
+    assert.equal((await saved())?.nodeVersion, nodeVersion);
+  }
+  await caller.project.saveSource({ ...input, nodeVersion: "" });
+  assert.equal((await saved())?.nodeVersion, undefined);
 });
 
 test("a suspended GitHub installation cannot replace a saved production source", async () => {
@@ -443,6 +454,9 @@ test("source settings reject invalid paths and attempts to override production o
     { rootDirectory: "C:\\other" },
     { branch: "release/../trunk" },
     { branch: "  " },
+    { nodeVersion: "https://example.com/node" },
+    { nodeVersion: "22\nRUN whoami" },
+    { nodeVersion: "node:latest" },
     { buildCommand: "first\nsecond" },
     { commit: "f".repeat(40) },
     { installationId: 456 },

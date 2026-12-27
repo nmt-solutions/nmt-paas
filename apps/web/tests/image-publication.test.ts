@@ -148,6 +148,18 @@ test("a POSIX checksum and long PAX name extract into an empty directory only", 
   assert.deepEqual(await readdir(root), [name]);
 });
 
+test("repeated layer references reuse a single OCI blob and count every unpacked layer", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nmt-duplicate-layer-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { bytes, unpacked } = await exportImage(root, "old");
+  const inspect = (unpackedLimit: number) =>
+    inspectOutput(root, { archiveLimit: bytes, unpackedLimit }, [
+      Buffer.from("secretmarker"),
+    ]);
+  assert.equal((await inspect(unpacked)).blobs.size, 2);
+  await assert.rejects(inspect(unpacked - 1));
+});
+
 test("sealed build inspection measures the manifest and unpacked layers, refusing canaries even in overwritten files and compressed cache blobs", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nmt-sealed-"));
   t.after(() => rm(root, { recursive: true, force: true }));
