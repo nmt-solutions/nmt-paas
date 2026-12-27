@@ -158,6 +158,11 @@ customer domains. Leave the preview manager on its own listener.
    using the verified `/opt/nmt/tools/cloudflared` executable. Check
    `http://127.0.0.1:21982/ready` on the host. This only checks connectivity
    to Cloudflare. The manager starts during the approved Linux release.
+   The installer verifies the unit against the reviewed copy, checks token
+   ownership and permissions, matches the running executable to the pinned
+   binary and requires a ready connection before migrations. It repeats
+   those checks after staging and during the Linux health check. The
+   existing connector stays up across releases and rollbacks.
 4. Set the protected Production value of
    [`WORKLOAD_NODE_CONNECTIONS`](private-node-placement.md#management-connections)
    in Vercel. Store the Access pair inside the matching node record.
@@ -280,8 +285,8 @@ Use the staging WorkOS key pair only for testing. Before public admission,
 match the worker's WorkOS environment to the production console. Verify
 the callback again and keep preview accounts separate.
 
-The manager listens on loopback port 18082. Its private transport, the
-provisioner and the [Kata canary](../scripts/production/canary.py) are
+The manager listens on loopback port 18082 behind the [workload tunnel](#workload-tunnel).
+The provisioner and the [Kata canary](../scripts/production/canary.py) are
 independently reviewed executables. The canary uses a dedicated containerd
 service and a read-only diagnostic guest. Its service has fixed CPU, memory,
 file and task limits. Reserve those resources before assigning workloads.
@@ -300,9 +305,30 @@ runtime. Run [bounded execution checks](bounded-executions.md) and revalidate
 kernel changes before approving a new baseline. Installation cannot sign
 off on its own isolation or capacity.
 
+### Kata process limits
+
+Place the pinned `containerd-shim-kata-v2` and `kata-containers.img` files
+in `<private-directory>/pid-runtime/` on the Linux host. Keep them together
+as private release artifacts. The [preparation script](../scripts/production/prepare_runtime.py)
+checks both SHA-256 digests. Missing, linked or mismatched inputs stop preparation.
+The release uses `/opt/nmt/bundle` for both files and leaves the stock installation
+under `/opt/kata` intact.
+
+For an independent rebuild, start from Kata 4.3.1 at
+`03cf2ec06a5d302f23af811744f6bcea49988bfb`. Preserve the OCI process limit
+when the runtime-rs container manager filters guest resources. In the protocol
+conversion from gRPC to OCI, copy the PID controller when `has_Pids()` is true.
+Build the Rust shim and the guest agent from the same patched source with
+locked dependencies. Include `seccomp`, `agent-policy` and `init-data` in
+the agent. Replace only `/usr/bin/kata-agent` in a copy of the upstream
+Ubuntu image, verify the installed bytes and run a read-only filesystem check.
+Image metadata can change the digest on rebuild. Review and retest any new
+pair before changing the pins. See [bounded executions](bounded-executions.md)
+for the remaining acceptance criteria.
+
 To prepare the review inputs on the Linux host, run
 `python3 scripts/production/prepare_runtime.py <private-directory>` with
-Python 3.14. Keep `canary.py` alongside the preparation script. The tool
+Python 3.14. Keep `canary.py` and `nmt-workload-tunnel.service` alongside the preparation script. The tool
 verifies the archive and OCI digests, extracts only the named files, disables
 Kata annotation overrides, restores the tested guest overhead, preserves the
 file descriptor limit for virtiofsd and validates both containerd configurations.

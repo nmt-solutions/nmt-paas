@@ -18,7 +18,7 @@ CTR = Path("/usr/local/bin/ctr")
 SOCKET = Path("/run/containerd/containerd.sock")
 KATA = Path("/etc/kata-containers/configuration.toml")
 PROBE = Path("/opt/nmt/bundle/nmt-check")
-SHIM = Path("/opt/kata/runtime-rs/bin/containerd-shim-kata-v2")
+SHIM = Path("/opt/nmt/bundle/containerd-shim-kata-v2")
 QEMU = Path("/opt/kata/bin/qemu-system-x86_64")
 
 
@@ -91,6 +91,12 @@ def monitor(stopping):
     expected = identities()
     if not running():
         raise RuntimeError("Kata canary did not start")
+    # A running VMM alone cannot attest that Kata applied the OCI limits.
+    # Wait for the fixed guest probe to read its own cgroup before publishing.
+    ctr("tasks", "exec", "--exec-id", "check-limits", "--user", "1000:1000",
+        NAME, "/check", "--verify-canary")
+    if not running() or identities() != expected:
+        raise RuntimeError("Kata canary changed identity during verification")
     markers = []
     try:
         for name, pid in expected.items():

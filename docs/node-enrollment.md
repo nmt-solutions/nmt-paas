@@ -123,17 +123,25 @@ Changing any file, even with unchanged version text, invalidates the pin.
 /etc/containerd/config.toml
 /etc/kata-containers/configuration.toml
 /usr/local/bin/containerd
-/opt/kata/runtime-rs/bin/containerd-shim-kata-v2
+/opt/nmt/bundle/containerd-shim-kata-v2
 /opt/kata/bin/qemu-system-x86_64
 /opt/kata/share/kata-containers/vmlinux.container
-/opt/kata/share/kata-containers/kata-containers.img
+/opt/nmt/bundle/kata-containers.img
 /opt/nmt/bundle/buildkitd
 /opt/nmt/bundle/node
 /opt/nmt/bundle/postgres
 ```
 
+The release owns both the Kata shim and guest image. Changing the pair or
+its paths requires a new bundle digest. Keep the host's distribution files
+in place for other users of Kata.
+
 An independently reviewed, already running Kata canary named
-`nmt-preflight` is required. Its supervisor maintains decimal PIDs in
+`nmt-preflight` is required. Its supervisor publishes the PIDs only after a
+guest check confirms the restricted identity, half a CPU, 256 MB of memory,
+128 tasks, 1,024 open files and no active guest swap devices. The host
+also enforces a zero swap limit. The main guest process repeats that check
+every five seconds and exits if the limits drift. The supervisor keeps decimal PIDs in
 `/run/nmt/preflight-shim.pid` and `/run/nmt/preflight-qemu.pid`. The manager
 checks the containerd socket peer, running executable identities, the shim's
 `-id nmt-preflight` argument, parent relationship, live QEMU state,

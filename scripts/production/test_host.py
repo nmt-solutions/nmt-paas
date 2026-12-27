@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import runpy
+import subprocess
 import tarfile
 import tempfile
 import tomllib
@@ -16,6 +17,17 @@ import canary
 
 
 class CanaryTest(unittest.TestCase):
+    def test_failed_guest_limit_check_never_publishes_pids(self):
+        identities = {"shim": "11", "qemu": "12"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(canary, "RUN", Path(folder)):
+            with patch.object(canary, "identities", return_value=identities), \
+                    patch.object(canary, "running", return_value=True), \
+                    patch.object(canary, "ctr", side_effect=subprocess.CalledProcessError(1, "ctr")) as ctr:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    canary.monitor(None)
+                self.assertEqual(ctr.call_args.args[-3:], ("nmt-preflight", "/check", "--verify-canary"))
+                self.assertEqual(list(Path(folder).iterdir()), [])
+
     def test_probe_has_no_host_mount_or_customer_input(self):
         spec = canary.specification(Path("/guest"))
         self.assertTrue(spec["root"]["readonly"])
@@ -39,8 +51,9 @@ class CanaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(canary, "RUN", Path(folder)):
             first = {"shim": "11", "qemu": "12"}
             second = {"shim": "11", "qemu": "13"}
-            with patch.object(canary, "identities", side_effect=[first, second]), \
+            with patch.object(canary, "identities", side_effect=[first, first, second]), \
                     patch.object(canary, "running", return_value=True), \
+                    patch.object(canary, "ctr"), \
                     patch.object(canary.threading, "Event") as stopping:
                 stopping.wait.return_value = False
                 with self.assertRaisesRegex(RuntimeError, "changed identity"):
@@ -49,6 +62,8 @@ class CanaryTest(unittest.TestCase):
 
     def test_canary_daemon_isolated_and_delegated(self):
         unit = host.service("containerd", "/bin/containerd", None, "test")
+        self.assertIn("Environment=PATH=/opt/nmt/bundle:", unit)
+        self.assertEqual(host.BUNDLE["containerd-shim-kata-v2"], str(canary.SHIM))
         self.assertIn("ProtectControlGroups=private", unit)
         self.assertIn("PrivateNetwork=yes", unit)
         self.assertIn("DelegateSubgroup=control", unit)
@@ -59,6 +74,35 @@ class CanaryTest(unittest.TestCase):
 
 
 class ReviewInputsTest(unittest.TestCase):
+    def test_guest_and_shim_must_match_the_same_review(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            source = folder / "pid-runtime"
+            source.mkdir()
+            candidate = folder / "candidate"
+            candidate.mkdir()
+            pins = {}
+            for filename in ("containerd-shim-kata-v2", "kata-containers.img"):
+                path = source / filename
+                path.write_text(filename)
+                pins[filename] = prepare_runtime.sha(path)
+            with patch.object(prepare_runtime, "PID_RUNTIME", pins):
+                image = source / "kata-containers.img"
+                image.write_text("wrong guest")
+                with self.assertRaisesRegex(ValueError, "kata-containers.img"):
+                    prepare_runtime.copy_pid_runtime(source, candidate)
+                image.unlink()
+                other = folder / "other"
+                other.write_text(image.name)
+                image.symlink_to(other)
+                with self.assertRaisesRegex(ValueError, "kata-containers.img"):
+                    prepare_runtime.copy_pid_runtime(source, candidate)
+                image.unlink()
+                image.write_text(image.name)
+                prepare_runtime.copy_pid_runtime(source, candidate)
+                for filename, pin in pins.items():
+                    self.assertEqual(prepare_runtime.sha(candidate / filename), pin)
+
     def test_scratch_requires_all_bytes_and_a_quota_denial(self):
         bridge = runpy.run_path(str(Path(__file__).with_name("build-link.py")))
         check = bridge["check_scratch_limit"]
@@ -110,10 +154,14 @@ class ReviewInputsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "virtio_fs_extra_args"):
                 prepare_runtime.configure(folder)
             config.write_text(config.read_text() + "virtio_fs_extra_args = []\n")
+            with self.assertRaisesRegex(ValueError, "image"):
+                prepare_runtime.configure(folder)
+            config.write_text(config.read_text() + 'image = "/stock.img"\n')
             with patch.object(prepare_runtime.subprocess, "run") as run:
                 prepare_runtime.configure(folder)
                 self.assertEqual(run.call_count, 2)
             kata = tomllib.loads(config.read_text())
+            self.assertEqual(kata["image"], host.BUNDLE["kata-containers.img"])
             self.assertEqual(kata["enable_annotations"], [])
             self.assertEqual(kata["overhead_memory"], 256)
             self.assertEqual(kata["overhead_vcpus"], 0.25)
@@ -124,6 +172,81 @@ class ReviewInputsTest(unittest.TestCase):
             self.assertEqual(execution["imports"], [])
             self.assertNotIn("grpc", execution)
             self.assertNotIn("root", execution)
+
+
+class WorkloadTunnelTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.review = root / "runtime"
+        self.review.mkdir()
+        self.unit = root / "nmt-workload-tunnel.service"
+        self.unit.write_text("reviewed service")
+        self.unit.chmod(0o644)
+        (self.review / self.unit.name).write_bytes(self.unit.read_bytes())
+        self.token = root / "workload-tunnel.token"
+        self.token.write_text("test")
+        self.token.chmod(0o600)
+        (root / "tools").mkdir()
+        binary = root / "tools/cloudflared"
+        binary.write_text("reviewed binary")
+        binary.chmod(0o755)
+        self.binary = binary
+        self.status = {
+            "ActiveState": "active", "SubState": "running", "UnitFileState": "enabled",
+            "DropInPaths": "", "NeedDaemonReload": "no", "MainPID": "42",
+            "FragmentPath": str(self.unit),
+        }
+        self.connections = 4
+        patches = patch.multiple(host, ROOT=root, UNITS=root, CONFIG=root,
+                                 CLOUDFLARED_SHA=host.sha(binary), run=self.command)
+        patches.start()
+        self.addCleanup(patches.stop)
+
+    def command(self, *args, **kwargs):
+        if args[:2] == ("systemctl", "show"):
+            self.assertIn(self.unit.name, args)
+            return "\n".join(key + "=" + value for key, value in self.status.items())
+        self.assertEqual(args[0], "curl")
+        self.assertEqual(args[-1], "http://127.0.0.1:21982/ready")
+        return json.dumps({"status": 200, "readyConnections": self.connections})
+
+    def verify(self):
+        # Test runs are unprivileged. Only the fixture owner's ID is trusted.
+        with patch.object(host, "ROOT_UID", self.unit.stat().st_uid), \
+                patch.object(Path, "samefile", return_value=True):
+            host.verify_workload_tunnel(self.review)
+
+    def test_reuse_the_existing_connector_without_restarting_it(self):
+        self.assertIn(self.unit.name, host.RUNTIME_FILES)
+        self.assertNotIn("transport", host.SERVICES)
+        self.verify()
+        self.connections = 0
+        with self.assertRaisesRegex(RuntimeError, "connections"):
+            self.verify()
+
+    def test_reject_changed_service_or_binary(self):
+        self.status["DropInPaths"] = "override.conf"
+        with self.assertRaisesRegex(RuntimeError, "service"):
+            self.verify()
+        self.status["DropInPaths"] = ""
+        self.binary.write_text("changed")
+        with self.assertRaisesRegex(RuntimeError, "binary"):
+            self.verify()
+        self.binary.write_text("reviewed binary")
+        self.unit.write_text("changed")
+        with self.assertRaisesRegex(RuntimeError, "unit"):
+            self.verify()
+
+    def test_refuse_readable_token_and_stale_process(self):
+        self.token.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "token"):
+            self.verify()
+        self.token.chmod(0o600)
+        self.status["MainPID"] = "0"
+        with self.assertRaisesRegex(RuntimeError, "service"):
+            self.verify()
 
 
 class ProductionHostTest(unittest.TestCase):

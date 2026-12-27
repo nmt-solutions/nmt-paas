@@ -112,6 +112,20 @@ test("the hosted runner uses a private SSH listener and fixed credential paths",
   );
 });
 
+test("an unavailable workload tunnel stops the release before migrations", async () => {
+  const events = [];
+  const record = (event) => events.push(event);
+  const expect = async (marker) => {
+    if (marker === "READY") throw Error("workload tunnel unavailable");
+    record(marker);
+  };
+  await assert.rejects(
+    installAndDeploy({ migrate: () => record("migration") }, expect, record),
+    /workload tunnel unavailable/,
+  );
+  assert.deepEqual(events, ["REVIEWED", "CHECK_TUNNEL"]);
+});
+
 test("a migration conflict prevents every configuration, activation and promotion step", async () => {
   for (const conflict of [true, false]) {
     const events = [];
@@ -130,10 +144,17 @@ test("a migration conflict prevents every configuration, activation and promotio
     const run = installAndDeploy(deployment, record, record);
     if (conflict) {
       await assert.rejects(run, /migration conflict/);
-      assert.deepEqual(events, ["READY", "migration"]);
+      assert.deepEqual(events, [
+        "REVIEWED",
+        "CHECK_TUNNEL",
+        "READY",
+        "migration",
+      ]);
     } else {
       await run;
       assert.deepEqual(events, [
+        "REVIEWED",
+        "CHECK_TUNNEL",
         "READY",
         "migration",
         "INSTALL",
@@ -647,6 +668,8 @@ async function verifyReleaseProbe(dir, prod, probe) {
 }
 
 test("runtime input inventory is independently pinned", (t) => {
+  assert.ok(runtimeFiles.includes("nmt-workload-tunnel.service"));
+  assert.ok(!runtimeFiles.includes("nmt-transport"));
   const runtime = mkdtempSync(join(tmpdir(), "nmt-pins-"));
   t.after(() => rmSync(runtime, { recursive: true, force: true }));
   const pins = Object.fromEntries(

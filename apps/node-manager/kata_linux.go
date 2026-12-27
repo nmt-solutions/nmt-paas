@@ -147,7 +147,7 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 		fmt.Sprintf("--property=CPUQuota=%d.%d%%", cmd.HostCPU/10, cmd.HostCPU%10), "--property=CPUQuotaPeriodSec=100ms",
 		"--property=TasksMax="+decimal(cmd.Pids), "--property=LimitNOFILE="+decimal(cmd.Files),
 		"--property=StandardOutput=null", "--property=StandardError=null",
-		"--setenv=PATH=/opt/kata/runtime-rs/bin:/usr/local/bin:/usr/sbin:/usr/bin", "--setenv=GOMAXPROCS=2",
+		"--setenv=PATH=/opt/nmt/bundle:/usr/local/bin:/usr/sbin:/usr/bin", "--setenv=GOMAXPROCS=2",
 		containerdBinary, "--config", isolatedConfig, "--address", socket(cmd), "--root", fs+"/root", "--state", fs+"/state")
 	if err != nil {
 		return err

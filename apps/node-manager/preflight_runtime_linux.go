@@ -20,10 +20,10 @@ import (
 const (
 	stackFile        = "/etc/nmt/runtime-versions"
 	containerdBinary = "/usr/local/bin/containerd"
-	shimBinary       = "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2"
+	shimBinary       = "/opt/nmt/bundle/containerd-shim-kata-v2"
 	qemuBinary       = "/opt/kata/bin/qemu-system-x86_64"
 	guestKernel      = "/opt/kata/share/kata-containers/vmlinux.container"
-	guestImage       = "/opt/kata/share/kata-containers/kata-containers.img"
+	guestImage       = "/opt/nmt/bundle/kata-containers.img"
 )
 
 func contents(path string) string {

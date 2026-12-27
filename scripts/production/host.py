@@ -19,15 +19,18 @@ CURRENT = ROOT / "current"
 CAPACITY = Path("/var/lib/nmt/capacity")
 CONFIG = Path("/etc/nmt")
 UNITS = Path("/etc/systemd/system")
+ROOT_UID = 0
+WORKLOAD_TUNNEL = "nmt-workload-tunnel.service"
+CLOUDFLARED_SHA = "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
 BUNDLE = {
     "runtime-versions": "/etc/nmt/runtime-versions",
     "containerd.toml": "/etc/containerd/config.toml",
     "configuration.toml": "/etc/kata-containers/configuration.toml",
     "containerd": "/usr/local/bin/containerd",
-    "containerd-shim-kata-v2": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+    "containerd-shim-kata-v2": "/opt/nmt/bundle/containerd-shim-kata-v2",
     "qemu-system-x86_64": "/opt/kata/bin/qemu-system-x86_64",
     "vmlinux.container": "/opt/kata/share/kata-containers/vmlinux.container",
-    "kata-containers.img": "/opt/kata/share/kata-containers/kata-containers.img",
+    "kata-containers.img": "/opt/nmt/bundle/kata-containers.img",
     "buildkitd": "/opt/nmt/bundle/buildkitd",
     "node": "/opt/nmt/bundle/node",
     "postgres": "/opt/nmt/bundle/postgres",
@@ -47,7 +50,6 @@ SERVICES = {
     "provisioner": "/opt/nmt/current/nmt-provisioner",
     "broker": "/opt/nmt/current/node-manager release-broker",
     "manager": "/opt/nmt/current/node-manager production",
-    "transport": "/opt/nmt/current/nmt-transport",
     "recovery": "/opt/nmt/recovery/node /opt/nmt/recovery/worker.cjs",
 }
 
@@ -120,7 +122,7 @@ def service(name, executable, previous, uuid):
         # Only the boot canary runs on this daemon. Customer executions use
         # separate private daemons and their own measured service limits.
         extra = "\n".join([
-            "Environment=PATH=/opt/kata/runtime-rs/bin:/usr/local/bin:/usr/sbin:/usr/bin",
+            "Environment=PATH=/opt/nmt/bundle:/usr/local/bin:/usr/sbin:/usr/bin",
             "PrivateNetwork=yes", "ProtectControlGroups=private",
             "Delegate=yes", "DelegateSubgroup=control",
             "MemoryMax=1329741824", "MemorySwapMax=0", "TasksMax=128",
@@ -167,7 +169,7 @@ def unit_name(name):
 
 
 RUNTIME_FILES = (set(LINKS) - {"nmt-check", "nmt-build"}) | {
-    "nmt-canary", "nmt-transport", "nmt-provisioner",
+    "nmt-canary", WORKLOAD_TUNNEL, "nmt-provisioner",
 }
 
 
@@ -224,6 +226,38 @@ def stage(source, files, version, uuid, runtime=None):
         if scratch.exists():
             shutil.rmtree(scratch)
     return final
+
+
+def verify_workload_tunnel(runtime):
+    # The private connector has its own lifecycle. A release must neither
+    # launch a second connector nor interrupt the first one on rollback.
+    unit = UNITS / WORKLOAD_TUNNEL
+    binary = ROOT / "tools/cloudflared"
+    token = CONFIG / "workload-tunnel.token"
+    for path in (unit, binary, token):
+        meta = path.lstat()
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == ROOT_UID and
+                not meta.st_mode & 0o022 and meta.st_size > 0,
+                "Untrusted workload tunnel file " + path.name)
+    require(stat.S_IMODE(token.stat().st_mode) == 0o600, "Protect the workload tunnel token")
+    require(sha(unit) == sha(runtime / WORKLOAD_TUNNEL), "Workload tunnel unit changed")
+    require(sha(binary) == CLOUDFLARED_SHA, "Workload tunnel binary changed")
+    expected = {
+        "ActiveState": "active", "SubState": "running", "UnitFileState": "enabled",
+        "DropInPaths": "", "NeedDaemonReload": "no", "FragmentPath": str(unit),
+    }
+    fields = ",".join([*expected, "MainPID"])
+    output = run("systemctl", "show", WORKLOAD_TUNNEL, "--property=" + fields)
+    status = dict(line.split("=", 1) for line in output.splitlines())
+    pid = status.pop("MainPID", "")
+    require(status == expected and pid.isdecimal() and int(pid) > 1 and
+            (Path("/proc") / pid / "exe").samefile(binary),
+            "Check the running workload tunnel service")
+    ready = run("curl", "--disable", "--noproxy", "*", "-fsS", "--max-time", "3",
+                "http://127.0.0.1:21982/ready")
+    data = json.loads(ready)
+    require(data.get("status") == 200 and type(data.get("readyConnections")) is int
+            and data["readyConnections"] > 0, "No active workload tunnel connections")
 
 
 def verify_review(candidate, runtime=None):
@@ -319,6 +353,7 @@ def healthy(candidate):
                     "http://127.0.0.1:18082/api/v1/health")
                 for name in SERVICES:
                     run("systemctl", "is-active", "--quiet", unit_name(name))
+                verify_workload_tunnel(candidate)
                 run(str(candidate / "node-manager"), "check-host", timeout=40)
                 return
         except (FileNotFoundError, subprocess.CalledProcessError):
@@ -396,6 +431,8 @@ def release(request):
             require(not RUNTIME_FILES.intersection(request["files"]), "Duplicate runtime inputs")
             request["files"].update(pins)
         verify_review(Path(request["source"]), runtime)
+        handshake("REVIEWED", "CHECK_TUNNEL")
+        verify_workload_tunnel(runtime or Path(request["source"]))
         handshake("READY", "INSTALL")
         check_volume(request["uuid"])
     prerequisites()
@@ -408,6 +445,7 @@ def release(request):
         print("PREPARED", flush=True)
         return
     verify_review(candidate)
+    verify_workload_tunnel(candidate)
     handshake("STAGED", "ACTIVATE")
     check_volume(request["uuid"])
     activate(candidate)

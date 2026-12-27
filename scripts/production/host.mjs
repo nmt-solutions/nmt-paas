@@ -25,7 +25,7 @@ export const runtimeFiles = [
   "preflight.json",
   "nmt-provisioner",
   "nmt-canary",
-  "nmt-transport",
+  "nmt-workload-tunnel.service",
 ];
 
 const installer = readFileSync(new URL("host.py", import.meta.url));
@@ -76,7 +76,14 @@ export async function artifacts(folder, target, mode) {
 export async function installAndDeploy(deploy, expect, send) {
   await releaseStep(
     "Verify the host runtime against the approved manifest",
-    () => expect("READY"),
+    () => expect("REVIEWED"),
+  );
+  await releaseStep(
+    "Verify the Cloudflare workload tunnel on Linux",
+    async () => {
+      send("CHECK_TUNNEL");
+      await expect("READY");
+    },
   );
   await deploy.migrate();
   await releaseStep("Stage the Linux release", async () => {
