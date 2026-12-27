@@ -16,8 +16,8 @@ export const mailbox = Schema.String.check(
     /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/,
   ),
 );
-const sendingScope = Schema.Struct({
-  enabled: Schema.Literal(true),
+const reviewedScope = Schema.Struct({
+  enabled: Schema.Boolean,
   p17Passed: Schema.Literal(true),
   signedWebhooks: Schema.Literal(true),
   sender: mailbox,
@@ -40,15 +40,21 @@ export function signingSecret(env: NodeJS.ProcessEnv = process.env) {
 
 // The sending-only credential cannot inspect account permissions. Bind it
 // to the exact domain and key verified during operator review.
-export function emailScope() {
+export function receiptScope() {
   const config: unknown = settings;
-  if (!Schema.is(sendingScope)(config)) return;
+  if (!Schema.is(reviewedScope)(config)) return;
   if (
     config.keyDomain !== config.verifiedDomain ||
     !config.sender.endsWith("@" + config.verifiedDomain)
   )
     return;
   return config;
+}
+
+// Pausing outbound mail must not discard signed results for earlier sends.
+export function emailScope() {
+  const scope = receiptScope();
+  return scope?.enabled ? scope : undefined;
 }
 
 export const sendEmail = Effect.fn("sendEmail")(

@@ -378,10 +378,14 @@ test("a direct Vercel production build cannot ship the unstaged console", () => 
 test("the ordinary Git preview stays separate from both release exports", (t) => {
   const web = new URL("../../apps/web/", import.meta.url);
   const config = JSON.parse(readFileSync(new URL("vercel.json", web), "utf8"));
+  const steps = config.buildCommand.split(" && ");
+  assert.equal(steps[0], "node scripts/stage-example.mjs");
+  assert.equal(steps[1], "cd ../..");
   assert.equal(
-    config.buildCommand,
-    "node scripts/stage-example.mjs && npm run build",
+    steps[2],
+    "npm run build --workspace @nmt/jobs --workspace @repo/database --workspace @repo/api-sdk --workspace @repo/redis --workspace @repo/queues",
   );
+  assert.equal(steps[3], "npm run build --workspace web");
   const cwd = mkdtempSync(join(tmpdir(), "nmt-example-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, "src/config"), { recursive: true });
@@ -473,8 +477,13 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
   assert.equal(previewStorage.bucket, "");
   const previewMail = JSON.parse(read(preview, "src/config/email.json"));
   assert.equal(previewMail.enabled, false);
+  assert.equal(previewMail.signedWebhooks, false);
   assert.equal(previewMail.sender, null);
   assert.equal(previewMail.keyFingerprint, null);
+  const notices = JSON.parse(read(prod, "src/config/email.json"));
+  assert.equal(notices.sender, "notices@notify.nmtsolutions.in");
+  assert.equal(notices.signedWebhooks, true);
+  assert.equal(notices.permission, "sending_access");
   assert.doesNotMatch(read(prod, "release.json"), /must-stay-private/);
   assert.ok(!existsSync(join(preview, "apps/web/release.json")));
   assert.equal(

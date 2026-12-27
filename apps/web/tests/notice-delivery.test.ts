@@ -141,6 +141,8 @@ test("only a signed matching callback updates delivery and a bounce survives rep
   }
   assert.equal(await status(), "accepted");
   const receipt = mail.event(index, "delivered");
+  // In-flight delivery reports must still settle if outgoing mail is paused.
+  settings.enabled = false;
   assert.equal(await deliver(receipt), 200);
   assert.equal(await status(), "delivered");
   const bounce = mail.event(index, "bounced");

@@ -10,7 +10,7 @@ import {
   NoticeInbox as inbox,
   OwnerNotices as notices,
 } from "@repo/database/schema";
-import { digest, emailScope, mailbox, signingSecret } from "./resend";
+import { digest, receiptScope, mailbox, signingSecret } from "./resend";
 
 class InvalidReceipt extends Schema.TaggedError<InvalidReceipt>()(
   "InvalidReceipt",
@@ -120,7 +120,7 @@ export async function reconcileReceipts(tx: Tx, id: string) {
 
 export const acceptNoticeEvent = Effect.fn("acceptNoticeEvent")(
   function* (request: Request) {
-    const scope = emailScope();
+    const scope = receiptScope();
     const secret = signingSecret();
     if (!scope || !secret) return 503;
     const bytes = yield* requestBytes(request, 65536).pipe(

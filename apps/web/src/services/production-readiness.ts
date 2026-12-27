@@ -17,7 +17,7 @@ import {
 import { planNames, planTerms } from "./plan-terms";
 import { approvedPostgres, postgresBackupsEnabled } from "./postgres-admission";
 import { missingReleaseChecks, releasesEnabled } from "./release-policy";
-import { digest, emailScope, signingSecret } from "./resend";
+import { digest, emailScope, receiptScope, signingSecret } from "./resend";
 
 export function separateDatabases(primary: string, custody: string) {
   function database(value: string) {
@@ -115,7 +115,13 @@ export function productionSettingsBlockers() {
     backups.bucket === artifacts.bucket
   )
     blockers.push("Verify separate artifact storage.");
-  if (!emailScope()) blockers.push("Verify notification delivery.");
+  if (!receiptScope()) {
+    blockers.push("Verify notification delivery.");
+  } else if (!emailScope()) {
+    blockers.push(
+      "Complete notification worker setup and enable outgoing mail.",
+    );
+  }
   if (!plansOnly) {
     blockers.push("Keep checkout and payment collection off for this release.");
   }
@@ -200,7 +206,7 @@ export function productionWorkerBlockers(env: NodeJS.ProcessEnv) {
 export function productionBlockers(env: NodeJS.ProcessEnv) {
   const blockers = productionRuntimeBlockers(env);
 
-  if (emailScope() && !signingSecret(env)) {
+  if (receiptScope() && !signingSecret(env)) {
     blockers.push("Configure the notification signing secret.");
   }
   if (env.RESEND_API_KEY) {

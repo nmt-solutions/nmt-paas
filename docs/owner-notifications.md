@@ -61,12 +61,26 @@ and request a signed event replay for that message. Without matching
 evidence the entry stays unconfirmed. Accepted mail awaits a delivery
 receipt. A bounce takes precedence over delayed delivery or sent events.
 
-## Activation remains closed
+## Production sender and signed receipts
 
 The production sender is staged as `notices@notify.nmtsolutions.in`. Resend
 verified the DKIM and SPF records and reported the expected delivery and
-bounce for its test addresses. Signed events still need a dedicated callback.
-Until then the console keeps notices in Account and the worker sends no mail.
+bounce for its test addresses. On December 27, 2026, a temporary receiver
+collected four signed events from the dedicated webhook. The release handler
+processed their original bytes against a disposable database. It recorded
+both outcomes, rejected modified bodies and deduplicated repeated events.
+This verifies signature handling separately from the live console route.
+
+Receiving signed events is independent of starting new sends. Pausing
+outgoing mail preserves delivery updates for messages already in flight.
+The webhook is registered at
+`https://deploy.nmtsolutions.in/api/email/webhook` and paused while the live
+console redirects that path to sign-in. Keep outbound notifications disabled
+until the approved release can receive events and the worker can resolve
+verified WorkOS recipients. During cutover, check that an unsigned JSON POST
+without cookies or Origin returns 401 without redirecting. Enable the
+dedicated webhook and verify a signed test event before allowing customer
+mail. Pause the webhook again if the console rolls back to the old route.
 
 Keep the sending key on the worker. It also needs the WorkOS client ID and API
 key to resolve verified recipients. Both the console and the worker check

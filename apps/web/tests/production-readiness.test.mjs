@@ -13,6 +13,7 @@ import {
   plansOnly,
 } from "../src/config/billing-policy.ts";
 import { customDomain } from "../src/services/domain-policy.ts";
+import { emailScope, receiptScope } from "../src/services/resend.ts";
 import email from "../src/config/email.json";
 import activation from "../src/config/activation.json";
 import hardware from "../src/config/hardware-evidence.json";
@@ -41,7 +42,18 @@ test("a sending key cannot activate mail or replace signed receipts", () => {
       keyFingerprint: createHash("sha256").update(sender).digest("hex"),
     });
     assert.ok(productionWorkerBlockers(env).includes(pending));
+    assert.equal(receiptScope(), undefined);
     email.signedWebhooks = true;
+    email.enabled = false;
+    assert.equal(receiptScope()?.sender, email.sender);
+    assert.equal(emailScope(), undefined);
+    assert.ok(productionBlockers({}).includes(secret));
+    assert.ok(
+      productionWorkerBlockers(env).includes(
+        "Complete notification worker setup and enable outgoing mail.",
+      ),
+    );
+    email.enabled = true;
     assert.ok(!productionWorkerBlockers(env).includes(pending));
     assert.ok(!productionWorkerBlockers(env).includes(worker));
     for (const key of Object.keys(env)) {

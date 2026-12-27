@@ -1,7 +1,7 @@
 {
   "enabled": false,
   "p17Passed": true,
-  "signedWebhooks": false,
+  "signedWebhooks": true,
   "sender": "notices@notify.nmtsolutions.in",
   "verifiedDomain": "notify.nmtsolutions.in",
   "keyDomain": "notify.nmtsolutions.in",
