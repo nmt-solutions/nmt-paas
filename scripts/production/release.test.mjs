@@ -440,9 +440,21 @@ test("the ordinary Git preview stays separate from both release exports", (t) =>
   assert.equal(stage("preview"), 1);
 });
 
-test("both Vercel exports share the proxy and have distinct settings", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "nmt-export-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+test("preview reviews every migration in the production history", () => {
+  // Check the worktree before export. git ls-files omits new SQL until staged.
+  const preview = JSON.parse(
+    readFileSync(
+      new URL("../private-preview/migration-hashes.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(
+    Object.keys(preview),
+    migrations().map((change) => change.id),
+  );
+});
+
+function stagePreview(dir) {
   const key = () =>
     generateKeyPairSync("ed25519")
       .publicKey.export({ format: "der", type: "spki" })
@@ -462,6 +474,90 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
     pairing,
     preview,
   ]);
+  return preview;
+}
+
+test("the preview schema upgrades in place and rejects drift before DDL", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "nmt-upgrade-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const preview = stagePreview(dir);
+  const { previewMigrations, migratePreview, schema } =
+    await import("../private-preview/preview-migrations.mjs");
+  const folder = join(preview, "packages/database/database/development");
+  const changes = previewMigrations(folder);
+  const baseline = changes.findIndex(
+    (m) => m.name === "20261227161142_workload_node_admins",
+  );
+  assert.ok(baseline > 0);
+  const db = await PGlite.create({
+    postgresqlconf: "cluster_name = 'preview-test'",
+  });
+  t.after(() => db.close());
+  await db.exec(`CREATE SCHEMA "${schema}";
+    SET search_path = "${schema}";
+    CREATE TABLE "_NmtPreviewMigrations" (id text PRIMARY KEY, hash text NOT NULL);
+    CREATE ROLE nmt_console;`);
+  await db.transaction((tx) =>
+    migratePreview(tx, changes.slice(0, baseline), true),
+  );
+  await db.exec("CREATE TABLE keep_data AS SELECT 7 AS value");
+  const update = () =>
+    db.transaction((tx) => migratePreview(tx, changes, false));
+  await db.query('UPDATE "_NmtPreviewMigrations" SET hash=$1 WHERE id=$2', [
+    "bad",
+    changes[0].name,
+  ]);
+  await assert.rejects(update, /ledger/);
+  await db.query('UPDATE "_NmtPreviewMigrations" SET hash=$1 WHERE id=$2', [
+    changes[0].hash,
+    changes[0].name,
+  ]);
+  await db.exec('UPDATE "ControlPlane" SET epoch=gen_random_uuid()');
+  await assert.rejects(update, /binding/);
+  await db.exec('UPDATE "ControlPlane" SET epoch=NULL');
+  const conflict = {
+    name: "next",
+    hash: "conflict",
+    sql: ["CREATE TABLE keep_data(id int)"],
+  };
+  await assert.rejects(
+    db.transaction((tx) => migratePreview(tx, [...changes, conflict], false)),
+    /already exists/,
+  );
+  assert.equal(
+    (await db.query('SELECT * FROM "_NmtPreviewMigrations"')).rows.length,
+    baseline,
+  );
+  assert.equal(await update(), changes.length - baseline);
+  assert.equal(await update(), 0);
+  assert.equal(
+    (await db.query("SELECT value FROM keep_data")).rows[0].value,
+    7,
+  );
+  const result =
+    await db.query(`SELECT to_regclass('public."WorkloadNodeAdmins"') AS outside,
+    has_table_privilege('nmt_console','"WorkloadNodeAdmins"','SELECT') AS readable,
+    has_table_privilege('nmt_console','"WorkloadNodeAdmins"','INSERT') AS writable`);
+  assert.deepEqual(result.rows[0], {
+    outside: null,
+    readable: true,
+    writable: false,
+  });
+  const file = join(folder, changes[0].name, "migration.sql");
+  writeFileSync(file, "SELECT 1;");
+  assert.throws(() => previewMigrations(folder), /reviewed/);
+});
+
+test("both Vercel exports share the proxy and have distinct settings", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "nmt-export-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const preview = stagePreview(dir);
+  for (const name of ["migration-hashes.json", "preview-migrations.mjs"]) {
+    assert.deepEqual(
+      readFileSync(join(preview, "apps/web", name)),
+      readFileSync(join("scripts/private-preview", name)),
+    );
+  }
   const prod = join(dir, "production");
   const probe = stageWeb(
     prod,
@@ -471,6 +567,19 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
   const read = (base, path) =>
     readFileSync(join(base, "apps/web", path), "utf8");
   for (const base of [preview, prod]) {
+    for (const { id, sql } of migrations()) {
+      const file = join(
+        base,
+        "packages/database/database/development",
+        id,
+        "migration.sql",
+      );
+      assert.equal(
+        readFileSync(file, "utf8").replaceAll("\r\n", "\n"),
+        sql,
+        id,
+      );
+    }
     assert.match(read(base, "src/proxy.ts"), /matchesForwardedOrigin/);
     assert.match(
       read(base, "src/instrumentation.ts"),

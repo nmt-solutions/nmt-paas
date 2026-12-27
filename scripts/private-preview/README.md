@@ -27,6 +27,13 @@ For signed-up customers follow the [production release guide](../../docs/product
 
 ## Release the web app
 
+Review new SQL in both the production and preview migration manifests.
+Keep the existing preview hashes intact, including their original line
+endings. The paired preview build verifies the exported SQL and applies
+only pending migrations in its isolated schema. A changed receipt, a
+different database binding or a SQL error stops the build and rolls back
+the transaction. The ordinary Git preview does not run these migrations.
+
 From the repository root, stage an isolated upload directory outside the checkout. Supply only the host and operator public keys and verified email hash in the pairing file.
 
 ```sh

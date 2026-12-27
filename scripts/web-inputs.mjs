@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   readFileSync,
+  readdirSync,
   writeFileSync,
   mkdirSync,
   copyFileSync,
@@ -54,6 +55,16 @@ export function copyWeb(destination, migrationBytes) {
     "apps/web/src/services/preview-releases.ts",
     "apps/web/tests/private-apps.test.mjs",
   ]);
+  // Local release tests can run before git add. Include only the SQL from
+  // new migration directories, subject to the same digest check as tracked SQL.
+  const directory = "packages/database/database/development";
+  for (const entry of readdirSync(join(root, directory), {
+    withFileTypes: true,
+  })) {
+    if (entry.isDirectory()) {
+      files.add(`${directory}/${entry.name}/migration.sql`);
+    }
+  }
   for (const path of files) {
     if (path.endsWith(".tsbuildinfo") || path.startsWith("packages/docker/"))
       continue;

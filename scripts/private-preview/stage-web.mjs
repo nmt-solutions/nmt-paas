@@ -102,5 +102,8 @@ config("vercel.json", {
   installCommand: "cd ../.. && npm ci --ignore-scripts --no-audit --no-fund",
 });
 copyFileSync(join(scripts, "schema.sql"), join(web, "private-schema.sql"));
+for (const name of ["migration-hashes.json", "preview-migrations.mjs"]) {
+  copyFileSync(join(scripts, name), join(web, name));
+}
 copyFileSync(join(scripts, "web-build.mjs"), join(web, "readiness.mjs"));
 console.log("Prepared a private preview build in", destination);
