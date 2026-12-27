@@ -13,7 +13,21 @@
 **Real acceptance is blocked.** The shipped console has public admission
 closed, an empty profile list and no enrolled node. The accepted P01 boot
 does not prove P02 or P03. The installed Kata 4.3.1 stack dropped guest
-PID limits. A corrected candidate passed the PID primitive only.
+PID limits. In a bounded test on the same host, the stock guest reached 141
+tasks. The [candidate pair](production-release.md#kata-process-limits)
+stopped at 128 and rejected the next 13 attempts. Two simultaneous diagnostic
+guests with separate boot identities also returned valid signed proofs.
+
+Each plan's process and open file limits were tested on the shared
+`free-256` size. Free stopped at 128 tasks and 1,024 descriptors, Starter
+at 256 and 4,096, and Pro at 512 and 8,192. Each guest rejected 13 additional
+processes and returned `EMFILE` on the next open. In each five-second test,
+guest memory peaked at 256,000,000 bytes and the guest kernel killed the
+allocating child. Neither host cgroup had an out-of-memory kill. The neighboring
+guest produced 49 or 50 heartbeats with a longest observed interval of 105 ms.
+These short samples cannot establish sustained overhead or qualify other
+sizes. Neither test ran customer code or PostgreSQL.
+
 [Issue 30](https://github.com/nmt-solutions/nmt-paas/issues/30) still
 needs a supported reviewed pin, the complete profile matrix, containment,
 overhead and recovery evidence. Usable storage and PostgreSQL bypasses

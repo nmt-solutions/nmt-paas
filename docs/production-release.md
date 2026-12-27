@@ -300,6 +300,27 @@ runtime. Run [bounded execution checks](bounded-executions.md) and revalidate
 kernel changes before approving a new baseline. Installation cannot sign
 off on its own isolation or capacity.
 
+### Kata process limits
+
+Place the pinned `containerd-shim-kata-v2` and `kata-containers.img` files
+in `<private-directory>/pid-runtime/` on the Linux host. Keep them together
+as private release artifacts. The [preparation script](../scripts/production/prepare_runtime.py)
+checks both SHA-256 digests. Missing, linked or mismatched inputs stop preparation.
+The release uses `/opt/nmt/bundle` for both files and leaves the stock installation
+under `/opt/kata` intact.
+
+For an independent rebuild, start from Kata 4.3.1 at
+`03cf2ec06a5d302f23af811744f6bcea49988bfb`. Preserve the OCI process limit
+when the runtime-rs container manager filters guest resources. In the protocol
+conversion from gRPC to OCI, copy the PID controller when `has_Pids()` is true.
+Build the Rust shim and the guest agent from the same patched source with
+locked dependencies. Include `seccomp`, `agent-policy` and `init-data` in
+the agent. Replace only `/usr/bin/kata-agent` in a copy of the upstream
+Ubuntu image, verify the installed bytes and run a read-only filesystem check.
+Image metadata can change the digest on rebuild. Review and retest any new
+pair before changing the pins. See [bounded executions](bounded-executions.md)
+for the remaining acceptance criteria.
+
 To prepare the review inputs on the Linux host, run
 `python3 scripts/production/prepare_runtime.py <private-directory>` with
 Python 3.14. Keep `canary.py` alongside the preparation script. The tool

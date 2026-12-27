@@ -77,8 +77,8 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/etc/nmt/runtime-versions", "/etc/containerd/config.toml", "/etc/kata-containers/configuration.toml",
-		"/usr/local/bin/containerd", "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2", "/opt/kata/bin/qemu-system-x86_64",
-		"/opt/kata/share/kata-containers/vmlinux.container", "/opt/kata/share/kata-containers/kata-containers.img",
+		"/usr/local/bin/containerd", "/opt/nmt/bundle/containerd-shim-kata-v2", "/opt/kata/bin/qemu-system-x86_64",
+		"/opt/kata/share/kata-containers/vmlinux.container", "/opt/nmt/bundle/kata-containers.img",
 		"/opt/nmt/bundle/buildkitd", "/opt/nmt/bundle/node", "/opt/nmt/bundle/postgres",
 	} {
 		write(path, "test")
@@ -93,7 +93,7 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	link("/proc/20/exe", filepath.Join(root, "opt/kata/runtime-rs/bin/containerd-shim-kata-v2"))
+	link("/proc/20/exe", filepath.Join(root, "opt/nmt/bundle/containerd-shim-kata-v2"))
 	link("/proc/21/exe", filepath.Join(root, "opt/kata/bin/qemu-system-x86_64"))
 	if activeKata(root) {
 		t.Fatal("accepted QEMU without KVM")
@@ -103,7 +103,7 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 		t.Fatal("accepted unverified guest files")
 	}
 	write("/proc/21/cmdline", "qemu\x00-kernel\x00/opt/kata/share/kata-containers/vmlinux.container\x00")
-	link("/proc/21/fd/9", filepath.Join(root, "opt/kata/share/kata-containers/kata-containers.img"))
+	link("/proc/21/fd/9", filepath.Join(root, "opt/nmt/bundle/kata-containers.img"))
 	if !activeKata(root) {
 		t.Fatal("rejected the approved canary")
 	}
@@ -137,7 +137,7 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 	if err != nil || len(first) != 64 {
 		t.Fatal("missing bundle")
 	}
-	write("/opt/kata/share/kata-containers/kata-containers.img", "different")
+	write("/opt/nmt/bundle/kata-containers.img", "different")
 	second, err := bundleDigest(context.Background(), root)
 	if err != nil || first == second {
 		t.Fatal("did not measure the guest image")

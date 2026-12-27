@@ -32,14 +32,18 @@ ASSETS = {
         "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/",
         "1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97",
         {
-            "opt/kata/runtime-rs/bin/containerd-shim-kata-v2": "containerd-shim-kata-v2",
             "opt/kata/bin/qemu-system-x86_64": "qemu-system-x86_64",
             "opt/kata/share/kata-containers/vmlinux-6.18.56-208": "vmlinux.container",
-            "opt/kata/share/kata-containers/kata-ubuntu-resolute.image": "kata-containers.img",
             "opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-runtime-rs.toml":
                 "configuration.toml",
         },
     ),
+}
+# The upstream runtime-rs shim drops the OCI PID limit. Both the shim and
+# the guest agent must preserve it. Never fall back to the stock pair.
+PID_RUNTIME = {
+    "containerd-shim-kata-v2": "d03bf1e989555b13b1ee62bfc37b7acb02f1946258ed0605e48f73ada361168e",
+    "kata-containers.img": "52dbe96b7f9c52322156dc11135d20415428b83e20cf7f64cc813b7e975a1a31",
 }
 PG_INDEX = "sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5"
 VERSION = ("containerd 2.4.2 / Kata 4.3.1 runtime-rs / bundled-qemu 11.0.1 / "
@@ -131,6 +135,20 @@ def postgres(cache, target):
     raise ValueError("PostgreSQL payload missing")
 
 
+def copy_pid_runtime(source, candidate):
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("Supply the reviewed Kata pair in pid-runtime")
+    for name, pin in PID_RUNTIME.items():
+        path = source / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Missing or linked Kata artifact " + name)
+        dest = candidate / name
+        shutil.copyfile(path, dest)
+        if sha(dest) != pin:
+            raise ValueError("Unverified Kata artifact " + name)
+        dest.chmod(0o700 if name == "containerd-shim-kata-v2" else 0o600)
+
+
 def configure(candidate):
     # Reproduce the tested POC's guest overhead and lock annotation overrides.
     # Leave the installed copy under /opt/kata unchanged.
@@ -143,6 +161,7 @@ def configure(candidate):
         "overhead_memory": "256",
         "overhead_vcpus": "0.25",
         "virtio_fs_extra_args": '["--rlimit-nofile=0", "--thread-pool-size=1", "-o", "announce_submounts"]',
+        "image": '"/opt/nmt/bundle/kata-containers.img"',
     }
     for key, value in settings.items():
         config, count = re.subn("^" + key + r"\s*=.*$", key + " = " + value,
@@ -175,6 +194,7 @@ def prepare(directory):
     cache.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as scratch:
         candidate = Path(scratch)
+        copy_pid_runtime(directory / "pid-runtime", candidate)
         for name, (base, pin, files) in ASSETS.items():
             path = download(cache, name, base + name, pin)
             copy_members(path, files, candidate)

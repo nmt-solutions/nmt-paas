@@ -24,10 +24,10 @@ BUNDLE = {
     "containerd.toml": "/etc/containerd/config.toml",
     "configuration.toml": "/etc/kata-containers/configuration.toml",
     "containerd": "/usr/local/bin/containerd",
-    "containerd-shim-kata-v2": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+    "containerd-shim-kata-v2": "/opt/nmt/bundle/containerd-shim-kata-v2",
     "qemu-system-x86_64": "/opt/kata/bin/qemu-system-x86_64",
     "vmlinux.container": "/opt/kata/share/kata-containers/vmlinux.container",
-    "kata-containers.img": "/opt/kata/share/kata-containers/kata-containers.img",
+    "kata-containers.img": "/opt/nmt/bundle/kata-containers.img",
     "buildkitd": "/opt/nmt/bundle/buildkitd",
     "node": "/opt/nmt/bundle/node",
     "postgres": "/opt/nmt/bundle/postgres",
@@ -120,7 +120,7 @@ def service(name, executable, previous, uuid):
         # Only the boot canary runs on this daemon. Customer executions use
         # separate private daemons and their own measured service limits.
         extra = "\n".join([
-            "Environment=PATH=/opt/kata/runtime-rs/bin:/usr/local/bin:/usr/sbin:/usr/bin",
+            "Environment=PATH=/opt/nmt/bundle:/usr/local/bin:/usr/sbin:/usr/bin",
             "PrivateNetwork=yes", "ProtectControlGroups=private",
             "Delegate=yes", "DelegateSubgroup=control",
             "MemoryMax=1329741824", "MemorySwapMax=0", "TasksMax=128",
