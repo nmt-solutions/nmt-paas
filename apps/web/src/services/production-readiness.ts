@@ -21,7 +21,7 @@ import {
   releaseChecks,
   releaseKeysValid,
 } from "./release-policy";
-import { digest, emailScope, receiptScope, signingSecret } from "./resend";
+import { digest, receiptScope, signingSecret } from "./resend";
 
 export function separateDatabases(primary: string, custody: string) {
   function database(value: string) {
@@ -132,10 +132,6 @@ function workloadBlockers() {
     blockers.push("Verify the PostgreSQL workload image and limits.");
   if (!postgresBackupsEnabled || !backups.bucket)
     blockers.push("Verify PostgreSQL backup recovery.");
-  if (receiptScope() && !emailScope())
-    blockers.push(
-      "Complete notification worker setup and enable outgoing mail.",
-    );
   return blockers;
 }
 
@@ -144,6 +140,7 @@ function workloadBlockers() {
 export function productionSettingsReport() {
   return {
     publicWorkloads: activation.publicWorkloads,
+    outgoingMail: receiptScope()?.enabled,
     configuration: configurationBlockers(),
     workloads: workloadBlockers(),
   };
@@ -154,8 +151,8 @@ export function productionSettingsBlockers() {
   return [...report.configuration, ...report.workloads];
 }
 
-export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
-  const blockers = productionSettingsBlockers();
+function runtimeConnectionBlockers(env: NodeJS.ProcessEnv) {
+  const blockers: string[] = [];
   // Both the console and the task worker store artifacts. Neither should
   // have the independent database archive or recovery credentials.
   if (
@@ -210,22 +207,37 @@ export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
   return blockers;
 }
 
-// Only the worker sends mail. It looks up the owner's verified address in WorkOS.
-export function productionWorkerBlockers(env: NodeJS.ProcessEnv) {
-  const blockers = productionRuntimeBlockers(env);
-  const scope = emailScope();
+export function productionRuntimeBlockers(env: NodeJS.ProcessEnv) {
+  return [...productionSettingsBlockers(), ...runtimeConnectionBlockers(env)];
+}
+
+// Stage the sender before the first cutover. Only the app's email setting
+// starts delivery, after signed receipts have passed the live test.
+export function productionWorkerConnectionBlockers(env: NodeJS.ProcessEnv) {
+  const blockers = runtimeConnectionBlockers(env);
+  const scope = receiptScope();
   if (
-    scope &&
-    (!env.RESEND_API_KEY ||
-      digest(env.RESEND_API_KEY) !== scope.keyFingerprint ||
-      !signingSecret(env) ||
-      !env.WORKOS_API_KEY ||
-      !env.WORKOS_CLIENT_ID)
+    !scope ||
+    !env.RESEND_API_KEY ||
+    digest(env.RESEND_API_KEY) !== scope.keyFingerprint ||
+    !signingSecret(env) ||
+    !env.WORKOS_API_KEY ||
+    !env.WORKOS_CLIENT_ID
   ) {
     blockers.push("Configure the notification worker and verified sender.");
   }
+  if (env.GITHUB_APP_PRIVATE_KEY || env.WORKOS_COOKIE_PASSWORD) {
+    blockers.push("Keep console credentials off the recovery worker.");
+  }
 
   return blockers;
+}
+
+export function productionWorkerBlockers(env: NodeJS.ProcessEnv) {
+  return [
+    ...productionSettingsBlockers(),
+    ...productionWorkerConnectionBlockers(env),
+  ];
 }
 
 // Only the web process exchanges OAuth codes and authenticates push deliveries.

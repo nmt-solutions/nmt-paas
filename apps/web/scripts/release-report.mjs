@@ -29,6 +29,12 @@ export function reportRelease(report, event, summary, output) {
     "",
     message,
     "",
+    ...(report.outgoingMail === false
+      ? [
+          "Outgoing mail is paused. Verify a live signed test receipt before enabling it.",
+          "",
+        ]
+      : []),
     ...reasons.map((reason) => "- " + reason),
   ];
   appendFileSync(summary, lines.join("\n") + "\n");

@@ -511,11 +511,86 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
   );
   await packWorker(join(dir, "worker.cjs"));
   execFileSync(process.execPath, ["--check", join(dir, "worker.cjs")]);
+  // Exercise the packaged entry point, not just the JavaScript parser. The
+  // worker has no browser session password or GitHub App private key.
+  const worker = spawnSync(
+    process.execPath,
+    [join(dir, "worker.cjs"), "--check-connections"],
+    {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 15000,
+      env: {
+        DB_ENV: "production",
+        DEV_DATABASE_URL: "postgres://fixture@localhost:1/db",
+        PROD_DATABASE_URL: "postgres://fixture@localhost:1/db",
+        WORKOS_API_KEY: "fixture-only",
+        WORKOS_CLIENT_ID: "client_fixture",
+      },
+    },
+  );
+  assert.equal(worker.status, 1);
+  assert.match(worker.stderr, /Configure the private artifact connection/);
+  assert.doesNotMatch(
+    worker.stderr,
+    /Invalid environment variables|numbered app zone|fixture-only/,
+  );
   await packSourceBroker(join(dir, "broker.cjs"));
   execFileSync(process.execPath, ["--check", join(dir, "broker.cjs")]);
   await packBridgeCheck(join(dir, "check-bridge.cjs"));
   execFileSync(process.execPath, ["--check", join(dir, "check-bridge.cjs")]);
   assert.ok(!existsSync(join(prod, "apps/web/broker.cjs")));
+});
+
+test("a successful worker connection check exits without starting recovery", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "nmt-check-worker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const outfile = join(dir, "worker.cjs");
+  await build({
+    entryPoints: [fileURLToPath(new URL("./worker.mjs", import.meta.url))],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    define: { productionDatabase: "{}" },
+    outfile,
+    plugins: [
+      {
+        name: "isolated-worker",
+        setup(build) {
+          build.onLoad({ filter: /production-readiness\.ts$/ }, () => ({
+            contents: `
+              export const productionWorkerConnectionBlockers = () => [];
+              export const productionWorkerBlockers = () => ["Workloads closed."];
+            `,
+          }));
+          build.onLoad({ filter: /connections\.mjs$/ }, () => ({
+            contents:
+              'export function checkConnections() { console.log("Checked"); }',
+          }));
+          build.onLoad({ filter: /recovery\.ts$/ }, () => ({
+            contents:
+              'export function start() { throw Error("Unexpected recovery"); }',
+          }));
+        },
+      },
+    ],
+  });
+
+  const run = (...args) =>
+    spawnSync(process.execPath, [outfile, ...args], {
+      cwd: dir,
+      env: {},
+      encoding: "utf8",
+      timeout: 5000,
+    });
+  const check = run("--check-connections");
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /Checked\r?\nWorker connections verified/);
+  const normal = run();
+  assert.equal(normal.status, 1);
+  assert.match(normal.stderr, /Workloads closed/);
+  assert.equal(normal.stdout, "");
+  assert.equal(run("--check-connections", "--start").status, 1);
 });
 
 async function verifyReleaseProbe(dir, prod, probe) {

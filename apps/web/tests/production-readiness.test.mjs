@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   productionBlockers,
   productionRuntimeBlockers,
+  productionSettingsReport,
   productionWorkerBlockers,
   separateDatabases,
 } from "../src/services/production-readiness.ts";
@@ -47,13 +48,34 @@ test("a sending key cannot activate mail or replace signed receipts", () => {
     email.enabled = false;
     assert.equal(receiptScope()?.sender, email.sender);
     assert.equal(emailScope(), undefined);
+    assert.equal(productionSettingsReport().outgoingMail, false);
     assert.ok(productionBlockers({}).includes(secret));
+    const staged = productionWorkerBlockers(env);
+    assert.doesNotMatch(
+      staged.join("\n"),
+      /outgoing mail|notification|sender/i,
+    );
     assert.ok(
-      productionWorkerBlockers(env).includes(
-        "Complete notification worker setup and enable outgoing mail.",
+      productionWorkerBlockers({ ...env, RESEND_API_KEY: "wrong" }).includes(
+        worker,
       ),
     );
+    assert.ok(
+      productionWorkerBlockers({ ...env, WORKOS_API_KEY: "" }).includes(worker),
+    );
+    assert.ok(
+      !productionBlockers({
+        RESEND_WEBHOOK_SECRET: env.RESEND_WEBHOOK_SECRET,
+      }).includes(secret),
+    );
+    assert.ok(
+      productionWorkerBlockers({
+        ...env,
+        GITHUB_APP_PRIVATE_KEY: "fixture",
+      }).some((reason) => reason.includes("console credentials")),
+    );
     email.enabled = true;
+    assert.equal(productionSettingsReport().outgoingMail, true);
     assert.ok(!productionWorkerBlockers(env).includes(pending));
     assert.ok(!productionWorkerBlockers(env).includes(worker));
     for (const key of Object.keys(env)) {

@@ -72,6 +72,7 @@ test("the Actions output only authorizes a ready revision", (t) => {
   const closed = {
     ...open,
     publicWorkloads: false,
+    outgoingMail: false,
     workloads: ["Missing hardware."],
   };
   for (const [event, settings, expected] of [
@@ -86,9 +87,12 @@ test("the Actions output only authorizes a ready revision", (t) => {
     const text = readFileSync(summary, "utf8");
     if (expected === "ready") {
       assert.match(text, /ready for approval/);
+      assert.doesNotMatch(text, /Outgoing mail is paused/);
     } else {
       assert.match(text, /No migrations or deployments ran/);
       assert.match(text, /Missing hardware/);
+      assert.match(text, /Outgoing mail is paused/);
+      assert.match(text, /signed test receipt/);
     }
   }
 });

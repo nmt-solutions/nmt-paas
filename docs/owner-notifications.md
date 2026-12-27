@@ -82,9 +82,16 @@ without cookies or Origin returns 401 without redirecting. Enable the
 dedicated webhook and verify a signed test event before allowing customer
 mail. Pause the webhook again if the console rolls back to the old route.
 
-Keep the sending key on the worker. It also needs the WorkOS client ID and API
-key to resolve verified recipients. Both the console and the worker check
-the webhook signing secret. The paired preview clears the sender settings.
+The first release keeps in-app notices and signed receipts active with
+outbound mail paused. The release still checks the sender scope and the
+worker's sending key fingerprint. Keep the sending key on the worker. It
+also needs the WorkOS client ID and API key to resolve verified recipients.
+Both the console and the worker check the webhook signing secret. The
+paired preview clears the sender settings.
+
+After the live signed test passes, change `enabled` in the
+[email settings](../apps/web/src/config/email.json) in a separately
+approved release. Until then the recovery worker starts no mail loop.
 
 P17 passed a bounded feasibility check. Production email remains disabled
 in the web application's reviewed email configuration. Activation requires

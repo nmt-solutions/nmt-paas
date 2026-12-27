@@ -15,7 +15,6 @@ import { withAppLifecycle } from "@repo/database/access-layer/lifecycle";
 import { collectExpiredDeploymentLogs } from "@repo/database/access-layer/deployment-logs.dal";
 import type { GithubError } from "./github";
 import { DeploymentHost } from "./cp-api-client";
-import env from "@/env/vars";
 import { privateImports } from "@/config/deployment-mode";
 
 export function deploymentSubmission(
@@ -23,10 +22,14 @@ export function deploymentSubmission(
   submissionId: string | undefined,
   request: unknown,
 ): Submission {
+  // Recovery imports this module to prune old logs. Only a new submission
+  // needs the request key. The worker has no web session or GitHub App keys.
+  const key = process.env.ENV_ENCRYPTION_KEY;
+  if (!key) throw new Error("ENV_ENCRYPTION_KEY is required.");
   return {
     userId,
     submissionId: submissionId ?? randomUUID(),
-    requestHash: createHmac("sha256", env.variables.ENV_ENCRYPTION_KEY)
+    requestHash: createHmac("sha256", key)
       .update(JSON.stringify(request))
       .digest("hex"),
   };
