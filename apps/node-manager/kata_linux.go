@@ -139,7 +139,8 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 		return errUnconfirmed
 	}
 	err = local(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--service-type=exec", "--unit="+unit(cmd),
-		"--description=NMT check "+cmd.VolumeID, "--property=ProtectControlGroups=yes",
+		"--description=NMT check "+cmd.VolumeID, "--property=ProtectControlGroups=private",
+		"--property=Delegate=yes", "--property=DelegateSubgroup=control",
 		"--property=KillMode=control-group", "--property=TimeoutStopSec=1s", "--property=PrivateNetwork=yes",
 		"--property=RuntimeMaxSec="+decimal(remaining)+"ms", "--property=MemorySwapMax=0",
 		"--property=MemoryMax="+decimal(cmd.HostMemory/4096*4096),
@@ -240,12 +241,15 @@ func checkSpec(fs string, cmd executionCommand) map[string]any {
 		},
 		"mounts": []obj{
 			{"destination": "/proc", "type": "proc", "source": "proc", "options": ro},
+			// The guest agent needs a writable /dev while preparing the read-only root.
+			{"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "mode=755", "size=8m"}},
 			{"destination": "/sys", "type": "sysfs", "source": "sysfs", "options": ro},
 			{"destination": "/sys/fs/cgroup", "type": "cgroup", "source": "cgroup", "options": ro},
 			{"destination": "/volume", "type": "bind", "source": fs + "/data", "options": []string{"bind", "rw", "nosuid", "nodev", "noexec"}},
 		},
 		"linux": obj{
-			"namespaces": []obj{{"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}, {"type": "network"}, {"type": "cgroup"}},
+			"cgroupsPath": "/sandbox",
+			"namespaces":  []obj{{"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}, {"type": "network"}, {"type": "cgroup"}},
 			"resources": obj{
 				"cpu":    obj{"quota": cmd.CPU * 100, "period": 100000},
 				"memory": obj{"limit": memory, "swap": memory},

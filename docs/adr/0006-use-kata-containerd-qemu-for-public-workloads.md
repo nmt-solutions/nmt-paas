@@ -21,3 +21,8 @@ revision **2026-11-16.1** records the passing P01 KVM/Kata boot evidence; numeri
 profile catalog **2026-11-07.3** and runtime versions are unchanged. This passes
 the boot prerequisite, not the separate containment/storage/profile gates.
 Record and revalidate future OS/kernel/runtime changes before admitting them.
+
+Host baseline **2026-12-27.1** pins **7.0.0-48-generic** on the same Ubuntu
+release after a [fresh KVM boot](../poc/kata-boot-2026-12-27.md). The stock
+Kata guest still drops process limits. Keep public execution closed until
+the replacement runtime and workload measurements have passed review.

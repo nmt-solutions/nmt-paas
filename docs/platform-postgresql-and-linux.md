@@ -3,8 +3,8 @@
 Decision date: **2026-11-07**. Numeric source:
 [platform-defaults.v1.json](./config/platform-defaults.v1.json), catalog
 **2026-11-07.3**. These requirements are selected design defaults; they are not
-implemented or fully accepted yet. Host-baseline revision **2026-11-16.1**
-accepts the already-tested Ubuntu 26.04.1 LTS/kernel 7.0.0-43-generic boot
+implemented or fully accepted yet. Host-baseline revision **2026-12-27.1**
+accepts the already-tested Ubuntu 26.04.1 LTS/kernel 7.0.0-48-generic boot
 prerequisite; PostgreSQL storage/profile acceptance remains separately gated.
 
 ## PostgreSQL hardware within the unified NMT plans
@@ -155,7 +155,7 @@ add a separate PG bill or convert these USD values into INR automatically.
 ## Linux workload host contract
 
 Use **Ubuntu 26.04 LTS, x86_64**, with the tested point/kernel pin **26.04.1 /
-7.0.0-43-generic**, KVM, and a unified
+7.0.0-48-generic**, KVM, and a unified
 cgroup v2 hierarchy. On every host require usable `/dev/kvm`, Intel VT-x or
 AMD-V exposed to Linux, `vhost_vsock`, `vhost_net`, and working CPU, memory, PIDs,
 and I/O controllers. A VM host must expose nested virtualization. Merely having

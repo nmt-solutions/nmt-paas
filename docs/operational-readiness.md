@@ -154,7 +154,8 @@ operator, exact scope, configuration and resource references, allowed and
 denied results, recovery and verified cleanup to each new acceptance record.
 
 - **Linux and hardware.** The [accepted boot](https://github.com/nmt-solutions/nmt-paas/issues/27#issuecomment-6925427164)
-  covers Ubuntu 26.04.1 and kernel 7.0.0-43-generic.
+  covered Ubuntu 26.04.1 and kernel 7.0.0-43-generic. The
+  [current boot check](poc/kata-boot-2026-12-27.md) covers 7.0.0-48-generic.
   The [PID candidate](https://github.com/nmt-solutions/nmt-paas/issues/27#issuecomment-6944896274)
   did not close P02/P03. Require measurements for every offered host and profile
   for the actual [Kata stack](adr/0006-use-kata-containerd-qemu-for-public-workloads.md),

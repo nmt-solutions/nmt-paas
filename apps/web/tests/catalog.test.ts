@@ -253,7 +253,8 @@ test("hardware requires matching measurements for the runtime, workload, volume 
 test("only the approved version, runtime, units and exact plan terms load", () => {
   const catalog = loadCatalog(defaults);
   assert.equal(catalog.catalogVersion, "2026-11-07.3");
-  assert.equal(catalog.runtime.hostBaseline.revision, "2026-11-16.1");
+  assert.equal(catalog.runtime.hostBaseline.revision, "2026-12-27.1");
+  assert.equal(catalog.runtime.hostBaseline.kernelRelease, "7.0.0-48-generic");
   assert.equal(catalog.units.oneCuHourInMilliCuMilliseconds, 3_600_000_000);
   assert.equal(catalog.plans.free.maxProjects, null);
   assert.equal(catalog.plans.starter.maxJobServices, null);

@@ -63,6 +63,14 @@ func checkStorage(data *os.File) bool {
 }
 
 func main() {
+	// The operator's boot canary has no writable volume, workload identity,
+	// signing key or customer input. The supervisor observes it from the host.
+	if len(os.Args) == 2 && os.Args[1] == "--canary" && os.Getpid() == 1 &&
+		os.Getuid() == 1000 && os.Getgid() == 1000 {
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
 	if len(os.Args) != 9 || os.Getpid() != 1 || !guestLimits() {
 		os.Exit(1)
 	}

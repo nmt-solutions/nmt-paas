@@ -65,7 +65,7 @@ workloads disabled until their own acceptance. No fixture grants activation.
 
 - [x] **P01 — Real Linux/KVM and pinned bundle**
 
-  **Do:** Use the accepted Ubuntu 26.04.1 LTS x86_64 / host kernel 7.0.0-43-generic baseline, host-baseline revision 2026-11-16.1; verify working /dev/kvm and /dev/vhost-vsock, VT-x/AMD-V exposure (nested virtualization when applicable), vhost_vsock/vhost_net, and cgroup v2 cpu/memory/pids/io. Install containerd 2.4.2, Kata 4.3.1 runtime-rs, bundled QEMU 11.0.1, BuildKit 0.34.2; pin Node 26.13.0 and PostgreSQL 18.6/image digests. The user accepts the existing real boot evidence on this LTS version; no Ubuntu 24.04 retest is required. Separate resource/profile acceptance remains mandatory.
+  **Do:** Use Ubuntu 26.04.1 LTS x86_64 with host kernel 7.0.0-48-generic and [host baseline 2026-12-27.1](../poc/kata-boot-2026-12-27.md). Verify /dev/kvm and /dev/vhost-vsock, VT-x/AMD-V exposure (nested virtualization when applicable), vhost_vsock/vhost_net, and cgroup v2 cpu/memory/pids/io. Install containerd 2.4.2, Kata 4.3.1 runtime-rs, bundled QEMU 11.0.1 and BuildKit 0.34.2. Pin Node 26.13.0 and PostgreSQL 18.6/image digests. Separate resource and profile acceptance remains mandatory.
 
   **Pass/evidence:** Record OS/kernel/CPU/RAM/disk/firmware, versions/checksums/resolved configuration and a successful real Kata VM boot. Missing/inaccessible KVM, an mshv-only host on the selected QEMU path, or a Docker-only boot fails this check.
 

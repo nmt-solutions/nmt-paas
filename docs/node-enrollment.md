@@ -137,8 +137,10 @@ An independently reviewed, already running Kata canary named
 `/run/nmt/preflight-shim.pid` and `/run/nmt/preflight-qemu.pid`. The manager
 checks the containerd socket peer, running executable identities, the shim's
 `-id nmt-preflight` argument, parent relationship, live QEMU state,
-`-kernel /opt/kata/share/kata-containers/vmlinux.container` and open
-descriptors for the reviewed guest image and a KVM VM.
+the pinned kernel at `/opt/kata/share/kata-containers/vmlinux.container`
+or its exact resolved path, and open descriptors for the reviewed guest
+image and a KVM VM. The [canary supervisor](../scripts/production/canary.py)
+withdraws both PID files when the monitored identity changes or the task stops.
 It checks virtualization flags and unified cgroup controllers and rejects
 finite CPU or memory limits in the manager's ancestry. Provide only the
 required local visibility and device access. KVM API 12 must create and

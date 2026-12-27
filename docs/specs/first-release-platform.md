@@ -571,8 +571,8 @@ as explicitly selected by the user; API/SDK/adapter tests support that boundary.
   all project secrets to builds/frontend bundles. Exclude secret values from
   URLs, argv, payloads, labels, metadata and ordinary diagnostics. Redaction
   cannot stop code deliberately entrusted with a secret from disclosing it.
-- Pin Ubuntu 26.04.1 LTS x86_64 / host kernel 7.0.0-43-generic
-  (host-baseline revision 2026-11-16.1), Linux/KVM/cgroup v2, containerd 2.4.2, Kata 4.3.1
+- Pin Ubuntu 26.04.1 LTS x86_64 / host kernel 7.0.0-48-generic
+  (host-baseline revision 2026-12-27.1), Linux/KVM/cgroup v2, containerd 2.4.2, Kata 4.3.1
   runtime-rs, bundled QEMU 11.0.1, BuildKit 0.34.2, Node 26.13.0 and PostgreSQL
   18.6, with verified binary/image/guest digests recorded by the executing agent.
   Treat these as approved design pins, not claims of a completed integration.
