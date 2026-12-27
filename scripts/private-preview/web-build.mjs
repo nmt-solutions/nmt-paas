@@ -1,10 +1,12 @@
 import pg from "pg";
-import { readMigrationFiles } from "drizzle-orm/migrator";
+import {
+  migratePreview,
+  previewMigrations,
+  schema,
+} from "./preview-migrations.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const schema = "nmt_web_preview_7c7376b";
-const migrationCount = 64;
 const host = process.env.VERCEL_URL;
 const app = JSON.parse(readFileSync("src/config/activation.json", "utf8"));
 const note = (...parts) => console.log("NMT readiness", ...parts);
@@ -75,21 +77,9 @@ function connection() {
   return raw.href;
 }
 
-const migrations = readMigrationFiles({
-  migrationsFolder: "../../packages/database/database/development",
-});
-if (migrations.length !== migrationCount) throw Error("Review new migrations");
-for (const file of migrations) {
-  if (
-    file.sql.some((stmt) =>
-      /\b(?:public|"public")\s*\.|\bsearch_path\b|\b(?:alter|create|drop)\s+(?:database|role|schema|extension)\b|^\s*(?:begin|commit|rollback)\s*;/im.test(
-        stmt,
-      ),
-    )
-  ) {
-    throw Error("Migration needs manual review");
-  }
-}
+const migrations = previewMigrations(
+  "../../packages/database/database/development",
+);
 
 async function prepareDatabase() {
   const client = new pg.Client({
@@ -130,34 +120,9 @@ async function prepareDatabase() {
       await client.query(
         'CREATE TABLE "_NmtPreviewMigrations" (id text PRIMARY KEY, hash text NOT NULL)',
       );
-      for (const migration of migrations) {
-        phase = "migration " + migration.name.slice(0, 14);
-        for (const stmt of migration.sql) await client.query(stmt);
-        await client.query(
-          'INSERT INTO "_NmtPreviewMigrations" VALUES ($1,$2)',
-          [migration.name, migration.hash],
-        );
-      }
     }
-    phase = "verify scope";
-    const { rows } = await client.query(
-      'SELECT id,hash FROM "_NmtPreviewMigrations" ORDER BY id',
-    );
-    if (
-      rows.length !== migrationCount ||
-      !rows.every(
-        (row, i) =>
-          row.id === migrations[i].name && row.hash === migrations[i].hash,
-      )
-    )
-      throw Error("Unexpected migration ledger");
-    const {
-      rows: [checked],
-    } = await client.query(
-      `SELECT current_schema() AS first, cluster=current_setting('cluster_name') AND db=current_database() AND checkpoint IS NULL AND activation IS NOT NULL AND epoch IS NULL AND NOT pg_is_in_recovery() AS bound FROM "ControlPlane" WHERE singleton`,
-    );
-    if (checked?.first !== schema || !checked.bound)
-      throw Error("Unexpected control binding");
+    phase = "apply reviewed preview migrations";
+    const applied = await migratePreview(client, migrations, !exists);
     phase = "private apps";
     await client.query(readFileSync("private-schema.sql", "utf8"));
     await client.query(
@@ -165,7 +130,7 @@ async function prepareDatabase() {
     );
     note("private app queue ready");
     await client.query("COMMIT");
-    note("isolated schema", exists ? "reused" : "created", rows.length);
+    note("isolated schema", exists ? "reused" : "created", "applied", applied);
   } catch (err) {
     note(
       "database stopped at",
