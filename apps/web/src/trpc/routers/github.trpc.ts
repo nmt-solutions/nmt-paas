@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   Github,
+  GithubAuthorization,
   GithubCallback,
   getGithubRepositories,
   startConnection,
@@ -14,6 +15,12 @@ export const githubRouter = createTRPCRouter({
   connectGithub: authenticatedProcedure.mutation(({ ctx, signal }) =>
     runGithub(startConnection(ctx.userInfo.user.id), signal),
   ),
+
+  authorizeGithub: authenticatedProcedure
+    .input(Schema.toStandardSchemaV1(GithubAuthorization))
+    .mutation(({ ctx, input, signal }) =>
+      runGithub(startConnection(ctx.userInfo.user.id, input), signal),
+    ),
 
   verifyGithubInstall: authenticatedProcedure
     .input(
@@ -46,6 +53,21 @@ export const githubRouter = createTRPCRouter({
   ),
 
   getUserGithubRepos: authenticatedProcedure.query(({ ctx, signal }) =>
-    runGithub(getGithubRepositories(ctx.userInfo.user.id), signal),
+    runGithub(
+      getGithubRepositories(ctx.userInfo.user.id).pipe(
+        Effect.map((result) => ({ ...result, connected: true })),
+        Effect.catchIf(
+          (error) => error.code === "BAD_REQUEST",
+          () =>
+            Effect.succeed({
+              connected: false,
+              account: null,
+              total_count: 0,
+              repositories: [],
+            }),
+        ),
+      ),
+      signal,
+    ),
   ),
 });

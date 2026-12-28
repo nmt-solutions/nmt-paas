@@ -7,7 +7,11 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { FirstProject } from "@/components/projects/first-project";
 import Link from "next/link";
+import { LinkFeedback } from "@/components/link-feedback";
+import { ProjectsLoading } from "@/components/console-loading";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import toast from "@/components/toast/toast";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { deploymentSummary } from "@/utils/deployment-status";
 import { ProjectRetirementPanel } from "@/components/projects/project-retirement-panel";
@@ -59,7 +63,16 @@ const ProjectsPage = () => {
     }),
   );
   const [selectedId, setSelectedId] = useState<number>();
-  const selected = projects?.find((project) => project.id === selectedId);
+  // The target of a dashboard link may appear only after the list loads.
+  useEffect(() => {
+    if (isLoading || !/^#project-\d+$/.test(window.location.hash)) return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+  }, [isLoading]);
+
+  const resumeAdd = useSearchParams().get("add");
+  const selected = projects?.find(
+    (project) => project.id === (selectedId ?? Number(resumeAdd)),
+  );
   const [deletingProjectIds, setDeletingProjectIds] = useState<number[]>([]);
   const [projectToDelete, setProjectToDelete] = useState<{
     id: number;
@@ -81,14 +94,9 @@ const ProjectsPage = () => {
           </Button>
         </div>
       ) : isLoading ? (
-        <p className="text-muted-foreground">Loading projects…</p>
+        <ProjectsLoading />
       ) : !projects?.length ? (
-        <div className="glass-panel px-5 py-14 text-center">
-          <h2 className="text-xl font-semibold">No projects yet</h2>
-          <Button asChild className="mt-5">
-            <Link href="/projects/new">Create project</Link>
-          </Button>
-        </div>
+        <FirstProject />
       ) : (
         <div className="grid gap-5 lg:grid-cols-2">
           {projects.map((project) => (
@@ -101,7 +109,7 @@ const ProjectsPage = () => {
                 <div className="min-w-0 flex-1">
                   <h2
                     id={`project-${project.id}`}
-                    className="text-xl font-semibold"
+                    className="scroll-mt-32 text-xl font-semibold"
                   >
                     {project.name}
                   </h2>
@@ -191,7 +199,9 @@ const ProjectsPage = () => {
                           {deploymentSummary(latest)}
                         </p>
                       </div>
-                      <ArrowUpRight className="size-4 text-muted-foreground transition group-hover:text-primary" />
+                      <LinkFeedback label={`Opening ${app.appName}`}>
+                        <ArrowUpRight className="size-4 text-muted-foreground transition group-hover:text-primary" />
+                      </LinkFeedback>
                     </Link>
                   );
                 })}
@@ -210,6 +220,7 @@ const ProjectsPage = () => {
       <ProjectRetirementPanel />
       {!isError && selected && (
         <AddServices
+          key={selected.id}
           project={{
             ...selected,
             services: [
@@ -217,7 +228,10 @@ const ProjectsPage = () => {
               ...selected.retiredServices.filter((service) => service.pending),
             ],
           }}
-          onClose={() => setSelectedId(undefined)}
+          onClose={() => {
+            setSelectedId(undefined);
+            if (resumeAdd) window.history.replaceState(null, "", "/projects");
+          }}
         />
       )}
       <ConfirmDialog

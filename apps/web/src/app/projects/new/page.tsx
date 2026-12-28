@@ -9,16 +9,8 @@ export default async function NewProjectPage({
   const { source } = await searchParams;
   if (!privateImports) {
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-4">
-        {source === "github" && (
-          <section className="glass-panel p-5 sm:p-7">
-            <GitHubImport />
-          </section>
-        )}
-        <p className="text-sm text-muted-foreground">
-          Create a project, then connect GitHub under Source for each service.
-        </p>
-        <CreateProject />
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+        <CreateProject showGithub={source === "github"} />
       </div>
     );
   }

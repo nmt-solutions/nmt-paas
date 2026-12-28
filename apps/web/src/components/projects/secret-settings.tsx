@@ -1,5 +1,7 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
+
 import { useQuery } from "@tanstack/react-query";
 import { EllipsisVerticalIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
@@ -35,7 +37,7 @@ export function SecretSettings({
       <DialogTrigger asChild>
         <Button
           size="sm"
-          variant="outline"
+          variant="ghost"
           aria-label={`Secrets for ${service.name}`}
         >
           Secrets
@@ -193,8 +195,7 @@ function SecretForm({ url }: { url: string }) {
         Secrets are unavailable. Reopen the service to try again.
       </p>
     );
-  if (!data)
-    return <p className="text-sm text-muted-foreground">Loading secrets…</p>;
+  if (!data) return <FormLoading label="Loading secrets…" />;
 
   function clearPaste() {
     pastedValue.current = null;

@@ -4,11 +4,12 @@ import usePaginate from "@/hooks/paginate/use-paginate";
 import { localizer } from "@/services/localizer";
 import { useTRPC } from "@/trpc/client";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Lock, Plus, Search } from "lucide-react";
+import { Lock, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import Pagination from "../pagination/pagination";
-import { Toast } from "../toast/toast";
+import { LinkFeedback } from "../link-feedback";
+import type { Repository } from "@/models/repositories";
 import { Avatar, AvatarImage } from "../ui/avatar";
 import { buttonVariants } from "../ui/button";
 import {
@@ -63,23 +64,7 @@ const FrameworkIcon = ({
   );
 };
 
-const RepoItem = ({
-  repo,
-}: {
-  repo: {
-    id: number;
-    defaultBranch: string;
-    name: string;
-    owner: {
-      id: number;
-      name: string;
-    };
-    private: boolean;
-    slug: string;
-    updatedAt: number;
-    url: string;
-  };
-}) => {
+const RepoItem = ({ repo }: { repo: Repository }) => {
   return (
     <Card className="mb-3 shadow-none">
       <CardHeader>
@@ -109,7 +94,10 @@ const RepoItem = ({
             }}
             className={buttonVariants({ variant: "secondary", size: "lg" })}
           >
-            <Plus /> Import
+            <LinkFeedback label="Opening import">
+              <Plus />
+            </LinkFeedback>{" "}
+            Import
           </Link>
         </CardAction>
       </CardHeader>
@@ -123,65 +111,42 @@ const RepoItem = ({
   );
 };
 
-const Repositories = () => {
+const Repositories = ({ repositories }: { repositories: Repository[] }) => {
   const [searchTerm, setSearchTerm] = useState("");
-
-  const trpc = useTRPC();
-
-  const { data, isLoading, isError, error } = useQuery(
-    trpc.github.getUserGithubRepos.queryOptions(),
+  const results = repositories.filter((repo) =>
+    repo.name.toLowerCase().includes(searchTerm.toLowerCase()),
   );
-
-  const results =
-    data?.repositories.filter((repo) =>
-      repo.name.toLowerCase().includes(searchTerm.toLowerCase()),
-    ) ?? [];
 
   const { pageData } = usePaginate(results, { id: "repositories" });
 
   return (
     <div>
-      {isLoading ? (
-        <Loader2 className="animate-spin" />
-      ) : (
-        <>
-          <div className="px-2">
-            <InputGroup className="mb-4 h-11 rounded-lg">
-              <InputGroupInput
-                aria-label="Search repositories"
-                placeholder="Search repositories"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-              <InputGroupAddon>
-                <Search />
-              </InputGroupAddon>
-            </InputGroup>
-
-            {isError && error && (
-              <Toast
-                id="repo-error"
-                variant="error"
-                title="Error"
-                description={error.message}
-              />
-            )}
-          </div>
-          {!isError && !results.length && (
-            <p className="p-4 text-sm text-muted-foreground">
-              No repositories found.
-            </p>
-          )}
-          <div className="max-h-96 overflow-auto p-2">
-            {pageData.map((repo) => (
-              <RepoItem key={repo.id} repo={repo} />
-            ))}
-          </div>
-          <div className="px-2">
-            <Pagination id="repositories" data={results} />
-          </div>
-        </>
+      <div className="px-2">
+        <InputGroup className="mb-4 h-11 rounded-lg">
+          <InputGroupInput
+            aria-label="Search repositories"
+            placeholder="Search repositories"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+        </InputGroup>
+      </div>
+      {!results.length && (
+        <p className="p-4 text-sm text-muted-foreground">
+          No repositories found.
+        </p>
       )}
+      <div className="max-h-96 overflow-auto p-2">
+        {pageData.map((repo) => (
+          <RepoItem key={repo.id} repo={repo} />
+        ))}
+      </div>
+      <div className="px-2">
+        <Pagination id="repositories" data={results} />
+      </div>
     </div>
   );
 };

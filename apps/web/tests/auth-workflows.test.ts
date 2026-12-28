@@ -2078,6 +2078,59 @@ test("GitHub access verification follows installation pagination", async () => {
   });
 });
 
+test("multiple accessible GitHub installations require an explicit verified choice", async () => {
+  const caller = owner("select-github-installation");
+  const start = await caller.github.authorizeGithub({});
+  const state = new URL(start.url).searchParams.get("state")!;
+  await assert.rejects(
+    caller.github.authorizeGithub({ installationId: "456" }),
+    { code: "BAD_REQUEST" },
+  );
+  await assert.rejects(
+    owner("different-owner").github.authorizeGithub({
+      installationId: "456",
+      state,
+    }),
+    { code: "BAD_REQUEST" },
+  );
+  const result = await caller.github.verifyGithubInstall({
+    state,
+    code: "paginated-code",
+  });
+  assert.equal(result.app, null);
+  assert.deepEqual(
+    result.choices?.map((choice) => choice.id),
+    [111, 456],
+  );
+  assert.deepEqual(await caller.github.getGithubConnected(), {
+    connected: false,
+  });
+  const selected = await caller.github.authorizeGithub({
+    installationId: "456",
+    state,
+  });
+  const chosen = new URL(selected.url).searchParams.get("state")!;
+  await assert.rejects(
+    caller.github.verifyGithubInstall({
+      state: chosen,
+      installationId: "111",
+      code: "paginated-code",
+    }),
+    { code: "FORBIDDEN" },
+  );
+  await assert.rejects(
+    caller.github.verifyGithubInstall({ state, code: "valid-code" }),
+    { code: "BAD_REQUEST" },
+  );
+  await caller.github.verifyGithubInstall({
+    state: chosen,
+    code: "paginated-code",
+  });
+  assert.deepEqual(await caller.github.getGithubConnected(), {
+    connected: true,
+  });
+});
+
 test("a foreign pagination link cannot authorize a GitHub installation", async () => {
   const caller = owner("foreign-page");
   const state = new URL(

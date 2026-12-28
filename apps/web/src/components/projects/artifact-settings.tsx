@@ -1,5 +1,7 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
+
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -48,7 +50,7 @@ export function ArtifactSettings({
     <Dialog>
       <DialogTrigger asChild>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           aria-label={`Artifacts for ${service.name}`}
         >
@@ -200,7 +202,7 @@ function ArtifactFiles({ url }: { url: string }) {
         </Button>
       </div>
     );
-  if (!data) return <p role="status">Loading files…</p>;
+  if (!data) return <FormLoading label="Loading files…" />;
   return (
     <>
       <form

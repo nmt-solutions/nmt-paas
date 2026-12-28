@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Plus } from "lucide-react";
+import { LinkFeedback } from "@/components/link-feedback";
 import { ToggleTheme } from "@/components/theme/toggle-theme";
 import { Button } from "@/components/ui/button";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -24,7 +25,9 @@ export function SiteHeader() {
         {!creatingProject && (
           <Button asChild className="max-sm:h-10 max-sm:px-3 max-sm:text-xs">
             <Link href="/projects/new">
-              <Plus />
+              <LinkFeedback label="Opening new project">
+                <Plus />
+              </LinkFeedback>
               New project
             </Link>
           </Button>

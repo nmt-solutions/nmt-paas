@@ -84,6 +84,97 @@ test("the hourly service limit leaves a new project and an existing project unch
   await expect(page.getByText("Not running")).toHaveCount(10);
 });
 
+test("a new owner sees progress during sign-in and while the dashboard is loading", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_initial_feedback";
+  await page.goto(origin);
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await page.getByRole("menuitem", { name: "Dark" }).click();
+  const signIn = page.getByRole("link", { name: "Log in" });
+  // Hold the browser's default action so Playwright can inspect the old
+  // document. Otherwise it waits for the cross-origin redirect to finish.
+  await page.evaluate(() => {
+    window.addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+  });
+  await signIn.click();
+  const pending = page.getByRole("link", { name: "Opening sign-in…" });
+  await expect(pending).toBeVisible();
+  await pending.click();
+
+  let finishList!: () => void;
+  const projects = new Promise<void>((resolve) => {
+    finishList = resolve;
+  });
+  await page.route("**/api/trpc/*project.list*", async (route) => {
+    await projects;
+    await route.continue();
+  });
+  try {
+    await page.getByRole("link", { name: "Open console" }).click();
+    const loading = page.getByRole("status", { name: "Loading dashboard" });
+    await expect(
+      loading.locator('[data-slot="skeleton"]').first(),
+    ).toBeVisible();
+  } finally {
+    finishList();
+  }
+  await expect(page.getByRole("link", { name: /Frontend/ })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("first-project.png") });
+});
+
+test("slow navigation and repository requests show immediate feedback", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_loading_feedback";
+  await openConsole(page, origin);
+  await expect(
+    page.getByRole("heading", { name: "No projects yet" }),
+  ).toBeVisible({ timeout: 15000 });
+  let finishNavigation!: () => void;
+  const navigation = new Promise<void>((resolve) => {
+    finishNavigation = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === "/projects/new",
+    async (route) => {
+      await navigation;
+      await route.continue();
+    },
+  );
+  try {
+    await page.getByRole("link", { name: "New project" }).click();
+    await expect(
+      page.getByRole("status", { name: "Opening new project" }),
+    ).toBeVisible();
+  } finally {
+    finishNavigation();
+  }
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  let finishLoading!: () => void;
+  const repositories = new Promise<void>((resolve) => {
+    finishLoading = resolve;
+  });
+  await page.route("**/api/trpc/*getUserGithubRepos*", async (route) => {
+    await repositories;
+    await route.continue();
+  });
+  try {
+    await page.getByRole("checkbox", { name: "Backend" }).check();
+    await expect(page.getByText("Checking GitHub access…")).toBeVisible();
+    await expect(page.locator('[data-slot="skeleton"]').first()).toBeVisible();
+  } finally {
+    finishLoading();
+  }
+  await expect(
+    page.getByRole("button", { name: "Connect GitHub" }),
+  ).toBeVisible();
+});
+
 test("an owner can create an empty project without connecting GitHub", async ({
   page,
   consoleApp: { origin, host },
@@ -145,6 +236,231 @@ test("connecting GitHub returns to the chosen service instead of starting a proj
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("a frontend and backend keep their draft through a separate GitHub setup and authorization", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_github_onboarding";
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openConsole(page, origin);
+  await expect(page.getByRole("link", { name: /Frontend/ })).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("first-project-phone.png"),
+  });
+  await page.getByRole("link", { name: /Frontend/ }).click();
+  await expect(page.getByRole("checkbox", { name: "Frontend" })).toBeChecked();
+  await page.getByLabel("Project name").fill("Bakery");
+  const connect = page.getByRole("button", { name: "Connect GitHub" });
+  await expect(connect).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: test.info().outputPath("github-prompt.png") });
+  await page.getByLabel("Frontend name").fill("Shop");
+  await page.getByRole("checkbox", { name: "Backend" }).check();
+  await page.route("https://github.com/**", async (route) => {
+    const start = new URL(route.request().url());
+    const callback = new URL("/connect/github", origin);
+    callback.searchParams.set("state", start.searchParams.get("state") ?? "");
+    if (start.pathname === "/login/oauth/authorize") {
+      expect(start.searchParams.get("redirect_uri")).toBe(
+        origin + "/connect/github",
+      );
+      callback.searchParams.set("code", "fixture-code");
+    } else {
+      expect(start.pathname).toBe("/apps/console/installations/new");
+      callback.searchParams.set("installation_id", "456");
+      callback.searchParams.set("setup_action", "install");
+    }
+    await route.fulfill({ status: 302, headers: { location: callback.href } });
+  });
+  await connect.click();
+  const frontend = page.getByRole("group", { name: "Frontend settings" });
+  const backend = page.getByRole("group", { name: "Backend settings" });
+  await expect(frontend.getByLabel("Frontend repository")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByLabel("Project name")).toHaveValue("Bakery");
+  await expect(page.getByLabel("Frontend name")).toHaveValue("Shop");
+  await expect(page.getByText("@studio", { exact: true })).toBeVisible();
+  await frontend.getByLabel("Frontend repository").selectOption("4567");
+  await frontend.getByLabel("Source root").fill("web");
+  await expect(backend.getByLabel("Backend repository")).toHaveValue("");
+  await backend.getByLabel("Backend repository").selectOption("4567");
+  await backend.getByLabel("Source root").fill("api");
+  await backend.getByLabel("Deployed branch").fill("release/api");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: test.info().outputPath("new-sources.png"),
+    fullPage: true,
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await page.getByRole("button", { name: "Create project" }).click();
+  const project = page.getByRole("region", { name: "Bakery" });
+  const api = project.getByRole("group", { name: "Backend", exact: true });
+  await expect(api.getByText("release/api")).toBeVisible();
+  await expect(api.getByText("api", { exact: true })).toBeVisible();
+  await expect(api.getByText("studio/storefront")).toBeVisible();
+  await project.getByRole("button", { name: "Source for Shop" }).click();
+  await expect(page.getByLabel("Source root")).toHaveValue("web");
+  await expect(page.getByLabel("App port")).toHaveValue("3000");
+});
+
+test("two repositories stay mapped to the right services regardless of selection order", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_two_repositories";
+  await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ('user_two_repositories','user_two_repositories',457,'completed')`);
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: /Backend/ }).click();
+  await page.getByLabel("Project name").fill("Market");
+  await page.getByRole("checkbox", { name: "Frontend" }).check();
+  const frontend = page.getByLabel("Frontend repository");
+  const backend = page.getByLabel("Backend repository");
+  await expect(frontend).toBeVisible();
+  await frontend.selectOption({ label: "studio/storefront" });
+  await expect(backend).toHaveValue("");
+  const assignments = page.getByLabel("Repository assignments");
+  await expect(assignments).toContainText("No repository");
+  await backend.selectOption({ label: "studio/tools" });
+  await expect(frontend).toHaveValue("4567");
+  await expect(assignments).not.toContainText("No repository");
+  await page.getByLabel("Backend name").fill("Orders");
+  await page.screenshot({
+    path: test.info().outputPath("separate-repositories.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Market" })).toBeVisible();
+  await page.reload();
+  const site = page.getByRole("group", { name: "Frontend", exact: true });
+  const orders = page.getByRole("group", { name: "Orders", exact: true });
+  await expect(site.getByText("studio/storefront")).toBeVisible();
+  await expect(site.getByText("main", { exact: true })).toBeVisible();
+  await expect(orders.getByText("studio/tools")).toBeVisible();
+  await expect(orders.getByText("stable", { exact: true })).toBeVisible();
+});
+
+test("choosing only a backend repository leaves the frontend unassigned", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_backend_repository";
+  await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ('user_backend_repository','user_backend_repository',456,'completed')`);
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: /Frontend/ }).click();
+  await page.getByLabel("Project name").fill("Workshop");
+  await page.getByRole("checkbox", { name: "Backend" }).check();
+  await page.getByLabel("Backend repository").selectOption("4567");
+  await expect(page.getByLabel("Frontend repository")).toHaveValue("");
+  const mapping = page.getByLabel("Repository assignments");
+  await expect(mapping.getByRole("definition")).toHaveText([
+    "No repository",
+    /studio\/storefront/,
+  ]);
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Workshop" })).toBeVisible();
+  await page.reload();
+  const frontend = page.getByRole("group", { name: "Frontend", exact: true });
+  const backend = page.getByRole("group", { name: "Backend", exact: true });
+  await expect(frontend.getByText("Connect repo")).toBeVisible();
+  await expect(frontend.getByText("studio/storefront")).toHaveCount(0);
+  await expect(backend.getByText("studio/storefront")).toBeVisible();
+});
+
+test("an existing GitHub installation can be authorized while adding a backend", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.identity.id = "user_existing_github";
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "Start with an empty project" }).click();
+  await page.getByLabel("Project name").fill("Books");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("button", { name: "Add service" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox", { name: "Backend" }).check();
+  await dialog.getByLabel("Backend name").fill("Search");
+  let deny = true;
+  await page.route("https://github.com/**", async (route) => {
+    const start = new URL(route.request().url());
+    expect(start.pathname).toBe("/login/oauth/authorize");
+    const callback = new URL("/connect/github", origin);
+    callback.searchParams.set("state", start.searchParams.get("state") ?? "");
+    if (deny) {
+      callback.searchParams.set("error", "access_denied");
+    } else {
+      callback.searchParams.set("code", "fixture-code");
+    }
+    await route.fulfill({ status: 302, headers: { location: callback.href } });
+  });
+  const existing = dialog.getByRole("button", {
+    name: "Use existing installation",
+  });
+  await existing.click();
+  await expect(page.getByText(/GitHub access was declined/)).toBeVisible({
+    timeout: 15000,
+  });
+  await page.getByRole("button", { name: "Go back" }).click();
+  await expect(dialog.getByLabel("Backend name")).toHaveValue("Search");
+  deny = false;
+  await existing.click();
+  await expect(dialog.getByText("GitHub connected")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(dialog.getByLabel("Backend name")).toHaveValue("Search");
+  await dialog.getByLabel("Backend repository").selectOption("4567");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(
+    page.getByRole("group", { name: "Search" }).getByText("studio/storefront"),
+  ).toBeVisible();
+  await expect(dialog).toBeHidden();
+});
+
+test("invalid initial sources leave no partial project or services", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_atomic_source";
+  await db.exec(`INSERT INTO "GithubAppInstallations" ("userId","createdBy","installationId",state)
+    VALUES ('user_atomic_source','user_atomic_source',456,'completed')`);
+  await openConsole(page, origin);
+  const create = (repoId: number) =>
+    page.request.post(origin + "/api/trpc/project.create", {
+      headers: { Origin: origin },
+      data: {
+        json: {
+          name: "Workshop",
+          services: [
+            {
+              name: "Browser",
+              kind: "frontend",
+              source: { repoId: 4567, branch: null, rootDirectory: "web" },
+            },
+            {
+              name: "API",
+              kind: "backend",
+              source: { repoId, branch: "release/api", rootDirectory: "api" },
+            },
+          ],
+        },
+      },
+    });
+  expect((await create(4568)).status()).toBe(403);
+  await page.goto(origin + "/projects");
+  await expect(page.getByText("No projects yet")).toBeVisible();
+  expect((await create(4567)).status()).toBe(200);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Workshop" })).toHaveCount(1);
+  await expect(page.getByText("main", { exact: true })).toBeVisible();
+  await expect(page.getByText("release/api", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not running")).toHaveCount(2);
+});
+
 test("an owner saves a production source on a phone without starting work", async ({
   page,
   consoleApp: { origin, host, db },
@@ -172,14 +488,21 @@ test("an owner saves a production source on a phone without starting work", asyn
   const dialog = page.getByRole("dialog");
   const repo = dialog.getByLabel("GitHub repository");
   await repo.selectOption({ label: "studio/storefront" });
+  await expect(dialog.getByLabel("Start command")).toBeHidden();
+  await page.screenshot({ path: test.info().outputPath("choose-source.png") });
   const useDefault = dialog.getByLabel("Use default branch");
   await expect(useDefault).toBeChecked();
   await dialog.getByLabel("Source root").fill("apps/site");
+  await dialog.getByText("Build and run settings").click();
   await dialog.getByLabel("Install command").fill("npm ci");
   await dialog.getByLabel("Build command").fill("npm run build");
   await dialog.getByLabel("Start command").fill("npm start");
+  await dialog.getByLabel("Start command").scrollIntoViewIfNeeded();
   const save = dialog.getByRole("button", { name: "Save source" });
   await expect(save).toBeInViewport({ ratio: 1 });
+  const startField = await dialog.getByLabel("Start command").boundingBox();
+  const footer = await save.boundingBox();
+  expect(startField!.y + startField!.height).toBeLessThan(footer!.y);
   await page.screenshot({
     path: test.info().outputPath("production-source-phone.png"),
   });
@@ -192,6 +515,7 @@ test("an owner saves a production source on a phone without starting work", asyn
   await expect(repo).toHaveValue("4567");
   await expect(useDefault).toBeChecked();
   await expect(dialog.getByLabel("Source root")).toHaveValue("apps/site");
+  await dialog.getByText("Build and run settings").click();
   await expect(dialog.getByLabel("Install command")).toHaveValue("npm ci");
   await expect(dialog.getByLabel("Build command")).toHaveValue("npm run build");
   await expect(dialog.getByLabel("Start command")).toHaveValue("npm start");
@@ -255,6 +579,7 @@ test("code services keep independent production settings when GitHub access chan
       await branch.fill(ref);
     }
     await root.fill(directory);
+    await dialog.getByText("Build and run settings").click();
     await start.fill("npm run " + directory);
     await save.click();
     await expect(dialog).toBeHidden();
@@ -266,6 +591,7 @@ test("code services keep independent production settings when GitHub access chan
       .click();
     await expect(repository.locator("option:checked")).toHaveText(repo);
     await expect(root).toHaveValue(directory);
+    await dialog.getByText("Build and run settings").click();
     await expect(start).toHaveValue("npm run " + directory);
     await expect(useDefault).toBeChecked({ checked: !ref });
     if (ref) {
@@ -442,11 +768,11 @@ test("the owner can check the shared Free limits before creating a project", asy
   await expect(
     page.getByRole("tab", { name: "Import from GitHub" }),
   ).toHaveCount(0);
-  await expect(page.getByText(/connect GitHub under Source/)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("new-phone.png") });
   await page.getByLabel("Project name").fill("Market");
   await page.getByRole("checkbox", { name: "Frontend" }).check();
   await page.getByLabel("Frontend name").fill("Storefront");
+  await expect(connect).toBeVisible();
   await page.getByText("Shared limits").click();
   await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible({
     timeout: 15_000,

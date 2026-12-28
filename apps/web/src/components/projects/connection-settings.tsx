@@ -1,5 +1,7 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
+
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +25,7 @@ export function ConnectionSettings({
     <Dialog>
       <DialogTrigger asChild>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           aria-label={`Connections for ${service.name}`}
         >
@@ -62,7 +64,7 @@ function Connections(source: { projectId: number; serviceId: string }) {
     }),
   );
   if (query.isPending) {
-    return <p role="status">Loading connections…</p>;
+    return <FormLoading label="Loading connections…" />;
   }
   if (query.isError) {
     return <p role="alert">Connections are unavailable.</p>;
