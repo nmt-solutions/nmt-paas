@@ -1,0 +1,37 @@
+{
+  "cases": {
+    "mountBuilderRoot": {
+      "exit": 0,
+      "stdout": "sha256:0e8c7cd2f5f3955bf3877378729c794841f907931cb1b2ae620e26727410c021\n/var/lib/nmt-poc/20261116-actual-host/mounts/buildkit-unmasked-root\n",
+      "stderr": ""
+    },
+    "buildInKata": {
+      "exit": 0,
+      "stdout": "ID:\t\t6ifkyxql8pztz355563xaiw2b\nPlatforms:\tlinux/amd64,linux/amd64/v2,linux/amd64/v3\nBuildKit:\tgithub.com/moby/buildkit v0.34.2 8c579433824224dc64a158cf8734495b6e2b186a\nDockerfile:\t1.28.0\nLabels:\n\torg.mobyproject.buildkit.worker.executor:\t\toci\n\torg.mobyproject.buildkit.worker.hostname:\t\tc12ff69d839e\n\torg.mobyproject.buildkit.worker.network:\t\thost\n\torg.mobyproject.buildkit.worker.oci.process-mode:\tsandbox\n\torg.mobyproject.buildkit.worker.selinux.enabled:\tfalse\n\torg.mobyproject.buildkit.worker.snapshotter:\t\tnative\nGC Policy rule#0:\n\tAll:\t\t\tfalse\n\tFilters:\t\ttype==source.local type==exec.cachemount type==source.git.checkout\n\tKeep duration:\t\t48h0m0s\n\tMaximum used space:\t512MB\nGC Policy rule#1:\n\tAll:\t\tfalse\n\tKeep duration:\t1440h0m0s\n\tReserved space:\t1GB\nGC Policy rule#2:\n\tAll:\t\tfalse\n\tReserved space:\t1GB\nGC Policy rule#3:\n\tAll:\t\ttrue\n\tReserved space:\t1GB\n\n",
+      "stderr": "#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 335B done\n#1 DONE 0.0s\n\n#2 [internal] load .dockerignore\n#2 transferring context: 2B done\n#2 DONE 0.0s\n\n#3 [internal] load build context\n#3 transferring context: 584.98kB 0.7s done\n#3 DONE 0.7s\n\n#4 [stage-0 1/5] COPY node-rootfs/ /\n#4 CACHED\n\n#5 [stage-0 2/5] WORKDIR /app\n#5 CACHED\n\n#6 [stage-0 3/5] COPY build.mjs /app/build.mjs\n#6 CACHED\n\n#7 [stage-0 4/5] COPY task.ts /app/task.ts\n#7 CACHED\n\n#8 [stage-0 5/5] RUN --mount=type=secret,id=poc test -s /run/secrets/poc && test ! -S /run/containerd/containerd.sock && test ! -S /var/run/docker.sock && node /app/build.mjs\n#8 32.59 frontend-backend-task-built\n#8 DONE 32.7s\n\n#9 exporting to oci image format\n#9 exporting layers\n#9 exporting layers 21.6s done\n#9 exporting manifest sha256:68d2018477354e023acb23414e204eac01636e70c3bf7483cafd2ef64bdf00f7\n#9 exporting manifest sha256:68d2018477354e023acb23414e204eac01636e70c3bf7483cafd2ef64bdf00f7 0.0s done\n#9 exporting config sha256:5fca8c2df1de4f241a40921a8fe090094b5724e788c1eacdf4d4a5b54eddccce 0.0s done\n#9 sending tarball\n#9 sending tarball 0.9s done\n#9 DONE 22.6s\n"
+    },
+    "unmountBuilderRoot": {
+      "exit": 0,
+      "stdout": "/var/lib/nmt-poc/20261116-actual-host/mounts/buildkit-unmasked-root\n",
+      "stderr": ""
+    },
+    "importBuiltOci": {
+      "exit": 0,
+      "stdout": "docker.io/library/nmt poc built:20261116\tsaved\t\napplication/vnd.oci.image.manifest.v1+json sha256:68d2018477354e023acb23414e204eac01636e70c3bf7483cafd2ef64bdf00f7\nImporting\telapsed: 2.9 s\ttotal:   0.0 B\t(0.0 B/s)\t\n",
+      "stderr": ""
+    },
+    "runBuiltPackages": {
+      "exit": 0,
+      "stdout": "{\"frontend\":\"ok\",\"backend\":\"ok\",\"task\":\"ok\",\"node\":\"v26.13.0\"}\n",
+      "stderr": ""
+    }
+  },
+  "fixture": "ordinary dependency-free Node frontend/backend/TypeScript task packages; offline trusted source fixture",
+  "processSandboxDisabled": false,
+  "ociArchive": {
+    "sha256": "810435a50d544b8cf76816d091a0ada44dac9b38611e1a72c1efaf1fc7fad2de",
+    "bytes": 85892096
+  },
+  "secretLayerLeaks": [],
+  "builtImageNames": ["docker.io/library/nmt-poc-built:20261116"]
+}

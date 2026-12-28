@@ -16,12 +16,21 @@
     "db-mig": "turbo run db-mig",
     "db-studio": "turbo run db-studio",
     "docker": "node ./scripts/docker.mjs",
+    "release:preview": "sh scripts/private-preview/release.sh",
+    "stage:preview": "node scripts/private-preview/stage-web.mjs",
+    "release:private": "node scripts/docker.mjs setup",
+    "stage:production": "node scripts/production/stage.mjs",
+    "release:production": "node scripts/production/release.mjs",
+    "test:production": "node --test scripts/production/*.test.mjs",
     "test:initialization": "npm run build --workspace @repo/api-sdk && npm run test:initialization --workspace api",
     "test:setup-diagnostics": "node --test scripts/tests/docker-diagnostics.test.mjs"
   },
   "devDependencies": {
     "effect": "4.2.1",
+    "esbuild": "0.25.12",
+    "pg": "8.21.0",
     "prettier": "^3.7.4",
+    "ssh2": "1.17.0",
     "turbo": "^2.9.14",
     "typescript": "5.9.2"
   },

@@ -1,0 +1,19 @@
+{
+  "target": "dxhy4x",
+  "logicalDiskBytesRead": 25769803776,
+  "logicalDiskSha256": "5e9bd32f0a84294154e512e1896bb465c6b4d8a26946ae425f48a9f4d40e5c5b",
+  "nonzeroBytes": 3315744663,
+  "syntheticCanaryPresent": true,
+  "scope": "Full logical virtual-disk read after actual MAAS erase; not host SSD physical-media sanitization",
+  "markBrokenHttpStatus": 403,
+  "markBrokenResult": "",
+  "quarantinedState": "Ready",
+  "reuseAllowed": false,
+  "localQuarantineMarker": "/var/lib/nmt-poc/20261116-actual-host/maas-lab/QUARANTINED_TARGET",
+  "revokedTargetSshKeyIds": [1],
+  "revokeApiTokenHttpStatus": 204,
+  "revokedTokenMachineReadHttpStatus": 401,
+  "apiTokenRevocationProved": true,
+  "localBmcPowerOnDeniedHttpStatus": 409,
+  "quarantineGuardProved": true
+}

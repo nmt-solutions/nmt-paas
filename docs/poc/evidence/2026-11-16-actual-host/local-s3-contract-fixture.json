@@ -1,0 +1,13 @@
+{
+  "fixture": "Moto 5.1.16 in-process S3 SDK interception",
+  "realR2Passed": false,
+  "providerAuthorizationPrivacyTlsNotTested": true,
+  "cases": {
+    "wrongKeyRejected": true,
+    "putGetHeadRangeEncryptedRestore": true,
+    "multipartCompleteAndInvalidPart": true,
+    "multipartAbortAndList": true,
+    "listDeleteAndMissingObject": true
+  },
+  "cleanup": "All fixture objects/uploads/bucket deleted; mock backend closed; no provider resources created"
+}

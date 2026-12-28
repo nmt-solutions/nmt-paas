@@ -1,0 +1,136 @@
+{
+  "checkedAt": "2026-11-17T10:43:40.402254+00:00",
+  "runId": "fd5be3222e5a487da446261d688c6ca9",
+  "status": "PASS",
+  "scope": "Synthetic approved-recipient compatibility mail and provider test bounce; real signed events and idempotency",
+  "sharedManagementKeyPreserved": true,
+  "cases": {
+    "parentDomainRead": {
+      "httpStatus": 200
+    },
+    "invalidParentDenied": {
+      "httpStatus": 400,
+      "errorName": "validation_error"
+    },
+    "temporaryHttpsCallback": {
+      "status": "PASS",
+      "accountCredentialRequired": false
+    },
+    "createOwnedWebhook": {
+      "httpStatus": 201
+    },
+    "createOwnedSendingKey": {
+      "httpStatus": 201
+    },
+    "scopedKeyManagementDenied": {
+      "httpStatus": 401,
+      "errorName": "restricted_api_key"
+    },
+    "realProviderLostResponse": {
+      "clientReadTimedOut": true,
+      "upstreamStatus": 200,
+      "providerAccepted": true
+    },
+    "idempotentRetry": {
+      "httpStatus": 200
+    },
+    "changedPayloadSameKeyDenied": {
+      "httpStatus": 409,
+      "errorName": "invalid_idempotent_request"
+    },
+    "sendProviderTestBounce": {
+      "httpStatus": 200
+    },
+    "retrieveDeliveredEmail": {
+      "httpStatus": 200
+    },
+    "retrieveBouncedEmail": {
+      "httpStatus": 200
+    },
+    "rawBodyTamperDenied": {
+      "httpStatus": 401
+    },
+    "wrongSignatureDenied": {
+      "httpStatus": 401
+    },
+    "missingSignatureDenied": {
+      "httpStatus": 401
+    },
+    "staleTimestampDenied": {
+      "httpStatus": 401
+    },
+    "signedDuplicateDeduplicated": {
+      "httpStatus": 200,
+      "processedEventCountUnchanged": true
+    },
+    "deleteOwnedWebhook": {
+      "httpStatus": 200
+    },
+    "ownedWebhookAbsent": {
+      "httpStatus": 404,
+      "errorName": "not_found"
+    },
+    "deleteOwnedSendingKey": {
+      "httpStatus": 200
+    },
+    "ownedKeyRevocationDenied": {
+      "httpStatus": 401,
+      "errorName": "validation_error"
+    },
+    "sharedParentStillUsable": {
+      "httpStatus": 200
+    }
+  },
+  "qualification": "Standalone POC; production durable outbox and UI holds remain later acceptance. A delivered event proves receiving-server acceptance, not inbox placement or reading.",
+  "signatureVectors": {
+    "officialVectorPassed": true,
+    "negativeVectorsRejected": 3
+  },
+  "lastCase": "sharedParentStillUsable",
+  "sendingDomain": {
+    "name": "nmtsolutions.in",
+    "id": "913a77ed-e7ac-4783-a8d0-83b449366564",
+    "verified": true
+  },
+  "webhookId": "9f3eae2f-c726-4ad7-9899-0e1e6e8001bd",
+  "temporaryKeyId": "ad5e9a6e-5503-4e90-807d-fd5374d295ea",
+  "compatibilityEmailId": "01a1e91c-0efe-771c-b7d7-35f44747be89",
+  "bounceEmailId": "01a1e91c-1729-70a8-ae72-481e02112530",
+  "signedEvents": [
+    {
+      "eventId": "msg_3MEOWnJKASJ8WBZtxKtJry7ti1P",
+      "type": "email.sent",
+      "emailId": "01a1e91c-0efe-771c-b7d7-35f44747be89",
+      "signatureVerified": true
+    },
+    {
+      "eventId": "msg_3MEOWtnqfKSSvzVjrRO7fkVdYqd",
+      "type": "email.delivered",
+      "emailId": "01a1e91c-0efe-771c-b7d7-35f44747be89",
+      "signatureVerified": true
+    },
+    {
+      "eventId": "msg_3MEOX1yMROVfzQavz5bHlvK4kbH",
+      "type": "email.sent",
+      "emailId": "01a1e91c-1729-70a8-ae72-481e02112530",
+      "signatureVerified": true
+    },
+    {
+      "eventId": "msg_3MEOX7N0Xxecgg7tbpK4o0H8QHf",
+      "type": "email.bounced",
+      "emailId": "01a1e91c-1729-70a8-ae72-481e02112530",
+      "signatureVerified": true
+    }
+  ],
+  "allRequiredChecksPassed": true,
+  "cleanup": {
+    "ownedWebhookRemoved": true,
+    "ownedWebhookAbsent": true,
+    "ownedSendingKeyRemoved": true,
+    "ownedKeyRevocationProved": true,
+    "sharedParentPreserved": true,
+    "temporaryTunnelStopped": true,
+    "localReceiverClosed": true
+  },
+  "finishedAt": "2026-11-17T10:45:03.502940+00:00"
+}

@@ -1,0 +1,11 @@
+{
+  "configurationSha256": "7b500e6b8a87eca04e42ccc30b7fa043cb55cac04833e5dc362cb7830fb90a7f",
+  "guestOverheadMiB": 256,
+  "guestOverheadVcpus": 0.25,
+  "customerAnnotations": [],
+  "probe": {
+    "exit": 0,
+    "stdout": "MemTotal:         411508 kB\nMemFree:          372492 kB\nMemAvailable:     369332 kB\n50000 100000\n256000000\nmax\ncpuset cpu io memory hugetlb pids rdma\n",
+    "stderr": ""
+  }
+}

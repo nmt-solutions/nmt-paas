@@ -12,6 +12,12 @@ Real minimum-profile PostgreSQL survives query/connection pressure and safely en
 
 **Approved limits:** [catalog 2026-11-07.3](https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875). No separate PG allowance, project-count fee, unsafe fallback or unsupported hardware claim.
 
+## Validation decision · 2026-12-22
+
+P08 SQL passed. Before enabling volumes and managed databases (#65–#66), verify P07 and P09 on the real host. Check customer data placement, usable quota, all protected storage, retained WAL, recovery and volume ownership. P11–P13 in #33 can be assessed from separate evidence.
+
+An isolated single-user PostgreSQL 18.6 comparison confirmed that using a dedicated database default tablespace places the heap, primary index and TOAST in the customer tablespace. With the old database default, all three used the base directory. This is a placement check only. Verify the complete usable allowance, metadata, protected space and WAL on the actual volume before activation.
+
 ## Acceptance criteria
 
 - [ ] Demonstrate 0.25 CU/1 GB workload RAM/1 GB usable data, approved tuning and reserved administrative connections.
@@ -21,4 +27,4 @@ Real minimum-profile PostgreSQL survives query/connection pressure and safely en
 
 ## Blocked by
 
-- T04 — POC: build ordinary JS/TS in a disposable VM
+- T02 — POC: inventory the host and boot the pinned Kata stack (#29)

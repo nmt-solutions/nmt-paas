@@ -67,9 +67,12 @@ test("a suspended owner can review recovery and see a new UTC allowance without 
     await page.goto(origin + "/account");
     await expect(page.getByText(/Usage quota exhausted/)).toBeVisible();
     await expect(page.getByText(/Eligible services resume/)).toBeInViewport();
-    await page.getByRole("button", { name: "Review options" }).click();
-    await expect(page.getByRole("button", { name: "Checkout" })).toBeDisabled();
-    await expect(page.getByText(/Upgrades are unavailable/)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Compare plans" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Review options|Checkout/ }),
+    ).toHaveCount(0);
     await expect(
       page.getByText(/Unlimited projects, apps and job services/),
     ).toBeVisible();

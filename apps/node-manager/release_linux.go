@@ -28,6 +28,16 @@ type releaseBroker struct {
 	digest string
 }
 
+// A cold copy of the builder and allocation of a 20 GB disk can take
+// longer than an observation. Start still has to fit the 15s freshness
+// window and pass a second, live authority check before boot.
+func brokerTimeout(action string, cmd executionCommand) time.Duration {
+	if action == "prepare" && cmd.Workload == "build" {
+		return 12 * time.Second
+	}
+	return 5 * time.Second
+}
+
 // systemd measures RuntimeMaxSec from activation, not from the renewal.
 // Keep this independent cutoff even if both the broker and manager die.
 // A host unable to adjust its transient unit cannot renew an execution.
@@ -109,7 +119,7 @@ func (b releaseBroker) call(ctx context.Context, action string, cmd executionCom
 	if cmd.Release == nil && cmd.Postgres == nil {
 		return empty, errUnconfirmed
 	}
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, brokerTimeout(action, cmd))
 	defer cancel()
 	conn, err := new(net.Dialer).DialContext(bounded, "unix", b.socket)
 	if err != nil {
@@ -248,12 +258,22 @@ func prepareRelease(ctx context.Context, fs string, cmd executionCommand) error 
 		volume["options"] = []string{"bind", "rw", "nodev", "nosuid"}
 		process["args"] = []string{"/nmt/build", decimal(cmd.ExpiresAt), decimal(cmd.Release.ArchiveLimit)}
 		process["env"] = []string{"GOMAXPROCS=2"}
-		// Only the immutable builder image has UID/GID map helpers. Their
-		// guest-only file capabilities are unavailable to repository processes.
+		// Only the immutable builder image has UID/GID mapping helpers.
+		// The host copy lives on a nosuid mount.
 		process["noNewPrivileges"] = false
 		process["capabilities"].(obj)["bounding"] = []string{"CAP_SETUID", "CAP_SETGID"}
 		mounts[0]["options"] = []string{"nosuid", "nodev", "noexec"}
 		spec["mounts"] = append(mounts,
+			obj{"destination": "/dev/pts", "type": "devpts", "source": "devpts",
+				"options": []string{"nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"}},
+			obj{"destination": "/dev/shm", "type": "tmpfs", "source": "shm",
+				"options": []string{"nosuid", "nodev", "noexec", "mode=1777", "size=16m"}},
+			obj{"destination": "/tmp", "type": "tmpfs", "source": "tmpfs",
+				"options": []string{"nosuid", "nodev", "mode=1777", "size=64m"}},
+			obj{"destination": "/run/buildkit", "type": "tmpfs", "source": "tmpfs",
+				"options": []string{"nosuid", "nodev", "noexec", "mode=700", "uid=1000", "gid=1000", "size=4m"}},
+			obj{"destination": "/scratch/worker", "type": "tmpfs", "source": "tmpfs",
+				"options": []string{"nosuid", "nodev", "mode=700", "uid=1000", "gid=1000", "size=1300m"}},
 			obj{"destination": "/context", "type": "bind", "source": fs + "/context",
 				"options": []string{"bind", "ro", "nodev", "nosuid", "noexec"}},
 			obj{"destination": "/run/nmt-build", "type": "bind", "source": fs + "/secrets",

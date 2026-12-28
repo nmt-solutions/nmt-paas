@@ -1,0 +1,192 @@
+diff --git a/apps/web/src/proxy.ts b/apps/web/src/proxy.ts
+--- a/apps/web/src/proxy.ts
++++ b/apps/web/src/proxy.ts
+@@ -1,3 +1,4 @@
++import previewOrigin from "@/config/preview-origin.json";
+ import {
+   NextResponse,
+   type NextMiddleware,
+@@ -34,7 +35,7 @@
+ function acceptsRequest(request: NextRequest) {
+   // The registered callback is the only authority for the console origin.
+   // Never derive it from a browser-supplied or forwarded host.
+-  const callback = process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI;
++  const callback = previewOrigin.callback;
+   const hosted = process.env.BASE_DOMAIN?.toLowerCase().replace(/\.$/, "");
+   if (!callback || !URL.canParse(callback) || !hosted) return false;
+   const consoleUrl = new URL(callback);
+diff --git a/apps/web/src/app/api/auth/callback/route.ts b/apps/web/src/app/api/auth/callback/route.ts
+--- a/apps/web/src/app/api/auth/callback/route.ts
++++ b/apps/web/src/app/api/auth/callback/route.ts
+@@ -1,3 +1,4 @@
++import previewOrigin from "@/config/preview-origin.json";
+ import { type NextRequest, NextResponse } from "next/server";
+ import * as Effect from "effect/Effect";
+ import * as Schema from "effect/Schema";
+@@ -19,9 +20,7 @@ const callbackInput = Schema.Struct({
+ });
+ 
+ function redirectTo(path: string) {
+-  return NextResponse.redirect(
+-    new URL(path, process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI),
+-  );
++  return NextResponse.redirect(new URL(path, previewOrigin.callback));
+ }
+ 
+ export async function GET(request: NextRequest) {
+diff --git a/apps/web/src/app/api/auth/logout/route.ts b/apps/web/src/app/api/auth/logout/route.ts
+--- a/apps/web/src/app/api/auth/logout/route.ts
++++ b/apps/web/src/app/api/auth/logout/route.ts
+@@ -1,3 +1,4 @@
++import previewOrigin from "@/config/preview-origin.json";
+ import * as Effect from "effect/Effect";
+ import { type NextRequest, NextResponse } from "next/server";
+ import { verificationCookie } from "@/services/admin-verification";
+@@ -33,7 +34,7 @@ function clearSession(request: NextRequest, response: NextResponse) {
+ }
+ 
+ const logout = Effect.fn("logout")(function* (request: NextRequest) {
+-  const origin = process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI;
++  const origin = previewOrigin.callback;
+   const redirect = (path: string) =>
+     NextResponse.redirect(new URL(path, origin), 303);
+   let choice: AccountChoice | undefined;
+diff --git a/apps/web/src/services/console-session.ts b/apps/web/src/services/console-session.ts
+--- a/apps/web/src/services/console-session.ts
++++ b/apps/web/src/services/console-session.ts
+@@ -1,3 +1,4 @@
++import previewOrigin from "@/config/preview-origin.json";
+ import "server-only";
+ import { createHmac } from "node:crypto";
+ import { database } from "@repo/database";
+@@ -13,6 +14,7 @@ import { decodeJwt } from "jose";
+ import { cookies } from "next/headers";
+ import { cache } from "react";
+ import settings from "@/config/session.json";
++import { previewSessionPassword } from "./preview-session";
+ 
+ export const sessionCookie = "__Host-nmt-session";
+ export const sessionLifetime = settings.sessionSeconds;
+@@ -90,7 +92,7 @@ export function identityRequest<A>(request: () => Promise<A>) {
+ export const cookiePassword = Effect.fnUntraced(function* (
+   purpose: "session" | "verification",
+ ) {
+-  const root = process.env.WORKOS_COOKIE_PASSWORD;
++  const root = previewSessionPassword();
+   if (!root) {
+     return yield* new SignInFailed();
+   }
+@@ -141,7 +143,7 @@ function provider(signal: AbortSignal) {
+               : choice
+                 ? "login"
+                 : undefined,
+-          redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!,
++          redirectUri: previewOrigin.callback!,
+         }),
+       ).pipe(
+         Effect.flatMap(Schema.decodeUnknownEffect(authorization)),
+diff --git a/apps/web/src/services/notice-delivery.ts b/apps/web/src/services/notice-delivery.ts
+--- a/apps/web/src/services/notice-delivery.ts
++++ b/apps/web/src/services/notice-delivery.ts
+@@ -1,3 +1,4 @@
++import previewOrigin from "@/config/preview-origin.json";
+ import "server-only";
+ import { randomUUID } from "node:crypto";
+ import * as Effect from "effect/Effect";
+@@ -172,7 +173,7 @@ export const recoverNotices = Effect.fn("recoverNotices")(function* () {
+   const config = emailScope();
+   if (!config) return;
+   const key = process.env.RESEND_API_KEY;
+-  const callback = process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI;
++  const callback = previewOrigin.callback;
+   if (
+     !key ||
+     digest(key) !== config.keyFingerprint ||
+diff --git a/apps/web/src/services/service-domains.ts b/apps/web/src/services/service-domains.ts
+--- a/apps/web/src/services/service-domains.ts
++++ b/apps/web/src/services/service-domains.ts
+@@ -1,3 +1,4 @@
++import previewOrigin from "@/config/preview-origin.json";
+ import "server-only";
+ import { Resolver } from "node:dns/promises";
+ import { randomUUID } from "node:crypto";
+@@ -155,7 +156,7 @@ export const serviceDomains = Effect.fn("serviceDomains")(function* (
+ export function domainPolicy() {
+   return {
+     ...settings,
+-    consoleHost: new URL(process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!).hostname,
++    consoleHost: new URL(previewOrigin.callback!).hostname,
+     hostedZone: process.env.BASE_DOMAIN ?? "",
+   };
+ }
+diff --git a/packages/database/src/access-layer/control-plane.ts b/packages/database/src/access-layer/control-plane.ts
+--- a/packages/database/src/access-layer/control-plane.ts
++++ b/packages/database/src/access-layer/control-plane.ts
+@@ -12,6 +12,18 @@ class ControlPool extends Pool {
+   private authority?: Pool;
+ 
+   private async verify(client: PoolClient) {
++    const {
++      rows: [scope],
++    } = await client.query(
++      "SELECT current_schema() AS first, current_setting('search_path') AS path",
++    );
++    if (
++      scope.first !== "nmt_web_preview_7c7376b" ||
++      scope.path !== scope.first
++    ) {
++      throw new Error("Preview schema unavailable");
++    }
++
+     if (!this.checked.has(client)) {
+       const {
+         rows: [binding],
+diff --git a/packages/database/src/env/vars.ts b/packages/database/src/env/vars.ts
+--- a/packages/database/src/env/vars.ts
++++ b/packages/database/src/env/vars.ts
+@@ -55,13 +55,17 @@ if (!success) {
+   );
+ }
+ 
+-const env = {
+-  variables,
+-  databaseUrl:
+-    variables.DB_ENV === "production"
+-      ? variables.PROD_DATABASE_URL
+-      : variables.DEV_DATABASE_URL,
+-};
++// Only this preview deployment uses this schema. Exclude public from
++// the search path even on the first query of a newly opened connection.
++const preview = new URL(variables.DEV_DATABASE_URL);
++if (preview.hostname.endsWith(".neon.tech")) {
++  preview.hostname = preview.hostname.replace("-pooler.", ".");
++}
++preview.search = "";
++preview.searchParams.set("options", "-c search_path=nmt_web_preview_7c7376b");
++preview.searchParams.set("sslmode", "verify-full");
++
++const env = { variables, databaseUrl: preview.href };
+ 
+ export default env;
+ 
+diff --git a/apps/web/src/services/preview-session.ts b/apps/web/src/services/preview-session.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/services/preview-session.ts
+@@ -0,0 +1,16 @@
++import previewOrigin from "@/config/preview-origin.json";
++import "server-only";
++import { createHmac } from "node:crypto";
++
++// A session sealed on a different deployment must never be accepted here.
++export function previewSessionPassword() {
++  const root = process.env.WORKOS_COOKIE_PASSWORD;
++  const callback = previewOrigin.callback;
++  if (!root || !callback) {
++    return undefined;
++  }
++
++  return createHmac("sha256", root)
++    .update("nmt-preview-session/" + callback)
++    .digest("hex");
++}

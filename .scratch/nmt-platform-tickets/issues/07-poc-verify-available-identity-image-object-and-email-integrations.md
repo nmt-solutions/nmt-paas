@@ -12,6 +12,10 @@ An agent tests authorized WorkOS/GitHub, GHCR, R2 and Resend access and records 
 
 **Approved limits:** [catalog 2026-11-07.3](https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875). No separate PG allowance, project-count fee, unsafe fallback or unsupported hardware claim.
 
+## Validation decision · 2026-12-22
+
+Real R2 (P10) and Resend (P17) passed their bounded checks. GHCR (#57) and DNS/HTTPS (#54) remain user-deferred. Require real hosted login (#38–#39) and GitHub App authentication (#43/#56/#59) on the final integration paths. The signed repository webhook passed independently. Do not request new permissions for deferred checks.
+
 ## Acceptance criteria
 
 - [ ] Run available real signed identity/source/domain, private digest-image and encrypted private-object round trips with negative permission checks.
@@ -21,4 +25,4 @@ An agent tests authorized WorkOS/GitHub, GHCR, R2 and Resend access and records 
 
 ## Blocked by
 
-- T06 — POC: recover PostgreSQL and fence old writers
+None.

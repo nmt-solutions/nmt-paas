@@ -1,0 +1,91 @@
+{
+  "provider": "isolated local distribution-registry fixture",
+  "realGhcrPassed": false,
+  "authenticationLimitation": "No authentication in this isolated transport fixture. It does not verify private GHCR permissions, TLS, credential revocation or provider authority separation.",
+  "cases": {
+    "bridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeAddress": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "namespace": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "veth": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgePort": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "hostPortUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "movePeer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerAddress": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "loopback": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "isolateRegistryNetwork": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "startRegistry": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "roundTrip": {
+    "manifestDigest": "sha256:68d2018477354e023acb23414e204eac01636e70c3bf7483cafd2ef64bdf00f7",
+    "verifiedBlobBytes": 85880687,
+    "manifestByDigestVerified": true
+  },
+  "workloadCredentials": "No registry or parent provider credential was delivered to the built workload; trusted management drove this local round trip.",
+  "cleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T21:01:05+05:30\" level=error msg=\"failed to load task from nmt-poc-local-registry-2\" error=\"no running task found: task nmt-poc-local-registry-2 not found\"\nctr: no running task found: task nmt-poc-local-registry-2 not found\n"
+    },
+    "container": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "terminationProved": true
+  }
+}

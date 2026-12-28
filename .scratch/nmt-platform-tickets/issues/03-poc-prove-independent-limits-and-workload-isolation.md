@@ -12,6 +12,10 @@ Two disposable guests enforce their own hardware limits and cannot reach protect
 
 **Approved limits:** [catalog 2026-11-07.3](https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875). No separate PG allowance, project-count fee, unsafe fallback or unsupported hardware claim.
 
+## Validation decision · 2026-12-22
+
+Keep workload admission disabled. The patched PID test covers one primitive. Verify the supported runtime across apps, Jobs, builds and PostgreSQL, including overhead, recovery and storage. P04 networking and P06 build secret separation passed their bounded tests.
+
 ## Acceptance criteria
 
 - [ ] Demonstrate free app/task and minimum PG limits, CPU quotas, separate guest identities and bounded resource stress.

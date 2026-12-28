@@ -38,10 +38,26 @@ func number(value string) uint64 {
 	return n
 }
 
-func guestLimits() bool {
+func restrictedGuest() bool {
 	status := read("/proc/self/status")
+	// Kata can report a nonzero guest swap allowance even with no swap
+	// device. Require an empty kernel swap table as well as the host cap.
+	swaps := strings.Fields(read("/proc/swaps"))
 	return os.Getuid() == 1000 && os.Getgid() == 1000 &&
-		strings.Contains(status, "NoNewPrivs:\t1\n") && strings.Contains(status, "CapEff:\t0000000000000000\n") &&
+		strings.Join(swaps, " ") == "Filename Type Size Used Priority" &&
+		strings.Contains(status, "NoNewPrivs:\t1\n") && strings.Contains(status, "CapEff:\t0000000000000000\n")
+}
+
+func canaryLimits() bool {
+	return restrictedGuest() &&
+		read("/sys/fs/cgroup/cpu.max") == "50000 100000" &&
+		read("/sys/fs/cgroup/memory.max") == "256000000" &&
+		read("/sys/fs/cgroup/pids.max") == "128" &&
+		limit(syscall.RLIMIT_NOFILE, 1024)
+}
+
+func guestLimits() bool {
+	return restrictedGuest() &&
 		read("/sys/fs/cgroup/cpu.max") == os.Args[3]+" 100000" &&
 		read("/sys/fs/cgroup/memory.max") == os.Args[4] &&
 		read("/sys/fs/cgroup/pids.max") == os.Args[5] &&
@@ -63,6 +79,20 @@ func checkStorage(data *os.File) bool {
 }
 
 func main() {
+	// The operator's boot canary has no writable volume, workload identity,
+	// signing key or customer input. The supervisor observes it from the host.
+	if len(os.Args) == 2 && os.Args[1] == "--verify-canary" {
+		if !canaryLimits() {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--canary" && os.Getpid() == 1 {
+		for canaryLimits() {
+			time.Sleep(5 * time.Second)
+		}
+		os.Exit(1)
+	}
 	if len(os.Args) != 9 || os.Getpid() != 1 || !guestLimits() {
 		os.Exit(1)
 	}

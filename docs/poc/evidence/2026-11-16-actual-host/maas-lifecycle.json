@@ -1,0 +1,61 @@
+{
+  "requestId": "nmt-poc-81807c42449e44319cab109a52cb727d",
+  "targetSystemId": "dxhy4x",
+  "allowedSystemIds": ["dxhy4x"],
+  "controllerReleaseDenied": true,
+  "maximumNodes": 1,
+  "additionalSpendPaise": 0,
+  "recoveredAfterCollectorFieldError": true,
+  "qualification": "Initial collector expected agent_name in the machine response; API2.0 does not serialize it. Recovered the already allocated exact allowed ID and owner; issued no second allocation. Original request UUID was not persisted by that attempt.",
+  "injectedLostAllocationResponse": true,
+  "allocationCalls": 1,
+  "reconciledAllocatedMachines": 1,
+  "correlation": "exact authorized system ID, sole inventory machine, Allocated state and expected owner",
+  "deployHttpStatus": 200,
+  "deployStatus": "Deploying",
+  "deploymentFinalStatus": "Deployed",
+  "targetAddresses": ["172.31.244.11"],
+  "deploymentStatusMessage": "Node post-installation failure - 'cloudinit' searching for network datasources",
+  "verifiedTarget": {
+    "targetSystemId": "dxhy4x",
+    "maasStatus": "Deployed",
+    "cases": {
+      "os": {
+        "exit": 0,
+        "stdout": "PRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.5 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo\n",
+        "stderr": ""
+      },
+      "kernel": {
+        "exit": 0,
+        "stdout": "6.8.0-149-generic\n",
+        "stderr": ""
+      },
+      "cloudInit": {
+        "exit": 1,
+        "stdout": "{\"status\": \"error\", \"errors\": [\"('write_files', AttributeError(\\\"'dict' object has no attribute 'encode'\\\"))\"], \"stageErrors\": {\"init\": [\"('write_files', AttributeError(\\\"'dict' object has no attribute 'encode'\\\"))\"]}}",
+        "stderr": ""
+      },
+      "bootstrapMarker": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /var/lib/nmt-poc-node-bootstrap.json: No such file or directory\n"
+      },
+      "nestedKvm": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  },
+  "agentBootstrap": {
+    "exit": 0,
+    "stdout": "{\"bootstrapMarker\": {\"systemId\": \"dxhy4x\", \"kind\": \"agent-driven POC bootstrap\"}, \"canaryBytes\": 1277952}\n",
+    "stderr": ""
+  },
+  "releaseHttpStatus": 200,
+  "releaseStatus": "Disk erasing",
+  "sanitizationScope": "MAAS full overwrite of this disposable VM's logical disk; no physical-media sanitization claim",
+  "releasedFinalStatus": "Ready",
+  "releasedOwner": null,
+  "releasedPowerState": "off"
+}

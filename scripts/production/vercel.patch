@@ -1,0 +1,85 @@
+diff --git a/apps/web/src/instrumentation.ts b/apps/web/src/instrumentation.ts
+--- a/apps/web/src/instrumentation.ts
++++ b/apps/web/src/instrumentation.ts
+@@ -3,7 +3,10 @@ const runtime = globalThis as typeof globalThis & {
+   consoleRecovery?: Promise<Recovery>;
+ };
+ 
+-export async function register() {
++// Web-only deployment. Persistent recovery belongs on the worker host.
++export async function register() {}
++
++export async function startPersistentWorkers() {
+   if (
+     process.env.NEXT_RUNTIME === "nodejs" &&
+     process.env.NEXT_PHASE !== "phase-production-build"
+diff --git a/apps/web/src/proxy.ts b/apps/web/src/proxy.ts
+--- a/apps/web/src/proxy.ts
++++ b/apps/web/src/proxy.ts
+@@ -5,11 +5,35 @@ import {
+ } from "next/server";
+ import { productionSites } from "./config/production-sites";
+ import activation from "./config/activation.json";
+ 
++function matchesForwardedOrigin(request: NextRequest, consoleUrl: URL) {
++  // Vercel may include a single Forwarded element. It can only corroborate
++  // the deployment URL. A second hop or an ambiguous authority is refused.
++  const forwarded = request.headers.get("forwarded");
++  if (forwarded === null) return true;
++  if (forwarded.includes(",")) return false;
++
++  const fields = new Map<string, string>();
++  for (const entry of forwarded.split(";")) {
++    const separator = entry.indexOf("=");
++    if (separator < 1) return false;
++    const key = entry.slice(0, separator).trim().toLowerCase();
++    if (fields.has(key)) return false;
++    const value = entry
++      .slice(separator + 1)
++      .trim()
++      .replace(/^"([^"]*)"$/, "$1");
++    fields.set(key, value);
++  }
++  return (
++    fields.get("host") === consoleUrl.host && fields.get("proto") === "https"
++  );
++}
++
+ function acceptsRequest(request: NextRequest) {
+   // The registered callback is the only authority for the console origin.
+   // Never derive it from a browser-supplied or forwarded host.
+   const callback = process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI;
+   const hosted = process.env.BASE_DOMAIN?.toLowerCase().replace(/\.$/, "");
+   if (!callback || !URL.canParse(callback) || !hosted) return false;
+   const consoleUrl = new URL(callback);
+@@ -21,14 +45,13 @@ function acceptsRequest(request: NextRequest) {
+     request.headers.get("host") !== consoleUrl.host ||
+     // Next fills these fields even for direct requests. They can only
+     // corroborate the registered origin, never override it.
+-    request.headers.has("forwarded") ||
++    !matchesForwardedOrigin(request, consoleUrl) ||
+     request.headers.get("x-forwarded-host") !== consoleUrl.host ||
+     request.headers.get("x-forwarded-proto") !==
+       consoleUrl.protocol.slice(0, -1) ||
+-    request.headers.get("x-forwarded-port") !==
+-      (consoleUrl.port || (consoleUrl.protocol === "https:" ? "443" : "80")) ||
++    consoleUrl.port !== "" ||
+     request.nextUrl.protocol !== consoleUrl.protocol
+   ) {
+     return false;
+   }
+ 
+@@ -95,7 +118,12 @@ const proxy: NextMiddleware = (request) => {
+         headers: { "Cache-Control": "no-store" },
+       });
+     }
+-    const response = NextResponse.next();
++    // The exact Host and X-Forwarded-Host checks above include any port.
++    // Vercel's internal server port does not describe the public origin.
++    const headers = new Headers(request.headers);
++    headers.delete("forwarded");
++    headers.set("x-forwarded-port", "443");
++    const response = NextResponse.next({ request: { headers } });
+     response.headers.set("Cache-Control", "private, no-store");
+     response.headers.set("Referrer-Policy", "same-origin");
+     response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");

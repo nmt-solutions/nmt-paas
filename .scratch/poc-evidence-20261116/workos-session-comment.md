@@ -1,0 +1,13 @@
+P15 update, **2026-11-17**: real WorkOS **authentication/session primitives PASS**, using the original API key recovered from its earlier secure handoff. No new WorkOS key or SSH credentials were requested.
+
+The same-session saved credential-file references were recovered into private management state. WorkOS password and verification-code negatives returned 400, correct code exchange returned 200, and selected-client RS256 JWT signature/subject/exact issuer validation passed. Modified signatures were rejected. Refresh returned 200; explicit session revocation returned 200; subsequent refresh was denied with 400. The disposable identity was deleted and GET returned 404. Shared credentials and ordinary users/settings were retained.
+
+Scope is explicit: the provider-issued verification code was obtained via WorkOS's documented authorized custom-delivery API for a reserved `.test` identity. No administrative `email_verified=true` override was used. This proves the actual provider protocol, **not receipt of email, real inbox ownership or a hosted browser flow**. [Verification API](https://workos.com/docs/reference/authkit/email-verification), [reserved test domains](https://workos.com/docs/email#testing-with-example-domains).
+
+Earlier cleaned attempts are retained: the initial Magic Auth request was not allowed; `example.com` required SSO; a generic API issuer expectation rejected the client-scoped issuer. The final run validates the exact issuer using the selected client's OIDC discovery and JWKS, consistent with [official AuthKit SDK configuration](https://github.com/workos/authkit-nextjs#optional-configuration). The older password helper's email-verification grant was corrected to the documented `:code` suffix.
+
+The recovered SSH references also authenticated successfully against the previously pinned supplied host key. Kernel `7.0.0-43-generic`, `/dev/kvm` and the owned POC marker were confirmed with read-only commands. No VM, service or host configuration was changed by that access check.
+
+Workspace evidence: `docs/poc/evidence/2026-11-16-actual-host/workos-password-session.json`, preserved attempt reports, and `reused-host-access.json`. Reproducible source: `scripts/poc/actual-host/workos_session_test.py --private-directory <private-management-directory>`. These artifacts are not yet committed.
+
+P15 still needs actual App-specific authentication, signed push, real inbox/UI and ingress acceptance. #34 and aggregate #27 remain open; GHCR remains user-deferred. The next provider key request is only the existing Resend key: its earlier form expired without a submission. One key will be reused for all compatible Resend checks.

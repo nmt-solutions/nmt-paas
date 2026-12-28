@@ -22,7 +22,16 @@ configuration is returned. Pool creation is lazy with respect to network access:
 successful startup validation does not prove the server is reachable, credentials
 work, or migrations have been applied. The first query opens a connection.
 
-## Applying migrations
+## Production releases
+
+The [approved production workflow](production-release.md) has a dedicated
+migration step before application deployment. It uses a separate migration
+credential, verifies the target cluster, database and ledger, and applies
+the reviewed SQL in one transaction. It does not run Drizzle Kit against the
+production folder in the table above. Do not run a second migration command
+after the workflow.
+
+## Applying development migrations
 
 Supply credentials through the process environment or an untracked `.env` in the
 working directory. Drizzle commands run from `packages/database` when invoked
@@ -36,10 +45,8 @@ npm run db-mig --workspace=@repo/database
 
 Generation, migration, and Studio all load the same `drizzle.config.ts`. Root
 Turbo commands forward the same required database configuration variables.
-Existing migration directories and records are preserved. The repository
-currently ships the initial development migration; review the selected directory
-and prepare the production migration history before applying production
-migrations.
+The production manifest pins reviewed files from the shared SQL history.
+Append migrations without modifying previously applied files.
 
 Before restarting an existing installation with `DB_ENV=production`, verify its
 `PROD_DATABASE_URL` and migration history. Earlier runtime versions always used

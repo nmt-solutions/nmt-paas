@@ -36,7 +36,7 @@ const issues = {
   },
   quota: {
     title: "Compute allowance exhausted",
-    guidance: "Check the next reset or add compute from Account.",
+    guidance: "Check the next reset in Account.",
     href: "/account",
     action: "View allowance",
   },

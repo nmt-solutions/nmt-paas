@@ -1,0 +1,19 @@
+{
+  "describeHttpStatus": 200,
+  "resultRoutes": [
+    {
+      "name": "NodeResultsHandler",
+      "path": "/MAAS/api/2.0/installation-results/"
+    },
+    {
+      "name": "NodeScriptResultHandler",
+      "path": "/MAAS/api/2.0/nodes/{system_id}/results/{id}/"
+    },
+    {
+      "name": "NodeScriptResultsHandler",
+      "path": "/MAAS/api/2.0/nodes/{system_id}/results/"
+    }
+  ],
+  "releaseResultHttpStatus": 400,
+  "releaseResult": "Unknown id \"current-release\" must be current-commissioning, current-testing, current-installation, or the id number of a specific result."
+}

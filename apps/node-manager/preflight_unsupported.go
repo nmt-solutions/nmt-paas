@@ -2,7 +2,17 @@
 
 package main
 
-import "github.com/gin-gonic/gin"
+import (
+	"fmt"
+	"io"
+
+	"github.com/gin-gonic/gin"
+)
+
+func checkHost(out io.Writer) bool {
+	fmt.Fprintln(out, "Blocked: the native manager requires Linux amd64.")
+	return false
+}
 
 func installedPreflight() gin.HandlerFunc {
 	return func(c *gin.Context) { c.Status(503) }

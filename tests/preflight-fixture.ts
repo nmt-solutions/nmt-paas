@@ -11,7 +11,7 @@ export function testNode() {
   const key = generateKeyPairSync("ed25519");
   const evidence = {
     ubuntu: "26.04.1",
-    kernel: "7.0.0-43-generic",
+    kernel: "7.0.0-48-generic",
     architecture: "x86_64",
     cgroupV2: true,
     kvm: true,

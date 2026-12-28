@@ -1,0 +1,27 @@
+{
+  "status": {
+    "return": {
+      "status": "running",
+      "running": true
+    }
+  },
+  "cpus": {
+    "return": [
+      {
+        "thread-id": 33532,
+        "qom-type": "host-x86_64-cpu",
+        "props": {
+          "core-id": 0,
+          "thread-id": 0,
+          "socket-id": 0
+        },
+        "qom-path": "/machine/unattached/device[0]",
+        "cpu-index": 0,
+        "target": "x86_64"
+      }
+    ]
+  },
+  "screen": {
+    "return": {}
+  }
+}

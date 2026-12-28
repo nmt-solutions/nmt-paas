@@ -5,7 +5,7 @@
 ### Account overview and actions
 
 - Use the signed-in console in Chromium to follow Account into project
-  usage, hardware, queued starts and Billing. Verify owner isolation,
+  usage, hardware, queued starts and plan comparisons. Verify owner isolation,
   reload, UTC transitions, errors and recovery at desktop and phone widths.
   This cannot establish concurrent database behavior.
 - Exercise the account and admission interfaces against disposable
@@ -70,26 +70,24 @@ and input bytes, including work that can return to the queue. Open the job
 service in Projects to check a run or review a hold.
 
 **Hardware** lists the sizes verified for the current plan and workload.
-Plan profiles under **Billing** describe entitlements. They do not establish
+Profiles under **Compare plans** describe entitlements. They do not establish
 availability. If a size no longer fits, follow the project link and choose
 compatible hardware for the retained disk before explicitly restarting.
 See [plan changes](scheduled-plan-changes.md) and [quota recovery](compute-recovery.md).
 
-**Billing** shows the latest [quote](account-quotes.md), [payment](account-payments.md)
-and [renewal](account-renewal.md). Review a quote without authorizing a
-charge. Complete renewal separately after paying for the current period.
-If a reply is lost, check the saved status before submitting again.
-[Renewal grace](renewal-grace.md) has its own fixed UTC deadline.
+**Compare plans** shows the monthly allowance and resource sizes for
+Free, Starter and Pro. New accounts start on Free. The current release
+does not offer upgrades, purchases or renewals. Existing usage and
+previously granted compute remain visible.
 
 ## Activation and verification
 
-[Application configuration](../apps/web/src/config/activation.json) keeps
-hosted WorkOS sign-in closed pending [P15](https://github.com/nmt-solutions/nmt-paas/issues/34)
-and public workload admission closed through [Story 75](https://github.com/nmt-solutions/nmt-paas/issues/122).
-Supplying keys cannot activate either capability.
+[Application configuration](../apps/web/src/config/activation.json) enables
+WorkOS. Hosted session checks still need [P15](https://github.com/nmt-solutions/nmt-paas/issues/34)
+and public workload admission remains closed through [Story 75](https://github.com/nmt-solutions/nmt-paas/issues/122).
 
 Run `npm run test:console` from the repository root. The pending case
-exercises the checked-in configuration. The other cases change only
+explicitly closes sign-in in its temporary copy. The other cases change only
 temporary application copies and use the loopback WorkOS provider.
 The project case uses a separate database, synthetic GitHub responses
 inside the test process and a loopback queue acknowledgement. No build

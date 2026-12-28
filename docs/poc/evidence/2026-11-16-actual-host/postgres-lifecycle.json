@@ -1,0 +1,231 @@
+{
+  "cases": {
+    "deleteTask-nmt-poc-pg-main": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:05:16+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-main\" error=\"no running task found: task nmt-poc-pg-main not found\"\nctr: no running task found: task nmt-poc-pg-main not found\n"
+    },
+    "deleteContainer-nmt-poc-pg-main": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "start-nmt-poc-pg-after-crash": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ready-nmt-poc-pg-after-crash": {
+      "exit": 0,
+      "stdout": "1\n",
+      "stderr": ""
+    },
+    "crashRecoveredMarkers": {
+      "exit": 0,
+      "stdout": "1|acknowledged-before-guest-kill\n2|acknowledged-without-checkpoint\n60\n",
+      "stderr": ""
+    },
+    "roundedMinimumLimits": {
+      "exit": 0,
+      "stdout": "25000 100000\n1000001536\n",
+      "stderr": ""
+    },
+    "cleanStopForResize": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "deleteTask-nmt-poc-pg-after-crash": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:05:32+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-after-crash\" error=\"no running task found: task nmt-poc-pg-after-crash not found\"\nctr: no running task found: task nmt-poc-pg-after-crash not found\n"
+    },
+    "deleteContainer-nmt-poc-pg-after-crash": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "start-nmt-poc-pg-resized": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ready-nmt-poc-pg-resized": {
+      "exit": 0,
+      "stdout": "1\n",
+      "stderr": ""
+    },
+    "resizedLimits": {
+      "exit": 0,
+      "stdout": "50000 100000\n2000003072\n617faf6c-237e-4d0d-9fad-cab45da856d6\n",
+      "stderr": ""
+    },
+    "dataAfterResizeReconnect": {
+      "exit": 0,
+      "stdout": "1|acknowledged-before-guest-kill\n2|acknowledged-without-checkpoint\n60\n",
+      "stderr": ""
+    },
+    "idleSuspendPrimitive": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "deleteTask-nmt-poc-pg-resized": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:05:48+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-resized\" error=\"no running task found: task nmt-poc-pg-resized not found\"\nctr: no running task found: task nmt-poc-pg-resized not found\n"
+    },
+    "deleteContainer-nmt-poc-pg-resized": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "start-nmt-poc-pg-woken": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ready-nmt-poc-pg-woken": {
+      "exit": 0,
+      "stdout": "1\n",
+      "stderr": ""
+    },
+    "wakeReconnect": {
+      "exit": 0,
+      "stdout": "2\n",
+      "stderr": ""
+    },
+    "manualStopPrimitive": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "deleteTask-nmt-poc-pg-woken": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:06:03+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-woken\" error=\"no running task found: task nmt-poc-pg-woken not found\"\nctr: no running task found: task nmt-poc-pg-woken not found\n"
+    },
+    "deleteContainer-nmt-poc-pg-woken": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "fencing": {
+    "beforeForcedVmLoss": [
+      {
+        "pid": 7313,
+        "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+        "state": "S"
+      }
+    ],
+    "remaining-nmt-poc-pg-main": [
+      {
+        "pid": 7313,
+        "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+        "state": "S"
+      }
+    ],
+    "forcedVmTerminationProved": false,
+    "stopAcknowledgment": "Intentionally not used as proof; host process termination is checked before replacement",
+    "orphanHelperFence-nmt-poc-pg-main": "Terminated only PID-pinned helpers whose executable and owned sandbox identity were verified",
+    "secondWriterRejected": true,
+    "remaining-nmt-poc-pg-after-crash": [
+      {
+        "pid": 15185,
+        "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+        "state": "S"
+      }
+    ],
+    "orphanHelperFence-nmt-poc-pg-after-crash": "Terminated only PID-pinned helpers whose executable and owned sandbox identity were verified",
+    "remaining-nmt-poc-pg-resized": [
+      {
+        "pid": 15318,
+        "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+        "state": "S"
+      }
+    ],
+    "orphanHelperFence-nmt-poc-pg-resized": "Terminated only PID-pinned helpers whose executable and owned sandbox identity were verified",
+    "remaining-nmt-poc-pg-woken": [
+      {
+        "pid": 15434,
+        "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+        "state": "S"
+      }
+    ],
+    "orphanHelperFence-nmt-poc-pg-woken": "Terminated only PID-pinned helpers whose executable and owned sandbox identity were verified",
+    "manualWakeDeniedByFixture": true,
+    "unknownTerminationReservation": {
+      "status": "recovery-required",
+      "replacementAllowed": false,
+      "scope": "standalone decision fixture, not a deployed platform scheduler"
+    },
+    "limitations": "Real partition/lease-expiry and disposable-node reboot remain untested; this proves forced guest loss, process termination, lock exclusion and replacement primitives. The wake state check is a standalone fixture, not a public endpoint gateway."
+  },
+  "scope": "single-host disposable Kata guests; the supplied physical host is not rebooted",
+  "previousAttempt": {
+    "cases": {},
+    "fencing": {
+      "beforeForcedVmLoss": [
+        {
+          "pid": 7313,
+          "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+          "state": "S"
+        }
+      ],
+      "remaining-nmt-poc-pg-main": [
+        {
+          "pid": 7313,
+          "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+          "state": "S"
+        }
+      ],
+      "forcedVmTerminationProved": false,
+      "stopAcknowledgment": "Intentionally not used as proof; host process termination is checked before replacement"
+    },
+    "scope": "single-host disposable Kata guests; the supplied physical host is not rebooted",
+    "previousAttempt": {
+      "cases": {
+        "acknowledgeWithoutCheckpoint": {
+          "exit": 0,
+          "stdout": "INSERT 0 1\n",
+          "stderr": ""
+        }
+      },
+      "fencing": {
+        "beforeForcedVmLoss": [
+          {
+            "pid": 7313,
+            "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+            "state": "S"
+          },
+          {
+            "pid": 7319,
+            "executable": "/opt/kata/libexec/virtiofsd",
+            "state": "S"
+          },
+          {
+            "pid": 7321,
+            "executable": "/opt/kata/libexec/virtiofsd",
+            "state": "S"
+          },
+          {
+            "pid": 7324,
+            "executable": "/opt/kata/bin/qemu-system-x86_64",
+            "state": "S"
+          }
+        ],
+        "remaining-nmt-poc-pg-main": [
+          {
+            "pid": 7313,
+            "executable": "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2",
+            "state": "S"
+          }
+        ],
+        "forcedVmTerminationProved": false,
+        "stopAcknowledgment": "Intentionally not used as proof; host process termination is checked before replacement"
+      },
+      "scope": "single-host disposable Kata guests; the supplied physical host is not rebooted"
+    }
+  }
+}

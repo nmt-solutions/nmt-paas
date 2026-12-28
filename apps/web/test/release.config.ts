@@ -10,7 +10,7 @@ const batches = {
     "console/service-credentials": 11,
   },
   releases: {
-    "console/automatic-releases": 3,
+    "console/automatic-releases": 4,
     "console/production-replacement": 1,
   },
   holds: { "console/job-compatibility": 1, "console/linked-api": 1 },

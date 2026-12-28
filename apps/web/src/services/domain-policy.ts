@@ -1,5 +1,6 @@
 import { domainToASCII, domainToUnicode } from "node:url";
 import * as Schema from "effect/Schema";
+import { appZone, consoleHost, numberedApp } from "../config/production-sites";
 
 const Hostname = Schema.String.check(
   // Leave room for the _nmt label. Only ordinary ASCII DNS labels are
@@ -25,6 +26,19 @@ export function customDomain(value: string, policy: DomainPolicy) {
     decoded.split(".").some((label) => label.startsWith("xn--")) ||
     domainToASCII(decoded) !== name
   ) {
+    return;
+  }
+
+  // This exception only allows a DNS verification request. The reservation,
+  // current TXT proof and service ownership checks also apply to these names.
+  if (name === appZone || name.endsWith("." + appZone)) {
+    if (
+      policy.consoleHost === consoleHost &&
+      policy.hostedZone === appZone &&
+      numberedApp(name)
+    ) {
+      return name;
+    }
     return;
   }
 

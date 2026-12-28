@@ -1,0 +1,14 @@
+{
+  "assessedAt": "2026-11-17T10:45:03.502940+00:00",
+  "poc": "P17",
+  "status": "PASS",
+  "realProvider": "Resend",
+  "runId": "fd5be3222e5a487da446261d688c6ca9",
+  "realSignedEvents": 4,
+  "casesVerified": 22,
+  "lostResponseRetryReconciled": true,
+  "ownedFixturesRemoved": true,
+  "sharedManagementKeyPreserved": true,
+  "productionOutboxAndUiAccepted": false,
+  "qualification": "Bounded provider feasibility. Receiving-server delivery is not inbox placement or human reading. Private signed payloads and recipient are excluded from evidence."
+}

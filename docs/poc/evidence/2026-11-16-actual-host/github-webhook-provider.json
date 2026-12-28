@@ -1,0 +1,87 @@
+{
+  "checkedAt": "2026-11-17T10:55:53.265787+00:00",
+  "runId": "866f1041f83149d99c598bc69351f6f8",
+  "status": "PASS",
+  "cases": {
+    "repositoryRead": {
+      "httpStatus": 200
+    },
+    "verifyAbsentOwnedEndpoint": {
+      "httpStatus": 200
+    },
+    "createOwnedHook": {
+      "httpStatus": 201
+    },
+    "triggerRealProviderPushTest": {
+      "httpStatus": 204
+    },
+    "deliveryStatusRead": {
+      "httpStatus": 200
+    },
+    "providerRedeliveryRequested": {
+      "httpStatus": 202
+    },
+    "bodyTamperDenied": {
+      "httpStatus": 403
+    },
+    "wrongSignatureDenied": {
+      "httpStatus": 403
+    },
+    "missingSignatureDenied": {
+      "httpStatus": 403
+    },
+    "changedDeliveryIdStillDeduplicated": {
+      "httpStatus": 200,
+      "payloadDigestDeduplication": true
+    },
+    "verifyOwnedHookBeforeDelete": {
+      "httpStatus": 200
+    },
+    "deleteOwnedHook": {
+      "httpStatus": 204
+    },
+    "ownedHookAbsent": {
+      "httpStatus": 404
+    },
+    "sharedPatStillUsable": {
+      "httpStatus": 200
+    }
+  },
+  "appAuthenticationStatus": "UNTESTED",
+  "qualification": "PAT-managed repository webhook; GitHub's push-test API uses an existing push. No commit, branch or deployment created; not GitHub App JWT/installation proof or production ingress/domain acceptance.",
+  "lastCase": "sharedPatStillUsable",
+  "repositoryId": 1237099980,
+  "hookId": 713076574,
+  "providerDelivery": {
+    "id": "3854546367712067584",
+    "guid": "9df69788-e275-11f1-8ee2-73d56526f69b",
+    "status_code": 200,
+    "repository_id": 1237099980,
+    "event": "push"
+  },
+  "providerRedeliveryDeduplicated": true,
+  "signedEvents": [
+    {
+      "deliveryId": "9db4ab84-e275-11f1-927b-9a5143779ee3",
+      "event": "ping",
+      "signatureVerified": true,
+      "payloadSha256": "a775c40bb29b84a6d609c6bbc7011d4070e6713af444288400b8ebd899041c0d"
+    },
+    {
+      "deliveryId": "9df69788-e275-11f1-8ee2-73d56526f69b",
+      "event": "push",
+      "signatureVerified": true,
+      "payloadSha256": "680b66077cae03274b1299c00c22363a9c832103f7754e4db002497b825555cf",
+      "ref": "refs/heads/main",
+      "after": "e9a996db722158e1eabb81987f0821aaa46f871a"
+    }
+  ],
+  "allRequiredChecksPassed": true,
+  "cleanup": {
+    "ownedHookDeleted": true,
+    "sharedPatPreserved": true,
+    "tunnelStopped": true,
+    "receiverClosed": true
+  },
+  "finishedAt": "2026-11-17T10:57:08.445698+00:00"
+}

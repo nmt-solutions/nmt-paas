@@ -1,0 +1,5 @@
+{
+  "exit": 0,
+  "stdout": "{\"scope\": \"actual cloud-init write_files module regression inside the disposable controller VM; not a new full MAAS deployment\", \"oldErrorType\": \"AttributeError\", \"correctedModuleWriteVerified\": true, \"temporaryFilesRemoved\": true}\n",
+  "stderr": ""
+}

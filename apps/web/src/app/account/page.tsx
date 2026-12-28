@@ -271,13 +271,15 @@ function PlanComparison({
           </li>
         ))}
       </ul>
-      <p className="border-t py-2">
-        One-time extensions ·{" "}
-        {new Intl.ListFormat("en-GB", { type: "disjunction" }).format(
-          packs.map((size) => hours.format(size)),
-        )}{" "}
-        CU-hours
-      </p>
+      {packs.length > 0 && (
+        <p className="border-t py-2">
+          One-time extensions ·{" "}
+          {new Intl.ListFormat("en-GB", { type: "disjunction" }).format(
+            packs.map((size) => hours.format(size)),
+          )}{" "}
+          CU-hours
+        </p>
+      )}
     </div>
   );
 }
@@ -320,25 +322,27 @@ export default function AccountPage() {
             <h2 id="plan" className="text-2xl font-semibold">
               {data.plan} plan
             </h2>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-expanded={billingOpen}
-              aria-controls="billing"
-              onClick={() => setBillingOpen(!billingOpen)}
-            >
-              <CreditCard aria-hidden="true" />
-              Billing
-              <ChevronDown
-                aria-hidden="true"
-                className={billingOpen ? "rotate-180" : ""}
-              />
-            </Button>
+            {!data.plansOnly && (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-expanded={billingOpen}
+                aria-controls="billing"
+                onClick={() => setBillingOpen(!billingOpen)}
+              >
+                <CreditCard aria-hidden="true" />
+                Billing
+                <ChevronDown
+                  aria-hidden="true"
+                  className={billingOpen ? "rotate-180" : ""}
+                />
+              </Button>
+            )}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
             Shared across all projects
           </p>
-          {data.collection && (
+          {!data.plansOnly && data.collection && (
             <p role="status" className="mt-3 text-sm font-medium">
               {data.collection.state === "provisional" && (
                 <>
@@ -363,10 +367,9 @@ export default function AccountPage() {
               </p>
               <p>
                 Data and queued work are saved. Eligible services resume after
-                reset or when you add compute. Manual stops and holds stay in
-                place.
+                the monthly reset. Manual stops and holds stay in place.
               </p>
-              {!billingOpen && (
+              {!data.plansOnly && !billingOpen && (
                 <Button
                   size="sm"
                   aria-controls="billing"
@@ -384,8 +387,10 @@ export default function AccountPage() {
           <Allowance data={data} />
 
           <div id="billing" tabIndex={-1} className="scroll-mt-28 text-sm">
-            <Quotes key={data.monthStart} expanded={billingOpen} />
-            {billingOpen && (
+            {!data.plansOnly && (
+              <Quotes key={data.monthStart} expanded={billingOpen} />
+            )}
+            {(data.plansOnly || billingOpen) && (
               <PlanComparison
                 plans={data.billingPlans}
                 packs={data.extensionPacks}

@@ -1,0 +1,12 @@
+{
+  "controlledOom": {
+    "exit": 0,
+    "stdout": "{\"usableAllocationBytes\":230000000,\"first\":7,\"last\":7,\"memoryCurrent\":\"255889408\"}\n{\"childStatus\":null,\"childSignal\":\"SIGKILL\",\"eventsBefore\":\"low 0\\nhigh 0\\nmax 287\\noom 0\\noom_kill 0\\noom_group_kill 0\",\"eventsAfter\":\"low 0\\nhigh 0\\nmax 553\\noom 1\\noom_kill 1\\noom_group_kill 0\"}\nparent-survived-cgroup-oom\n",
+    "stderr": ""
+  },
+  "pidAlternateCgroupMode": {
+    "exit": 1,
+    "stdout": "max\n",
+    "stderr": ""
+  }
+}

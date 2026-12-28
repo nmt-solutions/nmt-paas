@@ -59,7 +59,7 @@ version, allowance and usage. No plan purchase or change is exposed here.
 ## Catalog and evidence
 
 The server pins the full parsed [catalog](config/platform-defaults.v1.json)
-at 2026-11-07.3, including the 2026-11-16.1 host baseline. The SHA-256
+at 2026-11-07.3, including the 2026-12-27.1 host baseline. The SHA-256
 digest covers `JSON.stringify` output in published key order. A change
 requires review and a new pin. Decimal MB and GB are used throughout.
 One CU-hour is 3,600,000,000 milli-CU-milliseconds.

@@ -1,5 +1,5 @@
 import "server-only";
-import { createPublicKey } from "node:crypto";
+import { createPublicKey, type KeyObject } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { database } from "@repo/database";
 import {
@@ -16,6 +16,10 @@ import { releaseManager, type ManagementAdapters, type Solve } from "./manager";
 
 type Options = ManagementAdapters & {
   verificationKey: string;
+  identity?: KeyObject;
+  attach?: (
+    prepare: (input: ExecutionCommand, peer: Attachment) => Promise<unknown>,
+  ) => Promise<void>;
   port?: number;
   pullBearer: Parameters<typeof imageBroker>[0]["pullBearer"];
 };
@@ -30,9 +34,9 @@ type Attachment = {
 } & (
   | { solve: Solve }
   | {
+      stage: (scope: ExecutionCommand, image: Image) => Promise<void>;
       seal: (
         scope: ExecutionCommand,
-        image: Image,
         inputs: ReadonlyMap<string, Buffer>,
         signal: AbortSignal,
       ) => Promise<void>;
@@ -54,18 +58,25 @@ export async function startReleaseBroker(options: Options) {
     key.asymmetricKeyType !== "ed25519" ||
     key.equals(createPublicKey(options.sourceKey)) ||
     key.equals(createPublicKey(options.publisherKey)) ||
+    (options.identity &&
+      (options.identity.equals(options.sourceKey) ||
+        options.identity.equals(options.publisherKey))) ||
     !options.pullBearer
   )
     throw unavailable();
   const lifetime = new AbortController();
   const manager = releaseManager(options);
-  const pull = imageBroker(options);
+  const pull = imageBroker({
+    pullBearer: options.pullBearer,
+    request: options.registryRequest ?? options.request,
+  });
   const { server, drain } = releaseBrokerServer(
     options.verificationKey,
     (request, signal) =>
       Effect.runPromise(manager.context(request), {
         signal: AbortSignal.any([lifetime.signal, signal]),
       }),
+    options.identity,
   );
   const active = new Set<Promise<unknown>>();
   let closing: Promise<void> | undefined;
@@ -96,13 +107,17 @@ export async function startReleaseBroker(options: Options) {
       if (!receipt) throw unavailable();
       return receipt;
     }
-    if (!("seal" in peer)) throw unavailable();
+    if (!("stage" in peer) || !("seal" in peer)) throw unavailable();
     const image = await Effect.runPromise(pull(scope, peer.publicKey), {
       signal,
     });
     if (!image) throw unavailable();
+    // Finish the bulk transfer before opening the one-use secret grant.
+    // withGuestInputs checks the assignment and custody again after staging.
+    await peer.stage(scope, image);
+    signal.throwIfAborted();
     const handoff = withGuestInputs(scope, peer.publicKey, (inputs, abort) =>
-      peer.seal(scope, image, inputs, abort),
+      peer.seal(scope, inputs, abort),
     ).pipe(
       Effect.provide(SecretRoot.layer),
       Effect.provide(SecretCustody.layer),
@@ -112,7 +127,15 @@ export async function startReleaseBroker(options: Options) {
     if (result._tag === "Failure") throw unavailable();
     return null;
   }
+  function handoff(input: ExecutionCommand, peer: Attachment) {
+    if (lifetime.signal.aborted) throw unavailable();
+    const work = prepare(input, peer);
+    active.add(work);
+    return work.finally(() => active.delete(work));
+  }
   try {
+    // Do not advertise a ready broker while the private bridge is starting.
+    await options.attach?.(handoff);
     const { port } = await listenLoopback(
       server,
       lifetime.signal,
@@ -121,12 +144,7 @@ export async function startReleaseBroker(options: Options) {
     );
     return {
       origin: "http://127.0.0.1:" + port,
-      prepare(input: ExecutionCommand, peer: Attachment) {
-        if (lifetime.signal.aborted) throw unavailable();
-        const work = prepare(input, peer);
-        active.add(work);
-        return work.finally(() => active.delete(work));
-      },
+      prepare: handoff,
       close,
       [Symbol.asyncDispose]: close,
     };

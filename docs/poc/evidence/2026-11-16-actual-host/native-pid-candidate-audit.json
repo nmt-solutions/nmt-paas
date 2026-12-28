@@ -1,0 +1,25 @@
+{
+  "checkedAt": "2026-11-17T10:01:34.235776+00:00",
+  "units": {
+    "nmt-poc-pid-build-20261117.service": "LoadState=not-found\nActiveState=inactive\nSubState=dead\nResult=success\n",
+    "nmt-poc-20261116-containerd.service": "LoadState=not-found\nActiveState=inactive\nSubState=dead\nResult=success\n"
+  },
+  "candidateLoopDevices": [],
+  "pidRetestImageMounts": [],
+  "runtimeSocketRemoved": true,
+  "installedImageSha256": "6770db2cca5710593f27c9ac5e1d9d7aab836422695a5e5c4807496a92a0f24d",
+  "installedConfigurationSha256": "7b500e6b8a87eca04e42ccc30b7fa043cb55cac04833e5dc362cb7830fb90a7f",
+  "installedBootArtifactsUnchanged": true,
+  "candidateArtifactsStillMatch": true,
+  "candidateActivated": false,
+  "fullFeatureParityValidated": false,
+  "candidateBuild": {
+    "toolchain": "1.97.0",
+    "releaseLto": false,
+    "releaseDebug": 0,
+    "agentFeatures": ["seccomp"],
+    "sourceCommit": "03cf2ec06a5d302f23af811744f6bcea49988bfb",
+    "buildScriptSha256": "3910ddb91329307a9dd303902f0f3ddc704196a2b6e01778896bb356b931cdd1"
+  },
+  "retained": "Offline candidate source/toolchain/cache, image/config and hashed binaries; no installed runtime/catalog change"
+}

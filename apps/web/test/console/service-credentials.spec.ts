@@ -6,6 +6,10 @@ test.setTimeout(120_000);
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
 test.beforeEach(async ({ consoleApp: { db } }) => {
+  // This worker reuses one synthetic account. Keep the requests of previous
+  // journeys out of this one's rolling minute without changing its allowance.
+  await db.exec(`UPDATE "UserAccounts" SET "managementWindow" = '[]'::jsonb
+    WHERE "ownerId" = 'user_owner'`);
   await db.exec(`DELETE FROM "ServiceClientCredentials"
     WHERE "projectId" = 1 AND "serviceId" = 1 AND "ownerId" = 'user_owner'`);
 });

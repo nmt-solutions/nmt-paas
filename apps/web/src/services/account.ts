@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { database, type Transaction } from "@repo/database";
 import { retainedObjectBytes } from "@repo/database/access-layer/object-storage";
 import { backupUsage } from "./postgres-backups";
+import { plansOnly } from "../config/billing-policy";
 import { backupPolicy } from "./postgres-backup-policy";
 import { outboundBytes } from "./public-transfer";
 import { and, eq, lte, sql } from "@repo/database/drizzle-orm";
@@ -476,6 +477,7 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
   const start = DateTime.makeUnsafe(monthStart);
   return {
     plan: grant.plan,
+    plansOnly,
     collection: collectionStatus(grant.renewalState, start),
     limits: {
       maxActiveCu: terms.maxActiveCu,
@@ -503,7 +505,9 @@ export const accountPlan = Effect.fn("accountPlan")(function* (
       ...billingPlan(name),
       ...planSizes(planTerms(name)),
     })),
-    extensionPacks: catalog.providers.billing.extensionPackCuHours,
+    extensionPacks: plansOnly
+      ? []
+      : catalog.providers.billing.extensionPackCuHours,
     usage: grant.usage,
     hardware: grant.hardware,
     capacity: grant.capacity,

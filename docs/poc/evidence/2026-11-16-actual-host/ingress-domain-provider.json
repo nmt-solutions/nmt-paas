@@ -1,0 +1,33 @@
+{
+  "checkedAt": "2026-11-17T11:03:22.893565+00:00",
+  "runId": "0d53abd1dc1c468482f65edd074312ec",
+  "status": "BLOCKED",
+  "hostname": "nmt-poc-0d53abd1dc1c468482f65edd074312ec.nmtsolutions.in",
+  "cases": {
+    "readApprovedZone": {
+      "httpStatus": 200,
+      "apiSuccess": true
+    },
+    "verifyAbsentDns-0": {
+      "httpStatus": 403,
+      "apiSuccess": false
+    },
+    "sharedCloudflareKeyRetained": {
+      "httpStatus": 200,
+      "apiSuccess": true
+    }
+  },
+  "workersAccessUsed": false,
+  "productionIngressAccepted": false,
+  "qualification": "Disposable owned-domain DNS ownership and verified HTTPS routing only. Product domain authorization, auth cookies, hosted WorkOS UI and cross-origin acceptance remain separate.",
+  "lastCase": "sharedCloudflareKeyRetained",
+  "errorClass": "AssertionError",
+  "blocker": "Expectation failed after verifyAbsentDns-0",
+  "cleanup": {
+    "ownedDnsRecordsRemoved": true,
+    "sharedKeyRetained": true
+  },
+  "finishedAt": "2026-11-17T11:03:24.242430+00:00",
+  "dnsRecordsCreated": 0,
+  "namedTunnelCreated": false
+}

@@ -11,6 +11,7 @@ type postgresEngine struct {
 }
 
 type executionApproval struct {
+	BuilderRoot    string            `json:"builderRootDigest,omitempty"`
 	PostgresSource *postgresEngine   `json:"postgresSource,omitempty"`
 	PostgresImage  string            `json:"postgresImage,omitempty"`
 	Broker         string            `json:"releaseBrokerDigest,omitempty"`
@@ -47,6 +48,10 @@ func (review executionApproval) permits(cmd executionCommand) bool {
 	}
 	if cmd.Release != nil {
 		if !digestPattern.MatchString(review.Broker) {
+			return false
+		}
+		if cmd.Workload == "build" && (!digestPattern.MatchString(review.BuilderRoot) ||
+			!digestPattern.MatchString(review.Provisioner) || review.Provisioner == review.Broker) {
 			return false
 		}
 		for _, gate := range []string{"P04", "P05", "P06", "P13", "P14", "P15"} {

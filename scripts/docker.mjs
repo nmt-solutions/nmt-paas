@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import dotenv from "dotenv";
 import { copyEnvFiles } from "./copy-env.mjs";
+import { prepareBuilder } from "./release-builder.mjs";
 
 const BASE_DIR = path.join(process.cwd(), "packages", "docker");
 const NETWORK_NAME = "app-network";
@@ -292,6 +293,7 @@ function setup() {
   checkDocker();
 
   ensureNetwork(NETWORK_NAME);
+  prepareBuilder(docker);
 
   console.log("\nStarting Traefik...");
 
@@ -304,6 +306,7 @@ function setup() {
   compose("redis", ["up", "-d"]);
 
   waitForComposeService("redis", "redis");
+  waitForRedis();
 
   console.log("\nStarting worker...");
 

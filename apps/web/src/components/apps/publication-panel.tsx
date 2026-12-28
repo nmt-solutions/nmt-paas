@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
 import { VerifyIdentity } from "@/components/auth/verify-identity";
+import { privateImports } from "@/config/deployment-mode";
 
 export function PublicationPanel({ deploymentId }: { deploymentId: number }) {
   const trpc = useTRPC();
@@ -46,7 +47,8 @@ export function PublicationPanel({ deploymentId }: { deploymentId: number }) {
           {publication.lastError}
         </p>
       )}
-      {publication &&
+      {privateImports &&
+        publication &&
         publication.status !== "published" &&
         data?.status === "success" && (
           <Button

@@ -1,7 +1,16 @@
-import { createPublicKey, verify, randomUUID } from "node:crypto";
+import {
+  createPublicKey,
+  verify,
+  randomUUID,
+  sign,
+  type KeyObject,
+} from "node:crypto";
 import { raw, type RequestHandler } from "express";
 
-export function nodeAuth(verificationKey: string) {
+export function nodeAuth(
+  verificationKey: string,
+  broker?: { identity: KeyObject; ready: boolean },
+) {
   const key = createPublicKey({
     key: Buffer.from(verificationKey, "base64"),
     format: "der",
@@ -9,6 +18,14 @@ export function nodeAuth(verificationKey: string) {
   });
   if (key.asymmetricKeyType !== "ed25519") {
     throw new Error("Invalid node verification key");
+  }
+  if (
+    broker &&
+    (broker.identity.type !== "private" ||
+      broker.identity.asymmetricKeyType !== "ed25519" ||
+      key.equals(createPublicKey(broker.identity)))
+  ) {
+    throw new Error("Invalid source broker identity");
   }
 
   // A grant is usable on one listener, once. No wall clock agreement
@@ -47,6 +64,27 @@ export function nodeAuth(verificationKey: string) {
         return;
       }
       const id = randomUUID();
+      if (broker) {
+        const nonce = req.get("NMT-Nonce");
+        if (
+          !nonce ||
+          !/^[a-f0-9]{64}$/.test(nonce) ||
+          req.originalUrl !== "/releases/context"
+        ) {
+          res.status(400).end();
+          return;
+        }
+        // A reachable standby must never appear able to accept a build.
+        const state = broker.ready ? "ready" : "waiting";
+        const proof = ["nmt-source-v1", nonce, id, req.originalUrl, state].join(
+          "\n",
+        );
+        res.set("NMT-Source-State", state);
+        res.set(
+          "NMT-Peer",
+          sign(null, Buffer.from(proof), broker.identity).toString("base64url"),
+        );
+      }
       challenges.set(id, now + 15_000);
       res.set("NMT-Challenge", id).status(204).end();
       return;

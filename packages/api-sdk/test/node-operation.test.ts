@@ -1,15 +1,140 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, verify } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { json } from "node:stream/consumers";
 import { Effect } from "effect";
+import axios from "axios";
+import {
+  bootstrapPost,
+  checkWorkloadTunnel,
+  workloadPost,
+} from "../src/node-request";
 import { testNode } from "../../../tests/preflight-fixture";
 import {
   fixtureChallenge,
   signingKey,
 } from "../../../tests/node-credentials.mjs";
+
+test("the workload tunnel authenticates Access and the enrolled manager before any grant", async (t) => {
+  const previous = process.env;
+  const settings: NodeJS.ProcessEnv = { ...previous };
+  process.env = settings;
+  t.after(() => {
+    process.env = previous;
+  });
+  const peer = generateKeyPairSync("ed25519");
+  const provisioner = generateKeyPairSync("ed25519");
+  const publicKey = peer.publicKey
+    .export({ format: "der", type: "spki" })
+    .subarray(-32)
+    .toString("hex");
+  const cloudflare = {
+    origin: "https://workloads.nmtsolutions.in",
+    clientId: "test-client",
+    clientSecret: "test-credential",
+  };
+  const route = {
+    publicKey,
+    signingKey,
+    baseUrl: "http://127.0.0.1:18082/api/v1",
+    provisionerKey: provisioner.privateKey
+      .export({ format: "der", type: "pkcs8" })
+      .toString("base64"),
+    cloudflare,
+  };
+  settings.WORKLOAD_NODE_CONNECTIONS = JSON.stringify([route]);
+  const signal = AbortSignal.timeout(5000);
+  let anonymousStatus = 403;
+  let wrongPeer = false;
+  const calls: string[] = [];
+  const previousAdapter = axios.defaults.adapter;
+  t.after(() => {
+    axios.defaults.adapter = previousAdapter;
+  });
+  axios.defaults.adapter = async (config) => {
+    assert.equal(config.method, "head");
+    assert.equal(config.proxy, false);
+    assert.equal(config.maxRedirects, 0);
+    const url = new URL(config.url!);
+    assert.equal(url.origin, cloudflare.origin);
+    assert.equal(config.data, undefined);
+    assert.equal(config.headers.has("Authorization"), false);
+    const nonce = config.headers.get("NMT-Nonce");
+    const response = { config, statusText: "", data: null };
+    if (!nonce) {
+      assert.equal(config.headers.has("CF-Access-Client-Secret"), false);
+      calls.push("anonymous");
+      return { ...response, status: anonymousStatus, headers: {} };
+    }
+    calls.push(url.pathname);
+    assert.equal(
+      config.headers.get("CF-Access-Client-Id"),
+      cloudflare.clientId,
+    );
+    assert.equal(
+      config.headers.get("CF-Access-Client-Secret"),
+      cloudflare.clientSecret,
+    );
+    const id = randomUUID();
+    const message = ["nmt-peer-v1", nonce, id, url.pathname].join("\n");
+    const proof = sign(
+      null,
+      Buffer.from(message),
+      wrongPeer ? provisioner.privateKey : peer.privateKey,
+    );
+    return {
+      ...response,
+      status: 204,
+      headers: { "nmt-challenge": id, "nmt-peer": proof.toString("base64url") },
+    };
+  };
+  await checkWorkloadTunnel(signal);
+  assert.deepEqual(calls, ["anonymous", "/api/v1/node/preflight"]);
+  const task = () =>
+    workloadPost("/node/tasks", { value: "private" }, publicKey, signal);
+  const requests = [
+    await task(),
+    await bootstrapPost({}, publicKey, route.baseUrl, signal),
+  ];
+  for (const request of requests) {
+    assert.equal(request.maxRedirects, 0);
+    assert.equal(request.proxy, false);
+    assert.equal(request.headers["CF-Access-Client-Id"], cloudflare.clientId);
+    assert.equal(
+      request.headers["CF-Access-Client-Secret"],
+      cloudflare.clientSecret,
+    );
+    assert.match(request.headers.Authorization, /^NMT /);
+  }
+  assert.equal(requests[0]!.url, cloudflare.origin + "/api/v1/node/tasks");
+  assert.equal(requests[1]!.url, cloudflare.origin + "/api/v1/node/bootstrap");
+  wrongPeer = true;
+  await assert.rejects(task(), /identity/);
+  await assert.rejects(checkWorkloadTunnel(signal), /identity/);
+  anonymousStatus = 204;
+  await assert.rejects(checkWorkloadTunnel(signal), /policy/);
+  assert.equal(calls.at(-1), "anonymous");
+
+  const count = calls.length;
+  for (const invalid of [
+    { ...route, baseUrl: "http://127.0.0.1:18081/api/v1" },
+    {
+      ...route,
+      cloudflare: {
+        ...cloudflare,
+        origin: "https://release-ssh.nmtsolutions.in",
+      },
+    },
+    { ...route, cloudflare: { ...cloudflare, clientSecret: "" } },
+    { ...route, cloudflare: { ...cloudflare, clientId: "bad\nheader" } },
+  ]) {
+    settings.WORKLOAD_NODE_CONNECTIONS = JSON.stringify([invalid]);
+    await assert.rejects(task(), /Invalid private node connections/);
+  }
+  assert.equal(calls.length, count);
+});
 
 test("loading the console needs no node credentials and invalid credentials send no requests", async (t) => {
   const previous = process.env;

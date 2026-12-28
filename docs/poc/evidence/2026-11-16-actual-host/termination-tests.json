@@ -1,0 +1,86 @@
+{
+  "cases": {
+    "fileDescriptorExhaustion": {
+      "exit": 0,
+      "stdout": "{\"opened\":1004,\"outcome\":\"EMFILE\"}\n",
+      "stderr": ""
+    },
+    "removeTask-deadline": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:22:24+05:30\" level=error msg=\"failed to load task from nmt-poc-deadline\" error=\"container \\\"nmt-poc-deadline\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-deadline\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "removeContainer-deadline": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:22:24+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-deadline\\\"\" error=\"container \\\"nmt-poc-deadline\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-deadline\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "deadline": {
+      "guestStarted": true,
+      "expiredAfterSeconds": 2,
+      "terminationProved": true,
+      "executionExit": 1,
+      "replacementAllowed": true
+    },
+    "removeTask-expired-controller-lease": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:22:33+05:30\" level=error msg=\"failed to load task from nmt-poc-expired-controller-lease\" error=\"container \\\"nmt-poc-expired-controller-lease\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-expired-controller-lease\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "removeContainer-expired-controller-lease": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:22:33+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-expired-controller-lease\\\"\" error=\"container \\\"nmt-poc-expired-controller-lease\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-expired-controller-lease\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "expired-controller-lease": {
+      "guestStarted": true,
+      "expiredAfterSeconds": 2,
+      "terminationProved": true,
+      "executionExit": 1,
+      "replacementAllowed": true
+    },
+    "mountTrustedRebootRoot": {
+      "exit": 0,
+      "stdout": "sha256:57bd632a9d3a05dea9e147922f68f90ad13afc9c9836be673519c40677a6fb05\n/var/lib/nmt-poc/20261116-actual-host/mounts/trusted-guest-reboot\n",
+      "stderr": ""
+    },
+    "invokeTrustedGuestReboot": {
+      "exit": 1,
+      "stdout": "{\"guestBootId\":\"d0a1c5bb-f004-44e6-8e9b-0e515b0fac20\",\"action\":\"reboot verified disposable VM kernel\"}\n",
+      "stderr": "node:fs:3028\n    return binding.writeFileUtf8(\n                   ^\n\nError: ENOENT: no such file or directory, open '/proc/sysrq-trigger'\n    at Object.writeFileSync (node:fs:3028:20)\n    at [eval]:8:4\n    at runScriptInThisContext (node:internal/vm:219:10)\n    at node:internal/process/execution:485:12\n    at [eval]-wrapper:6:24\n    at runScriptInContext (node:internal/process/execution:483:60)\n    at evalFunction (node:internal/process/execution:317:30)\n    at evalTypeScript (node:internal/process/execution:329:3)\n    at node:internal/main/eval_string:71:3 {\n  errno: -2,\n  code: 'ENOENT',\n  syscall: 'open',\n  path: '/proc/sysrq-trigger'\n}\n\nNode.js v26.13.0\n"
+    },
+    "removeTask-guest-reboot": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:26:35+05:30\" level=error msg=\"failed to load task from nmt-poc-guest-reboot\" error=\"container \\\"nmt-poc-guest-reboot\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-guest-reboot\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "removeContainer-guest-reboot": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:26:35+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-guest-reboot\\\"\" error=\"container \\\"nmt-poc-guest-reboot\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-guest-reboot\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "unmountTrustedRebootRoot": {
+      "exit": 0,
+      "stdout": "/var/lib/nmt-poc/20261116-actual-host/mounts/trusted-guest-reboot\n",
+      "stderr": ""
+    },
+    "guest-reboot": {
+      "guestStarted": true,
+      "rebootInvocationExit": 1,
+      "method": "Trusted guest-only SYS_ADMIN/SYS_BOOT fixture; guest identity checked before kernel reboot. No host authority was passed into customer code.",
+      "reservationAfterReset": "recovery-required; replacement forbidden until host fencing proves termination",
+      "terminationProved": true,
+      "executionExit": 1,
+      "replacementAllowed": true
+    }
+  },
+  "qmpDiagnostic": {
+    "address": "unix:fd=16",
+    "hostPath": "fd=16",
+    "pid": 16697,
+    "hostPathExists": false,
+    "qemuRoot": "/",
+    "resolvedPathExists": false
+  },
+  "scope": "Real disposable Kata guests, a standalone local lease watchdog and trusted guest-kernel reboot. No physical host reboot, real multi-host partition or production scheduler acceptance."
+}

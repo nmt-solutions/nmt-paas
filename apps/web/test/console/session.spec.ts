@@ -36,12 +36,93 @@ test("the console keeps source pushes closed while release checks are pending", 
 });
 
 test.afterEach(({ consoleApp: { host } }) => {
+  host.identity.id = "user_owner";
   host.identity.mfa = true;
   host.identity.duplicateLoginCode = false;
   host.identity.unavailable = false;
   host.identity.hasAuthenticator = true;
   host.identity.tokenAgeSeconds = 0;
   host.permissions.clear();
+});
+
+test("switching accounts never silently signs the same user back in", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  await openConsole(page, origin);
+  const previous = [...host.sessions.values()].at(-1)!;
+  await page.goto(origin + "/account");
+  await page.getByRole("link", { name: "Switch account" }).click();
+  const email = page.getByRole("textbox", { name: "Email" });
+  await expect(email).toBeVisible();
+  await email.fill("other@example.invalid");
+  await page.getByRole("button", { name: "Switch account" }).click();
+  await expect(page.getByText(/different account was returned/i)).toBeVisible();
+  const current = [...host.sessions.values()].at(-1)!;
+  expect(current).not.toBe(previous);
+  expect(previous.status).toBe("revoked");
+  expect(current.status).toBe("revoked");
+  expect(
+    (await page.request.get(origin + "/api/trpc/account.plan")).status(),
+  ).toBe(401);
+  await expect(email).toBeVisible();
+});
+
+test("switch account revokes the previous session and opens a new account with fresh sign-in state", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.permissions.add("admin");
+  await openConsole(page, origin);
+  await verifyAdmin(page, origin);
+  const previous = [...host.sessions.values()].at(-1)!;
+  const pending = await page.request.get(origin + "/api/auth/login", {
+    maxRedirects: 0,
+  });
+  expect(pending.status()).toBe(307);
+  const oldLogin = (await page.context().cookies(origin)).find(({ name }) =>
+    name.startsWith("__Host-nmt-login-"),
+  );
+  expect(oldLogin).toBeDefined();
+  const foreign = await page.request.post(
+    origin + "/api/auth/logout?switch=1",
+    {
+      headers: { Origin: "https://other.invalid" },
+      maxRedirects: 0,
+    },
+  );
+  expect(foreign.status()).toBe(403);
+  expect(previous.status).toBe("active");
+  const chooser = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === "/user_management/authorize" &&
+      url.searchParams.get("provider") === "GoogleOAuth" &&
+      url.searchParams.get("prompt") === "select_account"
+    );
+  });
+  await page.getByRole("button", { name: /Console Owner/ }).click();
+  await page.getByRole("menuitem", { name: "Switch account" }).click();
+  await expect(page.getByRole("textbox", { name: "Email" })).toBeVisible();
+  expect(previous.status).toBe("active");
+  host.identity.id = "user_other";
+  host.permissions.clear();
+  await page
+    .getByRole("textbox", { name: "Email" })
+    .fill("Other@example.invalid");
+  await page.getByRole("button", { name: "Choose a Google account" }).click();
+  await chooser;
+  await expect(page.getByRole("link", { name: "Open console" })).toBeVisible();
+  expect(previous.status).toBe("revoked");
+  expect([...host.sessions.values()].at(-1)?.user_id).toBe("user_other");
+  const names = (await page.context().cookies(origin)).map(({ name }) => name);
+  expect(names).not.toContain(oldLogin!.name);
+  expect(names).not.toContain("__Host-nmt-verification");
+  await page.getByRole("link", { name: "Open console" }).click();
+  await expect(
+    page.getByRole("link", { name: /Private service/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: /catalog/ })).toHaveCount(0);
 });
 
 test("a signed-out owner returning from GitHub can log in before reconnecting", async ({
@@ -54,6 +135,50 @@ test("a signed-out owner returning from GitHub can log in before reconnecting", 
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
   await expect(page.getByText("GitHub connection failed")).toHaveCount(0);
+});
+
+test("account switching is visible on mobile and opening the switch page leaves the session active", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  await openConsole(page, origin);
+  const session = [...host.sessions.values()].at(-1)!;
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/", "/account"]) {
+    await page.goto(origin + path);
+    await expect(
+      page.getByRole("link", { name: "Switch account" }),
+    ).toBeVisible();
+    if (path !== "/") {
+      await expect(
+        page.getByText(/owner@example.invalid/).first(),
+      ).toBeVisible();
+    }
+    expect(session.status).toBe("active");
+  }
+  await page.goto(origin + "/sign-in/switch");
+  const email = page.getByRole("textbox", { name: "Email" });
+  await expect(email).toBeInViewport();
+  expect(session.status).toBe("active");
+  await email.fill("owner@example.invalid");
+  await page.getByRole("button", { name: "Switch account" }).click();
+  await expect(
+    page.getByText("Enter a different email address."),
+  ).toBeVisible();
+  expect(session.status).toBe("active");
+  await email.fill("other@example.invalid");
+  host.identity.id = "user_other";
+  const next = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === "/user_management/authorize",
+  );
+  await page.getByRole("button", { name: "Switch account" }).click();
+  const params = new URL((await next).url()).searchParams;
+  expect(params.get("max_age")).toBe("0");
+  expect(params.get("prompt")).toBe("login");
+  expect(params.get("login_hint")).toBe("other@example.invalid");
+  await expect(page.getByRole("link", { name: "Open console" })).toBeVisible();
+  expect(session.status).toBe("revoked");
 });
 
 test("administrator writes require the console origin and JSON, even with an active session", async ({
@@ -210,6 +335,38 @@ test("an operator verifies a new session, inspects and stops an owned test runti
   await expect(page.getByRole("button", { name: "Verify" })).toHaveCount(0);
 });
 
+test("node operators must sign in with MFA", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.permissions.add("nodes:manage");
+  host.identity.mfa = false;
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in" }).first().click();
+  await expect(
+    page.getByText(/Log in with multi-factor authentication/),
+  ).toBeVisible();
+  const result = await page.request.get(origin + "/api/trpc/admin.nodes");
+  expect(result.status()).toBe(401);
+});
+
+test("node operators can open Nodes without platform admin access", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  host.permissions.add("nodes:manage");
+  await openConsole(page, origin);
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Workload nodes" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Admin", exact: true }),
+  ).toHaveCount(0);
+  const result = await page.request.get(origin + "/api/trpc/admin.targets");
+  expect(result.status()).toBe(403);
+});
+
 test("an administrator needs MFA to sign in, while a regular owner can use password sign-in", async ({
   page,
   consoleApp: { origin, host },
@@ -231,7 +388,11 @@ test("an administrator needs MFA to sign in, while a regular owner can use passw
     (await page.request.get(`${origin}/api/trpc/admin.targets`)).status(),
   ).toBe(401);
   host.permissions.clear();
-  await page.getByRole("link", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "Switch account" }).click();
+  await page
+    .getByRole("textbox", { name: "Email" })
+    .fill("owner@example.invalid");
+  await page.getByRole("button", { name: "Switch account" }).click();
   await page.getByRole("link", { name: "Open console" }).click();
   await expect(page.getByRole("link", { name: /catalog/ })).toBeVisible({
     timeout: 15_000,

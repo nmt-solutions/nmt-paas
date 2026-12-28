@@ -1,0 +1,51 @@
+{
+  "cases": {
+    "commitAfterTarget": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n pg_switch_wal \n---------------\n 0/530002F0\n(1 row)\n\n",
+      "stderr": ""
+    },
+    "installAuthenticatedWal": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "startCorrectedRestore": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "restoredRows": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: Others(\"failed to handle message handler TaskRequest\\n\\nCaused by:\\n    0: start process\\n    1: start\\n    2: enter process\\n    3: exec process\\n    4: ttrpc err: local stream closed\\n\\nStack backtrace:\\n   0: <anyhow::Error as core::convert::From<ttrpc::error::Error>>::from\\n   1: <agent::kata::KataAgent as agent::Agent>::exec_process::{closure#0}\\n   2: <virt_container::container_manager::manager::VirtContainerManager as common::container_manager::ContainerManager>::start_process::{closure#0}::{closure#0}\\n   3: <virt_container::container_manager::manager::VirtContainerManager as common::container_manager::ContainerManager>::start_process::{closure#0}\\n   4: <runtimes::manager::RuntimeHandlerManager>::handler_task_request::{closure#0}::{closure#0}\\n   5: <runtimes::manager::RuntimeHandlerManager>::handler_task_message::{closure#0}::{closure#0}\\n   6: <runtimes::manager::RuntimeHandlerManager>::handler_task_message::{closure#0}\\n   7: <service::task_service::TaskService as containerd_shim_protos::shim::shim_ttrpc_async::Task>::start::{closure#0}\\n   8: <containerd_shim_protos::shim::shim_ttrpc_async::StartMethod as ttrpc::asynchronous::utils::MethodHandler>::handler::{closure#0}\\n   9: <ttrpc::asynchronous::server::HandlerContext>::handle_request::{closure#0}\\n  10: <ttrpc::asynchronous::server::ServerReader as ttrpc::asynchronous::connection::ReaderDelegate>::handle_msg::{closure#0}::{closure#0}\\n  11: tokio::runtime::task::raw::poll::<<ttrpc::asynchronous::server::ServerReader as ttrpc::asynchronous::connection::ReaderDelegate>::handle_msg::{closure#0}::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>\\n  12: <tokio::runtime::scheduler::multi_thread::worker::Context>::run_task\\n  13: tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>\\n  14: std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>\\n  15: <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}\\n  16: <std::sys::thread::unix::Thread>::new::thread_start\")\n"
+    },
+    "stopCorrectedRestore": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: Others(\"failed to handle message handler TaskRequest\\n\\nCaused by:\\n    0: start process\\n    1: start\\n    2: enter process\\n    3: exec process\\n    4: ttrpc err: local stream closed\\n\\nStack backtrace:\\n   0: <anyhow::Error as core::convert::From<ttrpc::error::Error>>::from\\n   1: <agent::kata::KataAgent as agent::Agent>::exec_process::{closure#0}\\n   2: <virt_container::container_manager::manager::VirtContainerManager as common::container_manager::ContainerManager>::start_process::{closure#0}::{closure#0}\\n   3: <virt_container::container_manager::manager::VirtContainerManager as common::container_manager::ContainerManager>::start_process::{closure#0}\\n   4: <runtimes::manager::RuntimeHandlerManager>::handler_task_request::{closure#0}::{closure#0}\\n   5: <runtimes::manager::RuntimeHandlerManager>::handler_task_message::{closure#0}::{closure#0}\\n   6: <runtimes::manager::RuntimeHandlerManager>::handler_task_message::{closure#0}\\n   7: <service::task_service::TaskService as containerd_shim_protos::shim::shim_ttrpc_async::Task>::start::{closure#0}\\n   8: <containerd_shim_protos::shim::shim_ttrpc_async::StartMethod as ttrpc::asynchronous::utils::MethodHandler>::handler::{closure#0}\\n   9: <ttrpc::asynchronous::server::HandlerContext>::handle_request::{closure#0}\\n  10: <ttrpc::asynchronous::server::ServerReader as ttrpc::asynchronous::connection::ReaderDelegate>::handle_msg::{closure#0}::{closure#0}\\n  11: tokio::runtime::task::raw::poll::<<ttrpc::asynchronous::server::ServerReader as ttrpc::asynchronous::connection::ReaderDelegate>::handle_msg::{closure#0}::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>\\n  12: <tokio::runtime::scheduler::multi_thread::worker::Context>::run_task\\n  13: tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>\\n  14: std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>\\n  15: <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}\\n  16: <std::sys::thread::unix::Thread>::new::thread_start\")\n"
+    },
+    "deleteCorrectedTask": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T19:47:50+05:30\" level=warning msg=\"task nmt-poc-pitr-afterb-corrected exit with non-zero exit code 1\"\n"
+    },
+    "deleteCorrectedContainer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "fixtureCorrection": "A commit after the requested after-B timestamp is needed so recovery can prove the target was reached.",
+  "encryptedIncrementalWal": {
+    "sha256": "f2106c5172cbf0be504a3faa706ae986d644da6eb76a99f77e494d11d733ea40",
+    "nonce": "596f843f7012931352502be7",
+    "tag": "92dcc38eda0d64b56c9aa8c1b0048110",
+    "keyReference": "incremental-wal-key outside objects"
+  },
+  "targetResult": {
+    "expected": "A,B",
+    "observed": "",
+    "passed": false
+  }
+}

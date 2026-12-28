@@ -1,0 +1,5 @@
+{
+  "exit": 255,
+  "stageOutput": "{\"stage\": \"stopConflictingControllerTimeService\", \"exit\": 0}\n{\"stage\": \"aptUpdate\", \"exit\": 0}\n{\"stage\": \"installControllerDependencies\", \"exit\": 0}\n{\"stage\": \"installMaasSnap\", \"exit\": 0}\n{\"stage\": \"createControllerDatabase\", \"exit\": 0}\n{\"stage\": \"initializeController\", \"exit\": 0}\n",
+  "stderr": ""
+}

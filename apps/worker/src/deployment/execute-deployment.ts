@@ -163,7 +163,7 @@ export type DeploymentExecutionDependencies = {
     env: "production" | "preview",
     userId: string,
   ) => Promise<void>;
-  registry: { username: string; password: string };
+  registry: { username: string; password: string; server?: "localhost:5000" };
   hostedZones: readonly string[];
 };
 
@@ -661,7 +661,8 @@ export const createDeploymentExecutor = ({
 
     const docker = yield* step(getDocker);
 
-    const imageName = `ghcr.io/${githubUserName}/${deploymentId}:${deploymentId}`;
+    const repository = `${registry.server ?? "ghcr.io"}/${githubUserName}/${deploymentId}`;
+    const imageName = `${repository}:${deploymentId}`;
 
     let builderContainer: Docker.Container | undefined;
 
@@ -954,7 +955,7 @@ export const createDeploymentExecutor = ({
       );
       yield* step(async () => {
         const committedImage = await acquired.commit({
-          repo: `ghcr.io/${githubUserName}/${deploymentId}`,
+          repo: repository,
           tag: deploymentId.toString(),
           changes: [
             `WORKDIR ${rootDirectory}`,

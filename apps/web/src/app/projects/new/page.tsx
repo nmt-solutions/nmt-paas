@@ -1,4 +1,5 @@
 import GitHubImport from "@/components/repositories/new-project";
+import { privateImports } from "@/config/deployment-mode";
 import { CreateProject } from "@/components/projects/create-project";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -6,6 +7,21 @@ export default async function NewProjectPage({
   searchParams,
 }: PageProps<"/projects/new">) {
   const { source } = await searchParams;
+  if (!privateImports) {
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-4">
+        {source === "github" && (
+          <section className="glass-panel p-5 sm:p-7">
+            <GitHubImport />
+          </section>
+        )}
+        <p className="text-sm text-muted-foreground">
+          Create a project, then connect GitHub under Source for each service.
+        </p>
+        <CreateProject />
+      </div>
+    );
+  }
 
   return (
     <Tabs

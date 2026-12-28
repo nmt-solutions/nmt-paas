@@ -1,10 +1,13 @@
 import { managementLimit } from "@/services/management-limit";
+import { plansOnly } from "@/config/billing-policy";
 import { requestBytes } from "@/services/request-body";
 import * as Effect from "effect/Effect";
 import { consoleSession } from "@/services/console-session";
 import { confirmCheckout, PaymentRejected } from "@/services/payments";
 
 export async function POST(request: Request) {
+  if (plansOnly) return new Response(null, { status: 404 });
+
   const session = await consoleSession();
   if (!session) return new Response(null, { status: 401 });
   const refusal = await Effect.runPromise(managementLimit(session.user.id));

@@ -1,0 +1,16 @@
+{
+  "target": "dxhy4x",
+  "scope": "isolated owned POC controller only",
+  "config": {
+    "disk_erase_with_quick_erase": {
+      "before": false,
+      "after": false
+    },
+    "disk_erase_with_secure_erase": {
+      "before": true,
+      "after": false
+    }
+  },
+  "releaseHttpStatus": 200,
+  "releaseStatus": "Disk erasing"
+}

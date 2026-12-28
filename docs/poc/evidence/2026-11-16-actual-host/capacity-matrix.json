@@ -1,0 +1,1049 @@
+{
+  "generatedAt": "2026-11-16T18:30:23.839122+00:00",
+  "executor": "Codex agent",
+  "catalogVersion": "2026-11-07.3",
+  "hostBaseline": {
+    "revision": "2026-11-16.1",
+    "osVersion": "26.04.1",
+    "kernelRelease": "7.0.0-43-generic",
+    "architecture": "x86_64",
+    "pocId": "P01",
+    "pocStatus": "PASS",
+    "evidence": "docs/poc/actual-host-poc-results-2026-11-16.md",
+    "scope": "Real KVM/Kata boot and pinned bundle; resource/profile acceptance remains separately gated"
+  },
+  "target": "actual host supplied on 2026-11-16; endpoint and private SSH record excluded",
+  "inventoryEvidence": "../../actual-host-preflight-2026-11-16.md",
+  "assumptions": [
+    "MAAS lab and all other POC workloads drained; planning for one profile at a time",
+    "12 logical CPU scheduling units do not promise 12 physical cores of throughput",
+    "No RAM/CPU overcommit; no swap counted as customer memory",
+    "All activation remains blocked by failed core POCs; fitting does not mean validated",
+    "Sandbox floor dominates the small-sample observed memory overhead estimate"
+  ],
+  "capacity": {
+    "physicalMemoryBytes": 16069545984,
+    "logicalCpuMillicores": 12000,
+    "nodeMemoryReserveBytes": 3213909197,
+    "nodeCpuReserveMillicores": 2400,
+    "eligibleMemoryBytes": 12855636787,
+    "eligibleCpuMillicores": 9600,
+    "freePoolMemoryBytes": 6427818393,
+    "freePoolCpuMillicores": 4800,
+    "rootFilesystemBytes": 234039422976,
+    "postDrainAvailableRootDiskBytes": 175658229760,
+    "nodeDiskReserveBytes": 35105913447,
+    "perSandboxMemoryFloorBytes": 1073741824,
+    "perSandboxCpuFloorMillicores": 250
+  },
+  "measuredOverhead": {
+    "idleSamples": 5,
+    "loadedSamples": 5,
+    "idleSandboxRssPeakRangeBytes": [276234240, 276979712],
+    "loadedEmpiricalP99PeakDifferenceBytes": 173363200,
+    "selectedReservationFloorBytes": 1073741824,
+    "qualification": "Difference of sampled highwater marks; not production p99, synchronized unique memory, or all kernel/cache overhead",
+    "evidence": "workload-overhead.json"
+  },
+  "profiles": [
+    {
+      "kind": "app-task-hook",
+      "id": "free-256",
+      "cpuMillicores": 500,
+      "memoryBytes": 256000000,
+      "cu": 0.5,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 1329741824,
+        "cpuMillicores": 750
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "FAILED",
+      "observedComponents": "50000/100000 CPU; memory.max 256000000; controlled OOM and FD test passed. Native guest PID limit failed; usable 256MB storage not accepted.",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "app-task-hook",
+      "id": "small-512",
+      "cpuMillicores": 500,
+      "memoryBytes": 512000000,
+      "cu": 0.5,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 1585741824,
+        "cpuMillicores": 750
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No full profile pressure test",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "app-task-hook",
+      "id": "standard-1g",
+      "cpuMillicores": 1000,
+      "memoryBytes": 1000000000,
+      "cu": 1,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 2073743360,
+        "cpuMillicores": 1250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No full profile pressure test",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "app-task-hook",
+      "id": "memory-4g",
+      "cpuMillicores": 1000,
+      "memoryBytes": 4000000000,
+      "cu": 1,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 5073743872,
+        "cpuMillicores": 1250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No full profile pressure test",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "app-task-hook",
+      "id": "balanced-4g",
+      "cpuMillicores": 2000,
+      "memoryBytes": 4000000000,
+      "cu": 2,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 5073743872,
+        "cpuMillicores": 2250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No full profile pressure test",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "app-task-hook",
+      "id": "large-8g",
+      "cpuMillicores": 4000,
+      "memoryBytes": 8000000000,
+      "cu": 4,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 9073741824,
+        "cpuMillicores": 4250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No full profile pressure test",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "build",
+      "id": "build-free",
+      "cpuMillicores": 1000,
+      "memoryBytes": 2000000000,
+      "scratchBytes": 2000000000,
+      "cu": 1,
+      "timeoutSeconds": 600,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 3073744896,
+        "cpuMillicores": 1250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "FAILED",
+      "observedComponents": "Actual rootless FE/BE/TS build, OCI export/import, execution and cancellation. Scratch available 2189979648 exceeds the 2000000000 selected bound; exact full profile not accepted.",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "build",
+      "id": "build-starter",
+      "cpuMillicores": 2000,
+      "memoryBytes": 4000000000,
+      "scratchBytes": 10000000000,
+      "cu": 2,
+      "timeoutSeconds": 1200,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 5073743872,
+        "cpuMillicores": 2250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No real build at this profile",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "build",
+      "id": "build-pro",
+      "cpuMillicores": 4000,
+      "memoryBytes": 8000000000,
+      "scratchBytes": 20000000000,
+      "cu": 4,
+      "timeoutSeconds": 2700,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 9073741824,
+        "cpuMillicores": 4250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No real build at this profile",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-0.25-cu",
+      "cu": 0.25,
+      "cpuMillicores": 250,
+      "memoryBytes": 1000000000,
+      "pageAlignedMemoryRequestBytes": 1000001536,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 2073743360,
+        "cpuMillicores": 500
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "FAILED",
+      "observedComponents": "Full bounded SQL/connection/pgbench mix, 25000/100000 CPU; page-up memory.max 1000001536. Customer storage quota bypass failed.",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-0.5-cu",
+      "cu": 0.5,
+      "cpuMillicores": 500,
+      "memoryBytes": 2000000000,
+      "pageAlignedMemoryRequestBytes": 2000003072,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 3073744896,
+        "cpuMillicores": 750
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "Fenced resize to page-up memory.max 2000003072 with acknowledged data preserved; no full pressure mix.",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-1-cu",
+      "cu": 1,
+      "cpuMillicores": 1000,
+      "memoryBytes": 4000000000,
+      "pageAlignedMemoryRequestBytes": 4000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 5073743872,
+        "cpuMillicores": 1250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": true,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-2-cu",
+      "cu": 2,
+      "cpuMillicores": 2000,
+      "memoryBytes": 8000000000,
+      "pageAlignedMemoryRequestBytes": 8000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 9073741824,
+        "cpuMillicores": 2250
+      },
+      "planningFitAfterNodeReserve": true,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNTESTED_FULL_PROFILE",
+      "observedComponents": "Operator/paid-pool 8GB limit plus SQL reconnect smoke only; does not fit default Free RAM pool.",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-3-cu",
+      "cu": 3,
+      "cpuMillicores": 3000,
+      "memoryBytes": 12000000000,
+      "pageAlignedMemoryRequestBytes": 12000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 13073743872,
+        "cpuMillicores": 3250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-4-cu",
+      "cu": 4,
+      "cpuMillicores": 4000,
+      "memoryBytes": 16000000000,
+      "pageAlignedMemoryRequestBytes": 16000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 17073741824,
+        "cpuMillicores": 4250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-5-cu",
+      "cu": 5,
+      "cpuMillicores": 5000,
+      "memoryBytes": 20000000000,
+      "pageAlignedMemoryRequestBytes": 20000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 21073743872,
+        "cpuMillicores": 5250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-6-cu",
+      "cu": 6,
+      "cpuMillicores": 6000,
+      "memoryBytes": 24000000000,
+      "pageAlignedMemoryRequestBytes": 24000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 25073741824,
+        "cpuMillicores": 6250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-7-cu",
+      "cu": 7,
+      "cpuMillicores": 7000,
+      "memoryBytes": 28000000000,
+      "pageAlignedMemoryRequestBytes": 28000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 29073743872,
+        "cpuMillicores": 7250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-8-cu",
+      "cu": 8,
+      "cpuMillicores": 8000,
+      "memoryBytes": 32000000000,
+      "pageAlignedMemoryRequestBytes": 32000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 33073741824,
+        "cpuMillicores": 8250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-9-cu",
+      "cu": 9,
+      "cpuMillicores": 9000,
+      "memoryBytes": 36000000000,
+      "pageAlignedMemoryRequestBytes": 36000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 37073743872,
+        "cpuMillicores": 9250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-10-cu",
+      "cu": 10,
+      "cpuMillicores": 10000,
+      "memoryBytes": 40000000000,
+      "pageAlignedMemoryRequestBytes": 40000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 41073741824,
+        "cpuMillicores": 10250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-11-cu",
+      "cu": 11,
+      "cpuMillicores": 11000,
+      "memoryBytes": 44000000000,
+      "pageAlignedMemoryRequestBytes": 44000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 45073743872,
+        "cpuMillicores": 11250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-12-cu",
+      "cu": 12,
+      "cpuMillicores": 12000,
+      "memoryBytes": 48000000000,
+      "pageAlignedMemoryRequestBytes": 48000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 49073741824,
+        "cpuMillicores": 12250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-13-cu",
+      "cu": 13,
+      "cpuMillicores": 13000,
+      "memoryBytes": 52000000000,
+      "pageAlignedMemoryRequestBytes": 52000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 53073743872,
+        "cpuMillicores": 13250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-14-cu",
+      "cu": 14,
+      "cpuMillicores": 14000,
+      "memoryBytes": 56000000000,
+      "pageAlignedMemoryRequestBytes": 56000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 57073741824,
+        "cpuMillicores": 14250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-15-cu",
+      "cu": 15,
+      "cpuMillicores": 15000,
+      "memoryBytes": 60000000000,
+      "pageAlignedMemoryRequestBytes": 60000002048,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 61073743872,
+        "cpuMillicores": 15250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-16-cu",
+      "cu": 16,
+      "cpuMillicores": 16000,
+      "memoryBytes": 64000000000,
+      "pageAlignedMemoryRequestBytes": 64000000000,
+      "alwaysOn": false,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 65073741824,
+        "cpuMillicores": 16250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-18-cu",
+      "cu": 18,
+      "cpuMillicores": 18000,
+      "memoryBytes": 72000000000,
+      "pageAlignedMemoryRequestBytes": 72000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 73073741824,
+        "cpuMillicores": 18250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-20-cu",
+      "cu": 20,
+      "cpuMillicores": 20000,
+      "memoryBytes": 80000000000,
+      "pageAlignedMemoryRequestBytes": 80000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 81073741824,
+        "cpuMillicores": 20250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-22-cu",
+      "cu": 22,
+      "cpuMillicores": 22000,
+      "memoryBytes": 88000000000,
+      "pageAlignedMemoryRequestBytes": 88000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 89073741824,
+        "cpuMillicores": 22250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-24-cu",
+      "cu": 24,
+      "cpuMillicores": 24000,
+      "memoryBytes": 96000000000,
+      "pageAlignedMemoryRequestBytes": 96000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 97073741824,
+        "cpuMillicores": 24250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-26-cu",
+      "cu": 26,
+      "cpuMillicores": 26000,
+      "memoryBytes": 104000000000,
+      "pageAlignedMemoryRequestBytes": 104000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 105073741824,
+        "cpuMillicores": 26250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-28-cu",
+      "cu": 28,
+      "cpuMillicores": 28000,
+      "memoryBytes": 112000000000,
+      "pageAlignedMemoryRequestBytes": 112000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 113073741824,
+        "cpuMillicores": 28250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-30-cu",
+      "cu": 30,
+      "cpuMillicores": 30000,
+      "memoryBytes": 120000000000,
+      "pageAlignedMemoryRequestBytes": 120000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 121073741824,
+        "cpuMillicores": 30250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-32-cu",
+      "cu": 32,
+      "cpuMillicores": 32000,
+      "memoryBytes": 128000000000,
+      "pageAlignedMemoryRequestBytes": 128000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 129073741824,
+        "cpuMillicores": 32250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-34-cu",
+      "cu": 34,
+      "cpuMillicores": 34000,
+      "memoryBytes": 136000000000,
+      "pageAlignedMemoryRequestBytes": 136000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 137073741824,
+        "cpuMillicores": 34250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-36-cu",
+      "cu": 36,
+      "cpuMillicores": 36000,
+      "memoryBytes": 144000000000,
+      "pageAlignedMemoryRequestBytes": 144000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 145073741824,
+        "cpuMillicores": 36250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-38-cu",
+      "cu": 38,
+      "cpuMillicores": 38000,
+      "memoryBytes": 152000000000,
+      "pageAlignedMemoryRequestBytes": 152000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 153073741824,
+        "cpuMillicores": 38250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-40-cu",
+      "cu": 40,
+      "cpuMillicores": 40000,
+      "memoryBytes": 160000000000,
+      "pageAlignedMemoryRequestBytes": 160000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 161073741824,
+        "cpuMillicores": 40250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-42-cu",
+      "cu": 42,
+      "cpuMillicores": 42000,
+      "memoryBytes": 168000000000,
+      "pageAlignedMemoryRequestBytes": 168000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 169073741824,
+        "cpuMillicores": 42250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-44-cu",
+      "cu": 44,
+      "cpuMillicores": 44000,
+      "memoryBytes": 176000000000,
+      "pageAlignedMemoryRequestBytes": 176000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 177073741824,
+        "cpuMillicores": 44250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-46-cu",
+      "cu": 46,
+      "cpuMillicores": 46000,
+      "memoryBytes": 184000000000,
+      "pageAlignedMemoryRequestBytes": 184000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 185073741824,
+        "cpuMillicores": 46250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-48-cu",
+      "cu": 48,
+      "cpuMillicores": 48000,
+      "memoryBytes": 192000000000,
+      "pageAlignedMemoryRequestBytes": 192000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 193073741824,
+        "cpuMillicores": 48250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-50-cu",
+      "cu": 50,
+      "cpuMillicores": 50000,
+      "memoryBytes": 200000000000,
+      "pageAlignedMemoryRequestBytes": 200000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 201073741824,
+        "cpuMillicores": 50250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-52-cu",
+      "cu": 52,
+      "cpuMillicores": 52000,
+      "memoryBytes": 208000000000,
+      "pageAlignedMemoryRequestBytes": 208000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 209073741824,
+        "cpuMillicores": 52250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-54-cu",
+      "cu": 54,
+      "cpuMillicores": 54000,
+      "memoryBytes": 216000000000,
+      "pageAlignedMemoryRequestBytes": 216000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 217073741824,
+        "cpuMillicores": 54250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    },
+    {
+      "kind": "postgresql",
+      "id": "pg-56-cu",
+      "cu": 56,
+      "cpuMillicores": 56000,
+      "memoryBytes": 224000000000,
+      "pageAlignedMemoryRequestBytes": 224000000000,
+      "alwaysOn": true,
+      "minimumWholeSandboxReservation": {
+        "memoryBytes": 225073741824,
+        "cpuMillicores": 56250
+      },
+      "planningFitAfterNodeReserve": false,
+      "planningFitInDefaultFreePool": false,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "observedComponents": "No full SQL/resource/pressure test at this size",
+      "activationAllowed": false,
+      "activationGate": "https://github.com/nmt-solutions/nmt-paas/issues/27"
+    }
+  ],
+  "storageOptions": [
+    {
+      "kind": "instance",
+      "customerDataBytes": 256000000,
+      "minimumReservationBytes": 323108864,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "instance",
+      "customerDataBytes": 1000000000,
+      "minimumReservationBytes": 1067108864,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "instance",
+      "customerDataBytes": 2000000000,
+      "minimumReservationBytes": 2067108864,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "instance",
+      "customerDataBytes": 5000000000,
+      "minimumReservationBytes": 5067108864,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "instance",
+      "customerDataBytes": 10000000000,
+      "minimumReservationBytes": 10067108864,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "instance",
+      "customerDataBytes": 20000000000,
+      "minimumReservationBytes": 20067108864,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 1000000000,
+      "minimumReservationBytes": 3214592512,
+      "acceptance": "FAILED",
+      "activationAllowed": false,
+      "reason": "pg_default bypass and advertised-byte shortfall"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 2000000000,
+      "minimumReservationBytes": 4214592512,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 5000000000,
+      "minimumReservationBytes": 7214592512,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 10000000000,
+      "minimumReservationBytes": 12214592512,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 20000000000,
+      "minimumReservationBytes": 22214592512,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 50000000000,
+      "minimumReservationBytes": 52214592512,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 100000000000,
+      "minimumReservationBytes": 102214592512,
+      "acceptance": "UNTESTED",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    },
+    {
+      "kind": "postgresql",
+      "customerDataBytes": 200000000000,
+      "minimumReservationBytes": 202214592512,
+      "acceptance": "UNSUPPORTED_ON_THIS_HOST",
+      "activationAllowed": false,
+      "reason": "Planning only; no complete usable-quota/foreign-volume acceptance"
+    }
+  ],
+  "costInputs": {
+    "productionInrPricesVerified": false,
+    "reason": "No real provider price/account bindings or host cost invoice supplied; synthetic billing arithmetic is not pricing"
+  }
+}

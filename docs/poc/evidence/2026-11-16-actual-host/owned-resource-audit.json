@@ -1,0 +1,56 @@
+{
+  "scope": "/var/lib/nmt-poc/20261116-actual-host",
+  "cases": {
+    "runtimeService": {
+      "exit": 4,
+      "stdout": "inactive\n",
+      "stderr": ""
+    },
+    "maasControllerService": {
+      "exit": 4,
+      "stdout": "inactive\n",
+      "stderr": ""
+    },
+    "containers": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: cannot access socket /run/nmt-poc-20261116/containerd.sock: stat /run/nmt-poc-20261116/containerd.sock: no such file or directory\n"
+    },
+    "tasks": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: cannot access socket /run/nmt-poc-20261116/containerd.sock: stat /run/nmt-poc-20261116/containerd.sock: no such file or directory\n"
+    },
+    "mounts": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "loops": {
+      "exit": 0,
+      "stdout": "[]",
+      "stderr": ""
+    },
+    "namespaces": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Error: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\nError: Peer netns reference is invalid.\n"
+    },
+    "tables": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "memory": {
+      "exit": 0,
+      "stdout": "               total        used        free      shared  buff/cache   available\nMem:     16069545984  1242804224  7576637440     5672960  7602155520 14826741760\nSwap:     4294963200      954368  4294008832\n",
+      "stderr": ""
+    },
+    "disk": {
+      "exit": 0,
+      "stdout": "Filesystem        1B-blocks        Used    Available Use% Mounted on\n/dev/sdb2      234039422976 46418042880 175658229760  21% /\n",
+      "stderr": ""
+    }
+  },
+  "ownedProcesses": []
+}

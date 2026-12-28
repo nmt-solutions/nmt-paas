@@ -8,7 +8,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { Brand } from "@/components/brand";
-import SignIn from "@/components/auth/signin";
+import SignIn, { SwitchAccount } from "@/components/auth/signin";
 import { ToggleTheme } from "@/components/theme/toggle-theme";
 import { Button } from "@/components/ui/button";
 import activation from "@/config/activation.json";
@@ -109,6 +109,7 @@ export default async function Home() {
                   </a>
                 )}
               </Button>
+              {isLoggedIn && <SwitchAccount />}
               {!activation.workos && <SignIn />}
             </div>
           </div>

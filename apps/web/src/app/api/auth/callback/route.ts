@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { accountPlan } from "@/services/account";
+import { emailDigest } from "@/services/login-request";
 import { auditIdentity } from "@/services/security-audit";
 import {
   authenticate,
@@ -29,7 +30,8 @@ export async function GET(request: NextRequest) {
   const name = Schema.is(loginState)(state)
     ? `__Host-nmt-login-${state}`
     : null;
-  const codeVerifier = name && request.cookies.get(name)?.value;
+  const binding = name ? request.cookies.get(name)?.value : undefined;
+  const [codeVerifier, expectedEmail, extra] = binding?.split(":") ?? [];
   const callback = Effect.gen(function* () {
     const {
       code: [code],
@@ -37,12 +39,21 @@ export async function GET(request: NextRequest) {
       state: request.nextUrl.searchParams.getAll("state"),
       code: request.nextUrl.searchParams.getAll("code"),
     }).pipe(Effect.mapError(() => new SignInFailed()));
-    if (!codeVerifier) {
+    if (!codeVerifier || extra !== undefined) {
       return yield* new SignInFailed();
     }
     const identity = yield* ConsoleIdentity;
     const sealedSession = yield* identity.exchange(code, codeVerifier);
-    const { user } = yield* authenticate(sealedSession);
+    const { user, sessionId } = yield* authenticate(sealedSession);
+    // An upstream provider can reuse a cached identity even after logout.
+    // Only the verified address chosen for this login may open the console.
+    if (
+      expectedEmail !== undefined &&
+      (!user.emailVerified || emailDigest(user.email) !== expectedEmail)
+    ) {
+      yield* Effect.isSuccess(identity.revoke(sessionId));
+      return redirectTo("/sign-in/different-account");
+    }
     yield* auditIdentity(user.id, "Signed in");
     // Retry persistence in Account without replaying the authorization code.
     const destination = yield* accountPlan(user.id).pipe(

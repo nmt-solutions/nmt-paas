@@ -100,7 +100,7 @@ export function Hardware({ plan, hardware }: Pick<Plan, "plan" | "hardware">) {
         </details>
       ) : (
         <p className="mt-1 text-muted-foreground">
-          No verified sizes on {plan} yet. Compare plan limits in Billing.
+          No verified sizes on {plan} yet.
         </p>
       )}
     </section>
@@ -292,20 +292,20 @@ export function SharedLimits({
           </h4>
           {allocation.persistentBytes >= limits.maxPersistentDataBytes && (
             <p role="status" className="my-2 text-warning">
-              Persistent storage is full. Release unused capacity or upgrade
-              before adding a disk.
+              Persistent storage is full. Release unused capacity before adding
+              a disk.
             </p>
           )}
           {allocation.objectBytes >= limits.maxArtifactAndTaskObjectBytes && (
             <p role="status" className="my-2 text-warning">
-              Artifact storage is full. Wait for cleanup or upgrade to save more
-              files and task data.
+              Artifact storage is full. Wait for cleanup to save more files and
+              task data.
             </p>
           )}
           {!allocation.backupSpaceAvailable && (
             <p role="status" className="my-2 text-warning">
-              Backup storage is full. Upgrade to resume backups. Existing
-              restore points keep their expiry dates.
+              Backup storage is full. Backups resume when space is available.
+              Existing restore points keep their expiry dates.
             </p>
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">
@@ -354,8 +354,7 @@ export function SharedLimits({
           {allocation.outboundBytes >= limits.monthlyPublicEgressBytes && (
             <p role="status" className="my-2 text-warning">
               Monthly transfer limit reached. Public responses and downloads
-              resume at the next UTC reset or when you upgrade. Compute is
-              separate.
+              resume at the next UTC reset. Compute is separate.
             </p>
           )}
           <ul className="mt-1 space-y-1 text-muted-foreground">

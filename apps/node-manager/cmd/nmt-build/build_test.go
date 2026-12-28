@@ -26,6 +26,34 @@ func TestExportRejectsOverflowWithoutCommittingPartialImage(t *testing.T) {
 	}
 }
 
+func TestOfflineBaseRequiresPinnedLocalManifest(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "Dockerfile")
+	dest := filepath.Join(dir, "recipe")
+	build := command(t.Context(), "buildctl", "build")
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, base := range []string{"node:latest", "nmt-base", "nmt-base@sha256:abcd", "foreign@" + digest} {
+		if err := os.WriteFile(source, []byte("FROM "+base+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if offlineBase(build, source, dest) == nil {
+			t.Fatal("accepted an unpinned or foreign base")
+		}
+	}
+	if err := os.WriteFile(source, []byte("FROM nmt-base@"+digest+"\nRUN npm ci --offline\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := offlineBase(build, source, dest); err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := os.ReadFile(filepath.Join(dest, "Dockerfile"))
+	if err != nil || string(recipe) != "FROM nmt-base\nRUN npm ci --offline\n" ||
+		!slices.Contains(build.Args, "context:nmt-base=oci-layout://nmtbase@"+digest) ||
+		!slices.Contains(build.Args, "type=local,mode=max,dest=/scratch/cache") {
+		t.Fatal("offline recipe or export changed")
+	}
+}
+
 func TestSolverUsesOnlyFileMountsOutsideContextAndScratch(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"NMT_CANARY", "INSTALL_TOKEN"} {

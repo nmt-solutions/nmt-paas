@@ -18,7 +18,8 @@
   capacity, cleanup and separate build and serving authority. Only the approved
   host can establish effective mounts, process isolation and physical erasure.
 
-Real publication and public workloads stay disabled. The user deferred GHCR.
+Customer publication and public workloads stay disabled. The
+[private registry rehearsal](build-bridge.md) uses a disposable package.
 No fixture changes P14, P15, the host gates or the Story 75 launch decision.
 
 ## What the owner sees
@@ -110,4 +111,5 @@ Before activation, review the private transport, authenticated host bridge,
 scanner isolation and advisory freshness, crash cleanup, memory and scratch
 limits at plan sizes and effective guest mounts. Repeat real source, rootless
 build, cache and layer inspection, scanning and private GHCR publication and
-pull by digest on approved infrastructure. GHCR verification remains deferred.
+pull by digest on approved infrastructure. The standalone GHCR check does
+not establish end-to-end acceptance of a customer build.

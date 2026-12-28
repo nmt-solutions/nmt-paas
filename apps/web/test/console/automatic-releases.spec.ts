@@ -12,6 +12,36 @@ test.use({
 });
 test.setTimeout(120_000);
 
+test("a signed-in customer can create services but cannot submit private Docker jobs", async ({
+  page,
+  consoleApp: { origin, host, db },
+}) => {
+  host.identity.id = "user_new_customer";
+  await openConsole(page, origin);
+  const before = await db.query('SELECT count(*) AS total FROM "Deployments"');
+  for (const path of [
+    "deployment.deploy",
+    "app.redeploy",
+    "deployment.retryPublication",
+    "app.redeploy,project.requestStart?batch=1",
+  ]) {
+    const response = await page.request.post(origin + "/api/trpc/" + path, {
+      headers: { Origin: origin },
+      data: { json: { appId: 1, deploymentId: 11 } },
+    });
+    expect(response.status(), path).toBe(403);
+  }
+  const after = await db.query('SELECT count(*) AS total FROM "Deployments"');
+  expect(after.rows).toEqual(before.rows);
+  await page.goto(origin + "/projects/new/import/4567");
+  await expect(page).toHaveURL(origin + "/projects/new");
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Frontend" })).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "Import from GitHub" }),
+  ).toHaveCount(0);
+});
+
 test("a signed deployed-branch push queues a release that survives reopening the console", async ({
   page,
   request,

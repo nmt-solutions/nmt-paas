@@ -6,7 +6,9 @@ import {
   CircleUserRoundIcon,
   EllipsisVerticalIcon,
   LogOutIcon,
+  UsersRoundIcon,
 } from "lucide-react";
+import { switchAccountPath } from "@/components/auth/signin";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -92,6 +94,11 @@ export function NavUser({ user }: { user: Profile }) {
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <a href={switchAccountPath}>
+                <UsersRoundIcon /> Switch account
+              </a>
+            </DropdownMenuItem>
             <form method="post" action="/api/auth/logout">
               <DropdownMenuItem asChild>
                 <button className="w-full" type="submit">

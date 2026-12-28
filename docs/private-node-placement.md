@@ -30,11 +30,22 @@ Supply `WORKLOAD_NODE_CONNECTIONS` to every management replica through
 private runtime configuration. It is a JSON array of connection records.
 Keep it out of logs and shell arguments.
 
-| Field        | Value                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------- |
-| `publicKey`  | The approved node's Ed25519 receipt public key, 64 lowercase hex characters               |
-| `baseUrl`    | The local tunnel URL using literal IPv4 or IPv6 loopback and the manager prefix `/api/v1` |
-| `signingKey` | That connection's management Ed25519 private key in base64 DER PKCS#8                     |
+| Field            | Value                                                                             |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `publicKey`      | The approved node's Ed25519 receipt public key, 64 lowercase hex characters       |
+| `baseUrl`        | The approved loopback listener URL with the manager prefix `/api/v1`              |
+| `signingKey`     | That connection's management Ed25519 private key in base64 DER PKCS#8             |
+| `provisionerKey` | Separate provisioning key for approved bootstrap requests, when required          |
+| `cloudflare`     | For the Vercel connection, an object with `origin`, `clientId` and `clientSecret` |
+
+For the [production tunnel](production-release.md#workload-tunnel), keep
+`baseUrl` equal to the enrolled `http://127.0.0.1:18082/api/v1` and set
+`cloudflare.origin` to exactly `https://workloads.nmtsolutions.in`.
+The SDK sends Access headers on both requests and verifies the signed
+challenge before sending any workload data. It refuses redirects, other
+destinations and incomplete credentials. An Access error never falls back
+to a local connection. Direct loopback clients omit the entire `cloudflare`
+object and use their existing private transport.
 
 Use distinct listener addresses, management keys and receipt keys. Install
 only the matching management verification key on each manager. Keep the

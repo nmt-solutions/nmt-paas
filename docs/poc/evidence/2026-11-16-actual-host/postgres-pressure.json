@@ -1,0 +1,1199 @@
+{
+  "cases": {
+    "archiveLoop": {
+      "exit": 0,
+      "stdout": "/dev/loop16\n",
+      "stderr": ""
+    },
+    "formatArchiveEncryption": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "openArchiveEncryption": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "formatArchiveFilesystem": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "mountArchive": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "startDatabase": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: mkdir /run/nmt-poc-20261116/io.containerd.runtime.v2.task/nmt-poc-20261116/nmt-poc-pg-pressure: file exists\n"
+    },
+    "ready": {
+      "exit": 0,
+      "stdout": "1\n",
+      "stderr": ""
+    },
+    "initializePgbench": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "dropping old tables...\nNOTICE:  table \"pgbench_accounts\" does not exist, skipping\nNOTICE:  table \"pgbench_branches\" does not exist, skipping\nNOTICE:  table \"pgbench_history\" does not exist, skipping\nNOTICE:  table \"pgbench_tellers\" does not exist, skipping\ncreating tables...\ngenerating data (client-side)...\n100000 of 100000 tuples (100%) of pgbench_accounts done (elapsed 0.02 s, remaining 0.00 s)\nvacuuming...\ncreating primary keys...\ndone in 0.97 s (drop tables 0.00 s, create tables 0.08 s, client-side generate 0.72 s, vacuum 0.06 s, primary keys 0.10 s).\n"
+    },
+    "pgbench": {
+      "exit": 0,
+      "stdout": "pgbench (18.6 (Debian 18.6-1.pgdg12+2))\ntransaction type: <builtin: TPC-B (sort of)>\nscaling factor: 1\nquery mode: simple\nnumber of clients: 4\nnumber of threads: 2\nmaximum number of tries: 1\nduration: 10 s\nnumber of transactions actually processed: 4066\nnumber of failed transactions: 0 (0.000%)\nlatency average = 9.802 ms\ninitial connection time = 46.647 ms\ntps = 408.081376 (without initial connection time)\n",
+      "stderr": ""
+    },
+    "guestPeaksAndLimits": {
+      "exit": 0,
+      "stdout": "99545088\n1000001536\n25000 100000\nusage_usec 2176791\nuser_usec 1479046\nsystem_usec 697744\nnice_usec 0\nnr_periods 123\nnr_throttled 9\nthrottled_usec 359294\nnr_bursts 0\nburst_usec 0\n",
+      "stderr": ""
+    },
+    "configureArchiveOutage": {
+      "exit": 0,
+      "stdout": "ALTER SYSTEM\nt\nCREATE TABLE\n",
+      "stderr": ""
+    },
+    "walProducer-0": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/59EC5670\n",
+      "stderr": ""
+    },
+    "walProducer-1": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/5A000120\n",
+      "stderr": ""
+    },
+    "walProducer-2": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/5B000120\n",
+      "stderr": ""
+    },
+    "walProducer-3": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/5C000120\n",
+      "stderr": ""
+    },
+    "walProducer-4": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/5D000120\n",
+      "stderr": ""
+    },
+    "walProducer-5": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/5E000120\n",
+      "stderr": ""
+    },
+    "walProducer-6": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/5F000120\n",
+      "stderr": ""
+    },
+    "walProducer-7": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/60000120\n",
+      "stderr": ""
+    },
+    "walProducer-8": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/61000568\n",
+      "stderr": ""
+    },
+    "walProducer-9": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/62000120\n",
+      "stderr": ""
+    },
+    "walProducer-10": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/63000120\n",
+      "stderr": ""
+    },
+    "walProducer-11": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/64000120\n",
+      "stderr": ""
+    },
+    "walProducer-12": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/65000120\n",
+      "stderr": ""
+    },
+    "walProducer-13": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/66000120\n",
+      "stderr": ""
+    },
+    "walProducer-14": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/67000120\n",
+      "stderr": ""
+    },
+    "walProducer-15": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/68000120\n",
+      "stderr": ""
+    },
+    "walProducer-16": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/690001D0\n",
+      "stderr": ""
+    },
+    "walProducer-17": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/6A000918\n",
+      "stderr": ""
+    },
+    "walProducer-18": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/6B0001D0\n",
+      "stderr": ""
+    },
+    "walProducer-19": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/6C000120\n",
+      "stderr": ""
+    },
+    "walProducer-20": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/6D000120\n",
+      "stderr": ""
+    },
+    "walProducer-21": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/6E000120\n",
+      "stderr": ""
+    },
+    "walProducer-22": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/6F000120\n",
+      "stderr": ""
+    },
+    "walProducer-23": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/70000120\n",
+      "stderr": ""
+    },
+    "walProducer-24": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/71000120\n",
+      "stderr": ""
+    },
+    "walProducer-25": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/72000C98\n",
+      "stderr": ""
+    },
+    "walProducer-26": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/730001D0\n",
+      "stderr": ""
+    },
+    "walProducer-27": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/74000120\n",
+      "stderr": ""
+    },
+    "walProducer-28": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/75000120\n",
+      "stderr": ""
+    },
+    "walProducer-29": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/76000120\n",
+      "stderr": ""
+    },
+    "walProducer-30": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/77000120\n",
+      "stderr": ""
+    },
+    "walProducer-31": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/78000120\n",
+      "stderr": ""
+    },
+    "walProducer-32": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/79000120\n",
+      "stderr": ""
+    },
+    "walProducer-33": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/7A001018\n",
+      "stderr": ""
+    },
+    "walProducer-34": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/7B0001D0\n",
+      "stderr": ""
+    },
+    "walProducer-35": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/7C000120\n",
+      "stderr": ""
+    },
+    "walProducer-36": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/7D000120\n",
+      "stderr": ""
+    },
+    "walProducer-37": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/7E000120\n",
+      "stderr": ""
+    },
+    "walProducer-38": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/7F000120\n",
+      "stderr": ""
+    },
+    "walProducer-39": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/80000120\n",
+      "stderr": ""
+    },
+    "walProducer-40": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/81000120\n",
+      "stderr": ""
+    },
+    "walProducer-41": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/82001448\n",
+      "stderr": ""
+    },
+    "walProducer-42": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/83000158\n",
+      "stderr": ""
+    },
+    "walProducer-43": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/84000120\n",
+      "stderr": ""
+    },
+    "walProducer-44": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/85000120\n",
+      "stderr": ""
+    },
+    "walProducer-45": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/86000120\n",
+      "stderr": ""
+    },
+    "walProducer-46": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/87000120\n",
+      "stderr": ""
+    },
+    "walProducer-47": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/88000120\n",
+      "stderr": ""
+    },
+    "walProducer-48": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/89000120\n",
+      "stderr": ""
+    },
+    "walProducer-49": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/8A001718\n",
+      "stderr": ""
+    },
+    "walProducer-50": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/8B0001D0\n",
+      "stderr": ""
+    },
+    "walProducer-51": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/8C000120\n",
+      "stderr": ""
+    },
+    "walProducer-52": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/8D000120\n",
+      "stderr": ""
+    },
+    "walProducer-53": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/8E000120\n",
+      "stderr": ""
+    },
+    "walProducer-54": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/8F000120\n",
+      "stderr": ""
+    },
+    "walProducer-55": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/90000120\n",
+      "stderr": ""
+    },
+    "walProducer-56": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/91000120\n",
+      "stderr": ""
+    },
+    "walProducer-57": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/92001A98\n",
+      "stderr": ""
+    },
+    "walProducer-58": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/930001D0\n",
+      "stderr": ""
+    },
+    "walProducer-59": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/94000120\n",
+      "stderr": ""
+    },
+    "walProducer-60": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/95000120\n",
+      "stderr": ""
+    },
+    "walProducer-61": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/96000120\n",
+      "stderr": ""
+    },
+    "walProducer-62": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/97000120\n",
+      "stderr": ""
+    },
+    "walProducer-63": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/98000120\n",
+      "stderr": ""
+    },
+    "walProducer-64": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/99000120\n",
+      "stderr": ""
+    },
+    "walProducer-65": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/9A001E18\n",
+      "stderr": ""
+    },
+    "walProducer-66": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/9B0001D0\n",
+      "stderr": ""
+    },
+    "walProducer-67": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/9C000120\n",
+      "stderr": ""
+    },
+    "walProducer-68": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/9D000120\n",
+      "stderr": ""
+    },
+    "walProducer-69": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/9E000120\n",
+      "stderr": ""
+    },
+    "walProducer-70": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/9F000120\n",
+      "stderr": ""
+    },
+    "walProducer-71": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A0000120\n",
+      "stderr": ""
+    },
+    "walProducer-72": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A1000120\n",
+      "stderr": ""
+    },
+    "walProducer-73": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A20021B0\n",
+      "stderr": ""
+    },
+    "walProducer-74": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A30001D0\n",
+      "stderr": ""
+    },
+    "walProducer-75": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A4000120\n",
+      "stderr": ""
+    },
+    "walProducer-76": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A5000120\n",
+      "stderr": ""
+    },
+    "walProducer-77": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A6000120\n",
+      "stderr": ""
+    },
+    "walProducer-78": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A7000120\n",
+      "stderr": ""
+    },
+    "walProducer-79": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A8000158\n",
+      "stderr": ""
+    },
+    "walProducer-80": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/A9000120\n",
+      "stderr": ""
+    },
+    "walProducer-81": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/AA002530\n",
+      "stderr": ""
+    },
+    "walProducer-82": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/AB0001D0\n",
+      "stderr": ""
+    },
+    "walProducer-83": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/AC000120\n",
+      "stderr": ""
+    },
+    "walProducer-84": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/AD000120\n",
+      "stderr": ""
+    },
+    "walProducer-85": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/AE000120\n",
+      "stderr": ""
+    },
+    "walProducer-86": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/AF000120\n",
+      "stderr": ""
+    },
+    "walProducer-87": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B0000120\n",
+      "stderr": ""
+    },
+    "walProducer-88": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B1002170\n",
+      "stderr": ""
+    },
+    "walProducer-89": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B20008F8\n",
+      "stderr": ""
+    },
+    "walProducer-90": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B30001D0\n",
+      "stderr": ""
+    },
+    "walProducer-91": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B4000120\n",
+      "stderr": ""
+    },
+    "walProducer-92": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B5000120\n",
+      "stderr": ""
+    },
+    "walProducer-93": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B6000120\n",
+      "stderr": ""
+    },
+    "walProducer-94": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B7000120\n",
+      "stderr": ""
+    },
+    "walProducer-95": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B8000120\n",
+      "stderr": ""
+    },
+    "walProducer-96": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/B9000120\n",
+      "stderr": ""
+    },
+    "walProducer-97": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/BA000C78\n",
+      "stderr": ""
+    },
+    "walProducer-98": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/BB0001D0\n",
+      "stderr": ""
+    },
+    "walProducer-99": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/BC000120\n",
+      "stderr": ""
+    },
+    "walProducer-100": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/BD000120\n",
+      "stderr": ""
+    },
+    "walProducer-101": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/BE000120\n",
+      "stderr": ""
+    },
+    "walProducer-102": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/BF000120\n",
+      "stderr": ""
+    },
+    "walProducer-103": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/C0000120\n",
+      "stderr": ""
+    },
+    "walProducer-104": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/C1000120\n",
+      "stderr": ""
+    },
+    "walProducer-105": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/C2000FF8\n",
+      "stderr": ""
+    },
+    "walProducer-106": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/C30001D0\n",
+      "stderr": ""
+    },
+    "walProducer-107": {
+      "exit": 0,
+      "stdout": "INSERT 0 1\n0/C4000120\n",
+      "stderr": ""
+    },
+    "guardStopsCompute": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "walProducer-108": {
+      "exit": 2,
+      "stdout": "INSERT 0 1\n",
+      "stderr": "FATAL:  terminating connection due to administrator command\nserver closed the connection unexpectedly\n\tThis probably means the server terminated abnormally\n\tbefore or while processing the request.\nconnection to server was lost\n"
+    }
+  },
+  "walSamples": [
+    {
+      "iteration": 0,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 1,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 2,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 3,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 4,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 5,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 6,
+      "walBytes": 117440853,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 7,
+      "walBytes": 134218069,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 8,
+      "walBytes": 150995285,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 9,
+      "walBytes": 167772501,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 10,
+      "walBytes": 184549717,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 11,
+      "walBytes": 201326933,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 12,
+      "walBytes": 218104149,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 13,
+      "walBytes": 234881365,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 14,
+      "walBytes": 251658581,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 15,
+      "walBytes": 268435797,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 16,
+      "walBytes": 285213013,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 17,
+      "walBytes": 318767445,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 18,
+      "walBytes": 318767445,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 19,
+      "walBytes": 335544661,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 20,
+      "walBytes": 352321877,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 21,
+      "walBytes": 369099093,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 22,
+      "walBytes": 385876309,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 23,
+      "walBytes": 402653525,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 24,
+      "walBytes": 419430741,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 25,
+      "walBytes": 452985173,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 26,
+      "walBytes": 452985173,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 27,
+      "walBytes": 469762389,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 28,
+      "walBytes": 486539605,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 29,
+      "walBytes": 503316821,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 30,
+      "walBytes": 520094037,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 31,
+      "walBytes": 536871253,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 32,
+      "walBytes": 553648469,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 33,
+      "walBytes": 587202901,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 34,
+      "walBytes": 587202901,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 35,
+      "walBytes": 603980117,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 36,
+      "walBytes": 620757333,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 37,
+      "walBytes": 637534549,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 38,
+      "walBytes": 654311765,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 39,
+      "walBytes": 671088981,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 40,
+      "walBytes": 687866197,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 41,
+      "walBytes": 704643413,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 42,
+      "walBytes": 721420629,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 43,
+      "walBytes": 738197845,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 44,
+      "walBytes": 754975061,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 45,
+      "walBytes": 771752277,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 46,
+      "walBytes": 788529493,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 47,
+      "walBytes": 805306709,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 48,
+      "walBytes": 822083925,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 49,
+      "walBytes": 855638357,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 50,
+      "walBytes": 855638357,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 51,
+      "walBytes": 872415573,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 52,
+      "walBytes": 889192789,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 53,
+      "walBytes": 905970005,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 54,
+      "walBytes": 922747221,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 55,
+      "walBytes": 939524437,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 56,
+      "walBytes": 956301653,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 57,
+      "walBytes": 989856085,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 58,
+      "walBytes": 989856085,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 59,
+      "walBytes": 1006633301,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 60,
+      "walBytes": 1023410517,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 61,
+      "walBytes": 1040187733,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 62,
+      "walBytes": 1056964949,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 63,
+      "walBytes": 1073742165,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 64,
+      "walBytes": 1090519381,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 65,
+      "walBytes": 1124073813,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 66,
+      "walBytes": 1124073813,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 67,
+      "walBytes": 1140851029,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 68,
+      "walBytes": 1157628245,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 69,
+      "walBytes": 1174405461,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 70,
+      "walBytes": 1191182677,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 71,
+      "walBytes": 1207959893,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 72,
+      "walBytes": 1224737109,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 73,
+      "walBytes": 1258291541,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 74,
+      "walBytes": 1258291541,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 75,
+      "walBytes": 1275068757,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 76,
+      "walBytes": 1291845973,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 77,
+      "walBytes": 1308623189,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 78,
+      "walBytes": 1325400405,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 79,
+      "walBytes": 1342177621,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 80,
+      "walBytes": 1358954837,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 81,
+      "walBytes": 1392509269,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 82,
+      "walBytes": 1392509269,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 83,
+      "walBytes": 1409286485,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 84,
+      "walBytes": 1426063701,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 85,
+      "walBytes": 1442840917,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 86,
+      "walBytes": 1459618133,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 87,
+      "walBytes": 1476395349,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 88,
+      "walBytes": 1493172565,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 89,
+      "walBytes": 1509949781,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 90,
+      "walBytes": 1526726997,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 91,
+      "walBytes": 1543504213,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 92,
+      "walBytes": 1560281429,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 93,
+      "walBytes": 1577058645,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 94,
+      "walBytes": 1593835861,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 95,
+      "walBytes": 1610613077,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 96,
+      "walBytes": 1627390293,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 97,
+      "walBytes": 1660944725,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 98,
+      "walBytes": 1660944725,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 99,
+      "walBytes": 1677721941,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 100,
+      "walBytes": 1694499157,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 101,
+      "walBytes": 1711276373,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 102,
+      "walBytes": 1728053589,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 103,
+      "walBytes": 1744830805,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 104,
+      "walBytes": 1761608021,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 105,
+      "walBytes": 1795162453,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 106,
+      "walBytes": 1795162453,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 107,
+      "walBytes": 1811939669,
+      "sqlExit": 0
+    },
+    {
+      "iteration": 108,
+      "walBytes": 1828716885,
+      "sqlExit": 2
+    }
+  ],
+  "guardEvents": [
+    {
+      "event": "warning",
+      "usedBytes": 1509949781,
+      "fraction": 0.703125158790499
+    },
+    {
+      "event": "suspend-compute",
+      "usedBytes": 1828716885,
+      "fraction": 0.851562658790499
+    }
+  ],
+  "protectedReserveBytes": 2147483648,
+  "measuredWholeSandboxPeakBytes": 325517312,
+  "hostCpuStat": "usage_usec 3807904\nuser_usec 3032900\nsystem_usec 775004\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 116\nnr_throttled 2\nthrottled_usec 57737\nnr_bursts 0\nburst_usec 0\n",
+  "walExceededCheckpointTarget": true,
+  "protectedReserveStayedBelowExhaustion": true,
+  "cleanupBeforeRestart": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:43:34+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-pressure\" error=\"no running task found: task nmt-poc-pg-pressure not found\"\nctr: no running task found: task nmt-poc-pg-pressure not found\n"
+    },
+    "container": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "terminationProved": true
+  },
+  "finalCleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:43:34+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-pressure\" error=\"no running task found: task nmt-poc-pg-pressure not found\"\nctr: no running task found: task nmt-poc-pg-pressure not found\n"
+    },
+    "container": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "terminationProved": true
+  }
+}

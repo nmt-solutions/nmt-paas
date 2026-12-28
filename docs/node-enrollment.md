@@ -21,12 +21,22 @@
 
 ## Enroll and withdraw capacity
 
-Deploy the `20261223064013_node_enrollment` migration, SDK, console and
-Go manager together. The registry starts empty. Only an administrator
-signed in with MFA can see their approved nodes. Each mutation also
-requires [recent verification](console-sessions.md).
+Apply migrations through `20261227161142_workload_node_admins` before
+deploying the console. The registry starts empty. Operators with
+`nodes:manage` use **Nodes**. Administrators can also use **Admin**.
+Both paths require MFA and [recent verification](console-sessions.md)
+for changes.
 
-1. In **Admin → Workload nodes**, check the name and UUID under **Node
+An inventory administrator registers the verified owner's WorkOS ID in
+`WorkloadNodes.ownerId`. To share this node, insert its UUID and the second
+verified operator's WorkOS ID in `WorkloadNodeAdmins`. Grant the console
+only SELECT on the assignments table. A role by itself grants no inventory.
+Remove the assignment to withdraw access, including completion of a pending
+check. Both operators can enroll, check, drain and resume this node. Only
+the owner can revoke it. Signed requests always use the original owner ID.
+Keep staging IDs out of the production registry.
+
+1. In **Workload nodes**, check the name and UUID under **Node
    details** against the approved inventory. Select **Enroll**. The console
    exchanges a single-use grant directly with the host. The operator never
    handles the grant or the node's private key.
@@ -89,8 +99,9 @@ keys out of databases, logs and images.
   `networkPeer` is an approved **separate** private IP and port 443, with
   brackets for IPv6. Addresses assigned to the node itself are rejected.
   The peer must complete a TLS 1.3 handshake with an
-  IP certificate trusted by the host. No URL, DNS lookup, redirect or
-  application request is involved.
+  IP certificate trusted by the manager. A [private peer](production-release.md#private-preflight-peer)
+  uses a dedicated certificate. Other installations use system roots.
+  No URL, DNS lookup, redirect or application request is involved.
 - Register one row in `WorkloadNodes` with `id` and `ownerId` matching the
   local approval, a short `name`, and three lowercase hexadecimal fields.
   `hostId` is SHA-256 of the trimmed 32 ASCII characters from the unique
@@ -123,22 +134,32 @@ Changing any file, even with unchanged version text, invalidates the pin.
 /etc/containerd/config.toml
 /etc/kata-containers/configuration.toml
 /usr/local/bin/containerd
-/opt/kata/runtime-rs/bin/containerd-shim-kata-v2
+/opt/nmt/bundle/containerd-shim-kata-v2
 /opt/kata/bin/qemu-system-x86_64
 /opt/kata/share/kata-containers/vmlinux.container
-/opt/kata/share/kata-containers/kata-containers.img
+/opt/nmt/bundle/kata-containers.img
 /opt/nmt/bundle/buildkitd
 /opt/nmt/bundle/node
 /opt/nmt/bundle/postgres
 ```
 
+The release owns both the Kata shim and guest image. Changing the pair or
+its paths requires a new bundle digest. Keep the host's distribution files
+in place for other users of Kata.
+
 An independently reviewed, already running Kata canary named
-`nmt-preflight` is required. Its supervisor maintains decimal PIDs in
+`nmt-preflight` is required. Its supervisor publishes the PIDs only after a
+guest check confirms the restricted identity, half a CPU, 256 MB of memory,
+128 tasks, 1,024 open files and no active guest swap devices. The host
+also enforces a zero swap limit. The main guest process repeats that check
+every five seconds and exits if the limits drift. The supervisor keeps decimal PIDs in
 `/run/nmt/preflight-shim.pid` and `/run/nmt/preflight-qemu.pid`. The manager
 checks the containerd socket peer, running executable identities, the shim's
 `-id nmt-preflight` argument, parent relationship, live QEMU state,
-`-kernel /opt/kata/share/kata-containers/vmlinux.container` and open
-descriptors for the reviewed guest image and a KVM VM.
+the pinned kernel at `/opt/kata/share/kata-containers/vmlinux.container`
+or its exact resolved path, and open descriptors for the reviewed guest
+image and a KVM VM. The [canary supervisor](../scripts/production/canary.py)
+withdraws both PID files when the monitored identity changes or the task stops.
 It checks virtualization flags and unified cgroup controllers and rejects
 finite CPU or memory limits in the manager's ancestry. Provide only the
 required local visibility and device access. KVM API 12 must create and

@@ -1,0 +1,166 @@
+{
+  "checkedAt": "2026-11-16T19:17:36.628082+00:00",
+  "runId": "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc",
+  "bucket": "nmt-paas",
+  "ownedPrefix": "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc/",
+  "target": "real Cloudflare R2 via TLS-verified management client",
+  "scope": "Two unique disposable buckets; existing bucket configuration and contents untouched",
+  "parentCredentialsDeliveredToGuests": false,
+  "productionBucketSeparationValidated": false,
+  "cases": {
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-InitiallyAbsent": {
+      "httpStatus": 404,
+      "code": "404",
+      "expected": [404],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-Create": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-managedConfigurationReadable": {
+      "httpStatus": 200,
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-customConfigurationReadable": {
+      "httpStatus": 200,
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-Private": {
+      "r2devEnabled": false,
+      "enabledCustomDomains": 0,
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-InitiallyAbsent": {
+      "httpStatus": 404,
+      "code": "404",
+      "expected": [404],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-Create": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-managedConfigurationReadable": {
+      "httpStatus": 200,
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-customConfigurationReadable": {
+      "httpStatus": 200,
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-Private": {
+      "r2devEnabled": false,
+      "enabledCustomDomains": 0,
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-Put": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-Put": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "artifactCredentialRead": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "backupCredentialRead": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "artifactCredentialCannotReadBackupBucket": {
+      "httpStatus": 403,
+      "code": "AccessDenied",
+      "expected": [403],
+      "passed": true
+    },
+    "backupCredentialCannotReadArtifactBucket": {
+      "httpStatus": 403,
+      "code": "AccessDenied",
+      "expected": [403],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-CleanupInventory": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200, 404],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-DeleteObject": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-DeleteBucket": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts-VerifyAbsent": {
+      "httpStatus": 404,
+      "code": "404",
+      "expected": [404],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-CleanupInventory": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200, 404],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-DeleteObject": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-DeleteBucket": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups-VerifyAbsent": {
+      "httpStatus": 404,
+      "code": "404",
+      "expected": [404],
+      "passed": true
+    }
+  },
+  "buckets": [
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts",
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups"
+  ],
+  "configurationApiMethods": ["GET"],
+  "cleanupCandidates": [
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-artifacts",
+    "nmt-poc-55dcdeca213b49f8a3cbdf1108985cfc-backups"
+  ],
+  "backupCustody": {
+    "restoredSha256": "fda5a679fb905e081feb54c820afb2bec50fe029796646882d65bd21793520c0",
+    "keyOutsideR2AndRepository": true
+  },
+  "disposableBucketSeparationValidated": true,
+  "cleanup": {
+    "ownedBucketsRemaining": 0,
+    "ownedObjectsRemaining": 0,
+    "recoveryKeyRetainedPrivately": true
+  },
+  "privateBucketsStatus": "PASS"
+}

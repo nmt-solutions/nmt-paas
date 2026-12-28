@@ -1,0 +1,132 @@
+{
+  "cases": {
+    "createBridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeAddress": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "mountClient": {
+      "exit": 0,
+      "stdout": "sha256:e53d1787b20a7a57d26859d6ac90b448040d6e9fafd6cee4871e4b8a537bf7d2\n/var/lib/nmt-poc/20261116-actual-host/mounts/pg-wire-client\n",
+      "stderr": ""
+    },
+    "namespace": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "veth": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "attach": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "hostPortUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "movePeer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerAddress": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "loopback": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "start-0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ready": {
+      "exit": 0,
+      "stdout": "/volume/socket:5432 - accepting connections\n",
+      "stderr": ""
+    },
+    "firstConnectionWakes": {
+      "exit": 0,
+      "stdout": "60\n",
+      "stderr": ""
+    },
+    "secondConnectionReusesGuest": {
+      "exit": 0,
+      "stdout": "60\n",
+      "stderr": ""
+    },
+    "idleStop": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "start-1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "stableEndpointWakesLargerProfile": {
+      "exit": 0,
+      "stdout": "60\n",
+      "stderr": ""
+    },
+    "largerProfileLimits": {
+      "exit": 0,
+      "stdout": "200000 100000\n8000000000\n",
+      "stderr": ""
+    },
+    "manualStop": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "manualHoldDoesNotWake": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "psql: error: connection to server at \"127.0.0.1\", port 15432 failed: FATAL:  Endpoint is deliberately stopped\n"
+    }
+  },
+  "starts": 2,
+  "gateway": "loopback-only standalone PostgreSQL wire proxy, stable port across guest stop/wake",
+  "startsBeforeSuspend": 1,
+  "largerProfileScope": "8 GB / 2 CPU operator/paid-profile limit and SQL smoke; not Free-pool admission or a full 8 GB pressure test",
+  "startsAfterManualHold": 2,
+  "cleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:21:08+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-gateway\" error=\"container \\\"nmt-poc-pg-gateway\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-pg-gateway\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:21:08+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-pg-gateway\\\"\" error=\"container \\\"nmt-poc-pg-gateway\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-pg-gateway\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  }
+}

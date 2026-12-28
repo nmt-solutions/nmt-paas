@@ -1,0 +1,8 @@
+{
+  "hostFileCapabilities": "/var/lib/nmt-poc/20261116-actual-host/mounts/buildkit-filecaps/usr/bin/newuidmap cap_setuid=ep\n/var/lib/nmt-poc/20261116-actual-host/mounts/buildkit-filecaps/usr/bin/newgidmap cap_setgid=ep\n",
+  "guestOnlySetuidExperiment": {
+    "exit": 1,
+    "stdout": "uid=0(root) gid=0(root) groups=0(root)\nsetting guest-only UID/GID helper modes\nbuildkitd: mkdir /run/user: permission denied\ncreating trace controller listener\nmain.runTraceController\n\t/src/cmd/buildkitd/main.go:1120\nmain.newController\n\t/src/cmd/buildkitd/main.go:890\nmain.main.func3\n\t/src/cmd/buildkitd/main.go:422\ngithub.com/urfave/cli/v3.(*Command).run\n\t/src/vendor/github.com/urfave/cli/v3/command_run.go:382\ngithub.com/urfave/cli/v3.(*Command).Run\n\t/src/vendor/github.com/urfave/cli/v3/command_run.go:95\nmain.main\n\t/src/cmd/buildkitd/main.go:495\nruntime.main\n\t/usr/local/go/src/runtime/proc.go:290\nruntime.goexit\n\t/usr/local/go/src/runtime/asm_amd64.s:1771\n[rootlesskit:child ] error: command [buildkitd --root /tmp/nmt-buildkit --addr unix:///tmp/nmt-buildkit.sock --oci-worker-snapshotter=native --containerd-worker=false] exited: exit status 1\n[rootlesskit:parent] error: child exited: exit status 1\n",
+    "stderr": "error: failed to list workers: Unavailable: connection error: desc = \"transport: Error while dialing: dial unix /tmp/nmt-buildkit.sock: connect: connection refused\"\n"
+  }
+}

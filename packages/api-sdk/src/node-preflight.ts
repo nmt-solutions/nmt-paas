@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import axios from "axios";
 import { nodeCommand, workloadPost } from "./node-request.js";
 
+export { checkSourceBroker, checkWorkloadTunnel } from "./node-request.js";
+
 const uuid = Schema.String.check(Schema.isUUID());
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const size = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

@@ -1,0 +1,34 @@
+{
+  "scope": "Recovery after the real WAL guard stop; use a fresh execution ID because the stopped runtime left a stale reused-ID state directory",
+  "cases": {
+    "startFreshExecution": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "recoveredData": {
+      "exit": 0,
+      "stdout": "1|acknowledged-before-guest-kill\n2|acknowledged-without-checkpoint\n60\n",
+      "stderr": ""
+    },
+    "requestCleanStop": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "committedDataRecovered": true,
+  "cleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:49:42+05:30\" level=error msg=\"failed to load task from nmt-poc-pg-pressure-recovered\" error=\"no running task found: task nmt-poc-pg-pressure-recovered not found\"\nctr: no running task found: task nmt-poc-pg-pressure-recovered not found\n"
+    },
+    "container": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "terminationProved": true
+  }
+}

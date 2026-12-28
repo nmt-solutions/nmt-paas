@@ -1,0 +1,33 @@
+[Unit]
+Description=NMT source management VM
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nmt-source-vm
+Group=nmt-source-vm
+SupplementaryGroups=kvm
+StateDirectory=nmt-source-vm
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/nmt-source-vm
+ExecStart=/usr/bin/qemu-system-x86_64 -name nmt-source -machine q35,accel=kvm -cpu host -smp 2 -m 2048 \
+    -nodefaults -display none -monitor none -no-user-config -serial file:console.log \
+    -drive file=system.qcow2,format=qcow2,if=virtio,cache=none \
+    -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+    -netdev user,id=management,hostfwd=tcp:127.0.0.1:18322-:22 -device virtio-net-pci,netdev=management \
+    -device virtio-rng-pci -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
+MemoryMax=3G
+CPUQuota=200%
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

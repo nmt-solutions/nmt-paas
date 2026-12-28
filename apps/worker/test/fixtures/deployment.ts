@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import Docker from "dockerode";
+import builder from "../../src/deployment/builder.json" with { type: "json" };
 import * as Effect from "effect/Effect";
 import { createDockerCommandAdapter } from "../../src/deployment/docker-command-adapter.js";
 import type { DeploymentExecutionDependencies } from "../../src/deployment/execute-deployment.js";
@@ -17,7 +18,7 @@ export async function deploymentFixture({
   failStart,
   loseStartReply,
   failCreate,
-  failPull = false,
+  missingBuilder = false,
   failCommit = false,
   followLogs,
   failRemove = {},
@@ -40,7 +41,7 @@ export async function deploymentFixture({
   failStart?: string;
   loseStartReply?: string;
   failCreate?: string;
-  failPull?: boolean;
+  missingBuilder?: boolean;
   failCommit?: boolean;
   failRemove?: Record<string, string>;
   disappearOnRemove?: string[];
@@ -116,6 +117,8 @@ export async function deploymentFixture({
 
     if (url.pathname === "/containers/create") {
       const name = url.searchParams.get("name")!;
+      if (missingBuilder && body.Image === builder.image)
+        return send(404, { message: "missing builder image" });
       const image = images.get(body.Image);
       if (image) {
         body.WorkingDir ??= image.changes
@@ -137,12 +140,6 @@ export async function deploymentFixture({
     }
     if (url.pathname === "/containers/json")
       return send(200, [...containers.values()]);
-    if (url.pathname === "/images/create") {
-      if (failPull) return send(500, { message: "fixture pull rejected" });
-      response.writeHead(200, { "Content-Type": "application/json" });
-      response.end('{"status":"Download complete"}\n');
-      return;
-    }
     const execMatch = url.pathname.match(/^\/containers\/([^/]+)\/exec$/);
     if (execMatch) {
       const id = `exec-${execs.size}`;

@@ -1,0 +1,30 @@
+{
+  "scope": "Experimental image/config only; installed Kata image, config and runtime retained",
+  "originalImageSha256": "6770db2cca5710593f27c9ac5e1d9d7aab836422695a5e5c4807496a92a0f24d",
+  "sourceCommit": "03cf2ec06a5d302f23af811744f6bcea49988bfb",
+  "patchSha256": "cdbe30ba10f6b9610b90a348297f84975e24f50e67b201b5f94d731e8c0afd3f",
+  "rootPartitionOffset": 3145728,
+  "rootPartitionBytes": 262144000,
+  "commands": {
+    "originalAgentStat": "Inode: 6220   Type: regular    Mode:  0755   Flags: 0x80000\nGeneration: 889044811    Version: 0x00000000:00000010\nUser:  1001   Group:  1001   Project:     0   Size: 31252488\nFile ACL: 0\nLinks: 1   Blockcount: 61048\nFragment:  Address: 0    Number: 0    Size: 0\n ctime: 0x6ad923e0:25e874a0 -- Thu Oct 22 02:13:12 2026\n atime: 0x6ad923c3:dc5216cc -- Thu Oct 22 02:12:43 2026\n mtime: 0x6ad923c4:0267f054 -- Thu Oct 22 02:12:44 2026\ncrtime: 0x6ad923e0:115be5a0 -- Thu Oct 22 02:13:12 2026\nSize of extra inode fields: 32\nInode checksum: 0x637125fe\nEXTENTS:\n(0-2047):55296-57343, (2048-4095):5267-7314, (4096-7630):16384-19918\ndebugfs 1.47.2 (1-Jan-2025)\n",
+    "removeCopiedAgent": "\ndebugfs 1.47.2 (1-Jan-2025)\n",
+    "writeCandidateAgent": "Allocated inode: 6220\ndebugfs 1.47.2 (1-Jan-2025)\n",
+    "setCandidateMode": "debugfs 1.47.2 (1-Jan-2025)\n",
+    "candidateAgentStat": "Inode: 6220   Type: regular    Mode:  0755   Flags: 0x80000\nGeneration: 0    Version: 0x00000000:00000000\nUser:     0   Group:     0   Project:     0   Size: 36836944\nFile ACL: 0\nLinks: 1   Blockcount: 71872\nFragment:  Address: 0    Number: 0    Size: 0\n ctime: 0x6afc2530:00000000 -- Tue Nov 17 15:28:08 2026\n atime: 0x6afc2530:00000000 -- Tue Nov 17 15:28:08 2026\n mtime: 0x6afc2530:00000000 -- Tue Nov 17 15:28:08 2026\ncrtime: 0x6afc2530:00000000 -- Tue Nov 17 15:28:08 2026\nSize of extra inode fields: 32\nInode checksum: 0x62e0fd60\nEXTENTS:\n(0-2047):5267-7314, (2048-2200):8662-8814, (2201-6544):9951-14294, (6555-8993):14295-16733\ndebugfs 1.47.2 (1-Jan-2025)\n",
+    "verifyCopiedAgent": "debugfs 1.47.2 (1-Jan-2025)\n"
+  },
+  "filesystemCheck": {
+    "exit": 0,
+    "output": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\n/dev/loop17: 6896/64000 files (0.1% non-contiguous), 49449/64000 blocks\ne2fsck 1.47.2 (1-Jan-2025)\n"
+  },
+  "status": "PREPARED_NOT_RUNTIME_VALIDATED",
+  "image": "/var/lib/nmt-poc/20261116-actual-host/pid-candidate-20261117/kata-pid-candidate.img",
+  "imageSha256": "73870df2f564652e3896a745c09e939612e788d29331d11f4696e470dfafe60e",
+  "configuration": "/var/lib/nmt-poc/20261116-actual-host/pid-candidate-20261117/configuration-qemu-pid-candidate.toml",
+  "configurationSha256": "180f6bece112817f8bf31e03532bef421976c353bf1d12ea0abc953b96f20e4f",
+  "runtimeType": "io.containerd.nmt-pid.v2",
+  "runtimeBinary": "/var/lib/nmt-poc/20261116-actual-host/pid-candidate-20261117/bin/containerd-shim-nmt-pid-v2",
+  "runtimeSha256": "d03bf1e989555b13b1ee62bfc37b7acb02f1946258ed0605e48f73ada361168e",
+  "originalFilesUnchanged": true,
+  "loopDetached": true
+}

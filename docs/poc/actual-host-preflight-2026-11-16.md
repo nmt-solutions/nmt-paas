@@ -63,11 +63,14 @@ Measured guest overhead and successful acceptance runs remain necessary before
 admitting workloads. Twelve logical CPUs do not establish twelve physical cores
 or a particular throughput guarantee.
 
-The [selected Linux contract](../platform-postgresql-and-linux.md) specifies
-**Ubuntu 24.04 LTS x86_64**. This host reports **Ubuntu 26.04.1 LTS**. Acceptance
+At this preflight, the [Linux contract](../platform-postgresql-and-linux.md)
+specified **Ubuntu 24.04 LTS x86_64**. This host reports **Ubuntu 26.04.1 LTS**. Acceptance
 results must identify this actual OS/kernel combination. A successful inventory
 does not validate the pinned containerd/Kata/QEMU stack on it or revise the
-selected baseline. No OS replacement or baseline change was performed.
+then-selected baseline. No OS replacement or baseline change was performed
+during this read-only preflight. Later on 2026-11-16, the user accepted the
+tested Ubuntu 26.04.1/kernel 7.0.0-43-generic baseline and P01 boot evidence;
+see the [current POC results](actual-host-poc-results-2026-11-16.md).
 
 The [admission policy](../platform-runtime-and-limits.md) reserves node and
 per-sandbox overhead and caps Free workloads at 50% of eligible CPU/RAM.

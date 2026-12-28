@@ -1,0 +1,14 @@
+{
+  "disk_erase_with_quick_erase": {
+    "httpStatus": 200,
+    "value": false
+  },
+  "disk_erase_with_secure_erase": {
+    "httpStatus": 200,
+    "value": true
+  },
+  "enable_disk_erasing_on_release": {
+    "httpStatus": 200,
+    "value": false
+  }
+}

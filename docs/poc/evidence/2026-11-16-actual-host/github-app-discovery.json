@@ -1,0 +1,14 @@
+{
+  "checkedAt": "2026-11-17T06:54:30.555320+00:00",
+  "scope": "Read-only organization App metadata using the user-selected existing management PAT; not App authentication",
+  "expectedClientId": "Iv23liHKtGsVPDkUcAH1",
+  "cases": {
+    "organizationInstallations": {
+      "httpStatus": 200
+    }
+  },
+  "discoveryPaginationComplete": true,
+  "matchingInstallations": [],
+  "actualAppAuthenticationVerified": false,
+  "status": "BLOCKED_PENDING_APP_PRIVATE_KEY"
+}

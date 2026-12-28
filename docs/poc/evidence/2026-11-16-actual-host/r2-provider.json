@@ -1,0 +1,236 @@
+{
+  "checkedAt": "2026-11-16T19:18:38.039496+00:00",
+  "runId": "nmt-poc-d6d6f5d319c74397b8b67157225acdc3",
+  "bucket": "nmt-paas",
+  "ownedPrefix": "nmt-poc-d6d6f5d319c74397b8b67157225acdc3/",
+  "target": "real Cloudflare R2 via TLS-verified management client",
+  "scope": "Owned synthetic artifact/backup prefixes in the supplied existing bucket; no bucket settings changed",
+  "parentCredentialsDeliveredToGuests": false,
+  "productionBucketSeparationValidated": false,
+  "cases": {
+    "ownedPrefixInitiallyEmpty": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "putArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "getArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "headArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "boundedRangeRead": {
+      "httpStatus": 206,
+      "code": null,
+      "expected": [206],
+      "passed": true
+    },
+    "anonymousArtifactDenied": {
+      "httpStatus": 400,
+      "code": "InvalidArgument",
+      "expected": [400, 403],
+      "passed": true,
+      "denialReason": "Authorization required on S3 endpoint; public-domain privacy checked separately"
+    },
+    "badContentMd5Rejected": {
+      "httpStatus": 400,
+      "code": "BadDigest",
+      "expected": [400],
+      "passed": true
+    },
+    "putEncryptedBackupV1": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "getEncryptedBackupV1": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "wrongRecoveryKeyV1Denied": {
+      "passed": true
+    },
+    "putEncryptedBackupV2": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "getEncryptedBackupV2": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "wrongRecoveryKeyV2Denied": {
+      "passed": true
+    },
+    "temporaryCredentialAllowedArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "artifactCredentialCannotReadBackup": {
+      "httpStatus": 403,
+      "code": "AccessDenied",
+      "expected": [403],
+      "passed": true
+    },
+    "readOnlyCredentialCannotWrite": {
+      "httpStatus": 403,
+      "code": "AccessDenied",
+      "expected": [403],
+      "passed": true
+    },
+    "foreignScopedCredentialDenied": {
+      "httpStatus": 403,
+      "code": "AccessDenied",
+      "expected": [403],
+      "passed": true
+    },
+    "listOwnedObjects": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "createMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "uploadPart1": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "uploadPart2": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "invalidMultipartCompletionRejected": {
+      "httpStatus": 400,
+      "code": "InvalidPart",
+      "expected": [400],
+      "passed": true
+    },
+    "completeMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "getMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "createAbandonedMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "uploadAbandonedPart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "abortMultipart": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "abortedMultipartObjectAbsent": {
+      "httpStatus": 404,
+      "code": "404",
+      "expected": [404],
+      "passed": true
+    },
+    "listRemainingMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "listCleanupObjects": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "deleteOwnedObject-artifacts/multipart.bin": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "deleteOwnedObject-artifacts/source.bin": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "deleteOwnedObject-backups/encrypted-v1.bin": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "deleteOwnedObject-backups/encrypted-v2.bin": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "verifyPrefixEmpty": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "verifyNoMultipartRemains": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    }
+  },
+  "artifactSha256": "69adc342a7c1a04d12ef1a5c71123941ea278fc62dd9b740a1aafe0cf1e62a8f",
+  "backupCustody": {
+    "versionsRestored": 2,
+    "plaintextSha256": "9f799654750ed376263b4d756d84f53cdaa24f159bc07c9b53b3082435a22c85",
+    "keysOutsideR2AndRepository": true
+  },
+  "cleanup": {
+    "ownedObjectsRemaining": 0,
+    "ownedMultipartRemaining": 0,
+    "recoveryKeysRetainedPrivately": true
+  },
+  "objectProtocolStatus": "PASS",
+  "assessmentScope": "Object protocol only; see poc-status.json for P10 including private-bucket evidence"
+}

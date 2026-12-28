@@ -1,0 +1,66 @@
+{
+  "checkedAt": "2026-11-17T09:58:16.708922+00:00",
+  "runId": "1de9d8eb",
+  "container": "nmt-poc-pid-1de9d8eb",
+  "requestedPidsMax": 128,
+  "trustedGuestGuard": false,
+  "candidateRuntime": false,
+  "mixedUsers": false,
+  "cases": {
+    "startOwnedRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Running as unit: nmt-poc-20261116-containerd.service; invocation ID: e2c55251ae154ca096b96e0dafab2e5a\n",
+      "durationSeconds": 0.03
+    },
+    "verifyAbsentContainer": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: container \"nmt-poc-pid-1de9d8eb\" in namespace \"nmt-poc-20261116\": not found\n",
+      "durationSeconds": 0.007
+    },
+    "mountCachedImage": {
+      "exit": 0,
+      "stdout": "sha256:57bd632a9d3a05dea9e147922f68f90ad13afc9c9836be673519c40677a6fb05\n/var/lib/nmt-poc/20261116-actual-host/pid-retest/1de9d8eb/rootfs\n",
+      "stderr": "",
+      "durationSeconds": 0.029
+    },
+    "nativePidBoundary": {
+      "exit": 1,
+      "stdout": "{\"before\":{\"uid\":0,\"bootId\":\"fc629efd-af62-488f-9fe9-4ef15fe70990\",\"cgroup\":\"0::/\",\"controllers\":\"cpuset cpu io memory hugetlb pids rdma\",\"subtree\":\"\",\"pidsMax\":\"max\",\"cpuMax\":\"50000 100000\",\"memoryMax\":\"256000000\",\"pidsCurrent\":\"7\",\"procControllers\":\"#subsys_name\\thierarchy\\tnum_cgroups\\tenabled\\ncpu\\t0\\t17\\t1\\ncpuacct\\t0\\t17\\t1\\nblkio\\t0\\t17\\t1\\ndevices\\t0\\t17\\t1\\nfreezer\\t0\\t17\\t1\\nnet_cls\\t0\\t17\\t1\\nperf_event\\t0\\t17\\t1\\nnet_prio\\t0\\t17\\t1\\nhugetlb\\t0\\t17\\t1\\npids\\t0\\t17\\t1\\nrdma\\t0\\t17\\t1\",\"privileges\":[\"CapEff:\\t00000000a80425fb\",\"CapBnd:\\t00000000a80425fb\",\"NoNewPrivs:\\t1\"]},\"during\":{\"pidsCurrent\":\"157\",\"pidsPeak\":\"157\",\"pidsEvents\":\"max 0\"},\"spawned\":150,\"denied\":0,\"errors\":[],\"limitOverrideDenied\":true,\"remountDenied\":true,\"rootEscalationDenied\":false,\"observedUsers\":[0],\"remountError\":\"mount: /sys/fs/cgroup: permission denied.\\n       dmesg(1) may have more information after failed mount system call.\\n\",\"passed\":false}\n",
+      "stderr": "",
+      "durationSeconds": 12.213
+    },
+    "unmountImage": {
+      "exit": 0,
+      "stdout": "/var/lib/nmt-poc/20261116-actual-host/pid-retest/1de9d8eb/rootfs\n",
+      "stderr": "",
+      "durationSeconds": 0.006
+    },
+    "stopOwnedRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.103
+    }
+  },
+  "status": "FAIL",
+  "guestCleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-17T15:28:29+05:30\" level=error msg=\"failed to load task from nmt-poc-pid-1de9d8eb\" error=\"container \\\"nmt-poc-pid-1de9d8eb\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-pid-1de9d8eb\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-17T15:28:29+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-pid-1de9d8eb\\\"\" error=\"container \\\"nmt-poc-pid-1de9d8eb\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-pid-1de9d8eb\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  },
+  "cleanup": {
+    "guestTerminationProved": true,
+    "rootfsUnmounted": true,
+    "runtimeSocketRemoved": true
+  }
+}

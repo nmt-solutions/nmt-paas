@@ -391,7 +391,7 @@ test("only the active app owner can change its port and a command edit preserves
   const app = project?.services.find((service) => service.kind === "backend");
   assert.ok(app);
   const source = { ...input, serviceId: app.id, rootDirectory: "api" };
-  await caller.project.saveSource({ ...source, port: 8123 });
+  await caller.project.saveSource({ ...source, port: 8123, nodeVersion: "22" });
 
   for (const port of [0, 1023, 65536, 8080.5]) {
     await assert.rejects(caller.project.saveSource({ ...source, port }), {
@@ -416,6 +416,17 @@ test("only the active app owner can change its port and a command edit preserves
   )?.source;
   assert.equal(selection?.startCommand, "node api.js");
   assert.equal(selection.port, 8123);
+  assert.equal(selection.nodeVersion, "22");
+});
+
+test("a job owner can set a Node range, pin a patch or return to repository settings", async () => {
+  const { caller, input, saved } = await sourceProject("job-node");
+  for (const nodeVersion of ["22.x", "24.12.0", ">=20 <23", "lts/*"]) {
+    await caller.project.saveSource({ ...input, nodeVersion });
+    assert.equal((await saved())?.nodeVersion, nodeVersion);
+  }
+  await caller.project.saveSource({ ...input, nodeVersion: "" });
+  assert.equal((await saved())?.nodeVersion, undefined);
 });
 
 test("a suspended GitHub installation cannot replace a saved production source", async () => {
@@ -443,6 +454,9 @@ test("source settings reject invalid paths and attempts to override production o
     { rootDirectory: "C:\\other" },
     { branch: "release/../trunk" },
     { branch: "  " },
+    { nodeVersion: "https://example.com/node" },
+    { nodeVersion: "22\nRUN whoami" },
+    { nodeVersion: "node:latest" },
     { buildCommand: "first\nsecond" },
     { commit: "f".repeat(40) },
     { installationId: 456 },
@@ -2441,6 +2455,76 @@ test("one operator can consume an approved bootstrap once across concurrent requ
   assert.deepEqual(await other.nodes(), []);
   const [current] = await operator().nodes();
   assert.equal(current?.capacity?.cpuMillicores, 6400);
+});
+
+test("a node co-admin can check one machine without becoming its owner", async (t) => {
+  const node = testNode();
+  const id = crypto.randomUUID();
+  const primary = "node-primary";
+  const secondary = "node-secondary";
+  listener = node;
+  t.after(() => {
+    listener = workload;
+    preflightReply = undefined;
+  });
+  await fixtures.query(
+    `INSERT INTO "WorkloadNodes" (id,"ownerId",name,"hostId","publicKey","bundleDigest")
+     VALUES($1,$2,'One',repeat('1',64),$3,repeat('3',64)),
+           (gen_random_uuid(),$2,'Two',repeat('2',64),$4,repeat('3',64))`,
+    [id, primary, node.publicKey, testNode().publicKey],
+  );
+  await fixtures.query(
+    'INSERT INTO "WorkloadNodeAdmins" ("nodeId","userId") VALUES($1,$2)',
+    [id, secondary],
+  );
+  const admin = owner(secondary, ["nodes:manage"], true).admin;
+  const original = owner(primary, ["nodes:manage"], true).admin;
+  const selected = { id, revision: 0, action: "enroll" as const };
+  assert.equal((await original.nodes()).length, 2);
+  assert.deepEqual(
+    (await admin.nodes()).map((item) => item.id),
+    [id],
+  );
+  assert.equal((await admin.nodes())[0]?.canRevoke, false);
+  assert.equal((await original.nodes())[0]?.canRevoke, true);
+  await assert.rejects(admin.targets(), { code: "FORBIDDEN" });
+  assert.deepEqual(
+    await owner("unassigned", ["nodes:manage"], true).admin.nodes(),
+    [],
+  );
+  await assert.rejects(owner(secondary).admin.nodes(), { code: "FORBIDDEN" });
+  await assert.rejects(
+    owner(secondary, ["nodes:manage"]).admin.manageNode(selected),
+    {
+      code: "PRECONDITION_REQUIRED",
+    },
+  );
+  let signedRequest: unknown;
+  preflightReply = async (input) => {
+    signedRequest = input;
+    return node.sign(input);
+  };
+  await admin.manageNode(selected);
+  assert.equal((signedRequest as { ownerId: string }).ownerId, primary);
+  assert.ok((await admin.nodes())[0]?.capacity);
+  await assert.rejects(
+    admin.manageNode({ id, revision: 1, action: "revoke" }),
+    {
+      code: "PRECONDITION_FAILED",
+    },
+  );
+  await admin.manageNode({ id, revision: 1, action: "drain" });
+  await fixtures.query('DELETE FROM "WorkloadNodeAdmins" WHERE "nodeId"=$1', [
+    id,
+  ]);
+  assert.deepEqual(await admin.nodes(), []);
+  await assert.rejects(
+    admin.manageNode({ id, revision: 2, action: "resume" }),
+    {
+      code: "PRECONDITION_FAILED",
+    },
+  );
+  await original.manageNode({ id, revision: 2, action: "resume" });
 });
 
 test("only complete current preflight evidence for the approved stack advertises capacity", async (t) => {

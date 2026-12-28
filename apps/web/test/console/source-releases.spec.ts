@@ -211,7 +211,7 @@ test("an owner builds a selected production commit and serves only its published
   host.releases.retainInput = false;
   host.releases.scanFailure = "dependencies";
   await applyChange("Build only");
-  await expect(dialog).toContainText("Dependency scan failed", {
+  await expect(dialog).toContainText("Couldn’t verify dependencies", {
     timeout: 15000,
   });
   await expect(dialog.getByRole("status")).toHaveText("Build failed");

@@ -1,0 +1,16 @@
+[Unit]
+Description=NMT isolated Docker preview
+
+[Service]
+WorkingDirectory=%h/.local/share/nmt-preview/replica/vm
+ExecStart=/usr/bin/qemu-system-x86_64 -no-user-config -nodefaults -machine q35 -accel tcg,thread=multi -cpu max -smp 4 -m 5120 -display none -serial file:console.log -kernel /opt/kata/share/kata-containers/vmlinuz.container -append "root=/dev/vda rw console=ttyS0 quiet panic=10 net.ifnames=0" -drive file=vm.img,format=raw,if=virtio,cache=none -device virtio-rng-pci -netdev user,id=network,hostfwd=tcp:127.0.0.1:18222-:22,hostfwd=tcp:127.0.0.1:18280-:80 -device virtio-net-pci,netdev=network
+NoNewPrivileges=yes
+UMask=0077
+MemoryMax=6400M
+TasksMax=96
+CPUQuota=400%
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,32 @@
+{
+  "assessedAt": "2026-11-17T10:01:34.235776+00:00",
+  "scope": "Native per-execution PID propagation differential in real fresh Kata VMs",
+  "selectedUnpatchedRuntimePidStatus": "FAIL",
+  "candidatePidPrimitiveStatus": "PASS",
+  "p03Status": "FAIL",
+  "coreAcceptancePassed": false,
+  "candidateActivated": false,
+  "cause": "The pinned runtime clears resources.pids and the guest protocol conversion inverts has_Pids",
+  "sourceCommit": "03cf2ec06a5d302f23af811744f6bcea49988bfb",
+  "patchSha256": "cdbe30ba10f6b9610b90a348297f84975e24f50e67b201b5f94d731e8c0afd3f",
+  "runtimeSha256": "d03bf1e989555b13b1ee62bfc37b7acb02f1946258ed0605e48f73ada361168e",
+  "agentSha256": "7ec3f71cf13a0f803df50d2ef02587e6c6a156c9fcd96d242aab71837cbd80bd",
+  "candidateImageSha256": "73870df2f564652e3896a745c09e939612e788d29331d11f4696e470dfafe60e",
+  "passingFreshVmRuns": 2,
+  "observedPeakTasks": 128,
+  "childLaunchesPerRun": {
+    "attempted": 150,
+    "spawned": 121,
+    "deniedEagain": 29
+  },
+  "mixedRealUids": [0, 1000],
+  "tamperDenials": ["pids.max override", "cgroup remount"],
+  "installedArtifactsUnchanged": true,
+  "allFixturesDrained": true,
+  "remaining": [
+    "Validate candidate feature/build parity and all app/task/build/PostgreSQL paths",
+    "Repeat required resource/isolation/recovery acceptance before pinning a supported runtime revision",
+    "Resolve independent usable-storage and quota failures; no runtime/catalog activation yet"
+  ],
+  "humanHardwareActionRequired": false
+}

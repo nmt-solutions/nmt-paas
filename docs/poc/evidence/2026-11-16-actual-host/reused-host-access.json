@@ -1,0 +1,9 @@
+{
+  "checkedAt": "2026-11-17T08:09:49.466543+00:00",
+  "scope": "Read-only SSH reuse check against the previously pinned supplied host; no VM/service/configuration changed",
+  "kernel": "7.0.0-43-generic",
+  "kvmDevicePresent": true,
+  "ownedPocMarkerPresent": true,
+  "sshAuthenticated": true,
+  "pinnedHostKeyAccepted": true
+}

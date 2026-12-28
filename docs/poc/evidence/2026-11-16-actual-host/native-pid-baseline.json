@@ -1,0 +1,63 @@
+{
+  "checkedAt": "2026-11-17T09:35:23.056772+00:00",
+  "runId": "f29c0021",
+  "container": "nmt-poc-pid-f29c0021",
+  "requestedPidsMax": 128,
+  "cases": {
+    "startOwnedRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Running as unit: nmt-poc-20261116-containerd.service; invocation ID: 33f93b7edb724764946605a09b0b1c57\n",
+      "durationSeconds": 0.036
+    },
+    "verifyAbsentContainer": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: container \"nmt-poc-pid-f29c0021\" in namespace \"nmt-poc-20261116\": not found\n",
+      "durationSeconds": 0.131
+    },
+    "mountCachedImage": {
+      "exit": 0,
+      "stdout": "sha256:57bd632a9d3a05dea9e147922f68f90ad13afc9c9836be673519c40677a6fb05\n/var/lib/nmt-poc/20261116-actual-host/pid-retest/f29c0021/rootfs\n",
+      "stderr": "",
+      "durationSeconds": 0.046
+    },
+    "nativePidBoundary": {
+      "exit": 1,
+      "stdout": "{\"before\":{\"bootId\":\"691beaa3-2ba4-458a-abf9-50d2dbbccf8a\",\"cgroup\":\"0::/\",\"controllers\":\"cpuset cpu io memory hugetlb pids rdma\",\"subtree\":\"\",\"pidsMax\":\"max\",\"pidsCurrent\":\"7\",\"procControllers\":\"#subsys_name\\thierarchy\\tnum_cgroups\\tenabled\\ncpu\\t0\\t17\\t1\\ncpuacct\\t0\\t17\\t1\\nblkio\\t0\\t17\\t1\\ndevices\\t0\\t17\\t1\\nfreezer\\t0\\t17\\t1\\nnet_cls\\t0\\t17\\t1\\nperf_event\\t0\\t17\\t1\\nnet_prio\\t0\\t17\\t1\\nhugetlb\\t0\\t17\\t1\\npids\\t0\\t17\\t1\\nrdma\\t0\\t17\\t1\"},\"during\":{\"pidsCurrent\":\"157\",\"pidsPeak\":\"157\",\"pidsEvents\":\"max 0\"},\"spawned\":150,\"denied\":0,\"errors\":[],\"passed\":false}\n",
+      "stderr": "",
+      "durationSeconds": 11.25
+    },
+    "unmountImage": {
+      "exit": 0,
+      "stdout": "/var/lib/nmt-poc/20261116-actual-host/pid-retest/f29c0021/rootfs\n",
+      "stderr": "",
+      "durationSeconds": 0.006
+    },
+    "stopOwnedRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.099
+    }
+  },
+  "status": "FAIL",
+  "guestCleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-17T15:05:34+05:30\" level=error msg=\"failed to load task from nmt-poc-pid-f29c0021\" error=\"container \\\"nmt-poc-pid-f29c0021\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-pid-f29c0021\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-17T15:05:34+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-pid-f29c0021\\\"\" error=\"container \\\"nmt-poc-pid-f29c0021\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-pid-f29c0021\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  },
+  "cleanup": {
+    "guestTerminationProved": true,
+    "rootfsUnmounted": true,
+    "runtimeSocketRemoved": true
+  }
+}

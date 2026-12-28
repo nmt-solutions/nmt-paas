@@ -1,0 +1,72 @@
+{
+  "kind": "CONTROLLED_METADATA_AND_ADAPTER_FIXTURES",
+  "catalogVersion": "2026-11-07.3",
+  "retention": {
+    "freeSixHourWindow": {
+      "windowSeconds": 21600,
+      "baseAtSeconds": 7200,
+      "retainedWalSegments": 24,
+      "changeBytes": 402653184,
+      "objectBytes": 442653184
+    },
+    "freeByteCapShortensWindow": {
+      "windowSeconds": 14400,
+      "baseAtSeconds": 14400,
+      "retainedWalSegments": 48,
+      "changeBytes": 805306368,
+      "objectBytes": 845306368
+    },
+    "newDatabaseHasOnlyTwoHours": {
+      "windowSeconds": 7200,
+      "baseAtSeconds": 0,
+      "retainedWalSegments": 8,
+      "changeBytes": 134217728,
+      "objectBytes": 174217728
+    },
+    "missingWalCannotPreserveFalseWindow": {
+      "windowSeconds": 7200,
+      "baseAtSeconds": 21600,
+      "retainedWalSegments": 8,
+      "changeBytes": 134217728,
+      "objectBytes": 174217728
+    },
+    "starterMaximumWindowMetadata": {
+      "windowSeconds": 604800,
+      "baseAtSeconds": 0,
+      "retainedWalSegments": 672,
+      "changeBytes": 11274289152,
+      "objectBytes": 11314289152
+    },
+    "proMaximumWindowMetadata": {
+      "windowSeconds": 2592000,
+      "baseAtSeconds": 0,
+      "retainedWalSegments": 2880,
+      "changeBytes": 48318382080,
+      "objectBytes": 48358382080
+    }
+  },
+  "retentionScope": "Synthetic time/size metadata with whole-WAL-segment accounting. Real base/WAL restores are recorded separately. This does not establish elapsed six-hour/paid production history or actual R2/MAAS/Razorpay access.",
+  "billing": {
+    "fixtureOnly": true,
+    "currency": "INR",
+    "syntheticProratedPaise": 5000,
+    "syntheticIncrementalCuHours": 3000,
+    "captureGrantsAfterDuplicateAndReorderedEvents": 1,
+    "mandateAuthenticationGrants": 0,
+    "rawBodyTamperRejected": true,
+    "realRazorpayPassed": false,
+    "scope": "Arithmetic/signature/idempotency contract fixtures; no merchant, payment capture, checkout or actual provider event verified"
+  },
+  "provisioning": {
+    "fixtureOnly": true,
+    "lostResponseCreates": 1,
+    "reconciledMachine": "owned-disposable-fixture",
+    "releaseDenied": {
+      "controller": true,
+      "persistent-database": true,
+      "ephemeral": false
+    },
+    "realMaasPassed": false,
+    "missing": "Identified controller API URL/key and explicitly authorized disposable machine system IDs"
+  }
+}

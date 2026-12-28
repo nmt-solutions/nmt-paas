@@ -1,0 +1,93 @@
+{
+  "dump": {
+    "exit": 0,
+    "stdout": "6.18.56\ne40cb005-a99b-46d2-99e6-64870c8419ef\nMemTotal:         184564 kB\nMemFree:          141400 kB\nMemAvailable:     140452 kB\n0::/\n",
+    "stderr": "cat: can't open '/sys/fs/cgroup/cpu.max': No such file or directory\ncat: can't open '/sys/fs/cgroup/memory.max': No such file or directory\ncat: can't open '/sys/fs/cgroup/pids.max': No such file or directory\ncat: can't open '/sys/fs/cgroup/cgroup.controllers': No such file or directory\n"
+  },
+  "originalResources": {
+    "devices": [
+      {
+        "allow": false,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 1,
+        "minor": 3,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 1,
+        "minor": 8,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 1,
+        "minor": 7,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 5,
+        "minor": 0,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 1,
+        "minor": 5,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 1,
+        "minor": 9,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 5,
+        "minor": 1,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 136,
+        "access": "rwm"
+      },
+      {
+        "allow": true,
+        "type": "c",
+        "major": 5,
+        "minor": 2,
+        "access": "rwm"
+      }
+    ],
+    "memory": {
+      "limit": 256000000
+    },
+    "cpu": {
+      "shares": 1024,
+      "quota": 50000,
+      "period": 100000
+    },
+    "pids": {
+      "limit": 128
+    }
+  },
+  "probe": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "ctr: with spec config file, only container id should be provided\n"
+  }
+}

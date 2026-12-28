@@ -1,0 +1,11 @@
+{
+  "source": "https://github.com/cloudflare/cloudflared/releases/tag/2026.11.0",
+  "tag": "2026.11.0",
+  "asset": "cloudflared-windows-amd64.exe",
+  "sha256": "d5c1d82031da6253dcdcff64c944cd0fe063016edeb2e4fd088075fc9bd52d0a",
+  "providerDigestMatched": true,
+  "version": "cloudflared version 2026.11.0 (built 2026-11-12T03:21 UTC)",
+  "installedService": false,
+  "tunnelStarted": false,
+  "purpose": "Temporary signature-verified Resend POC callback only; no account key, Workers API or production DNS changes"
+}

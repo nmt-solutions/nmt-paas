@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { GitBranch } from "lucide-react";
 import { useTRPC } from "@/trpc/client";
+import { privateImports } from "@/config/deployment-mode";
 import { Button } from "../ui/button";
 import Repositories from "./repositories";
 import ConnectGithub from "../github/connect-github";
@@ -34,6 +35,13 @@ export default function GitHubImport() {
   }
 
   if (data.connected) {
+    if (!privateImports) {
+      return (
+        <p role="status" className="text-sm">
+          GitHub is connected.
+        </p>
+      );
+    }
     return <Repositories />;
   }
 

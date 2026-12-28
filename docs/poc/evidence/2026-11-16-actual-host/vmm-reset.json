@@ -1,0 +1,95 @@
+{
+  "scope": "trusted read-only disposable KVM guest using pinned bundled QEMU/kernel/image; no public runtime fallback or physical-host reboot",
+  "arguments": [
+    "/opt/kata/bin/qemu-system-x86_64",
+    "-name",
+    "nmt-poc-trusted-reset-node",
+    "-machine",
+    "q35,accel=kvm",
+    "-cpu",
+    "host",
+    "-smp",
+    "1",
+    "-m",
+    "512",
+    "-display",
+    "none",
+    "-serial",
+    "file:/var/lib/nmt-poc/20261116-actual-host/evidence/trusted-reset-serial.log",
+    "-monitor",
+    "none",
+    "-qmp",
+    "unix:/var/lib/nmt-poc/20261116-actual-host/trusted-reset-qmp.sock,server=on,wait=off",
+    "-kernel",
+    "/opt/kata/share/kata-containers/vmlinux.container",
+    "-drive",
+    "file=/opt/kata/share/kata-containers/kata-containers.img,format=raw,if=virtio,readonly=on",
+    "-append",
+    "root=/dev/vda1 rootfstype=ext4 ro console=ttyS0 panic=0 systemd.unit=kata-containers.target systemd.mask=systemd-networkd.service",
+    "-device",
+    "vhost-vsock-pci,guest-cid=65401"
+  ],
+  "greeting": {
+    "QMP": {
+      "version": {
+        "qemu": {
+          "micro": 1,
+          "minor": 0,
+          "major": 11
+        },
+        "package": "kata-static"
+      },
+      "capabilities": ["oob"]
+    }
+  },
+  "capabilities": {
+    "return": {}
+  },
+  "beforeResetStatus": {
+    "return": {
+      "status": "running",
+      "running": true
+    }
+  },
+  "bootedKernelBeforeReset": true,
+  "kernelPanicBeforeReset": false,
+  "resetReply": {
+    "return": {}
+  },
+  "eventsDuringReset": [
+    {
+      "timestamp": {
+        "seconds": 1794841099,
+        "microseconds": 61482
+      },
+      "event": "RESET",
+      "data": {
+        "guest": false,
+        "reason": "host-qmp-system-reset"
+      }
+    }
+  ],
+  "afterResetStatus": {
+    "return": {
+      "status": "running",
+      "running": true
+    }
+  },
+  "eventsAfterReset": [
+    {
+      "timestamp": {
+        "seconds": 1794841099,
+        "microseconds": 66786
+      },
+      "event": "RESET",
+      "data": {
+        "guest": true,
+        "reason": "guest-reset"
+      }
+    }
+  ],
+  "reservationRetainedUntilTermination": true,
+  "linuxBootCount": 2,
+  "serialTail": "target - Socket Units.\n\n[  OK  ] Reached target basic.target - Basic System.\n\n         Starting chrony.service - chrony, an NTP client/server...\n\n[  OK  ] Started kata-agent.service - Kata Containers Agent.\n\n{\"msg\":\"announce\",\"level\":\"INFO\",\"ts\":\"2026-11-16T14:58:20.392018712Z\",\"pid\":\"153\",\"subsystem\":\"root\",\"source\":\"agent\",\"name\":\"kata-agent\",\"version\":\"0.1.0\",\"agent-version\":\"4.3.1\",\"agent-commit\":\"4.3.1\",\"api-version\":\"0.0.1\",\"extra-features\":\"[\\\"agent-policy\\\", \\\"seccomp\\\"]\",\"config\":\"AgentConfig { debug_console: false, log_level: Info, hotplug_timeout: 3s, cdh_api_timeout: 50s, image_pull_timeout: 1200s, cdi_timeout: 100s, launch_process_timeout: 6s, visible_cdi_devices: false, debug_console_vport: 0, log_vport: 0, container_pipe_size: 0, server_addr: \\\"vsock://-1:1024\\\", passfd_listener_port: 0, cgroup_no_v1: \\\"\\\", unified_cgroup_hierarchy: false, tracing: false, https_proxy: \\\"\\\", no_proxy: \\\"\\\", guest_components_rest_api: Resource, guest_components_procs: ApiServerRest, secure_storage_integrity: true, policy_file: \\\"\\\", mem_agent: None }\"}\n{\"msg\":\"default policy: /etc/kata-opa/default-policy.rego\",\"level\":\"INFO\",\"ts\":\"2026-11-16T14:58:20.400926362Z\",\"pid\":\"153\",\"version\":\"0.1.0\",\"subsystem\":\"rpc\",\"source\":\"agent\",\"name\":\"kata-agent\"}\n{\"msg\":\"starting uevents handler\",\"level\":\"INFO\",\"ts\":\"2026-11-16T14:58:20.402602863Z\",\"version\":\"0.1.0\",\"pid\":\"153\",\"subsystem\":\"uevent\",\"source\":\"agent\",\"name\":\"kata-agent\"}\n{\"msg\":\"Initdata device not found, skip initdata initialization\",\"level\":\"INFO\",\"ts\":\"2026-11-16T14:58:20.403717022Z\",\"source\":\"agent\",\"subsystem\":\"initdata\",\"pid\":\"153\",\"name\":\"kata-agent\",\"version\":\"0.1.0\"}\n{\"msg\":\"/usr/local/bin/attestation-agent not found\",\"level\":\"WARN\",\"ts\":\"2026-11-16T14:58:20.403733353Z\",\"pid\":\"153\",\"source\":\"agent\",\"subsystem\":\"root\",\"name\":\"kata-agent\",\"version\":\"0.1.0\"}\n{\"msg\":\"attestation binaries requested for launch not available\",\"level\":\"WARN\",\"ts\":\"2026-11-16T14:58:20.403745931Z\",\"name\":\"kata-agent\",\"source\":\"agent\",\"pid\":\"153\",\"version\":\"0.1.0\",\"subsystem\":\"root\"}\n{\"msg\":\"ttRPC server started\",\"level\":\"INFO\",\"ts\":\"2026-11-16T14:58:20.403760747Z\",\"version\":\"0.1.0\",\"subsystem\":\"rpc\",\"name\":\"kata-agent\",\"source\":\"agent\",\"pid\":\"153\",\"address\":\"vsock://-1:1024\"}\n[  OK  ] Started chrony.service - chrony, an NTP client/server.\n\n[  OK  ] Reached target kata-containers.target - Kata Containers Agent Target.\n\n",
+  "terminationProved": true
+}

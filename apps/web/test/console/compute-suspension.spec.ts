@@ -68,7 +68,7 @@ test("exhaustion stops apps and a build across projects while keeping the owner'
   await expect(quota).not.toContainText("Email pending");
   await quota.getByRole("link", { name: "View allowance" }).click();
   await expect(
-    page.getByRole("button", { name: "Review options" }),
+    page.getByRole("heading", { name: "Compare plans" }),
   ).toBeVisible();
   await page.goto(origin + "/projects");
   await button("Release Store").click();

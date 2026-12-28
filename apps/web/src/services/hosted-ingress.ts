@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { X509Certificate } from "node:crypto";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { TLSSocket } from "node:tls";
@@ -9,6 +10,7 @@ import { databaseFor } from "@repo/database/access-layer/connection";
 import { sql } from "@repo/database/drizzle-orm";
 import { chunkBytes, releaseBytes, TransferLimit } from "./public-transfer";
 import { customDomain, type DomainPolicy } from "./domain-policy";
+import { numberedApp } from "../config/production-sites";
 import type { productionTarget } from "./production";
 
 type ServingGuest = NonNullable<
@@ -135,6 +137,7 @@ function routeFor(
     }).pipe(Effect.timeout("1 second"));
     const row = rows[0];
     if (!enabled() || !row) return yield* new NoRoute();
+    if (numberedApp(name) && !row.managed) return yield* new NoRoute();
 
     // A saved source can describe the next release. Only the current serving
     // guest can authorize a managed attachment, including during replacement.
@@ -181,6 +184,69 @@ function routeFor(
     };
     return { target, id: row.id, authorize };
   });
+}
+
+// Prepare one dedicated app tunnel for the private transport. This is not
+// an authority to serve traffic. Every request still runs routeFor again.
+export async function customerTunnel(
+  pool: Pool,
+  activation: { publicWorkloads: boolean },
+  policy: IngressPolicy,
+  targets: readonly HostedTarget[],
+  production: ProductionLookup | undefined,
+  listener: { host: string; port: number; cert: Buffer; signal: AbortSignal },
+  hostname: string,
+  tunnelId: string,
+) {
+  listener.signal.throwIfAborted();
+  if (
+    !numberedApp(hostname) ||
+    !Schema.is(Schema.String.check(Schema.isUUID()))(tunnelId) ||
+    listener.host !== "127.0.0.1" ||
+    !Number.isInteger(listener.port) ||
+    listener.port < 1 ||
+    listener.port > 65535 ||
+    !new X509Certificate(listener.cert).checkHost(hostname, {
+      subject: "never",
+    })
+  ) {
+    throw new NoRoute();
+  }
+
+  const check = routeFor(
+    databaseFor(pool),
+    activation,
+    policy,
+    targets,
+    hostname,
+    production,
+  );
+  const { target, id } = await Effect.runPromise(check(), {
+    signal: listener.signal,
+  });
+  const signal = AbortSignal.any([listener.signal, target.signal]);
+  signal.throwIfAborted();
+
+  return {
+    bindingId: id,
+    signal,
+    record: {
+      type: "CNAME",
+      name: hostname,
+      content: tunnelId + ".cfargotunnel.com",
+      proxied: true,
+    },
+    config: {
+      ingress: [
+        {
+          hostname,
+          service: "https://127.0.0.1:" + listener.port,
+          originRequest: { originServerName: hostname, noTLSVerify: false },
+        },
+        { service: "http_status:404" },
+      ],
+    },
+  };
 }
 
 async function deliver(

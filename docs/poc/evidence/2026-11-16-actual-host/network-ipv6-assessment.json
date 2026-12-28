@@ -1,0 +1,30 @@
+{
+  "assessedAt": "2026-11-17T09:24:53.121203+00:00",
+  "poc": "P04",
+  "status": "PASS",
+  "scope": "Bounded real Kata dual-stack allow/deny and administrative-separation POC; production API option/identity authorization remains later acceptance",
+  "rootCause": "The original client attempted IPv6 while its assigned address was still tentative during guest DAD initialization",
+  "fix": "Platform-owned pre-payload readiness guard waits for the assigned address to leave tentative state; 10s guest-monotonic deadline, fail on DADFAILED/missing address. Passing guard runs have zero added fixed client delay; the unchanged fixture setup wait occurs before client boot",
+  "guestDadOrFirewallRelaxed": false,
+  "fullPassingRuns": [
+    {
+      "evidence": "network-ipv6-full-pass-1.json",
+      "runId": "d24cfddb"
+    },
+    {
+      "evidence": "network-ipv6-full-pass-2.json",
+      "runId": "6704ab6f"
+    }
+  ],
+  "eachFullRun": {
+    "distinctGuestBootIds": 3,
+    "allowedIpVersions": 2,
+    "deniedNetworkTargets": 8,
+    "absentManagementPaths": 4,
+    "arbitraryMountDenied": true,
+    "foreignServiceReadinessIndependentlyProved": true,
+    "missingAddressBlockedPayload": true
+  },
+  "allNewNetworkResourcesDrained": true,
+  "catalogOrProductionActivation": false
+}

@@ -4,6 +4,28 @@ import { openConsole, test } from "./fixture";
 test.use({ integrations: "import" });
 test.setTimeout(120_000);
 
+test("private import keeps the service draft on mobile", async ({
+  page,
+  consoleApp: { origin },
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openConsole(page, origin);
+  await page.goto(origin + "/projects/new");
+  const github = page.getByRole("tab", { name: "Import from GitHub" });
+  await expect(github).toBeInViewport({ ratio: 1 });
+  await page.getByLabel("Project name").fill("Market");
+  await page.getByRole("checkbox", { name: "Frontend" }).check();
+  await page.getByLabel("Frontend name").fill("Storefront");
+  await github.click();
+  await expect(
+    page.getByRole("button", { name: "Connect GitHub" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Project name")).toBeHidden();
+  await page.getByRole("tab", { name: "Choose services" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Market");
+  await expect(page.getByLabel("Frontend name")).toHaveValue("Storefront");
+});
+
 test("a first GitHub import explains the shared service limit before dispatch", async ({
   page,
   consoleApp: { origin, db, host },

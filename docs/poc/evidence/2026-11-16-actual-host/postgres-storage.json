@@ -1,0 +1,929 @@
+{
+  "cases": {
+    "tempFileLimit": {
+      "exit": 3,
+      "seconds": 2.305,
+      "stdout": "SET\n",
+      "stderr": "psql:/volume/poc/tempFileLimit.sql:1: ERROR:  temporary file size exceeds \"temp_file_limit\" (65536kB)\n"
+    },
+    "createQuotaTable": {
+      "exit": 0,
+      "seconds": 0.132,
+      "stdout": "CREATE TABLE\nALTER TABLE\n",
+      "stderr": ""
+    },
+    "fillBatch0": {
+      "exit": 0,
+      "seconds": 0.605,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch0": {
+      "exit": 0,
+      "seconds": 0.087,
+      "stdout": "30195712\n",
+      "stderr": ""
+    },
+    "fillBatch1": {
+      "exit": 0,
+      "seconds": 0.634,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch1": {
+      "exit": 0,
+      "seconds": 0.14,
+      "stdout": "51986432\n",
+      "stderr": ""
+    },
+    "fillBatch2": {
+      "exit": 0,
+      "seconds": 0.735,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch2": {
+      "exit": 0,
+      "seconds": 0.085,
+      "stdout": "73768960\n",
+      "stderr": ""
+    },
+    "fillBatch3": {
+      "exit": 0,
+      "seconds": 0.745,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch3": {
+      "exit": 0,
+      "seconds": 0.138,
+      "stdout": "95551488\n",
+      "stderr": ""
+    },
+    "fillBatch4": {
+      "exit": 0,
+      "seconds": 0.646,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch4": {
+      "exit": 0,
+      "seconds": 0.076,
+      "stdout": "117342208\n",
+      "stderr": ""
+    },
+    "checkpoint4": {
+      "exit": 0,
+      "seconds": 1.483,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch5": {
+      "exit": 0,
+      "seconds": 0.578,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch5": {
+      "exit": 0,
+      "seconds": 0.119,
+      "stdout": "139124736\n",
+      "stderr": ""
+    },
+    "fillBatch6": {
+      "exit": 0,
+      "seconds": 0.573,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch6": {
+      "exit": 0,
+      "seconds": 0.121,
+      "stdout": "160915456\n",
+      "stderr": ""
+    },
+    "fillBatch7": {
+      "exit": 0,
+      "seconds": 0.544,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch7": {
+      "exit": 0,
+      "seconds": 0.078,
+      "stdout": "182730752\n",
+      "stderr": ""
+    },
+    "fillBatch8": {
+      "exit": 0,
+      "seconds": 0.62,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch8": {
+      "exit": 0,
+      "seconds": 0.148,
+      "stdout": "204513280\n",
+      "stderr": ""
+    },
+    "fillBatch9": {
+      "exit": 0,
+      "seconds": 0.65,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch9": {
+      "exit": 0,
+      "seconds": 0.079,
+      "stdout": "226304000\n",
+      "stderr": ""
+    },
+    "checkpoint9": {
+      "exit": 0,
+      "seconds": 1.043,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch10": {
+      "exit": 0,
+      "seconds": 0.656,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch10": {
+      "exit": 0,
+      "seconds": 0.086,
+      "stdout": "248094720\n",
+      "stderr": ""
+    },
+    "fillBatch11": {
+      "exit": 0,
+      "seconds": 0.638,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch11": {
+      "exit": 0,
+      "seconds": 0.148,
+      "stdout": "269869056\n",
+      "stderr": ""
+    },
+    "fillBatch12": {
+      "exit": 0,
+      "seconds": 0.542,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch12": {
+      "exit": 0,
+      "seconds": 0.084,
+      "stdout": "291659776\n",
+      "stderr": ""
+    },
+    "fillBatch13": {
+      "exit": 0,
+      "seconds": 0.627,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch13": {
+      "exit": 0,
+      "seconds": 0.141,
+      "stdout": "313450496\n",
+      "stderr": ""
+    },
+    "fillBatch14": {
+      "exit": 0,
+      "seconds": 0.583,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch14": {
+      "exit": 0,
+      "seconds": 0.136,
+      "stdout": "335249408\n",
+      "stderr": ""
+    },
+    "checkpoint14": {
+      "exit": 0,
+      "seconds": 1.625,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch15": {
+      "exit": 0,
+      "seconds": 0.524,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch15": {
+      "exit": 0,
+      "seconds": 0.136,
+      "stdout": "357040128\n",
+      "stderr": ""
+    },
+    "fillBatch16": {
+      "exit": 0,
+      "seconds": 0.641,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch16": {
+      "exit": 0,
+      "seconds": 0.075,
+      "stdout": "378822656\n",
+      "stderr": ""
+    },
+    "fillBatch17": {
+      "exit": 0,
+      "seconds": 0.615,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch17": {
+      "exit": 0,
+      "seconds": 0.077,
+      "stdout": "400613376\n",
+      "stderr": ""
+    },
+    "fillBatch18": {
+      "exit": 0,
+      "seconds": 0.577,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch18": {
+      "exit": 0,
+      "seconds": 0.119,
+      "stdout": "422404096\n",
+      "stderr": ""
+    },
+    "fillBatch19": {
+      "exit": 0,
+      "seconds": 0.665,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch19": {
+      "exit": 0,
+      "seconds": 0.124,
+      "stdout": "444178432\n",
+      "stderr": ""
+    },
+    "checkpoint19": {
+      "exit": 0,
+      "seconds": 0.878,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch20": {
+      "exit": 0,
+      "seconds": 0.623,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch20": {
+      "exit": 0,
+      "seconds": 0.11,
+      "stdout": "465985536\n",
+      "stderr": ""
+    },
+    "fillBatch21": {
+      "exit": 0,
+      "seconds": 0.615,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch21": {
+      "exit": 0,
+      "seconds": 0.086,
+      "stdout": "487776256\n",
+      "stderr": ""
+    },
+    "fillBatch22": {
+      "exit": 0,
+      "seconds": 0.572,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch22": {
+      "exit": 0,
+      "seconds": 0.118,
+      "stdout": "509558784\n",
+      "stderr": ""
+    },
+    "fillBatch23": {
+      "exit": 0,
+      "seconds": 0.582,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch23": {
+      "exit": 0,
+      "seconds": 0.12,
+      "stdout": "531349504\n",
+      "stderr": ""
+    },
+    "fillBatch24": {
+      "exit": 0,
+      "seconds": 0.568,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch24": {
+      "exit": 0,
+      "seconds": 0.13,
+      "stdout": "553148416\n",
+      "stderr": ""
+    },
+    "checkpoint24": {
+      "exit": 0,
+      "seconds": 0.894,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch25": {
+      "exit": 0,
+      "seconds": 0.588,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch25": {
+      "exit": 0,
+      "seconds": 0.118,
+      "stdout": "574930944\n",
+      "stderr": ""
+    },
+    "fillBatch26": {
+      "exit": 0,
+      "seconds": 0.644,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch26": {
+      "exit": 0,
+      "seconds": 0.158,
+      "stdout": "596729856\n",
+      "stderr": ""
+    },
+    "fillBatch27": {
+      "exit": 0,
+      "seconds": 0.649,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch27": {
+      "exit": 0,
+      "seconds": 0.143,
+      "stdout": "618512384\n",
+      "stderr": ""
+    },
+    "fillBatch28": {
+      "exit": 0,
+      "seconds": 0.694,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch28": {
+      "exit": 0,
+      "seconds": 0.115,
+      "stdout": "640294912\n",
+      "stderr": ""
+    },
+    "fillBatch29": {
+      "exit": 0,
+      "seconds": 0.95,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch29": {
+      "exit": 0,
+      "seconds": 0.157,
+      "stdout": "662085632\n",
+      "stderr": ""
+    },
+    "checkpoint29": {
+      "exit": 0,
+      "seconds": 2.271,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch30": {
+      "exit": 0,
+      "seconds": 0.587,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch30": {
+      "exit": 0,
+      "seconds": 0.131,
+      "stdout": "683876352\n",
+      "stderr": ""
+    },
+    "fillBatch31": {
+      "exit": 0,
+      "seconds": 0.63,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch31": {
+      "exit": 0,
+      "seconds": 0.164,
+      "stdout": "705658880\n",
+      "stderr": ""
+    },
+    "fillBatch32": {
+      "exit": 0,
+      "seconds": 0.898,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch32": {
+      "exit": 0,
+      "seconds": 0.184,
+      "stdout": "727449600\n",
+      "stderr": ""
+    },
+    "fillBatch33": {
+      "exit": 0,
+      "seconds": 0.651,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch33": {
+      "exit": 0,
+      "seconds": 0.241,
+      "stdout": "749232128\n",
+      "stderr": ""
+    },
+    "fillBatch34": {
+      "exit": 0,
+      "seconds": 0.804,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch34": {
+      "exit": 0,
+      "seconds": 0.197,
+      "stdout": "771031040\n",
+      "stderr": ""
+    },
+    "checkpoint34": {
+      "exit": 0,
+      "seconds": 1.325,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch35": {
+      "exit": 0,
+      "seconds": 0.602,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch35": {
+      "exit": 0,
+      "seconds": 0.171,
+      "stdout": "792813568\n",
+      "stderr": ""
+    },
+    "fillBatch36": {
+      "exit": 0,
+      "seconds": 0.647,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch36": {
+      "exit": 0,
+      "seconds": 0.161,
+      "stdout": "814596096\n",
+      "stderr": ""
+    },
+    "fillBatch37": {
+      "exit": 0,
+      "seconds": 0.642,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch37": {
+      "exit": 0,
+      "seconds": 0.164,
+      "stdout": "836386816\n",
+      "stderr": ""
+    },
+    "fillBatch38": {
+      "exit": 0,
+      "seconds": 0.748,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch38": {
+      "exit": 0,
+      "seconds": 0.162,
+      "stdout": "858185728\n",
+      "stderr": ""
+    },
+    "fillBatch39": {
+      "exit": 0,
+      "seconds": 0.878,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch39": {
+      "exit": 0,
+      "seconds": 0.195,
+      "stdout": "879968256\n",
+      "stderr": ""
+    },
+    "checkpoint39": {
+      "exit": 0,
+      "seconds": 1.422,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch40": {
+      "exit": 0,
+      "seconds": 0.59,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch40": {
+      "exit": 0,
+      "seconds": 0.116,
+      "stdout": "901758976\n",
+      "stderr": ""
+    },
+    "fillBatch41": {
+      "exit": 0,
+      "seconds": 0.695,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch41": {
+      "exit": 0,
+      "seconds": 0.169,
+      "stdout": "923549696\n",
+      "stderr": ""
+    },
+    "fillBatch42": {
+      "exit": 0,
+      "seconds": 1.616,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch42": {
+      "exit": 0,
+      "seconds": 0.19,
+      "stdout": "945332224\n",
+      "stderr": ""
+    },
+    "fillBatch43": {
+      "exit": 0,
+      "seconds": 0.641,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch43": {
+      "exit": 0,
+      "seconds": 0.234,
+      "stdout": "967122944\n",
+      "stderr": ""
+    },
+    "fillBatch44": {
+      "exit": 0,
+      "seconds": 0.766,
+      "stdout": "INSERT 0 20\n",
+      "stderr": ""
+    },
+    "measureBatch44": {
+      "exit": 0,
+      "seconds": 0.181,
+      "stdout": "988913664\n",
+      "stderr": ""
+    },
+    "checkpoint44": {
+      "exit": 0,
+      "seconds": 1.377,
+      "stdout": "CHECKPOINT\n",
+      "stderr": ""
+    },
+    "fillBatch45": {
+      "exit": 3,
+      "seconds": 0.412,
+      "stdout": "",
+      "stderr": "psql:/volume/poc/fillBatch45.sql:1: ERROR:  could not extend file \"pg_tblspc/16388/PG_18_202506291/5/16484\": Disk quota exceeded\nHINT:  Check free disk space.\n"
+    },
+    "measureBatch45": {
+      "exit": 0,
+      "seconds": 0.215,
+      "stdout": "999972864\n",
+      "stderr": ""
+    },
+    "quotaRecoveryAdministration": {
+      "exit": 0,
+      "seconds": 0.35,
+      "stdout": "60\n1|acknowledged-before-guest-kill\nCHECKPOINT\n",
+      "stderr": ""
+    },
+    "proveTablespaceEscape": {
+      "exit": 0,
+      "seconds": 0.2,
+      "stdout": "INSERT 0 1000\nbase/5/16468\n40960\n",
+      "stderr": ""
+    },
+    "releaseFill": {
+      "exit": 0,
+      "seconds": 0.831,
+      "stdout": "DROP TABLE\nDROP TABLE\n",
+      "stderr": ""
+    },
+    "checkpointAfterRelease": {
+      "exit": 0,
+      "seconds": 0.242,
+      "stdout": "CHECKPOINT\n0/4F4B1518\n",
+      "stderr": ""
+    }
+  },
+  "storageSamples": [
+    {
+      "batch": 0,
+      "countedRelationBytes": "30195712",
+      "walBytes": 33554432,
+      "insertExit": 0
+    },
+    {
+      "batch": 1,
+      "countedRelationBytes": "51986432",
+      "walBytes": 50331648,
+      "insertExit": 0
+    },
+    {
+      "batch": 2,
+      "countedRelationBytes": "73768960",
+      "walBytes": 83886080,
+      "insertExit": 0
+    },
+    {
+      "batch": 3,
+      "countedRelationBytes": "95551488",
+      "walBytes": 100663296,
+      "insertExit": 0
+    },
+    {
+      "batch": 4,
+      "countedRelationBytes": "117342208",
+      "walBytes": 117440512,
+      "insertExit": 0
+    },
+    {
+      "batch": 5,
+      "countedRelationBytes": "139124736",
+      "walBytes": 117440512,
+      "insertExit": 0
+    },
+    {
+      "batch": 6,
+      "countedRelationBytes": "160915456",
+      "walBytes": 117440512,
+      "insertExit": 0
+    },
+    {
+      "batch": 7,
+      "countedRelationBytes": "182730752",
+      "walBytes": 117440512,
+      "insertExit": 0
+    },
+    {
+      "batch": 8,
+      "countedRelationBytes": "204513280",
+      "walBytes": 117440512,
+      "insertExit": 0
+    },
+    {
+      "batch": 9,
+      "countedRelationBytes": "226304000",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 10,
+      "countedRelationBytes": "248094720",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 11,
+      "countedRelationBytes": "269869056",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 12,
+      "countedRelationBytes": "291659776",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 13,
+      "countedRelationBytes": "313450496",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 14,
+      "countedRelationBytes": "335249408",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 15,
+      "countedRelationBytes": "357040128",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 16,
+      "countedRelationBytes": "378822656",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 17,
+      "countedRelationBytes": "400613376",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 18,
+      "countedRelationBytes": "422404096",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 19,
+      "countedRelationBytes": "444178432",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 20,
+      "countedRelationBytes": "465985536",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 21,
+      "countedRelationBytes": "487776256",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 22,
+      "countedRelationBytes": "509558784",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 23,
+      "countedRelationBytes": "531349504",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 24,
+      "countedRelationBytes": "553148416",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 25,
+      "countedRelationBytes": "574930944",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 26,
+      "countedRelationBytes": "596729856",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 27,
+      "countedRelationBytes": "618512384",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 28,
+      "countedRelationBytes": "640294912",
+      "walBytes": 134217728,
+      "insertExit": 0
+    },
+    {
+      "batch": 29,
+      "countedRelationBytes": "662085632",
+      "walBytes": 167772160,
+      "insertExit": 0
+    },
+    {
+      "batch": 30,
+      "countedRelationBytes": "683876352",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 31,
+      "countedRelationBytes": "705658880",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 32,
+      "countedRelationBytes": "727449600",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 33,
+      "countedRelationBytes": "749232128",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 34,
+      "countedRelationBytes": "771031040",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 35,
+      "countedRelationBytes": "792813568",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 36,
+      "countedRelationBytes": "814596096",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 37,
+      "countedRelationBytes": "836386816",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 38,
+      "countedRelationBytes": "858185728",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 39,
+      "countedRelationBytes": "879968256",
+      "walBytes": 184549376,
+      "insertExit": 0
+    },
+    {
+      "batch": 40,
+      "countedRelationBytes": "901758976",
+      "walBytes": 201326592,
+      "insertExit": 0
+    },
+    {
+      "batch": 41,
+      "countedRelationBytes": "923549696",
+      "walBytes": 201326592,
+      "insertExit": 0
+    },
+    {
+      "batch": 42,
+      "countedRelationBytes": "945332224",
+      "walBytes": 201326592,
+      "insertExit": 0
+    },
+    {
+      "batch": 43,
+      "countedRelationBytes": "967122944",
+      "walBytes": 201326592,
+      "insertExit": 0
+    },
+    {
+      "batch": 44,
+      "countedRelationBytes": "988913664",
+      "walBytes": 201326592,
+      "insertExit": 0
+    },
+    {
+      "batch": 45,
+      "countedRelationBytes": "999972864",
+      "walBytes": 201326592,
+      "insertExit": 3
+    }
+  ],
+  "projectQuota": {
+    "exit": 0,
+    "stdout": "*** Report for project quotas on device /dev/mapper/nmt-poc-pg-20261116\nBlock grace time: 7days; Inode grace time: 7days\n                        Block limits                File limits\nProject         used    soft    hard  grace    used  soft  hard  grace\n----------------------------------------------------------------------\n#0        -- 1481992       0       0           1104     0     0       \n#1001     --  976560       0  976563             22     0     0       \n\n\n",
+    "stderr": "repquota: Cannot stat() mounted device tmpfs: No such file or directory\nrepquota: Cannot stat() mounted device tmpfs: No such file or directory\n"
+  }
+}

@@ -5,7 +5,7 @@ import defaults from "../../../../docs/config/platform-defaults.v1.json" with { 
 // Pin the complete reviewed JSON, including units, plan references and runtime
 // settings. Even a plausible change under an existing version needs review.
 const approvedSnapshot =
-  "30407168cacfd9fb21a8c474514c5523d4f6e966ea22be224f249003650bda83";
+  "5ec74783e7cb8c2d3519220777a867fc65efa862828ceb3c47fde64eb64273f8";
 const Catalog = Schema.declare<typeof defaults>(
   (input): input is typeof defaults => {
     const json = JSON.stringify(input);
@@ -14,7 +14,7 @@ const Catalog = Schema.declare<typeof defaults>(
       createHash("sha256").update(json).digest("hex") === approvedSnapshot
     );
   },
-  { title: "Platform catalog 2026-11-07.3 / host baseline 2026-11-16.1" },
+  { title: "Platform catalog 2026-11-07.3 / host baseline 2026-12-27.1" },
 );
 
 export const loadCatalog = Schema.decodeUnknownSync(Catalog);

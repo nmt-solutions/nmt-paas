@@ -1,0 +1,53 @@
+{
+  "checkedAt": "2026-11-17T08:00:13.732529+00:00",
+  "runId": "nmt-poc-268ba0899d8949da92d5e0512d1e675d",
+  "provider": "Real WorkOS via verified TLS",
+  "credentialSource": "Recovered existing API-key file reference; no new key requested",
+  "scope": "Documented server-side Magic Auth with provider-issued code, signed JWT, refresh and owned-session revocation",
+  "codeCustody": "Provider response to authorized server-side API; code never printed or stored in repository",
+  "recipient": "Unique reserved example.com test identity; WorkOS suppresses actual email delivery",
+  "realInboxDeliveryOrOwnershipProved": false,
+  "hostedBrowserFlowProved": false,
+  "emailVerifiedAdminOverrideUsed": false,
+  "apiKeyDeliveredToGuestOrWorker": false,
+  "authenticationPrimitivesStatus": "FAIL",
+  "cases": {
+    "CreateOwnedIdentity": {
+      "httpStatus": 201,
+      "expected": [201],
+      "code": null,
+      "passed": true
+    },
+    "CreateMagicAuth": {
+      "httpStatus": 400,
+      "expected": [200, 201],
+      "code": "authentication_method_not_allowed",
+      "passed": false
+    },
+    "VerifyOwnedIdentity": {
+      "httpStatus": 200,
+      "expected": [200],
+      "code": null,
+      "passed": true
+    },
+    "DeleteOwnedIdentity": {
+      "httpStatus": 200,
+      "expected": [200, 204],
+      "code": null,
+      "passed": true
+    },
+    "DeletedIdentityAbsent": {
+      "httpStatus": 404,
+      "expected": [404],
+      "code": "entity_not_found",
+      "passed": true
+    }
+  },
+  "ownedUserId": "user_01M7M8AN4YW9AXTED8P06DE0SZ",
+  "cleanup": {
+    "ownedIdentityDeleted": true,
+    "subsequentReadHttpStatus": 404,
+    "sharedApiKeyRetained": true,
+    "ordinaryUsersOrSettingsChanged": false
+  }
+}

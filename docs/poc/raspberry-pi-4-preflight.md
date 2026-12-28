@@ -1,6 +1,10 @@
 # Raspberry Pi 4 sample-host preflight
 
 Checked: **2026-11-10**, approximately **13:45 UTC**.
+Later host-baseline decision: the user accepted the tested Ubuntu 26.04.1 LTS
+x86_64/kernel 7.0.0-43-generic host on 2026-11-16; see the
+[actual-host results](actual-host-poc-results-2026-11-16.md). This Pi inventory
+remains a historical ARM-host inspection.
 Scope: [Story 0 host-access handoff](https://github.com/nmt-solutions/nmt-paas/issues/26)
 and initial read-only inventory for
 [host/runtime POC ticket #29](https://github.com/nmt-solutions/nmt-paas/issues/29).
@@ -55,7 +59,7 @@ when accessed with sufficient privileges.
 
 This is not a successful VM boot, Kata integration test, resource-enforcement
 test, PostgreSQL acceptance result, or approval of a production hardware profile.
-The approved production baseline remains Ubuntu 24.04 LTS x86_64; results on this
+At this preflight, the approved baseline was Ubuntu 24.04 LTS x86_64; results on this
 Pi must be recorded separately and retested on the actual target architecture.
 
 ## Follow-up for agent-run POCs

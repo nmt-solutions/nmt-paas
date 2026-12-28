@@ -35,9 +35,19 @@ import { SecretRoot, withBuildInputs } from "../scoped-secrets";
 import { SecretCustody } from "../secret-custody";
 import { currentBuild, type Target, type Provenance } from "./authority";
 import { extractSource } from "./archive";
-import { inspectOutput, SecretDetected, sha256 } from "./inspection";
+import { watchBuildLease } from "./build-lease";
+import {
+  inspectOutput,
+  scannerLayout,
+  SecretDetected,
+  sha256,
+} from "./inspection";
 import { imagePartition, publishManifest, registryClient } from "./registry";
 import { fetchCommit } from "./source";
+import { writeRecipe } from "./recipe";
+import { stageNode, UnsafeNode, type NodeRuntime } from "./node-runtime";
+import { stagePackages } from "./npm-packages";
+import images from "../../config/node-images.json";
 import { scanRelease } from "./scanner";
 
 class SourceUnavailable extends Data.TaggedError("SourceUnavailable") {}
@@ -55,8 +65,10 @@ export type ManagementAdapters = {
   sourceKey: KeyObject;
   publisherKey: KeyObject;
   baseImage: string;
+  jobBaseImage: string;
   githubAppJwt: () => Promise<string>;
   registryBearer: (repository: string, signal: AbortSignal) => Promise<string>;
+  registryRequest?: typeof fetch;
   request?: typeof fetch;
   runScanner?: Parameters<typeof scanRelease>[3];
 };
@@ -79,54 +91,6 @@ function contextKey(target: Target) {
   return imagePartition(target) + ":" + target.requestId;
 }
 
-async function recipe(
-  directory: string,
-  source: ServiceSource,
-  base: string,
-  names: string[],
-  job?: JobBuild,
-) {
-  const mounts = names
-    .map((name) => "--mount=type=secret,required=true,id=" + name)
-    .join(" ");
-  const run = (command: string) =>
-    "RUN " + mounts + " " + JSON.stringify(["/bin/sh", "-ec", command]);
-  const lines = [
-    "FROM " + base,
-    "WORKDIR /app",
-    "COPY source/ /app/",
-    run(source.installCommand || "npm ci --offline"),
-    run(
-      source.buildCommand ||
-        (job ? "npm run build --if-present" : "npm run build"),
-    ),
-    "COPY --chmod=0555 entry /nmt/entry",
-    'ENTRYPOINT ["/nmt/entry"]',
-  ];
-  if (job) {
-    await writeFile(
-      join(directory, "modules.json"),
-      JSON.stringify(job.modules),
-      { flag: "wx" },
-    );
-    // The guest sees only original source paths. This step receives no
-    // secret mounts and its last layer is covered by the image digest.
-    lines.push(
-      'RUN --mount=type=bind,source=modules.json,target=/nmt/modules.json ["node","node_modules/@nmt/jobs/dist/discover.js","/nmt/modules.json","/nmt/tasks.json"]',
-    );
-  }
-  await writeFile(join(directory, "Dockerfile"), lines.join("\n") + "\n", {
-    flag: "wx",
-  });
-  await writeFile(
-    join(directory, "entry"),
-    "#!/bin/sh\ncd /app || exit 1\n" +
-      (source.startCommand || "npm start") +
-      "\n",
-    { flag: "wx" },
-  );
-}
-
 // Install only in the private management process. The context endpoint is
 // behind the SDK's one-use request verifier. Never expose a browser route.
 export function releaseManager(adapters: ManagementAdapters) {
@@ -136,7 +100,9 @@ export function releaseManager(adapters: ManagementAdapters) {
     adapters.publisherKey.asymmetricKeyType !== "ed25519" ||
     pin(adapters.sourceKey) !== settings.sourcePublicKey ||
     pin(adapters.publisherKey) !== settings.publisherPublicKey ||
-    !/^[a-z0-9./_-]+@sha256:[a-f0-9]{64}$/.test(adapters.baseImage)
+    ![adapters.baseImage, adapters.jobBaseImage].every((image) =>
+      /^[a-z0-9./_-]+@sha256:[a-f0-9]{64}$/.test(image),
+    )
   )
     throw new Error("Publication unavailable");
   // The signed context request and the build are separate requests. Their
@@ -156,6 +122,8 @@ export function releaseManager(adapters: ManagementAdapters) {
       directory: string;
       source: ServiceSource;
       archive: string;
+      runtime?: NodeRuntime;
+      packages: boolean;
       job?: JobBuild;
     }
   >();
@@ -181,7 +149,8 @@ export function releaseManager(adapters: ManagementAdapters) {
         signal,
       );
       const archive = sha256(bytes);
-      const selected = join(directory, "context", "source");
+      const context = join(directory, "context");
+      const selected = join(context, "source");
       outcome = "source";
       const files = await extractSource(bytes, source.rootDirectory, selected);
       outcome = "dependencies";
@@ -194,6 +163,19 @@ export function releaseManager(adapters: ManagementAdapters) {
         ))
       )
         throw new Error();
+      // Resolve external inputs before claiming a guest or opening secrets.
+      // The signed handoff has a much shorter deadline and stays offline.
+      const packages = await stagePackages(context, signal);
+      outcome = "runtime";
+      const runtime = await stageNode(
+        context,
+        source.nodeVersion,
+        signal,
+      ).catch((error) => {
+        if (error instanceof UnsafeNode) outcome = "runtimeUnsafe";
+        throw error;
+      });
+      outcome = "access";
       signal.throwIfAborted();
       const job = await database.transaction(async (tx) => {
         const build = await currentBuild(tx, target);
@@ -221,7 +203,7 @@ export function releaseManager(adapters: ManagementAdapters) {
           ),
         );
       });
-      contexts.set(id, { directory, source, archive, job });
+      contexts.set(id, { directory, source, archive, job, runtime, packages });
       schedule(Effect.sleep("60 seconds").pipe(Effect.ensuring(expire)));
     } catch {
       await discard(directory);
@@ -265,6 +247,7 @@ export function releaseManager(adapters: ManagementAdapters) {
               release: releasePayload(release),
               installationId: release.installationId,
               rootDirectory,
+              ...(source.nodeVersion && { nodeVersion: source.nodeVersion }),
               installCommand,
               buildCommand,
               startCommand,
@@ -343,24 +326,64 @@ export function releaseManager(adapters: ManagementAdapters) {
         if (contexts.get(id) !== staged) throw new SourceUnavailable();
         delivered = true;
         contexts.delete(id);
-        const { directory, source } = staged;
+        const { directory, source, runtime } = staged;
         const canary = Buffer.from(randomBytes(32).toString("hex"));
         const context = join(directory, "context");
         const secrets = join(directory, "secrets");
         const output = join(directory, "output");
         const markers = [canary, ...inputs.values()];
+        const lease = watchBuildLease(
+          scope,
+          () => clock.currentTimeMillisUnsafe(),
+          () =>
+            database.transaction(async (tx) => {
+              const current = await currentBuild(tx, scope, scope);
+              if (
+                !current.run ||
+                current.proof.archive !== staged.archive ||
+                !["building", "publishing"].includes(current.proof.outcome)
+              ) {
+                throw new SourceUnavailable();
+              }
+              await current.inputs();
+              await verifyCustody();
+              return current.run;
+            }),
+        );
+        const bounded = AbortSignal.any([signal, lease.signal]);
         try {
+          bounded.throwIfAborted();
           await mkdir(secrets, { mode: 0o700 });
           await mkdir(output, { mode: 0o700 });
           if (inputs.has(buildCanaryName)) throw new Error();
           const mounts = new Map(inputs);
           mounts.set(buildCanaryName, canary);
-          await recipe(
+          const node = runtime ?? {
+            version: images.defaultVersion,
+            digest: (staged.job
+              ? adapters.jobBaseImage
+              : adapters.baseImage
+            ).split("@sha256:")[1]!,
+          };
+          await database.transaction(async (tx) => {
+            const current = await currentBuild(tx, scope, scope);
+            if (
+              current.proof.outcome !== "building" ||
+              current.proof.archive !== staged.archive
+            )
+              throw new Error();
+            await current.inputs();
+            await verifyCustody();
+            await current.save("building", { node });
+          });
+          await writeRecipe(
             context,
             source,
-            adapters.baseImage,
+            adapters,
             [...mounts.keys()],
             staged.job,
+            runtime,
+            staged.packages,
           );
           for (const [name, value] of mounts) {
             await writeFile(join(secrets, name), value, {
@@ -369,12 +392,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             });
           }
           failure = "failed";
-          const remaining =
-            Math.min(scope.expiresAt, scope.leaseExpiresAt) -
-            clock.currentTimeMillisUnsafe();
-          if (remaining <= 0) throw new SourceUnavailable();
-          const deadline = AbortSignal.timeout(remaining);
-          const bounded = AbortSignal.any([signal, deadline]);
+          bounded.throwIfAborted();
           await solve({
             scope,
             context,
@@ -383,6 +401,7 @@ export function releaseManager(adapters: ManagementAdapters) {
             signal: bounded,
           });
           await discard(secrets);
+          bounded.throwIfAborted();
           failure = "invalid";
           const inspected = await inspectOutput(
             output,
@@ -412,7 +431,7 @@ export function releaseManager(adapters: ManagementAdapters) {
           if (
             !(await scanRelease(
               "image",
-              join(output, "export.oci"),
+              await scannerLayout(output, inspected),
               bounded,
               adapters.runScanner,
             ))
@@ -447,7 +466,7 @@ export function releaseManager(adapters: ManagementAdapters) {
                 bounded,
               ),
               bounded,
-              adapters.request,
+              adapters.registryRequest ?? adapters.request,
               { partition, role: "publisher" },
             ),
             partition,
@@ -470,11 +489,14 @@ export function releaseManager(adapters: ManagementAdapters) {
             if (current.proof.outcome !== "publishing") throw new Error();
             await current.inputs();
             await verifyCustody();
+            bounded.throwIfAborted();
             await current.save("published", { receipt, registration });
           });
+          bounded.throwIfAborted();
           return receipt;
         } finally {
           canary.fill(0);
+          await lease.close();
           await discard(directory);
         }
       },

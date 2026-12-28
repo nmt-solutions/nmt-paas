@@ -1,0 +1,19 @@
+{
+  "checkedAt": "2026-11-16T18:58:28.048448+00:00",
+  "bucket": "nmt-paas",
+  "cases": {
+    "s3HeadBucket": {
+      "httpStatus": 200
+    },
+    "sameSecretReadR2Dev": {
+      "httpStatus": 401,
+      "success": false,
+      "errorCodes": [10000]
+    },
+    "sameSecretReadCustomDomains": {
+      "httpStatus": 401,
+      "success": false,
+      "errorCodes": [10000]
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "cases": {
+    "boundedIoWrite": {
+      "exit": 0,
+      "secondsAfterRelease": 10.703544777000388,
+      "stdout": "1794839347\n1794839351\n",
+      "stderr": "16+0 records in\n16+0 records out\n16777216 bytes (16.0MB) copied, 4.047636 seconds, 4.0MB/s\n",
+      "bytes": 16777216
+    },
+    "terminateLogFlood": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "ancestorLimits": {
+    "memory.max": "9999998976",
+    "memory.swap.max": "0",
+    "cpu.max": "800000 100000",
+    "pids.max": "2048"
+  },
+  "ioLimit": "8:16 rbps=4194304 wbps=4194304 riops=max wiops=max",
+  "wholeSandboxLimits": {
+    "memory.max": "1329741824",
+    "cpu.max": "75000 100000"
+  },
+  "boundedLogCollector": {
+    "configuredBytes": 10000000,
+    "retainedBytes": 10000000,
+    "observedBeforeTerminationBytes": 10027008,
+    "terminationExit": 137,
+    "passed": true,
+    "scope": "standalone collector prototype with real Kata log stream"
+  }
+}

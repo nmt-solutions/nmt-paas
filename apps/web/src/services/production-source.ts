@@ -9,6 +9,7 @@ import {
 } from "@repo/database/access-layer/github.dal";
 import { and, eq, isNull, ne } from "@repo/database/drizzle-orm";
 import { Projects, ProjectServices } from "@repo/database/schema";
+import { validNodeRequest } from "./publication/node-runtime";
 import {
   DefinitionUnavailable,
   lockProject,
@@ -44,6 +45,12 @@ export const ProductionSource = Schema.Struct({
     Schema.isPattern(/^[^\\:\p{Cc}\p{Zl}\p{Zp}]+$/u),
     Schema.makeFilter(
       (path) => !path.startsWith("/") && !path.split("/").includes(".."),
+    ),
+  ),
+  nodeVersion: Schema.optionalKey(
+    Schema.Trim.check(
+      Schema.isMaxLength(128),
+      Schema.makeFilter((value) => value === "" || validNodeRequest(value)),
     ),
   ),
   installCommand: command,
@@ -113,6 +120,7 @@ export const readSource = Effect.fn("readSource")(
           resolvedBranch: head.name,
           commit: head.commit.sha,
           rootDirectory: input.rootDirectory,
+          ...(input.nodeVersion && { nodeVersion: input.nodeVersion }),
           installCommand: input.installCommand,
           buildCommand: input.buildCommand,
           startCommand: input.startCommand,
@@ -164,6 +172,7 @@ export const saveProductionSource = Effect.fn("saveProductionSource")(
     const resolved = yield* readSource(userId, {
       ...input,
       port: input.port ?? owned.source?.port,
+      nodeVersion: input.nodeVersion ?? owned.source?.nodeVersion,
     });
 
     return yield* Effect.tryPromise({

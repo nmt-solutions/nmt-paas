@@ -1,0 +1,86 @@
+{
+  "checkedAt": "2026-11-16T19:06:00.570622+00:00",
+  "runId": "nmt-poc-c8b5f6bf72104071a53c221ee504d3b3",
+  "bucket": "nmt-paas",
+  "ownedPrefix": "nmt-poc-c8b5f6bf72104071a53c221ee504d3b3/",
+  "target": "real Cloudflare R2 via TLS-verified management client",
+  "scope": "Owned synthetic artifact/backup prefixes in the supplied existing bucket; no bucket settings changed",
+  "parentCredentialsDeliveredToGuests": false,
+  "productionBucketSeparationValidated": false,
+  "cases": {
+    "ownedPrefixInitiallyEmpty": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "putArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "getArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "headArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "boundedRangeRead": {
+      "httpStatus": 206,
+      "code": null,
+      "expected": [206],
+      "passed": true
+    },
+    "anonymousArtifactDenied": {
+      "httpStatus": 400,
+      "code": "InvalidArgument",
+      "expected": [403],
+      "passed": false
+    },
+    "listRemainingMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "listCleanupObjects": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "deleteOwnedObject-artifacts/source.bin": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "verifyPrefixEmpty": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "verifyNoMultipartRemains": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    }
+  },
+  "artifactSha256": "69adc342a7c1a04d12ef1a5c71123941ea278fc62dd9b740a1aafe0cf1e62a8f",
+  "cleanup": {
+    "ownedObjectsRemaining": 0,
+    "ownedMultipartRemaining": 0,
+    "recoveryKeysRetainedPrivately": true
+  },
+  "objectProtocolStatus": "FAIL",
+  "p10Status": "BLOCKED_PENDING_BUCKET_CONFIGURATION_AND_LAYOUT_ACCEPTANCE"
+}

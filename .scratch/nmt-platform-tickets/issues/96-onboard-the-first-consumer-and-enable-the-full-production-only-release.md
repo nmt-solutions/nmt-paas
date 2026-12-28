@@ -10,6 +10,10 @@ A newly authenticated customer completes representative FE/BE/DB/Jobs/billing/pr
 
 **Approved limits:** [catalog 2026-11-07.3](https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875). No separate PG allowance, project-count fee, unsafe fallback or unsupported hardware claim.
 
+## Validation decision · 2026-12-22
+
+Launch requires both #121 and #27. The pre-implementation POC gate is deprecated. Every required capability must have real acceptance evidence before enabling the approved release.
+
 ## Acceptance criteria
 
 - [ ] Deliver the full approved first-release vision, one production environment, unlimited account project/app counts and independent hardware.
@@ -20,4 +24,5 @@ A newly authenticated customer completes representative FE/BE/DB/Jobs/billing/pr
 
 ## Blocked by
 
-- T95 — Complete independent security and operational acceptance
+- T95 — Complete independent security and operational acceptance (#121)
+- T09 — Accept the agent POC evidence and supported-capability matrix (#27)

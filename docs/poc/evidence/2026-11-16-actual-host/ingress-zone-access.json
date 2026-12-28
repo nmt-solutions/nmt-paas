@@ -1,0 +1,14 @@
+{
+  "checkedAt": "2026-11-17T11:01:35.761729+00:00",
+  "scope": "Existing saved Cloudflare key; exact supplied sender-domain/account filter; GET only",
+  "httpStatus": 200,
+  "domain": "nmtsolutions.in",
+  "matchingVisibleZoneCount": 1,
+  "apiSuccess": true,
+  "tunnelReadStatus": 200,
+  "errorCodes": [],
+  "dnsWriteTested": false,
+  "dnsChanged": false,
+  "workersAccessUsed": false,
+  "qualification": "No visible zone or an authorization error does not prove the domain is absent. Temporary trycloudflare callbacks do not establish owned-domain DNS/HTTPS control."
+}

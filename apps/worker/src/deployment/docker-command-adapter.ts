@@ -1,5 +1,6 @@
 import type Docker from "dockerode";
-import { addAbortSignal, PassThrough, type Readable } from "node:stream";
+import { addAbortSignal, PassThrough } from "node:stream";
+import builder from "./builder.json" with { type: "json" };
 import {
   DiagnosticOutput,
   safeDiagnosticError,
@@ -51,20 +52,9 @@ export const createDockerCommandAdapter = ({
     const { deploymentId } = scope;
     try {
       const docker = await getDocker();
-      const stream = await docker.pull("node:22-alpine", {
-        abortSignal: scope.signal,
-      });
-      if (scope.signal) addAbortSignal(scope.signal, stream as Readable);
-      await new Promise<void>((resolve, reject) => {
-        docker.modem.followProgress(stream, (error) => {
-          if (error) reject(error);
-          else resolve();
-        });
-      });
-
       scope.signal?.throwIfAborted();
       const container = await docker.createContainer({
-        Image: "node:22-alpine",
+        Image: builder.image,
         Cmd: ["tail", "-f", "/dev/null"],
         Tty: true,
         WorkingDir: "/app",
@@ -78,14 +68,6 @@ export const createDockerCommandAdapter = ({
       onAcquired(container);
 
       await container.start({ abortSignal: scope.signal });
-
-      await executeCommand(
-        container,
-        ["sh", "-c", "apk add --no-cache git docker-cli bash"],
-        scope,
-        undefined,
-        "Prepare builder",
-      );
 
       return container;
     } catch (error) {

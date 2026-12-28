@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, randomBytes, verify } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
@@ -282,6 +283,43 @@ test("even signed requests cannot select host resources or change a runtime spec
     (await fixture.docker.getContainer(id).inspect()).State.Running,
     true,
   );
+});
+
+test("the isolated broker signs its readiness and refuses context while waiting", async (t) => {
+  const { releaseBrokerServer } =
+    await import("../src/router/v1/release-broker.router.js");
+  const peer = generateKeyPairSync("ed25519");
+  const { server, drain } = releaseBrokerServer(
+    verificationKey,
+    null,
+    peer.privateKey,
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    server.close();
+    await drain();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const path = "/releases/context";
+  const url = "http://127.0.0.1:" + address.port + path;
+  assert.equal((await fetch(url, { method: "HEAD" })).status, 400);
+  const nonce = randomBytes(32).toString("hex");
+  const reply = await fetch(url, {
+    method: "HEAD",
+    headers: { "NMT-Nonce": nonce },
+  });
+  assert.equal(reply.status, 204);
+  assert.equal(reply.headers.get("NMT-Source-State"), "waiting");
+  const id = reply.headers.get("NMT-Challenge");
+  const proof = Buffer.from(reply.headers.get("NMT-Peer")!, "base64url");
+  const message = (state: string) =>
+    Buffer.from(["nmt-source-v1", nonce, id, path, state].join("\n"));
+  assert.ok(verify(null, message("waiting"), peer.publicKey, proof));
+  assert.ok(!verify(null, message("ready"), peer.publicKey, proof));
+  assert.equal((await fetch(url, { method: "POST", body: "{}" })).status, 401);
 });
 
 test("the private release broker rejects unsigned, malformed and replayed requests without reflecting their contents", async (t) => {

@@ -130,15 +130,23 @@ function provider(signal: AbortSignal) {
   }
 
   return {
-    login: identityRequest(() =>
-      sdk().userManagement.getAuthorizationUrlWithPKCE({
-        provider: "authkit",
-        redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!,
-      }),
-    ).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(authorization)),
-      Effect.mapError(() => new SignInFailed()),
-    ),
+    login: (choice?: { email: string; method: "email" | "google" }) =>
+      identityRequest(() =>
+        sdk().userManagement.getAuthorizationUrlWithPKCE({
+          provider: choice?.method === "google" ? "GoogleOAuth" : "authkit",
+          loginHint: choice?.method === "email" ? choice.email : undefined,
+          prompt:
+            choice?.method === "google"
+              ? "select_account"
+              : choice
+                ? "login"
+                : undefined,
+          redirectUri: process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI!,
+        }),
+      ).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(authorization)),
+        Effect.mapError(() => new SignInFailed()),
+      ),
     exchange: Effect.fnUntraced(function* (code: string, codeVerifier: string) {
       const password = yield* cookiePassword("session");
       const result = yield* identityRequest(() =>
@@ -231,6 +239,12 @@ export const authenticate = Effect.fn("authenticate")(function* (
   return result;
 });
 
+export function needsOperatorVerification(permissions?: readonly string[]) {
+  return !!permissions?.some(
+    (value) => value === "admin" || value === "nodes:manage",
+  );
+}
+
 const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
   // Only inspect claims after the WorkOS SDK has verified the JWT signature.
   const claims = yield* Effect.try({
@@ -242,11 +256,22 @@ const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
     return yield* new SignInFailed();
   }
 
-  const admin = claims.permissions?.includes("admin") ?? false;
-  if (admin !== (identity.permissions?.includes("admin") ?? false)) {
+  for (const permission of ["admin", "nodes:manage"]) {
+    const granted = claims.permissions?.includes(permission) ?? false;
+    if (granted !== (identity.permissions?.includes(permission) ?? false)) {
+      return yield* new SignInFailed();
+    }
+  }
+  if (
+    claims.permissions?.includes("nodes:manage") &&
+    !identity.user.emailVerified
+  ) {
     return yield* new SignInFailed();
   }
-  if (admin && !claims.amr?.includes("mfa")) {
+  if (
+    needsOperatorVerification(claims.permissions) &&
+    !claims.amr?.includes("mfa")
+  ) {
     return yield* new MfaRequired();
   }
 

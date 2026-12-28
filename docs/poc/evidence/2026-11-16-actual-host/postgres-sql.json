@@ -1,0 +1,75 @@
+{
+  "cases": {
+    "rolesAndTablespace": {
+      "exit": 0,
+      "seconds": 0.145,
+      "stdout": "CREATE TABLESPACE\nREVOKE\nREVOKE\nCREATE ROLE\nGRANT\nGRANT\nCREATE SCHEMA\nALTER ROLE\nALTER ROLE\nALTER ROLE\n",
+      "stderr": ""
+    },
+    "migrationAndTransactions": {
+      "exit": 0,
+      "seconds": 0.531,
+      "stdout": "CREATE TABLE\nCREATE TABLE\nALTER TABLE\nBEGIN\nINSERT 0 1\nINSERT 0 60\nCOMMIT\nBEGIN\nINSERT 0 1\nROLLBACK\nCREATE INDEX\n committed_records | toast_intact \n-------------------+--------------\n                60 | t\n(1 row)\n\n rollback_intact \n-----------------\n t\n(1 row)\n\n counted_relation_bytes \n------------------------\n                8282112\n(1 row)\n\nVACUUM\n records_after_vacuum \n----------------------\n                   60\n(1 row)\n\n",
+      "stderr": ""
+    },
+    "forbiddenDefaultTablespace": {
+      "exit": 0,
+      "seconds": 0.144,
+      "stdout": "CREATE TABLE\n",
+      "stderr": ""
+    },
+    "forbiddenSuperuser": {
+      "exit": 3,
+      "seconds": 0.181,
+      "stdout": "",
+      "stderr": "psql:/volume/poc/forbiddenSuperuser.sql:1: ERROR:  permission denied to alter role\nDETAIL:  Only roles with the SUPERUSER attribute may change the SUPERUSER attribute.\n"
+    },
+    "forbiddenServerFile": {
+      "exit": 3,
+      "seconds": 0.189,
+      "stdout": "",
+      "stderr": "psql:/volume/poc/forbiddenServerFile.sql:1: ERROR:  permission denied to COPY to a file\nDETAIL:  Only roles with privileges of the \"pg_write_server_files\" role may COPY to a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.\n"
+    },
+    "wrongPassword": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "psql: error: connection to server at \"127.0.0.1\", port 5432 failed: FATAL:  password authentication failed for user \"poc_customer\"\npassword retrieved from file \"/volume/poc/wrong.pgpass\"\n"
+    },
+    "reservedAdministration": {
+      "exit": 0,
+      "seconds": 1.876,
+      "stdout": " customer_connections \n----------------------\n                   24\n(1 row)\n\n current_user | admin_still_usable \n--------------+--------------------\n nmt_admin    |                  4\n(1 row)\n\n",
+      "stderr": ""
+    },
+    "connectionExhaustion": {
+      "exit": 2,
+      "seconds": 0.19,
+      "stdout": "",
+      "stderr": "psql: error: connection to server at \"127.0.0.1\", port 5432 failed: FATAL:  too many connections for role \"poc_customer\"\n"
+    },
+    "releaseConnections": {
+      "exit": 0,
+      "seconds": 0.231,
+      "stdout": " pg_terminate_backend \n----------------------\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n t\n(24 rows)\n\n",
+      "stderr": ""
+    },
+    "reconnect": {
+      "exit": 0,
+      "seconds": 0.147,
+      "stdout": " preserved_records \n-------------------\n                60\n(1 row)\n\n",
+      "stderr": ""
+    },
+    "committedDurabilityMarker": {
+      "exit": 0,
+      "seconds": 0.462,
+      "stdout": "CREATE TABLE\nINSERT 0 1\nCHECKPOINT\n",
+      "stderr": ""
+    },
+    "liveMemoryAndDatabase": {
+      "exit": 0,
+      "seconds": 0.14,
+      "stdout": " database_size \n---------------\n      16234175\n(1 row)\n\n        name        | setting \n--------------------+---------\n fsync              | on\n full_page_writes   | on\n synchronous_commit | on\n temp_file_limit    | 65536\n(4 rows)\n\n",
+      "stderr": ""
+    }
+  }
+}

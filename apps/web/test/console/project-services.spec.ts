@@ -439,18 +439,14 @@ test("the owner can check the shared Free limits before creating a project", asy
   await expect(page.getByText("Shared limits")).toBeVisible();
   const connect = page.getByRole("button", { name: "Connect GitHub" });
   await expect(connect).toHaveCount(0);
-  const github = page.getByRole("tab", { name: "Import from GitHub" });
-  await expect(github).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole("tab", { name: "Import from GitHub" }),
+  ).toHaveCount(0);
+  await expect(page.getByText(/connect GitHub under Source/)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("new-phone.png") });
   await page.getByLabel("Project name").fill("Market");
   await page.getByRole("checkbox", { name: "Frontend" }).check();
   await page.getByLabel("Frontend name").fill("Storefront");
-  await github.click();
-  await expect(connect).toBeVisible();
-  await expect(page.getByLabel("Project name")).toBeHidden();
-  await page.getByRole("tab", { name: "Choose services" }).click();
-  await expect(page.getByLabel("Project name")).toHaveValue("Market");
-  await expect(page.getByLabel("Frontend name")).toHaveValue("Storefront");
   await page.getByText("Shared limits").click();
   await expect(page.getByText("0 of 200 CU-hours used")).toBeVisible({
     timeout: 15_000,

@@ -1,0 +1,36 @@
+{
+  "checkedAt": "2026-11-17T10:42:59.762423+00:00",
+  "runId": "b6a190974e0749fa88f03e74f204a6be",
+  "status": "BLOCKED",
+  "scope": "Synthetic approved-recipient compatibility mail and provider test bounce; real signed events and idempotency",
+  "sharedManagementKeyPreserved": true,
+  "cases": {
+    "parentDomainRead": {
+      "httpStatus": 200
+    },
+    "invalidParentDenied": {
+      "httpStatus": 400,
+      "errorName": "validation_error"
+    },
+    "sharedParentStillUsable": {
+      "httpStatus": 200
+    }
+  },
+  "qualification": "Standalone POC; production durable outbox and UI holds remain later acceptance. A delivered event proves receiving-server acceptance, not inbox placement or reading.",
+  "signatureVectors": {
+    "officialVectorPassed": true,
+    "negativeVectorsRejected": 3
+  },
+  "sendingDomain": {
+    "name": "nmtsolutions.in",
+    "id": "913a77ed-e7ac-4783-a8d0-83b449366564",
+    "verified": true
+  },
+  "errorClass": "AssertionError",
+  "blocker": "",
+  "cleanup": {
+    "sharedParentPreserved": true
+  },
+  "signedEvents": [],
+  "finishedAt": "2026-11-17T10:43:01.492574+00:00"
+}

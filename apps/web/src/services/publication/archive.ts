@@ -20,8 +20,13 @@ function octal(bytes: Buffer) {
   return Number.parseInt(digits, 8);
 }
 
-function pathParts(path: string) {
+function pathParts(path: string, image = false) {
   const parts = path.split("/");
+  // Debian records architecture-qualified package names. Only the virtual
+  // image inspector sees these names. Source extraction still rejects ':'.
+  const packageRecord =
+    image &&
+    /^var\/lib\/dpkg\/info\/[a-z0-9][a-z0-9+.-]*:amd64\.[a-z0-9-]+$/.test(path);
   if (
     path.length > 4096 ||
     parts.length > 128 ||
@@ -29,7 +34,8 @@ function pathParts(path: string) {
       (part) =>
         !part ||
         part === "." ||
-        /[. ]$|[\\:\p{Cc}]/u.test(part) ||
+        /[. ]$|[\\\p{Cc}]/u.test(part) ||
+        (part.includes(":") && !packageRecord) ||
         /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part),
     )
   )
@@ -120,7 +126,7 @@ export function readArchive(raw: Buffer, layerLinks?: Set<string>) {
     extended = undefined;
     const directory = type === 53;
     const name = directory ? path.replace(/\/$/, "") : path;
-    const parts = pathParts(name);
+    const parts = pathParts(name, layerLinks !== undefined);
     if (
       names.has(name) ||
       names.size >= 100000 ||

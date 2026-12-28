@@ -1,0 +1,53 @@
+{
+  "checkedAt": "2026-11-16T20:09:53.878966+00:00",
+  "runId": "nmt-poc-f26e4f473dc74231825892972d806df7",
+  "target": "Real private GHCR over verified TLS from Windows management",
+  "packages": [
+    "ghcr.io/nmt-solutions/nmt-poc-f26e4f473dc74231825892972d806df7-a",
+    "ghcr.io/nmt-solutions/nmt-poc-f26e4f473dc74231825892972d806df7-b"
+  ],
+  "requestsVersion": "2.34.2",
+  "scope": "Two unique disposable private packages; unrelated packages untouched",
+  "providerCredentialsDeliveredToGuestOrWorker": false,
+  "credentialTopology": "One existing user-selected management PAT; registry bearers request individual repository/action scopes",
+  "cases": {
+    "ManagementIdentity": {
+      "httpStatus": 200,
+      "expected": [200],
+      "passed": true
+    },
+    "RequiredPackageScopes": {
+      "required": ["delete:packages", "write:packages"],
+      "passed": false
+    },
+    "ScopeProbePackageAbsent": {
+      "httpStatus": 404,
+      "expected": [404],
+      "passed": true
+    },
+    "DeleteScopeProbe": {
+      "httpStatus": 404,
+      "expected": [403, 404],
+      "passed": true
+    }
+  },
+  "remainingP14Checks": [
+    "Actual host/guest import and execution of the pulled OCI archive",
+    "Actual revocation of a dedicated test credential and subsequent denial",
+    "Independent publisher and cleanup authority; one broad parent token does not prove separate provider principals"
+  ],
+  "managementProtocolStatus": "NOT_RUN",
+  "p14Status": "BLOCKED_MISSING_PACKAGE_AUTHORITY",
+  "executionMode": "preflight",
+  "image": {
+    "manifestDigest": "sha256:68d2018477354e023acb23414e204eac01636e70c3bf7483cafd2ef64bdf00f7",
+    "verifiedSourceBytes": 85880687,
+    "source": "Previously built ordinary synthetic FE/BE/TS fixture; no source rebuild"
+  },
+  "packageScopes": ["write:packages"],
+  "missingAuthority": ["delete:packages"],
+  "cleanup": {
+    "removedPackages": [],
+    "ownedPackagesRemaining": 0
+  }
+}

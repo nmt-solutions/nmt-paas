@@ -1,5 +1,6 @@
 "use client";
 
+import { privateImports } from "@/config/deployment-mode";
 import {
   ArrowLeft,
   Copy,
@@ -155,11 +156,13 @@ export default function AppDetails({
   const updateConfig = useMutation({
     ...trpc.app.updateConfig.mutationOptions(),
     onSuccess: () => {
-      setNeedsRedeploy(true);
+      setNeedsRedeploy(privateImports);
       refresh();
       toast({
         title: "Configuration saved",
-        description: "Redeploy to use the updated build settings.",
+        description: privateImports
+          ? "Redeploy to use the updated build settings."
+          : undefined,
         variant: "success",
       });
     },
@@ -275,18 +278,20 @@ export default function AppDetails({
               {app.appName}
             </h1>
           </div>
-          <Button
-            variant="outline"
-            disabled={redeploy.isPending || isResolvingSubmission || !latest}
-            onClick={() => void startRedeployment()}
-          >
-            {redeploy.isPending ? (
-              <Loader2 className="animate-spin" />
-            ) : (
-              <RefreshCw />
-            )}
-            Redeploy
-          </Button>
+          {privateImports && (
+            <Button
+              variant="outline"
+              disabled={redeploy.isPending || isResolvingSubmission || !latest}
+              onClick={() => void startRedeployment()}
+            >
+              {redeploy.isPending ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <RefreshCw />
+              )}
+              Redeploy
+            </Button>
+          )}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
           {selectedDeployment && (

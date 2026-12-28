@@ -1,0 +1,96 @@
+{
+  "scope": "isolated disposable MAAS controller and virtual target; no reimage of the supplied host",
+  "reservation": {
+    "controllerMemoryBytes": 4294967296,
+    "targetMemoryBytes": 2147483648,
+    "combinedMemoryWithTwoSandboxFloorsBytes": 8589934592,
+    "reservedVirtualDiskBytes": 51539607552
+  },
+  "cases": {
+    "routeInspection": {
+      "exit": 0,
+      "overlapFound": false
+    },
+    "installTrustedLabPrerequisites": {
+      "exit": 0,
+      "stdout": "Reading package lists...\nBuilding dependency tree...\nReading state information...\nSolving dependencies...\nThe following packages were automatically installed and are no longer required:\n  linux-headers-7.0.0-30 linux-headers-7.0.0-30-generic\n  linux-image-unsigned-7.0.0-30-generic\n  linux-main-modules-zfs-7.0.0-30-generic linux-modules-7.0.0-30-generic\n  linux-tools-7.0.0-30 linux-tools-7.0.0-30-generic\nUse 'sudo apt autoremove' to remove them.\nThe following additional packages will be installed:\n  libaio1t64 ubuntu-helper-virt-hwe ubuntu-virt\nSuggested packages:\n  wodim cdrkit-doc\nRecommended packages:\n  qemu-block-extra\nThe following NEW packages will be installed:\n  genisoimage ipxe-qemu libaio1t64 qemu-utils seabios ubuntu-helper-virt-hwe\n  ubuntu-virt\n0 upgraded, 7 newly installed, 0 to remove and 104 not upgraded.\nNeed to get 4,028 kB of archives.\nAfter this operation, 20.4 MB of additional disk space will be used.\nGet:1 http://archive.ubuntu.com/ubuntu resolute/main amd64 genisoimage amd64 9:1.1.11-5 [293 kB]\nGet:2 http://archive.ubuntu.com/ubuntu resolute/main amd64 ipxe-qemu all 1.21.1+git-20250829.969ce2c55+dfsg-3ubuntu2 [1,111 kB]\nGet:3 http://archive.ubuntu.com/ubuntu resolute/main amd64 libaio1t64 amd64 0.3.113-8build1 [7,356 B]\nGet:4 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 ubuntu-helper-virt-hwe all 1:10.2.1+ds-1ubuntu4.4 [46.6 kB]\nGet:5 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 ubuntu-virt amd64 1:10.2.1+ds-1ubuntu3.3 [41.0 kB]\nGet:6 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 qemu-utils amd64 1:10.2.1+ds-1ubuntu3.3 [2,362 kB]\nGet:7 http://archive.ubuntu.com/ubuntu resolute/main amd64 seabios all 1.17.0-1ubuntu1 [167 kB]\nFetched 4,028 kB in 2s (2,099 kB/s)\nSelecting previously unselected package genisoimage.\n(Reading database\u2026 \n(Reading database\u2026 5%\n(Reading database\u2026 10%\n(Reading database\u2026 15%\n(Reading database\u2026 20%\n(Reading database\u2026 25%\n(Reading database\u2026 30%\n(Reading database\u2026 35%\n(Reading database\u2026 40%\n(Reading database\u2026 45%\n(Reading database\u2026 50%\n(Reading database\u2026 55%\n(Reading database\u2026 60%\n(Reading database\u2026 65%\n(Reading database\u2026 70%\n(Reading database\u2026 75%\n(Reading database\u2026 80%\n(Reading database\u2026 85%\n(Reading database\u2026 90%\n(Reading database\u2026 95%\n(Reading database\u2026 100%\n(Reading database\u2026 195771 files and directories currently installed.)\nPreparing to unpack \u2026/0-genisoimage_9%3a1.1.11-5_amd64.deb\u2026\nUnpacking genisoimage (9:1.1.11-5)\u2026\nSelecting previously unselected package ipxe-qemu.\nPreparing to unpack \u2026/1-ipxe-qemu_1.21.1+git-20250829.969ce2c55+dfsg-3ubuntu2_all.deb\u2026\nUnpacking ipxe-qemu (1.21.1+git-20250829.969ce2c55+dfsg-3ubuntu2)\u2026\nSelecting previously unselected package libaio1t64:amd64.\nPreparing to unpack \u2026/2-libaio1t64_0.3.113-8build1_amd64.deb\u2026\nUnpacking libaio1t64:amd64 (0.3.113-8build1)\u2026\nSelecting previously unselected package ubuntu-helper-virt-hwe.\nPreparing to unpack \u2026/3-ubuntu-helper-virt-hwe_1%3a10.2.1+ds-1ubuntu4.4_all.deb\u2026\nUnpacking ubuntu-helper-virt-hwe (1:10.2.1+ds-1ubuntu4.4)\u2026\nSelecting previously unselected package ubuntu-virt.\nPreparing to unpack \u2026/4-ubuntu-virt_1%3a10.2.1+ds-1ubuntu3.3_amd64.deb\u2026\nUnpacking ubuntu-virt (1:10.2.1+ds-1ubuntu3.3)\u2026\nSelecting previously unselected package qemu-utils.\nPreparing to unpack \u2026/5-qemu-utils_1%3a10.2.1+ds-1ubuntu3.3_amd64.deb\u2026\nUnpacking qemu-utils (1:10.2.1+ds-1ubuntu3.3)\u2026\nSelecting previously unselected package seabios.\nPreparing to unpack \u2026/6-seabios_1.17.0-1ubuntu1_all.deb\u2026\nUnpacking seabios (1.17.0-1ubuntu1)\u2026\nSetting up genisoimage (9:1.1.11-5)\u2026\nSetting up ubuntu-helper-virt-hwe (1:10.2.1+ds-1ubuntu4.4)\u2026\nSetting up libaio1t64:amd64 (0.3.113-8build1)\u2026\nSetting up ipxe-qemu (1.21.1+git-20250829.969ce2c55+dfsg-3ubuntu2)\u2026\nSetting up ubuntu-virt (1:10.2.1+ds-1ubuntu3.3)\u2026\nSetting up seabios (1.17.0-1ubuntu1)\u2026\nSetting up qemu-utils (1:10.2.1+ds-1ubuntu3.3)\u2026\nProcessing triggers for man-db (2.13.1-1build1)\u2026\nProcessing triggers for libc-bin (2.43-2ubuntu2.7)\u2026\n",
+      "stderr": "debconf: unable to initialize frontend: Dialog\ndebconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)\ndebconf: falling back to frontend: Readline\ndebconf: unable to initialize frontend: Readline\ndebconf: (This frontend requires a controlling tty.)\ndebconf: falling back to frontend: Teletype\ndebconf: unable to initialize frontend: Teletype\ndebconf: (This frontend requires a controlling tty.)\ndebconf: falling back to frontend: Noninteractive\n"
+    },
+    "generateLabSshIdentity": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "createCloudInitSeed": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "createControllerDisk": {
+      "exit": 0,
+      "stdout": "Formatting '/var/lib/nmt-poc/20261116-actual-host/maas-lab/controller.qcow2', fmt=qcow2 cluster_size=65536 extended_l2=off compression_type=zlib size=25769803776 backing_file=/var/lib/nmt-poc/20261116-actual-host/maas-lab/noble-server-cloudimg-amd64.img backing_fmt=qcow2 lazy_refcounts=off refcount_bits=16\n",
+      "stderr": ""
+    },
+    "createTargetDisk": {
+      "exit": 0,
+      "stdout": "Formatting '/var/lib/nmt-poc/20261116-actual-host/maas-lab/target.qcow2', fmt=qcow2 cluster_size=65536 extended_l2=off compression_type=zlib size=25769803776 lazy_refcounts=off refcount_bits=16\n",
+      "stderr": ""
+    },
+    "createPrivateBridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "privateBridgeAddress": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "privateBridgeUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "create-nmaas-ctrl": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "attach-nmaas-ctrl": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "up-nmaas-ctrl": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "create-nmaas-target": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "attach-nmaas-target": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "up-nmaas-target": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "startControllerVm": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Running as unit: nmt-poc-maas-controller.service; invocation ID: 0139f59a4fab46de8a020f786e5a8459\n"
+    },
+    "controllerSsh": {
+      "exit": 255,
+      "stdout": "",
+      "stderr": "ssh: connect to host 127.0.0.1 port 22022: Connection refused\n"
+    }
+  },
+  "ubuntuCloudImageSha256": "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
+}

@@ -1,0 +1,4041 @@
+{
+  "runs": [
+    {
+      "run": 0,
+      "exit": 0,
+      "stdout": "{\"phase\":\"allocated\",\"guestBytes\":255983616,\"allocatedBytes\":220000000}\n{\"phase\":\"loaded\",\"guestBytes\":255942656,\"peakBytes\":256000000,\"cpu\":\"50000 100000\",\"memory\":\"256000000\"}\n",
+      "stderr": "",
+      "samples": [
+        {
+          "wholeSandboxBytes": 4968448,
+          "wholeSandboxPeakBytes": 4968448
+        },
+        {
+          "wholeSandboxBytes": 52633600,
+          "wholeSandboxPeakBytes": 53698560
+        },
+        {
+          "wholeSandboxBytes": 63971328,
+          "wholeSandboxPeakBytes": 63971328
+        },
+        {
+          "wholeSandboxBytes": 97787904,
+          "wholeSandboxPeakBytes": 97787904
+        },
+        {
+          "wholeSandboxBytes": 135536640,
+          "wholeSandboxPeakBytes": 135536640
+        },
+        {
+          "wholeSandboxBytes": 134590464,
+          "wholeSandboxPeakBytes": 142090240
+        },
+        {
+          "wholeSandboxBytes": 134590464,
+          "wholeSandboxPeakBytes": 142090240
+        },
+        {
+          "wholeSandboxBytes": 135376896,
+          "wholeSandboxPeakBytes": 142090240
+        },
+        {
+          "wholeSandboxBytes": 143077376,
+          "wholeSandboxPeakBytes": 143437824
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 154931200,
+          "wholeSandboxPeakBytes": 154931200
+        },
+        {
+          "wholeSandboxBytes": 163319808,
+          "wholeSandboxPeakBytes": 163319808
+        },
+        {
+          "wholeSandboxBytes": 164368384,
+          "wholeSandboxPeakBytes": 164368384
+        },
+        {
+          "wholeSandboxBytes": 164368384,
+          "wholeSandboxPeakBytes": 164368384
+        },
+        {
+          "wholeSandboxBytes": 164630528,
+          "wholeSandboxPeakBytes": 164630528
+        },
+        {
+          "wholeSandboxBytes": 164892672,
+          "wholeSandboxPeakBytes": 164892672
+        },
+        {
+          "wholeSandboxBytes": 164892672,
+          "wholeSandboxPeakBytes": 164892672
+        },
+        {
+          "wholeSandboxBytes": 165154816,
+          "wholeSandboxPeakBytes": 165154816
+        },
+        {
+          "wholeSandboxBytes": 165154816,
+          "wholeSandboxPeakBytes": 165154816
+        },
+        {
+          "wholeSandboxBytes": 165154816,
+          "wholeSandboxPeakBytes": 165154816
+        },
+        {
+          "wholeSandboxBytes": 165609472,
+          "wholeSandboxPeakBytes": 165609472
+        },
+        {
+          "wholeSandboxBytes": 165810176,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165785600,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165679104,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165658624,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165658624,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165793792,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165793792,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165683200,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165666816,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165556224,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165683200,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165675008,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165675008,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 165818368,
+          "wholeSandboxPeakBytes": 165871616
+        },
+        {
+          "wholeSandboxBytes": 166072320,
+          "wholeSandboxPeakBytes": 166072320
+        },
+        {
+          "wholeSandboxBytes": 165961728,
+          "wholeSandboxPeakBytes": 166072320
+        },
+        {
+          "wholeSandboxBytes": 165945344,
+          "wholeSandboxPeakBytes": 166072320
+        },
+        {
+          "wholeSandboxBytes": 165945344,
+          "wholeSandboxPeakBytes": 166072320
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 165961728,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 165953536,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 165953536,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 165842944,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166105088
+        },
+        {
+          "wholeSandboxBytes": 165978112,
+          "wholeSandboxPeakBytes": 166105088
+        },
+        {
+          "wholeSandboxBytes": 165961728,
+          "wholeSandboxPeakBytes": 166105088
+        },
+        {
+          "wholeSandboxBytes": 165961728,
+          "wholeSandboxPeakBytes": 166105088
+        },
+        {
+          "wholeSandboxBytes": 165847040,
+          "wholeSandboxPeakBytes": 166105088
+        },
+        {
+          "wholeSandboxBytes": 166096896,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165982208,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165969920,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165703680,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165597184,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165838848,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165732352,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165711872,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165711872,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165593088,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165847040,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165720064,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165720064,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165609472,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165855232,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165744640,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165609472,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165601280,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165863424,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165748736,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165736448,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165625856,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165609472,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165752832,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165744640,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165625856,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165617664,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165879808,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165769216,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165752832,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165752832,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165629952,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165625856,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165773312,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165761024,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165646336,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165634048,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165634048,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165789696,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165769216,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165662720,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165642240,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165642240,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165789696,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165777408,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165662720,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165650432,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165650432,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165785600,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165675008,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165658624,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165658624,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165793792,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165793792,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165675008,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165666816,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165818368,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165801984,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165683200,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 165675008,
+          "wholeSandboxPeakBytes": 166109184
+        },
+        {
+          "wholeSandboxBytes": 166227968,
+          "wholeSandboxPeakBytes": 166227968
+        },
+        {
+          "wholeSandboxBytes": 203149312,
+          "wholeSandboxPeakBytes": 203149312
+        },
+        {
+          "wholeSandboxBytes": 235388928,
+          "wholeSandboxPeakBytes": 235388928
+        },
+        {
+          "wholeSandboxBytes": 238272512,
+          "wholeSandboxPeakBytes": 238272512
+        },
+        {
+          "wholeSandboxBytes": 270778368,
+          "wholeSandboxPeakBytes": 270778368
+        },
+        {
+          "wholeSandboxBytes": 292798464,
+          "wholeSandboxPeakBytes": 292798464
+        },
+        {
+          "wholeSandboxBytes": 327401472,
+          "wholeSandboxPeakBytes": 327401472
+        },
+        {
+          "wholeSandboxBytes": 348635136,
+          "wholeSandboxPeakBytes": 348635136
+        },
+        {
+          "wholeSandboxBytes": 384024576,
+          "wholeSandboxPeakBytes": 384024576
+        },
+        {
+          "wholeSandboxBytes": 404996096,
+          "wholeSandboxPeakBytes": 404996096
+        },
+        {
+          "wholeSandboxBytes": 420716544,
+          "wholeSandboxPeakBytes": 420724736
+        },
+        {
+          "wholeSandboxBytes": 422752256,
+          "wholeSandboxPeakBytes": 422752256
+        },
+        {
+          "wholeSandboxBytes": 424738816,
+          "wholeSandboxPeakBytes": 424771584
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 427286528,
+          "wholeSandboxPeakBytes": 427323392
+        },
+        {
+          "wholeSandboxBytes": 410517504,
+          "wholeSandboxPeakBytes": 429363200
+        },
+        {
+          "wholeSandboxBytes": 9068544,
+          "wholeSandboxPeakBytes": 429363200
+        }
+      ],
+      "wholeSandboxPeakBytes": 429363200,
+      "guestWorkloadPeakBytes": 256000000,
+      "peakDifferenceBytes": 173363200,
+      "cleanup": {
+        "task": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:30:47+05:30\" level=error msg=\"failed to load task from nmt-poc-loaded-overhead-0\" error=\"container \\\"nmt-poc-loaded-overhead-0\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-0\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "container": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:30:47+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-loaded-overhead-0\\\"\" error=\"container \\\"nmt-poc-loaded-overhead-0\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-0\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "terminationProved": true
+      }
+    },
+    {
+      "run": 1,
+      "exit": 0,
+      "stdout": "{\"phase\":\"allocated\",\"guestBytes\":255844352,\"allocatedBytes\":220000000}\n{\"phase\":\"loaded\",\"guestBytes\":255954944,\"peakBytes\":256000000,\"cpu\":\"50000 100000\",\"memory\":\"256000000\"}\n",
+      "stderr": "",
+      "samples": [
+        {
+          "wholeSandboxBytes": 2031616,
+          "wholeSandboxPeakBytes": 2338816
+        },
+        {
+          "wholeSandboxBytes": 52264960,
+          "wholeSandboxPeakBytes": 52264960
+        },
+        {
+          "wholeSandboxBytes": 62623744,
+          "wholeSandboxPeakBytes": 62623744
+        },
+        {
+          "wholeSandboxBytes": 112873472,
+          "wholeSandboxPeakBytes": 112873472
+        },
+        {
+          "wholeSandboxBytes": 134889472,
+          "wholeSandboxPeakBytes": 134889472
+        },
+        {
+          "wholeSandboxBytes": 134541312,
+          "wholeSandboxPeakBytes": 142229504
+        },
+        {
+          "wholeSandboxBytes": 134541312,
+          "wholeSandboxPeakBytes": 142229504
+        },
+        {
+          "wholeSandboxBytes": 143388672,
+          "wholeSandboxPeakBytes": 143388672
+        },
+        {
+          "wholeSandboxBytes": 148320256,
+          "wholeSandboxPeakBytes": 148320256
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154607616,
+          "wholeSandboxPeakBytes": 154607616
+        },
+        {
+          "wholeSandboxBytes": 154865664,
+          "wholeSandboxPeakBytes": 154869760
+        },
+        {
+          "wholeSandboxBytes": 154865664,
+          "wholeSandboxPeakBytes": 154869760
+        },
+        {
+          "wholeSandboxBytes": 154865664,
+          "wholeSandboxPeakBytes": 154869760
+        },
+        {
+          "wholeSandboxBytes": 154865664,
+          "wholeSandboxPeakBytes": 154869760
+        },
+        {
+          "wholeSandboxBytes": 154865664,
+          "wholeSandboxPeakBytes": 154869760
+        },
+        {
+          "wholeSandboxBytes": 154865664,
+          "wholeSandboxPeakBytes": 154869760
+        },
+        {
+          "wholeSandboxBytes": 158273536,
+          "wholeSandboxPeakBytes": 158273536
+        },
+        {
+          "wholeSandboxBytes": 163778560,
+          "wholeSandboxPeakBytes": 163778560
+        },
+        {
+          "wholeSandboxBytes": 164302848,
+          "wholeSandboxPeakBytes": 164302848
+        },
+        {
+          "wholeSandboxBytes": 164564992,
+          "wholeSandboxPeakBytes": 164564992
+        },
+        {
+          "wholeSandboxBytes": 164818944,
+          "wholeSandboxPeakBytes": 164818944
+        },
+        {
+          "wholeSandboxBytes": 164818944,
+          "wholeSandboxPeakBytes": 164818944
+        },
+        {
+          "wholeSandboxBytes": 165081088,
+          "wholeSandboxPeakBytes": 165081088
+        },
+        {
+          "wholeSandboxBytes": 165081088,
+          "wholeSandboxPeakBytes": 165081088
+        },
+        {
+          "wholeSandboxBytes": 165081088,
+          "wholeSandboxPeakBytes": 165081088
+        },
+        {
+          "wholeSandboxBytes": 165339136,
+          "wholeSandboxPeakBytes": 165343232
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166088704
+        },
+        {
+          "wholeSandboxBytes": 166268928,
+          "wholeSandboxPeakBytes": 166350848
+        },
+        {
+          "wholeSandboxBytes": 166248448,
+          "wholeSandboxPeakBytes": 166350848
+        },
+        {
+          "wholeSandboxBytes": 166248448,
+          "wholeSandboxPeakBytes": 166350848
+        },
+        {
+          "wholeSandboxBytes": 166129664,
+          "wholeSandboxPeakBytes": 166350848
+        },
+        {
+          "wholeSandboxBytes": 166121472,
+          "wholeSandboxPeakBytes": 166350848
+        },
+        {
+          "wholeSandboxBytes": 166383616,
+          "wholeSandboxPeakBytes": 166383616
+        },
+        {
+          "wholeSandboxBytes": 166526976,
+          "wholeSandboxPeakBytes": 166526976
+        },
+        {
+          "wholeSandboxBytes": 166518784,
+          "wholeSandboxPeakBytes": 166526976
+        },
+        {
+          "wholeSandboxBytes": 166408192,
+          "wholeSandboxPeakBytes": 166526976
+        },
+        {
+          "wholeSandboxBytes": 166391808,
+          "wholeSandboxPeakBytes": 166526976
+        },
+        {
+          "wholeSandboxBytes": 166653952,
+          "wholeSandboxPeakBytes": 166653952
+        },
+        {
+          "wholeSandboxBytes": 166535168,
+          "wholeSandboxPeakBytes": 166653952
+        },
+        {
+          "wholeSandboxBytes": 166526976,
+          "wholeSandboxPeakBytes": 166653952
+        },
+        {
+          "wholeSandboxBytes": 166408192,
+          "wholeSandboxPeakBytes": 166653952
+        },
+        {
+          "wholeSandboxBytes": 166400000,
+          "wholeSandboxPeakBytes": 166653952
+        },
+        {
+          "wholeSandboxBytes": 166400000,
+          "wholeSandboxPeakBytes": 166653952
+        },
+        {
+          "wholeSandboxBytes": 166551552,
+          "wholeSandboxPeakBytes": 166662144
+        },
+        {
+          "wholeSandboxBytes": 166535168,
+          "wholeSandboxPeakBytes": 166662144
+        },
+        {
+          "wholeSandboxBytes": 166424576,
+          "wholeSandboxPeakBytes": 166662144
+        },
+        {
+          "wholeSandboxBytes": 166408192,
+          "wholeSandboxPeakBytes": 166662144
+        },
+        {
+          "wholeSandboxBytes": 166408192,
+          "wholeSandboxPeakBytes": 166662144
+        },
+        {
+          "wholeSandboxBytes": 166551552,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166543360,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166543360,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166428672,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166416384,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166567936,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166551552,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166551552,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166436864,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166424576,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166572032,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166559744,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166559744,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166449152,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166432768,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166588416,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166567936,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166461440,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166440960,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166440960,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166326272,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166576128,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166576128,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166461440,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166449152,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166338560,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166584320,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166584320,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166465536,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166457344,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166338560,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166592512,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166592512,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166481920,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166465536,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166465536,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166342656,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166600704,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166481920,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166473728,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166473728,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166363136,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166608896,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166498304,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166481920,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166481920,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166367232,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166617088,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166502400,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166490112,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166490112,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166379520,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166363136,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166252544,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166232064,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166232064,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166113280,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166367232,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166252544,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166240256,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166240256,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166121472,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166113280,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166264832,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166248448,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166248448,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166129664,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166121472,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166383616,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166260736,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166256640,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166146048,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166129664,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166129664,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166273024,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166264832,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166146048,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166137856,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 166547456,
+          "wholeSandboxPeakBytes": 166670336
+        },
+        {
+          "wholeSandboxBytes": 205504512,
+          "wholeSandboxPeakBytes": 205504512
+        },
+        {
+          "wholeSandboxBytes": 250855424,
+          "wholeSandboxPeakBytes": 250855424
+        },
+        {
+          "wholeSandboxBytes": 252166144,
+          "wholeSandboxPeakBytes": 252166144
+        },
+        {
+          "wholeSandboxBytes": 292012032,
+          "wholeSandboxPeakBytes": 292012032
+        },
+        {
+          "wholeSandboxBytes": 292012032,
+          "wholeSandboxPeakBytes": 292012032
+        },
+        {
+          "wholeSandboxBytes": 335003648,
+          "wholeSandboxPeakBytes": 335003648
+        },
+        {
+          "wholeSandboxBytes": 349683712,
+          "wholeSandboxPeakBytes": 349683712
+        },
+        {
+          "wholeSandboxBytes": 393199616,
+          "wholeSandboxPeakBytes": 393199616
+        },
+        {
+          "wholeSandboxBytes": 402636800,
+          "wholeSandboxPeakBytes": 402636800
+        },
+        {
+          "wholeSandboxBytes": 420978688,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 420974592,
+          "wholeSandboxPeakBytes": 420986880
+        },
+        {
+          "wholeSandboxBytes": 330244096,
+          "wholeSandboxPeakBytes": 422395904
+        },
+        {
+          "wholeSandboxBytes": 1400832,
+          "wholeSandboxPeakBytes": 422395904
+        }
+      ],
+      "wholeSandboxPeakBytes": 422395904,
+      "guestWorkloadPeakBytes": 256000000,
+      "peakDifferenceBytes": 166395904,
+      "cleanup": {
+        "task": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:30:57+05:30\" level=error msg=\"failed to load task from nmt-poc-loaded-overhead-1\" error=\"container \\\"nmt-poc-loaded-overhead-1\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-1\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "container": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:30:57+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-loaded-overhead-1\\\"\" error=\"container \\\"nmt-poc-loaded-overhead-1\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-1\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "terminationProved": true
+      }
+    },
+    {
+      "run": 2,
+      "exit": 0,
+      "stdout": "{\"phase\":\"allocated\",\"guestBytes\":255930368,\"allocatedBytes\":220000000}\n{\"phase\":\"loaded\",\"guestBytes\":255791104,\"peakBytes\":256000000,\"cpu\":\"50000 100000\",\"memory\":\"256000000\"}\n",
+      "stderr": "",
+      "samples": [
+        {
+          "wholeSandboxBytes": 1769472,
+          "wholeSandboxPeakBytes": 1769472
+        },
+        {
+          "wholeSandboxBytes": 52211712,
+          "wholeSandboxPeakBytes": 61624320
+        },
+        {
+          "wholeSandboxBytes": 62197760,
+          "wholeSandboxPeakBytes": 62201856
+        },
+        {
+          "wholeSandboxBytes": 117772288,
+          "wholeSandboxPeakBytes": 117772288
+        },
+        {
+          "wholeSandboxBytes": 133763072,
+          "wholeSandboxPeakBytes": 133763072
+        },
+        {
+          "wholeSandboxBytes": 134504448,
+          "wholeSandboxPeakBytes": 143065088
+        },
+        {
+          "wholeSandboxBytes": 134504448,
+          "wholeSandboxPeakBytes": 143065088
+        },
+        {
+          "wholeSandboxBytes": 140877824,
+          "wholeSandboxPeakBytes": 143065088
+        },
+        {
+          "wholeSandboxBytes": 147070976,
+          "wholeSandboxPeakBytes": 147070976
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154935296,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 154669056,
+          "wholeSandboxPeakBytes": 154935296
+        },
+        {
+          "wholeSandboxBytes": 157552640,
+          "wholeSandboxPeakBytes": 157814784
+        },
+        {
+          "wholeSandboxBytes": 163581952,
+          "wholeSandboxPeakBytes": 163581952
+        },
+        {
+          "wholeSandboxBytes": 164106240,
+          "wholeSandboxPeakBytes": 164106240
+        },
+        {
+          "wholeSandboxBytes": 164892672,
+          "wholeSandboxPeakBytes": 164892672
+        },
+        {
+          "wholeSandboxBytes": 165154816,
+          "wholeSandboxPeakBytes": 165154816
+        },
+        {
+          "wholeSandboxBytes": 165154816,
+          "wholeSandboxPeakBytes": 165154816
+        },
+        {
+          "wholeSandboxBytes": 165679104,
+          "wholeSandboxPeakBytes": 165679104
+        },
+        {
+          "wholeSandboxBytes": 165679104,
+          "wholeSandboxPeakBytes": 165679104
+        },
+        {
+          "wholeSandboxBytes": 165679104,
+          "wholeSandboxPeakBytes": 165679104
+        },
+        {
+          "wholeSandboxBytes": 165941248,
+          "wholeSandboxPeakBytes": 165941248
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166170624
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166170624
+        },
+        {
+          "wholeSandboxBytes": 166019072,
+          "wholeSandboxPeakBytes": 166170624
+        },
+        {
+          "wholeSandboxBytes": 166174720,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166154240,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166154240,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166035456,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166027264,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166027264,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166170624,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166158336,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166047744,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166031360,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166031360,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166174720,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166166528,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166047744,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166191104,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166174720,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166064128,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166047744,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166047744,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165928960,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166182912,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166182912,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166068224,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166055936,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165949440,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166191104,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166191104,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166068224,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166064128,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165949440,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166076416,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166072320,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165965824,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166207488,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166100992,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165961728,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165949440,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165949440,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165826560,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165822464,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165711872,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165695488,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165957632,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165838848,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165830656,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165711872,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165703680,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165965824,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165855232,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165838848,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165711872,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165974016,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165855232,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165847040,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165847040,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165720064,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165855232,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165855232,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165732352,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165875712,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165863424,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165863424,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165744640,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165720064,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165875712,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165855232,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165748736,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165728256,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165863424,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165863424,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165744640,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165736448,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165888000,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165752832,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165744640,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165625856,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165879808,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165879808,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165769216,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166014976,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 165904384,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166150144,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166150144,
+          "wholeSandboxPeakBytes": 166281216
+        },
+        {
+          "wholeSandboxBytes": 166707200,
+          "wholeSandboxPeakBytes": 166793216
+        },
+        {
+          "wholeSandboxBytes": 203563008,
+          "wholeSandboxPeakBytes": 203825152
+        },
+        {
+          "wholeSandboxBytes": 246816768,
+          "wholeSandboxPeakBytes": 246816768
+        },
+        {
+          "wholeSandboxBytes": 259399680,
+          "wholeSandboxPeakBytes": 259399680
+        },
+        {
+          "wholeSandboxBytes": 311566336,
+          "wholeSandboxPeakBytes": 311566336
+        },
+        {
+          "wholeSandboxBytes": 315232256,
+          "wholeSandboxPeakBytes": 315236352
+        },
+        {
+          "wholeSandboxBytes": 366874624,
+          "wholeSandboxPeakBytes": 366874624
+        },
+        {
+          "wholeSandboxBytes": 366874624,
+          "wholeSandboxPeakBytes": 366874624
+        },
+        {
+          "wholeSandboxBytes": 420614144,
+          "wholeSandboxPeakBytes": 420614144
+        },
+        {
+          "wholeSandboxBytes": 420876288,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420868096,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 420864000,
+          "wholeSandboxPeakBytes": 420876288
+        },
+        {
+          "wholeSandboxBytes": 412344320,
+          "wholeSandboxPeakBytes": 422436864
+        },
+        {
+          "wholeSandboxBytes": 58982400,
+          "wholeSandboxPeakBytes": 422436864
+        }
+      ],
+      "wholeSandboxPeakBytes": 422436864,
+      "guestWorkloadPeakBytes": 256000000,
+      "peakDifferenceBytes": 166436864,
+      "cleanup": {
+        "task": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:31:07+05:30\" level=error msg=\"failed to load task from nmt-poc-loaded-overhead-2\" error=\"container \\\"nmt-poc-loaded-overhead-2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-2\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "container": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:31:07+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-loaded-overhead-2\\\"\" error=\"container \\\"nmt-poc-loaded-overhead-2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-2\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "terminationProved": true
+      }
+    },
+    {
+      "run": 3,
+      "exit": 0,
+      "stdout": "{\"phase\":\"allocated\",\"guestBytes\":255787008,\"allocatedBytes\":220000000}\n{\"phase\":\"loaded\",\"guestBytes\":255934464,\"peakBytes\":256000000,\"cpu\":\"50000 100000\",\"memory\":\"256000000\"}\n",
+      "stderr": "",
+      "samples": [
+        {
+          "wholeSandboxBytes": 6049792,
+          "wholeSandboxPeakBytes": 6049792
+        },
+        {
+          "wholeSandboxBytes": 57401344,
+          "wholeSandboxPeakBytes": 57663488
+        },
+        {
+          "wholeSandboxBytes": 68792320,
+          "wholeSandboxPeakBytes": 68792320
+        },
+        {
+          "wholeSandboxBytes": 99201024,
+          "wholeSandboxPeakBytes": 99201024
+        },
+        {
+          "wholeSandboxBytes": 136945664,
+          "wholeSandboxPeakBytes": 136945664
+        },
+        {
+          "wholeSandboxBytes": 134070272,
+          "wholeSandboxPeakBytes": 141402112
+        },
+        {
+          "wholeSandboxBytes": 134070272,
+          "wholeSandboxPeakBytes": 141402112
+        },
+        {
+          "wholeSandboxBytes": 134856704,
+          "wholeSandboxPeakBytes": 141402112
+        },
+        {
+          "wholeSandboxBytes": 144011264,
+          "wholeSandboxPeakBytes": 144273408
+        },
+        {
+          "wholeSandboxBytes": 154230784,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154230784,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154230784,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154226688,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154226688,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154226688,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154226688,
+          "wholeSandboxPeakBytes": 154230784
+        },
+        {
+          "wholeSandboxBytes": 154488832,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 154488832,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 154488832,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 154488832,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 154488832,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 154488832,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 154222592,
+          "wholeSandboxPeakBytes": 154488832
+        },
+        {
+          "wholeSandboxBytes": 162611200,
+          "wholeSandboxPeakBytes": 162611200
+        },
+        {
+          "wholeSandboxBytes": 163659776,
+          "wholeSandboxPeakBytes": 163659776
+        },
+        {
+          "wholeSandboxBytes": 163659776,
+          "wholeSandboxPeakBytes": 163659776
+        },
+        {
+          "wholeSandboxBytes": 163921920,
+          "wholeSandboxPeakBytes": 163921920
+        },
+        {
+          "wholeSandboxBytes": 164184064,
+          "wholeSandboxPeakBytes": 164184064
+        },
+        {
+          "wholeSandboxBytes": 164184064,
+          "wholeSandboxPeakBytes": 164184064
+        },
+        {
+          "wholeSandboxBytes": 164446208,
+          "wholeSandboxPeakBytes": 164446208
+        },
+        {
+          "wholeSandboxBytes": 164708352,
+          "wholeSandboxPeakBytes": 164708352
+        },
+        {
+          "wholeSandboxBytes": 164708352,
+          "wholeSandboxPeakBytes": 164708352
+        },
+        {
+          "wholeSandboxBytes": 165285888,
+          "wholeSandboxPeakBytes": 165548032
+        },
+        {
+          "wholeSandboxBytes": 165969920,
+          "wholeSandboxPeakBytes": 165969920
+        },
+        {
+          "wholeSandboxBytes": 165969920,
+          "wholeSandboxPeakBytes": 165969920
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 165969920
+        },
+        {
+          "wholeSandboxBytes": 165863424,
+          "wholeSandboxPeakBytes": 165969920
+        },
+        {
+          "wholeSandboxBytes": 165748736,
+          "wholeSandboxPeakBytes": 165969920
+        },
+        {
+          "wholeSandboxBytes": 165998592,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 165998592,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 165888000,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 165871616,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 165752832,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 165744640,
+          "wholeSandboxPeakBytes": 165998592
+        },
+        {
+          "wholeSandboxBytes": 166006784,
+          "wholeSandboxPeakBytes": 166006784
+        },
+        {
+          "wholeSandboxBytes": 165896192,
+          "wholeSandboxPeakBytes": 166006784
+        },
+        {
+          "wholeSandboxBytes": 165879808,
+          "wholeSandboxPeakBytes": 166006784
+        },
+        {
+          "wholeSandboxBytes": 165879808,
+          "wholeSandboxPeakBytes": 166006784
+        },
+        {
+          "wholeSandboxBytes": 165761024,
+          "wholeSandboxPeakBytes": 166006784
+        },
+        {
+          "wholeSandboxBytes": 166014976,
+          "wholeSandboxPeakBytes": 166014976
+        },
+        {
+          "wholeSandboxBytes": 166014976,
+          "wholeSandboxPeakBytes": 166014976
+        },
+        {
+          "wholeSandboxBytes": 165896192,
+          "wholeSandboxPeakBytes": 166014976
+        },
+        {
+          "wholeSandboxBytes": 165888000,
+          "wholeSandboxPeakBytes": 166014976
+        },
+        {
+          "wholeSandboxBytes": 165777408,
+          "wholeSandboxPeakBytes": 166014976
+        },
+        {
+          "wholeSandboxBytes": 165761024,
+          "wholeSandboxPeakBytes": 166014976
+        },
+        {
+          "wholeSandboxBytes": 166023168,
+          "wholeSandboxPeakBytes": 166023168
+        },
+        {
+          "wholeSandboxBytes": 165904384,
+          "wholeSandboxPeakBytes": 166023168
+        },
+        {
+          "wholeSandboxBytes": 165896192,
+          "wholeSandboxPeakBytes": 166023168
+        },
+        {
+          "wholeSandboxBytes": 165896192,
+          "wholeSandboxPeakBytes": 166023168
+        },
+        {
+          "wholeSandboxBytes": 165785600,
+          "wholeSandboxPeakBytes": 166023168
+        },
+        {
+          "wholeSandboxBytes": 165769216,
+          "wholeSandboxPeakBytes": 166023168
+        },
+        {
+          "wholeSandboxBytes": 166031360,
+          "wholeSandboxPeakBytes": 166031360
+        },
+        {
+          "wholeSandboxBytes": 165912576,
+          "wholeSandboxPeakBytes": 166031360
+        },
+        {
+          "wholeSandboxBytes": 165904384,
+          "wholeSandboxPeakBytes": 166031360
+        },
+        {
+          "wholeSandboxBytes": 165904384,
+          "wholeSandboxPeakBytes": 166031360
+        },
+        {
+          "wholeSandboxBytes": 165789696,
+          "wholeSandboxPeakBytes": 166031360
+        },
+        {
+          "wholeSandboxBytes": 165777408,
+          "wholeSandboxPeakBytes": 166031360
+        },
+        {
+          "wholeSandboxBytes": 165928960,
+          "wholeSandboxPeakBytes": 166039552
+        },
+        {
+          "wholeSandboxBytes": 165912576,
+          "wholeSandboxPeakBytes": 166039552
+        },
+        {
+          "wholeSandboxBytes": 165912576,
+          "wholeSandboxPeakBytes": 166039552
+        },
+        {
+          "wholeSandboxBytes": 165797888,
+          "wholeSandboxPeakBytes": 166039552
+        },
+        {
+          "wholeSandboxBytes": 165785600,
+          "wholeSandboxPeakBytes": 166039552
+        },
+        {
+          "wholeSandboxBytes": 166309888,
+          "wholeSandboxPeakBytes": 166309888
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166309888
+        },
+        {
+          "wholeSandboxBytes": 166182912,
+          "wholeSandboxPeakBytes": 166309888
+        },
+        {
+          "wholeSandboxBytes": 166076416,
+          "wholeSandboxPeakBytes": 166309888
+        },
+        {
+          "wholeSandboxBytes": 166055936,
+          "wholeSandboxPeakBytes": 166309888
+        },
+        {
+          "wholeSandboxBytes": 166055936,
+          "wholeSandboxPeakBytes": 166309888
+        },
+        {
+          "wholeSandboxBytes": 166203392,
+          "wholeSandboxPeakBytes": 166318080
+        },
+        {
+          "wholeSandboxBytes": 166191104,
+          "wholeSandboxPeakBytes": 166318080
+        },
+        {
+          "wholeSandboxBytes": 166191104,
+          "wholeSandboxPeakBytes": 166318080
+        },
+        {
+          "wholeSandboxBytes": 166076416,
+          "wholeSandboxPeakBytes": 166318080
+        },
+        {
+          "wholeSandboxBytes": 166064128,
+          "wholeSandboxPeakBytes": 166318080
+        },
+        {
+          "wholeSandboxBytes": 166219776,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166072320,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166072320,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166223872,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166207488,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166207488,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166232064,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166215680,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166215680,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166092800,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 165969920,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166223872,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166223872,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166113280,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166051840,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166043648,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166043648,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166195200,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166178816,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166178816,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166060032,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166051840,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166051840,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166203392,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166187008,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166080512,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166060032,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166060032,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166207488,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166195200,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166195200,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166068224,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 165961728,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166203392,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166203392,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166088704,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166076416,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166076416,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166223872,
+          "wholeSandboxPeakBytes": 166326272
+        },
+        {
+          "wholeSandboxBytes": 166473728,
+          "wholeSandboxPeakBytes": 166473728
+        },
+        {
+          "wholeSandboxBytes": 166363136,
+          "wholeSandboxPeakBytes": 166473728
+        },
+        {
+          "wholeSandboxBytes": 188387328,
+          "wholeSandboxPeakBytes": 188387328
+        },
+        {
+          "wholeSandboxBytes": 205422592,
+          "wholeSandboxPeakBytes": 205422592
+        },
+        {
+          "wholeSandboxBytes": 237142016,
+          "wholeSandboxPeakBytes": 237142016
+        },
+        {
+          "wholeSandboxBytes": 249462784,
+          "wholeSandboxPeakBytes": 249462784
+        },
+        {
+          "wholeSandboxBytes": 293240832,
+          "wholeSandboxPeakBytes": 293240832
+        },
+        {
+          "wholeSandboxBytes": 300580864,
+          "wholeSandboxPeakBytes": 300580864
+        },
+        {
+          "wholeSandboxBytes": 345407488,
+          "wholeSandboxPeakBytes": 345669632
+        },
+        {
+          "wholeSandboxBytes": 356679680,
+          "wholeSandboxPeakBytes": 356679680
+        },
+        {
+          "wholeSandboxBytes": 402817024,
+          "wholeSandboxPeakBytes": 402817024
+        },
+        {
+          "wholeSandboxBytes": 413564928,
+          "wholeSandboxPeakBytes": 413564928
+        },
+        {
+          "wholeSandboxBytes": 421683200,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421679104,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421654528,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421654528,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421654528,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 421650432,
+          "wholeSandboxPeakBytes": 421683200
+        },
+        {
+          "wholeSandboxBytes": 422699008,
+          "wholeSandboxPeakBytes": 422699008
+        },
+        {
+          "wholeSandboxBytes": 204587008,
+          "wholeSandboxPeakBytes": 422699008
+        },
+        {
+          "wholeSandboxBytes": 1417216,
+          "wholeSandboxPeakBytes": 422699008
+        }
+      ],
+      "wholeSandboxPeakBytes": 422699008,
+      "guestWorkloadPeakBytes": 256000000,
+      "peakDifferenceBytes": 166699008,
+      "cleanup": {
+        "task": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:31:17+05:30\" level=error msg=\"failed to load task from nmt-poc-loaded-overhead-3\" error=\"container \\\"nmt-poc-loaded-overhead-3\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-3\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "container": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:31:17+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-loaded-overhead-3\\\"\" error=\"container \\\"nmt-poc-loaded-overhead-3\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-3\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "terminationProved": true
+      }
+    },
+    {
+      "run": 4,
+      "exit": 0,
+      "stdout": "{\"phase\":\"allocated\",\"guestBytes\":255782912,\"allocatedBytes\":220000000}\n{\"phase\":\"loaded\",\"guestBytes\":255889408,\"peakBytes\":256000000,\"cpu\":\"50000 100000\",\"memory\":\"256000000\"}\n",
+      "stderr": "",
+      "samples": [
+        {
+          "wholeSandboxBytes": 5660672,
+          "wholeSandboxPeakBytes": 5922816
+        },
+        {
+          "wholeSandboxBytes": 57257984,
+          "wholeSandboxPeakBytes": 57257984
+        },
+        {
+          "wholeSandboxBytes": 63987712,
+          "wholeSandboxPeakBytes": 64249856
+        },
+        {
+          "wholeSandboxBytes": 107765760,
+          "wholeSandboxPeakBytes": 107765760
+        },
+        {
+          "wholeSandboxBytes": 141578240,
+          "wholeSandboxPeakBytes": 141578240
+        },
+        {
+          "wholeSandboxBytes": 134168576,
+          "wholeSandboxPeakBytes": 141578240
+        },
+        {
+          "wholeSandboxBytes": 134168576,
+          "wholeSandboxPeakBytes": 141578240
+        },
+        {
+          "wholeSandboxBytes": 140652544,
+          "wholeSandboxPeakBytes": 142295040
+        },
+        {
+          "wholeSandboxBytes": 149217280,
+          "wholeSandboxPeakBytes": 149217280
+        },
+        {
+          "wholeSandboxBytes": 154198016,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 154075136,
+          "wholeSandboxPeakBytes": 154198016
+        },
+        {
+          "wholeSandboxBytes": 160890880,
+          "wholeSandboxPeakBytes": 160890880
+        },
+        {
+          "wholeSandboxBytes": 163512320,
+          "wholeSandboxPeakBytes": 163512320
+        },
+        {
+          "wholeSandboxBytes": 163774464,
+          "wholeSandboxPeakBytes": 163774464
+        },
+        {
+          "wholeSandboxBytes": 164036608,
+          "wholeSandboxPeakBytes": 164036608
+        },
+        {
+          "wholeSandboxBytes": 164298752,
+          "wholeSandboxPeakBytes": 164298752
+        },
+        {
+          "wholeSandboxBytes": 164298752,
+          "wholeSandboxPeakBytes": 164298752
+        },
+        {
+          "wholeSandboxBytes": 164823040,
+          "wholeSandboxPeakBytes": 164823040
+        },
+        {
+          "wholeSandboxBytes": 164823040,
+          "wholeSandboxPeakBytes": 164823040
+        },
+        {
+          "wholeSandboxBytes": 164823040,
+          "wholeSandboxPeakBytes": 164823040
+        },
+        {
+          "wholeSandboxBytes": 165097472,
+          "wholeSandboxPeakBytes": 165302272
+        },
+        {
+          "wholeSandboxBytes": 166371328,
+          "wholeSandboxPeakBytes": 166375424
+        },
+        {
+          "wholeSandboxBytes": 166305792,
+          "wholeSandboxPeakBytes": 166375424
+        },
+        {
+          "wholeSandboxBytes": 166285312,
+          "wholeSandboxPeakBytes": 166375424
+        },
+        {
+          "wholeSandboxBytes": 166285312,
+          "wholeSandboxPeakBytes": 166375424
+        },
+        {
+          "wholeSandboxBytes": 166166528,
+          "wholeSandboxPeakBytes": 166375424
+        },
+        {
+          "wholeSandboxBytes": 166420480,
+          "wholeSandboxPeakBytes": 166420480
+        },
+        {
+          "wholeSandboxBytes": 166420480,
+          "wholeSandboxPeakBytes": 166420480
+        },
+        {
+          "wholeSandboxBytes": 166297600,
+          "wholeSandboxPeakBytes": 166420480
+        },
+        {
+          "wholeSandboxBytes": 166293504,
+          "wholeSandboxPeakBytes": 166420480
+        },
+        {
+          "wholeSandboxBytes": 166182912,
+          "wholeSandboxPeakBytes": 166420480
+        },
+        {
+          "wholeSandboxBytes": 166166528,
+          "wholeSandboxPeakBytes": 166420480
+        },
+        {
+          "wholeSandboxBytes": 166428672,
+          "wholeSandboxPeakBytes": 166428672
+        },
+        {
+          "wholeSandboxBytes": 166309888,
+          "wholeSandboxPeakBytes": 166428672
+        },
+        {
+          "wholeSandboxBytes": 166301696,
+          "wholeSandboxPeakBytes": 166428672
+        },
+        {
+          "wholeSandboxBytes": 166182912,
+          "wholeSandboxPeakBytes": 166428672
+        },
+        {
+          "wholeSandboxBytes": 166174720,
+          "wholeSandboxPeakBytes": 166428672
+        },
+        {
+          "wholeSandboxBytes": 166436864,
+          "wholeSandboxPeakBytes": 166436864
+        },
+        {
+          "wholeSandboxBytes": 166326272,
+          "wholeSandboxPeakBytes": 166436864
+        },
+        {
+          "wholeSandboxBytes": 166309888,
+          "wholeSandboxPeakBytes": 166436864
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166436864
+        },
+        {
+          "wholeSandboxBytes": 166182912,
+          "wholeSandboxPeakBytes": 166436864
+        },
+        {
+          "wholeSandboxBytes": 166445056,
+          "wholeSandboxPeakBytes": 166445056
+        },
+        {
+          "wholeSandboxBytes": 166326272,
+          "wholeSandboxPeakBytes": 166445056
+        },
+        {
+          "wholeSandboxBytes": 166318080,
+          "wholeSandboxPeakBytes": 166445056
+        },
+        {
+          "wholeSandboxBytes": 166318080,
+          "wholeSandboxPeakBytes": 166445056
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166445056
+        },
+        {
+          "wholeSandboxBytes": 166453248,
+          "wholeSandboxPeakBytes": 166453248
+        },
+        {
+          "wholeSandboxBytes": 166346752,
+          "wholeSandboxPeakBytes": 166453248
+        },
+        {
+          "wholeSandboxBytes": 166326272,
+          "wholeSandboxPeakBytes": 166453248
+        },
+        {
+          "wholeSandboxBytes": 166219776,
+          "wholeSandboxPeakBytes": 166453248
+        },
+        {
+          "wholeSandboxBytes": 166199296,
+          "wholeSandboxPeakBytes": 166453248
+        },
+        {
+          "wholeSandboxBytes": 166461440,
+          "wholeSandboxPeakBytes": 166461440
+        },
+        {
+          "wholeSandboxBytes": 166346752,
+          "wholeSandboxPeakBytes": 166461440
+        },
+        {
+          "wholeSandboxBytes": 166334464,
+          "wholeSandboxPeakBytes": 166461440
+        },
+        {
+          "wholeSandboxBytes": 166219776,
+          "wholeSandboxPeakBytes": 166461440
+        },
+        {
+          "wholeSandboxBytes": 166207488,
+          "wholeSandboxPeakBytes": 166461440
+        },
+        {
+          "wholeSandboxBytes": 166469632,
+          "wholeSandboxPeakBytes": 166469632
+        },
+        {
+          "wholeSandboxBytes": 166363136,
+          "wholeSandboxPeakBytes": 166469632
+        },
+        {
+          "wholeSandboxBytes": 166342656,
+          "wholeSandboxPeakBytes": 166469632
+        },
+        {
+          "wholeSandboxBytes": 166236160,
+          "wholeSandboxPeakBytes": 166469632
+        },
+        {
+          "wholeSandboxBytes": 166215680,
+          "wholeSandboxPeakBytes": 166469632
+        },
+        {
+          "wholeSandboxBytes": 166477824,
+          "wholeSandboxPeakBytes": 166477824
+        },
+        {
+          "wholeSandboxBytes": 166359040,
+          "wholeSandboxPeakBytes": 166477824
+        },
+        {
+          "wholeSandboxBytes": 166350848,
+          "wholeSandboxPeakBytes": 166477824
+        },
+        {
+          "wholeSandboxBytes": 166232064,
+          "wholeSandboxPeakBytes": 166477824
+        },
+        {
+          "wholeSandboxBytes": 166223872,
+          "wholeSandboxPeakBytes": 166477824
+        },
+        {
+          "wholeSandboxBytes": 166223872,
+          "wholeSandboxPeakBytes": 166477824
+        },
+        {
+          "wholeSandboxBytes": 166375424,
+          "wholeSandboxPeakBytes": 166486016
+        },
+        {
+          "wholeSandboxBytes": 166359040,
+          "wholeSandboxPeakBytes": 166486016
+        },
+        {
+          "wholeSandboxBytes": 166359040,
+          "wholeSandboxPeakBytes": 166486016
+        },
+        {
+          "wholeSandboxBytes": 166236160,
+          "wholeSandboxPeakBytes": 166486016
+        },
+        {
+          "wholeSandboxBytes": 166232064,
+          "wholeSandboxPeakBytes": 166486016
+        },
+        {
+          "wholeSandboxBytes": 166375424,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166367232,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166367232,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166256640,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165974016,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166125568,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166109184,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166109184,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165990400,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165982208,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165982208,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166121472,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166117376,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166006784,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165990400,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165883904,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166125568,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166125568,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166010880,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165998592,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165998592,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166137856,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166133760,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166027264,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166006784,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165900288,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166141952,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166141952,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166023168,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166014976,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166014976,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165892096,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166150144,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166023168,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166023168,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165904384,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166158336,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166031360,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166031360,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165920768,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166166528,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166055936,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 166039552,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165920768,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 165912576,
+          "wholeSandboxPeakBytes": 166494208
+        },
+        {
+          "wholeSandboxBytes": 180850688,
+          "wholeSandboxPeakBytes": 180854784
+        },
+        {
+          "wholeSandboxBytes": 212713472,
+          "wholeSandboxPeakBytes": 212713472
+        },
+        {
+          "wholeSandboxBytes": 253607936,
+          "wholeSandboxPeakBytes": 253607936
+        },
+        {
+          "wholeSandboxBytes": 268025856,
+          "wholeSandboxPeakBytes": 268025856
+        },
+        {
+          "wholeSandboxBytes": 285065216,
+          "wholeSandboxPeakBytes": 285065216
+        },
+        {
+          "wholeSandboxBytes": 300007424,
+          "wholeSandboxPeakBytes": 300007424
+        },
+        {
+          "wholeSandboxBytes": 338804736,
+          "wholeSandboxPeakBytes": 338804736
+        },
+        {
+          "wholeSandboxBytes": 354271232,
+          "wholeSandboxPeakBytes": 354533376
+        },
+        {
+          "wholeSandboxBytes": 392544256,
+          "wholeSandboxPeakBytes": 392544256
+        },
+        {
+          "wholeSandboxBytes": 408535040,
+          "wholeSandboxPeakBytes": 408535040
+        },
+        {
+          "wholeSandboxBytes": 420847616,
+          "wholeSandboxPeakBytes": 420847616
+        },
+        {
+          "wholeSandboxBytes": 421109760,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 421101568,
+          "wholeSandboxPeakBytes": 421109760
+        },
+        {
+          "wholeSandboxBytes": 420761600,
+          "wholeSandboxPeakBytes": 422633472
+        },
+        {
+          "wholeSandboxBytes": 162746368,
+          "wholeSandboxPeakBytes": 422633472
+        },
+        {
+          "wholeSandboxBytes": 2486272,
+          "wholeSandboxPeakBytes": 422633472
+        }
+      ],
+      "wholeSandboxPeakBytes": 422633472,
+      "guestWorkloadPeakBytes": 256000000,
+      "peakDifferenceBytes": 166633472,
+      "cleanup": {
+        "task": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:31:27+05:30\" level=error msg=\"failed to load task from nmt-poc-loaded-overhead-4\" error=\"container \\\"nmt-poc-loaded-overhead-4\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-4\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "container": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "time=\"2026-11-16T20:31:27+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-loaded-overhead-4\\\"\" error=\"container \\\"nmt-poc-loaded-overhead-4\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-loaded-overhead-4\" in namespace \"nmt-poc-20261116\": not found\n"
+        },
+        "terminationProved": true
+      }
+    }
+  ],
+  "samplingIntervalSeconds": 0.05,
+  "physicalOverheadFloorBytes": 1073741824,
+  "empiricalP99DifferenceBytes": 173363200,
+  "configuredReservationBytes": 1073741824,
+  "limitations": "Five bounded Node CPU/memory runs. Difference of host/guest high-water marks is an estimate, not synchronized unique memory or complete kernel/image-cache accounting; production p99 remains unestablished."
+}

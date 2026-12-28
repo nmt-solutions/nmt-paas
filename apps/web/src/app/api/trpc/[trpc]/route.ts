@@ -1,12 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import activation from "@/config/activation.json";
+import { privateImports } from "@/config/deployment-mode";
 import { createTRPCContext } from "@/trpc/init";
 import { appRouter } from "@/trpc/routers/_app";
 
-// Hosted sign-in (P15) and public workload admission (#122) are independent.
-const workloadRequests = new Set([
-  "project.requestStart",
+const privateRequests = new Set([
   "deployment.deploy",
   "deployment.retryPublication",
   "app.redeploy",
@@ -21,8 +20,18 @@ const handler = (req: Request) =>
       const context = await createTRPCContext();
       if (
         context.userInfo.user &&
+        !privateImports &&
+        info.calls.some(({ path }) => privateRequests.has(path))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Use the service release action to deploy.",
+        });
+      }
+      if (
+        context.userInfo.user &&
         !activation.publicWorkloads &&
-        info.calls.some(({ path }) => workloadRequests.has(path))
+        info.calls.some(({ path }) => path === "project.requestStart")
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",

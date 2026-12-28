@@ -1,0 +1,427 @@
+{
+  "checkedAt": "2026-11-17T09:11:08.011521+00:00",
+  "runId": "6704ab6f",
+  "mode": "full allow/deny matrix",
+  "guestWaitSeconds": 0,
+  "waitForIpv6Ready": true,
+  "cases": {
+    "startOwnedRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Running as unit: nmt-poc-20261116-containerd.service; invocation ID: 07f3f9c9518e41c8bb71f6eb3c47e6e4\n",
+      "durationSeconds": 0.029
+    },
+    "cachedImageDigests": {
+      "exit": 0,
+      "stdout": "REF                                          TYPE                                       DIGEST                                                                  SIZE      PLATFORMS                                                                                              LABELS \ndocker.io/library/alpine:3.23                application/vnd.oci.image.index.v1+json    sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 3.7 MiB   linux/386,linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64/v8,linux/ppc64le,linux/riscv64,linux/s390x -      \ndocker.io/library/nmt-poc-built:20261116     application/vnd.oci.image.manifest.v1+json sha256:68d2018477354e023acb23414e204eac01636e70c3bf7483cafd2ef64bdf00f7 81.9 MiB  linux/amd64                                                                                            -      \ndocker.io/library/node:26.13.0-bookworm-slim application/vnd.oci.image.index.v1+json    sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 80.2 MiB  linux/amd64,linux/arm64/v8,linux/ppc64le                                                               -      \ndocker.io/library/postgres:18.6-bookworm     application/vnd.oci.image.index.v1+json    sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5 150.0 MiB linux/386,linux/amd64,linux/arm/v7,linux/arm64/v8,linux/ppc64le                                        -      \ndocker.io/library/registry:3                 application/vnd.oci.image.index.v1+json    sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c 19.5 MiB  linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64/v8,linux/ppc64le,linux/riscv64,linux/s390x           -      \ndocker.io/moby/buildkit:v0.34.2-rootless     application/vnd.oci.image.index.v1+json    sha256:c8252268760e1baba80780d63d738ef9f260fb7c7c0973c78494cb9ddd99eda1 114.3 MiB linux/amd64,linux/arm/v7,linux/arm64,linux/ppc64le,linux/riscv64,linux/s390x                           -      \n",
+      "stderr": "",
+      "durationSeconds": 0.015
+    },
+    "createBridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "bridgeIpv4": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "bridgeIpv6": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "bridgeUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "namespace0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "veth0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "bridgePort0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "portUp0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.003
+    },
+    "movePeer0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.015
+    },
+    "peerName0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "disableFixtureDad0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.003
+    },
+    "peerIpv40": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "peerIpv60": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "peerUp0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "loopbackUp0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "namespace1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "veth1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "bridgePort1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "portUp1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "movePeer1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.012
+    },
+    "peerName1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "disableFixtureDad1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.003
+    },
+    "peerIpv41": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "peerIpv61": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "peerUp1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "loopbackUp1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "namespace2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "veth2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "bridgePort2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "portUp2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "movePeer2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.012
+    },
+    "peerName2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "disableFixtureDad2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "peerIpv42": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "peerIpv62": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "peerUp2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "loopbackUp2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "applyOwnedFirewall": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.003
+    },
+    "startAllowedServer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 1.589
+    },
+    "startForeignServer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 1.595
+    },
+    "serverNetwork": {
+      "exit": 0,
+      "stdout": "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\n",
+      "stderr": "",
+      "durationSeconds": 0.104
+    },
+    "allowedServerReady": {
+      "exit": 0,
+      "stdout": "{\"bootId\":\"6f9b930a-a5fb-4d65-8938-17ec2334f81f\",\"localIpv4\":true,\"localIpv6\":true}\n",
+      "stderr": "",
+      "durationSeconds": 0.142
+    },
+    "foreignServerReady": {
+      "exit": 0,
+      "stdout": "{\"bootId\":\"2006ac28-5444-454c-abea-1a24c5ff1d22\",\"localIpv4\":true,\"localIpv6\":true}\n",
+      "stderr": "",
+      "durationSeconds": 0.149
+    },
+    "allowedAndDeniedGuestPaths": {
+      "exit": 0,
+      "stdout": "ipv6-ready-after-polls=11\nacedae2f-0d8c-4352-ba4b-3f0941415560\n1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000\n    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n    inet 127.0.0.1/8 scope host lo\n       valid_lft forever preferred_lft forever\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever\n2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP qlen 1000\n    link/ether 36:97:f0:b9:1e:6a brd ff:ff:ff:ff:ff:ff\n    inet 172.31.240.3/28 brd 172.31.240.15 scope global eth0\n       valid_lft forever preferred_lft forever\n    inet6 fd4e:4d54:706f:1::3/64 scope global \n       valid_lft forever preferred_lft forever\n    inet6 fe80::3497:f0ff:feb9:1e6a/64 scope link tentative \n       valid_lft forever preferred_lft forever\n172.31.240.0/28 dev eth0 scope link  src 172.31.240.3 \nfd4e:4d54:706f:1::/64 dev eth0  metric 256 \nfe80::/64 dev eth0  metric 256 \nPING 172.31.240.2 (172.31.240.2): 56 data bytes\n64 bytes from 172.31.240.2: seq=0 ttl=64 time=0.188 ms\n\n--- 172.31.240.2 ping statistics ---\n1 packets transmitted, 1 packets received, 0% packet loss\nround-trip min/avg/max = 0.188/0.188/0.188 ms\nallowed-ipv4=project-private-ok\nallowed-ipv6=project-private-ok\ndenied:http://172.31.240.4:8080/\ndenied:http://[fd4e:4d54:706f:1::4]:8080/\ndenied:http://172.31.240.1:22/\ndenied:http://[fd4e:4d54:706f:1::1]:22/\ndenied:http://172.31.240.1:5432/\ndenied:http://172.31.240.1:6379/\ndenied:http://172.31.240.1:5240/\ndenied:http://169.254.169.254/\nabsent:/run/containerd/containerd.sock\nabsent:/var/run/docker.sock\nabsent:/dev/kvm\nabsent:/var/lib/nmt-poc/20261116-actual-host/secrets/pg-volume.key\ndenied:arbitrary-mount\n",
+      "stderr": "wget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: can't connect to remote host (169.254.169.254): Network unreachable\n",
+      "durationSeconds": 9.906
+    },
+    "missingAddressBlocksPayload": {
+      "exit": 53,
+      "stdout": "ipv6-readiness=deadline-exceeded\n",
+      "stderr": "",
+      "durationSeconds": 9.74
+    },
+    "bridgeFirewallCounters": {
+      "exit": 0,
+      "stdout": "table bridge nmt_poc_v6_6704ab6f {\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy accept;\n\t\tiifname \"nv6a1h6704ab6f\" oifname \"nv6a2h6704ab6f\" counter packets 26 bytes 2000 accept\n\t\tiifname \"nv6a2h6704ab6f\" oifname \"nv6a1h6704ab6f\" counter packets 39 bytes 2719 accept\n\t\tiifname { \"nv6bh6704ab6f\", \"nv6a1h6704ab6f\", \"nv6a2h6704ab6f\" } counter packets 62 bytes 4492 drop\n\t\toifname { \"nv6bh6704ab6f\", \"nv6a1h6704ab6f\", \"nv6a2h6704ab6f\" } counter packets 0 bytes 0 drop\n\t}\n}\n",
+      "stderr": "",
+      "durationSeconds": 0.002
+    },
+    "hostFirewallCounters": {
+      "exit": 0,
+      "stdout": "table inet nmt_poc_v6_6704ab6f {\n\tchain input {\n\t\ttype filter hook input priority -200; policy accept;\n\t\tiifname \"nv6br6704ab6f\" counter packets 22 bytes 2614 drop\n\t}\n\n\tchain forward {\n\t\ttype filter hook forward priority -200; policy accept;\n\t\tiifname \"nv6br6704ab6f\" counter packets 0 bytes 0 drop\n\t\toifname \"nv6br6704ab6f\" counter packets 0 bytes 0 drop\n\t}\n}\n",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "fence-nmt-poc-net6-6704ab6f-a1": {
+      "task": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "time=\"2026-11-17T14:41:33+05:30\" level=error msg=\"failed to load task from nmt-poc-net6-6704ab6f-a1\" error=\"no running task found: task nmt-poc-net6-6704ab6f-a1 not found\"\nctr: no running task found: task nmt-poc-net6-6704ab6f-a1 not found\n"
+      },
+      "container": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "terminationProved": true
+    },
+    "fence-nmt-poc-net6-6704ab6f-a2": {
+      "task": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "time=\"2026-11-17T14:41:33+05:30\" level=error msg=\"failed to load task from nmt-poc-net6-6704ab6f-a2\" error=\"container \\\"nmt-poc-net6-6704ab6f-a2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-net6-6704ab6f-a2\" in namespace \"nmt-poc-20261116\": not found\n"
+      },
+      "container": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "time=\"2026-11-17T14:41:33+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-net6-6704ab6f-a2\\\"\" error=\"container \\\"nmt-poc-net6-6704ab6f-a2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-net6-6704ab6f-a2\" in namespace \"nmt-poc-20261116\": not found\n"
+      },
+      "terminationProved": true
+    },
+    "fence-nmt-poc-net6-6704ab6f-b": {
+      "task": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "time=\"2026-11-17T14:41:33+05:30\" level=error msg=\"failed to load task from nmt-poc-net6-6704ab6f-b\" error=\"no running task found: task nmt-poc-net6-6704ab6f-b not found\"\nctr: no running task found: task nmt-poc-net6-6704ab6f-b not found\n"
+      },
+      "container": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "terminationProved": true
+    },
+    "cleanupFirewall-bridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.007
+    },
+    "cleanupFirewall-inet": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.014
+    },
+    "cleanupNamespace-nv6a16704ab6f": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "cleanupNamespace-nv6a26704ab6f": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "cleanupNamespace-nv6b6704ab6f": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.001
+    },
+    "cleanupPort-nv6a1h6704ab6f": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Cannot find device \"nv6a1h6704ab6f\"\n",
+      "durationSeconds": 0.003
+    },
+    "cleanupPort-nv6a2h6704ab6f": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.013
+    },
+    "cleanupPort-nv6bh6704ab6f": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.032
+    },
+    "cleanupBridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "durationSeconds": 0.025
+    },
+    "stopOwnedRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Warning: The unit file, source configuration file or drop-ins of nmt-poc-20261116-containerd.service changed on disk. Run 'systemctl daemon-reload' to reload units.\n",
+      "durationSeconds": 0.089
+    }
+  },
+  "topology": "disposable private dual-stack bridge; A1/A2 allowed by bridge ports, B isolated, host ingress denied",
+  "fixtures": {
+    "bridge": "nv6br6704ab6f",
+    "table": "nmt_poc_v6_6704ab6f",
+    "namespaces": ["nv6a16704ab6f", "nv6a26704ab6f", "nv6b6704ab6f"],
+    "ports": ["nv6a1h6704ab6f", "nv6a2h6704ab6f", "nv6bh6704ab6f"],
+    "containers": [
+      "nmt-poc-net6-6704ab6f-a1",
+      "nmt-poc-net6-6704ab6f-a2",
+      "nmt-poc-net6-6704ab6f-b"
+    ]
+  },
+  "guestBootIds": [
+    "6f9b930a-a5fb-4d65-8938-17ec2334f81f",
+    "2006ac28-5444-454c-abea-1a24c5ff1d22",
+    "acedae2f-0d8c-4352-ba4b-3f0941415560"
+  ],
+  "networkStatus": "PASS",
+  "cleanup": {
+    "allGuestTerminationProved": true,
+    "runtimeSocketRemoved": true,
+    "ownedNamespacePathsRemoved": true,
+    "ownedLinksRemoved": true,
+    "ownedTablesRemoved": true
+  }
+}

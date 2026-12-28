@@ -227,7 +227,8 @@ passed after narrowing the reporter's CLI project names to strings.
 
 ## Outstanding release evidence
 
-Public workloads and hosted identity stay closed. This procedure has no
+Public workloads remain closed. Hosted identity needs end-to-end verification
+on the staged build. This procedure has no
 activation step. Keep the existing POC history and follow the current
 [Story 1 classifications](https://github.com/nmt-solutions/nmt-paas/issues/27).
 
@@ -241,14 +242,14 @@ activation step. Keep the existing POC history and follow the current
   Rehearse worker loss, restore, endpoint fencing and retirement with actual
   guest, storage and network boundaries. Preserve Windows Application Control.
 - Verify private GHCR publication and transport, hosted identity, GitHub App,
-  DNS and ingress, merchant approval and INR collection, and authorized
-  provisioning and sanitization on the final paths. P14, P15, P16 and P18
-  remain open. Keep the failed P18 target quarantined. Verify residual
+  DNS and ingress, and authorized provisioning and sanitization on the final paths.
+  P14, P15 and P18 remain open. Keep the failed P18 target quarantined. Verify residual
   cleanup before reuse. Prior bounded R2 and mail evidence does not verify
   the final integrations or permissions.
 - [#121](https://github.com/nmt-solutions/nmt-paas/issues/121) requires
-  independent findings and disposition, operational recovery and permissions,
-  key custody and explicitly authorized live payment checks.
+  independent findings and disposition, operational recovery, permissions
+  and key custody. Defer P16 and any live payment checks to a future
+  paid release. This release only compares plans.
   [#122](https://github.com/nmt-solutions/nmt-paas/issues/122) also requires
   #27 and the first consumer's acceptance. No local pass substitutes for those
   decisions.

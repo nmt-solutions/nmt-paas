@@ -1,0 +1,39 @@
+{
+  "scope": "Cancel a real rootless BuildKit solve during context transfer in its own disposable Kata VM; retain the worker process sandbox.",
+  "realSolveReachedContextTransfer": true,
+  "cancellation": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:43:17+05:30\" level=error msg=\"failed to load task from nmt-poc-cancel-build\" error=\"container \\\"nmt-poc-cancel-build\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-cancel-build\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:43:17+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-cancel-build\\\"\" error=\"container \\\"nmt-poc-cancel-build\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-cancel-build\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  },
+  "terminationSeconds": 0.045025757999610505,
+  "executionExit": 1,
+  "logTail": "ID:\t\t6ifkyxql8pztz355563xaiw2b\nPlatforms:\tlinux/amd64,linux/amd64/v2,linux/amd64/v3\nBuildKit:\tgithub.com/moby/buildkit v0.34.2 8c579433824224dc64a158cf8734495b6e2b186a\nDockerfile:\t1.28.0\nLabels:\n\torg.mobyproject.buildkit.worker.executor:\t\toci\n\torg.mobyproject.buildkit.worker.hostname:\t\tc12ff69d839e\n\torg.mobyproject.buildkit.worker.network:\t\thost\n\torg.mobyproject.buildkit.worker.oci.process-mode:\tsandbox\n\torg.mobyproject.buildkit.worker.selinux.enabled:\tfalse\n\torg.mobyproject.buildkit.worker.snapshotter:\t\tnative\nGC Policy rule#0:\n\tAll:\t\t\tfalse\n\tFilters:\t\ttype==source.local type==exec.cachemount type==source.git.checkout\n\tKeep duration:\t\t48h0m0s\n\tMaximum used space:\t512MB\nGC Policy rule#1:\n\tAll:\t\tfalse\n\tKeep duration:\t1440h0m0s\n\tReserved space:\t1GB\nGC Policy rule#2:\n\tAll:\t\tfalse\n\tReserved space:\t1GB\nGC Policy rule#3:\n\tAll:\t\ttrue\n\tReserved space:\t1GB\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 335B done\n#1 DONE 0.0s\n\n#2 [internal] load .dockerignore\n#2 transferring context: 2B done\n#2 DONE 0.0s\n\n#3 [internal] load build context\ntime=\"2026-11-16T20:43:17+05:30\" level=error msg=\"failed to cleanup task\" error=\"ttrpc: closed\"\nctr: rpc error: code = Unknown desc = ttrpc: closed\n",
+  "withinThirtySecondGrace": true,
+  "cleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:43:17+05:30\" level=error msg=\"failed to load task from nmt-poc-cancel-build\" error=\"container \\\"nmt-poc-cancel-build\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-cancel-build\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:43:17+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-cancel-build\\\"\" error=\"container \\\"nmt-poc-cancel-build\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-cancel-build\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  },
+  "unmount": {
+    "exit": 0,
+    "stdout": "/var/lib/nmt-poc/20261116-actual-host/mounts/cancel-builder-root\n",
+    "stderr": ""
+  }
+}

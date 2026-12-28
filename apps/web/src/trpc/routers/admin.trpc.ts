@@ -10,7 +10,7 @@ import {
 } from "@/services/initialization";
 import { TargetStore } from "@/services/initialization-store";
 import { listRuntimes, controlRuntime } from "@/services/node-operations";
-import { adminProcedure, createTRPCRouter } from "../init";
+import { adminProcedure, createTRPCRouter, nodeAdminProcedure } from "../init";
 import { AuditSearch, auditHistory } from "@/services/security-audit";
 import { operationalHealth } from "@/services/operational-health";
 import { hasVerification } from "@/services/admin-verification";
@@ -183,7 +183,7 @@ export const adminRouter = createTRPCRouter({
         { signal },
       ),
     ),
-  manageNode: adminProcedure
+  manageNode: nodeAdminProcedure
     .input(
       Schema.toStandardSchemaV1(NodeSelection, {
         parseOptions: { onExcessProperty: "error" },
@@ -203,7 +203,7 @@ export const adminRouter = createTRPCRouter({
         { signal },
       ),
     ),
-  nodes: adminProcedure.query(({ ctx, signal }) =>
+  nodes: nodeAdminProcedure.query(({ ctx, signal }) =>
     Effect.runPromise(listNodes(ctx.userInfo.user.id), { signal }),
   ),
   targets: adminProcedure.query(({ signal }) => run(listTargets(), signal)),

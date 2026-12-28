@@ -5,7 +5,7 @@
   "parentUrl": "https://github.com/nmt-solutions/nmt-paas/issues/28",
   "sourceCatalogUrl": "https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875",
   "preserveParentBodyStateLabelsAndComments": true,
-  "executionOrdering": "strict-linear-by-user-instruction",
+  "executionOrdering": "ordered-product-tickets-with-independent-validation",
   "totalTickets": 96,
   "newTickets": 94,
   "reusedIssues": [
@@ -80,7 +80,7 @@
       "title": "POC: build ordinary JS/TS in a disposable VM",
       "deliver": "A representative FE, BE and task package builds in rootless BuildKit and exports a runnable immutable OCI image.",
       "sources": [1],
-      "pocs": ["P05", "P14"],
+      "pocs": ["P05"],
       "kind": "poc",
       "checks": [
         "Retain the build process sandbox and enforce build time, scratch and output bounds without host Docker sockets or privileged fallback.",
@@ -88,12 +88,12 @@
         "Inspect real image layers/caches for platform-injected synthetic secrets; no broad registry credential reaches the guest."
       ],
       "id": "04",
-      "blockedBy": ["03"],
+      "blockedBy": ["02"],
       "state": "published-and-verified",
       "filename": "04-poc-build-ordinary-js-ts-in-a-disposable-vm.md",
       "issueNumber": 31,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/31",
-      "nativeBlockers": [30]
+      "nativeBlockers": [29]
     },
     {
       "title": "POC: validate PostgreSQL SQL, usable storage and WAL limits",
@@ -107,12 +107,12 @@
         "Verify dedicated durable encrypted storage, committed markers after restart, protected-reserve warning/suspension and safe growth rejection."
       ],
       "id": "05",
-      "blockedBy": ["04"],
+      "blockedBy": ["02"],
       "state": "published-and-verified",
       "filename": "05-poc-validate-postgresql-sql-usable-storage-and-wal-limits.md",
       "issueNumber": 32,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/32",
-      "nativeBlockers": [31]
+      "nativeBlockers": [29]
     },
     {
       "title": "POC: recover PostgreSQL and fence old writers",
@@ -126,12 +126,12 @@
         "Simulate partition/lost stop acknowledgment/reboot; prove termination or retain recovery-required capacity instead of an unsafe replacement."
       ],
       "id": "06",
-      "blockedBy": ["05"],
+      "blockedBy": ["02"],
       "state": "published-and-verified",
       "filename": "06-poc-recover-postgresql-and-fence-old-writers.md",
       "issueNumber": 33,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/33",
-      "nativeBlockers": [32]
+      "nativeBlockers": [29]
     },
     {
       "title": "POC: verify available identity, image, object and email integrations",
@@ -145,12 +145,12 @@
         "For unavailable access, record the smallest missing input and affected feature gate; local fixtures never count as real provider PASS."
       ],
       "id": "07",
-      "blockedBy": ["06"],
+      "blockedBy": [],
       "state": "published-and-verified",
       "filename": "07-poc-verify-available-identity-image-object-and-email-integrations.md",
       "issueNumber": 34,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/34",
-      "nativeBlockers": [33]
+      "nativeBlockers": []
     },
     {
       "title": "POC: verify available India billing and provisioning integrations",
@@ -164,16 +164,16 @@
         "Record unavailable merchant/controller/target/permission as a precise activation blocker; do not reimage the sample host or perform unapproved live financial actions."
       ],
       "id": "08",
-      "blockedBy": ["07"],
+      "blockedBy": [],
       "state": "published-and-verified",
       "filename": "08-poc-verify-available-india-billing-and-provisioning-integrations.md",
       "issueNumber": 35,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/35",
-      "nativeBlockers": [34]
+      "nativeBlockers": []
     },
     {
       "title": "Accept the agent POC evidence and supported-capability matrix",
-      "deliver": "The agent produces the P19 report, confirms mandatory core PASS and closes the existing validation gate before feature implementation.",
+      "deliver": "The agent records P19 and verifies activation requirements before the full release (#122).",
       "sources": [1],
       "pocs": ["P19"],
       "existing": 27,
@@ -181,16 +181,16 @@
       "checks": [
         "All core checks in existing #27 pass with reproducible real-host evidence and owned-fixture cleanup.",
         "Every profile and real integration is classified PASS/FAIL/BLOCKED/UNTESTED, with exact missing inputs and affected activation gates.",
-        "Preserve #27's existing scope/body; add the final POC-ticket blocker, retain its #26 prerequisite, and do not claim production readiness."
+        "Keep #27 open through resolution of all required activation checks and cleanup. Story 2 can proceed."
       ],
       "id": "09",
-      "blockedBy": ["08"],
+      "blockedBy": ["03", "04", "05", "06", "07", "08"],
       "state": "published-and-verified",
       "retainedExistingBlockers": [26],
       "filename": "09-accept-the-agent-poc-evidence-and-supported-capability-matrix.md",
       "issueNumber": 27,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/27",
-      "nativeBlockers": [26, 35]
+      "nativeBlockers": [26, 30, 31, 32, 33, 34, 35]
     },
     {
       "title": "Prefactor the existing status/log UI into the E2E acceptance harness",
@@ -203,12 +203,12 @@
         "Record the threat boundary and test fixtures for later slices; public self-service admission stays disabled."
       ],
       "id": "10",
-      "blockedBy": ["09"],
+      "blockedBy": ["02"],
       "state": "published-and-verified",
       "filename": "10-prefactor-the-existing-status-log-ui-into-the-e2e-acceptance-harness.md",
       "issueNumber": 36,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/36",
-      "nativeBlockers": [27]
+      "nativeBlockers": [29]
     },
     {
       "title": "Initialize fresh NMT test state and show the cleanup result",
@@ -1751,12 +1751,12 @@
         "Open public self-service only after successful consumer UI acceptance; do not substitute a partial private-mode launch."
       ],
       "id": "96",
-      "blockedBy": ["95"],
+      "blockedBy": ["95", "09"],
       "state": "published-and-verified",
       "filename": "96-onboard-the-first-consumer-and-enable-the-full-production-only-release.md",
       "issueNumber": 122,
       "issueUrl": "https://github.com/nmt-solutions/nmt-paas/issues/122",
-      "nativeBlockers": [121]
+      "nativeBlockers": [121, 27]
     }
   ],
   "userApprovalReceived": true,

@@ -306,15 +306,16 @@ test("an unavailable recorded commit fails checkout and preserves the previous r
   );
 });
 
-test("failed builder preparation releases the acquired builder and records the failed attempt", async (t) => {
+test("failed commit checkout releases the acquired builder and records the failed attempt", async (t) => {
   const fixture = await deploymentFixture({
-    failCommand: "apk add --no-cache git docker-cli bash",
+    failCommand:
+      "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
   });
   t.after(fixture.close);
 
   await assert.rejects(
     createDeploymentExecutor(fixture.dependencies)({ userId, deploymentId }),
-    /Prepare builder failed \(exit code 1\)/,
+    /Checkout commit failed \(exit code 1\)/,
   );
 
   assert.equal(
@@ -323,7 +324,7 @@ test("failed builder preparation releases the acquired builder and records the f
   );
   assert.match(
     (await fixture.database.getLogs(deploymentId)).at(-1)!.message,
-    /Prepare builder failed \(exit code 1\)/,
+    /Checkout commit failed \(exit code 1\)/,
   );
   assert.deepEqual(
     (await fixture.docker.listContainers({ all: true }))
@@ -473,9 +474,9 @@ test("an already absent builder counts as cleaned up without adding a cleanup fa
 
 for (const scenario of [
   {
-    name: "base image pull",
-    options: { failPull: true },
-    diagnostic: /Prepare builder: .*fixture pull rejected/,
+    name: "missing release builder",
+    options: { missingBuilder: true },
+    diagnostic: /Prepare builder: .*missing builder image/,
   },
   {
     name: "builder creation",
@@ -564,15 +565,16 @@ test("builder acquisition conflict preserves the container this attempt did not 
   );
 });
 
-test("failed builder cleanup is visible alongside the preparation failure", async (t) => {
+test("failed builder cleanup is visible alongside the checkout failure", async (t) => {
   const fixture = await deploymentFixture({
-    failCommand: "apk add --no-cache git docker-cli bash",
+    failCommand:
+      "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
     failRemove: { "builder-42": "builder removal denied fixture-pat" },
   });
   t.after(fixture.close);
   await assert.rejects(
     createDeploymentExecutor(fixture.dependencies)({ userId, deploymentId }),
-    /Prepare builder failed \(exit code 1\)/,
+    /Checkout commit failed \(exit code 1\)/,
   );
   const logs = (await fixture.database.getLogs(deploymentId))
     .map((log) => log.message)
@@ -581,7 +583,7 @@ test("failed builder cleanup is visible alongside the preparation failure", asyn
     logs,
     /Cleanup failed for builder builder-42: .*builder removal denied \[REDACTED\]/,
   );
-  assert.match(logs, /Prepare builder failed \(exit code 1\)/);
+  assert.match(logs, /Checkout commit failed \(exit code 1\)/);
   assert.doesNotMatch(logs, /fixture-pat/);
   assert.equal(
     (await fixture.docker.getContainer("builder-42").inspect()).State.Running,

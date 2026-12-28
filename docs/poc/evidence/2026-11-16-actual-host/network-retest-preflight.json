@@ -1,0 +1,22 @@
+{
+  "checkedAt": "2026-11-17T08:50:07.832334+00:00",
+  "scope": "Read-only sample-host ownership/capacity check; no service or VM started",
+  "kernel": "7.0.0-43-generic",
+  "logicalCpus": 12,
+  "loadAverage": [0.0, 0.0, 0.0],
+  "memory": {
+    "MemTotal": 16069545984,
+    "MemAvailable": 14821314560
+  },
+  "diskAvailableBytes": 176040841216,
+  "vmmProcessCounts": {
+    "owned": 0,
+    "other": 0
+  },
+  "runtimeUnit": "LoadState=not-found\nActiveState=inactive\nFragmentPath=\n",
+  "runtimeSocketExists": false,
+  "kataNetworkModel": "tcfilter",
+  "threeGuestRamReservationBytes": 4257660928,
+  "platformRamFloorBytes": 3213909196,
+  "fitsWithoutOtherVms": true
+}

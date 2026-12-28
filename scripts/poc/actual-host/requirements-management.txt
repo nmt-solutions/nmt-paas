@@ -1,0 +1,6 @@
+paramiko==5.1.0
+requests==2.34.2
+boto3==1.44.3
+cryptography==50.0.2
+ruff==0.17.5
+moto[s3]==5.1.16

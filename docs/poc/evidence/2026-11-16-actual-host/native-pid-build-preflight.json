@@ -1,0 +1,41 @@
+{
+  "tools": {
+    "git": {
+      "available": false,
+      "version": null
+    },
+    "cargo": {
+      "available": false,
+      "version": null
+    },
+    "rustc": {
+      "available": false,
+      "version": null
+    },
+    "gcc": {
+      "available": false,
+      "version": null
+    },
+    "musl-gcc": {
+      "available": false,
+      "version": null
+    },
+    "pkg-config": {
+      "available": true,
+      "version": "2.5.1\n"
+    },
+    "debugfs": {
+      "available": true,
+      "version": "debugfs 1.47.2 (1-Jan-2025)\n/usr/sbin/debugfs: invalid option -- '-'\n/usr/sbin/debugfs: Usage: debugfs [-b blocksize] [-s superblock] [-f cmd_file] [-R request] [-d data_source_device] [-i] [-n] [-D] [-V] [[-w] [-z undo_file] [-c]] [device]\n"
+    }
+  },
+  "bootArtifacts": {
+    "image": "/opt/kata/share/kata-containers/kata-containers.img",
+    "imageType": "/opt/kata/share/kata-containers/kata-containers.img: symbolic link to kata-ubuntu-resolute.image\n",
+    "initrd": null,
+    "kernel": "/opt/kata/share/kata-containers/vmlinux.container",
+    "kernelType": "/opt/kata/share/kata-containers/vmlinux.container: symbolic link to vmlinux-6.18.56-208\n",
+    "kernel_params": "cgroup_no_v1=all systemd.unified_cgroup_hierarchy=1",
+    "vm_rootfs_driver": "virtio-pmem"
+  }
+}

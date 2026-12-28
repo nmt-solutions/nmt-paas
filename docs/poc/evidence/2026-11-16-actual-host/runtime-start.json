@@ -1,0 +1,180 @@
+{
+  "kataConfiguration": {
+    "hypervisor": {
+      "qemu": {
+        "path": "/opt/kata/bin/qemu-system-x86_64",
+        "kernel": "/opt/kata/share/kata-containers/vmlinux.container",
+        "image": "/opt/kata/share/kata-containers/kata-containers.img",
+        "machine_type": "q35",
+        "rootfs_type": "ext4",
+        "vm_rootfs_driver": "virtio-pmem",
+        "rootless": false,
+        "enable_annotations": [
+          "enable_iommu",
+          "kernel_params",
+          "kernel_verity_params",
+          "default_vcpus",
+          "default_memory"
+        ],
+        "valid_hypervisor_paths": ["/opt/kata/bin/qemu-system-x86_64"],
+        "kernel_params": "cgroup_no_v1=all systemd.unified_cgroup_hierarchy=1",
+        "firmware": "",
+        "machine_accelerators": "",
+        "seccomp_sandbox": "",
+        "cpu_features": "pmu=off",
+        "default_vcpus": 1,
+        "overhead_vcpus": 0.2,
+        "default_maxvcpus": 0,
+        "default_bridges": 1,
+        "reclaim_guest_freed_memory": false,
+        "default_memory": 2048,
+        "overhead_memory": 32,
+        "memory_slots": 10,
+        "default_maxmemory": 0,
+        "memory_offset": 0,
+        "enable_virtio_mem": false,
+        "shared_fs": "virtio-fs",
+        "virtio_fs_daemon": "/opt/kata/libexec/virtiofsd",
+        "valid_virtio_fs_daemon_paths": ["/opt/kata/libexec/virtiofsd"],
+        "virtio_fs_cache_size": 0,
+        "virtio_fs_queue_size": 1024,
+        "virtio_fs_extra_args": [
+          "--thread-pool-size=1",
+          "-o",
+          "announce_submounts"
+        ],
+        "virtio_fs_cache": "auto",
+        "block_device_driver": "virtio-scsi",
+        "block_device_aio": "io_uring",
+        "block_device_cache_set": false,
+        "block_device_cache_direct": false,
+        "block_device_cache_noflush": false,
+        "block_device_logical_sector_size": 0,
+        "block_device_physical_sector_size": 0,
+        "enable_iothreads": false,
+        "indep_iothreads": 0,
+        "queue_size": 128,
+        "num_queues": 1,
+        "enable_mem_prealloc": false,
+        "enable_hugepages": false,
+        "enable_vhost_user_store": false,
+        "vhost_user_store_path": "/var/run/kata-containers/vhost-user",
+        "enable_iommu": false,
+        "enable_iommu_platform": false,
+        "valid_vhost_user_store_paths": ["/var/run/kata-containers/vhost-user"],
+        "pflashes": [],
+        "enable_debug": false,
+        "extra_monitor_socket": "",
+        "disable_nesting_checks": false,
+        "disable_image_nvdimm": false,
+        "cold_plug_vfio": "no-port",
+        "pcie_root_port": 0,
+        "pcie_switch_port": 0,
+        "disable_vhost_net": false,
+        "entropy_source": "/dev/urandom",
+        "valid_entropy_sources": ["/dev/urandom", "/dev/random", ""],
+        "guest_hook_path": "",
+        "tdx_quote_generation_service_socket_port": 0,
+        "rx_rate_limiter_max_rate": 0,
+        "tx_rate_limiter_max_rate": 0,
+        "network_queues": 1,
+        "guest_memory_dump_path": "",
+        "guest_memory_dump_paging": false,
+        "disable_selinux": false,
+        "disable_guest_selinux": true,
+        "factory": {
+          "enable_template": false,
+          "template_path": "/run/vc/vm/template"
+        }
+      }
+    },
+    "agent": {
+      "kata": {
+        "enable_debug": false,
+        "enable_tracing": false,
+        "kernel_modules": [],
+        "debug_console_enabled": false,
+        "dial_timeout_ms": 10,
+        "reconnect_timeout_ms": 3000,
+        "create_container_timeout": 30,
+        "mem_agent": {
+          "mem_agent_enable": false,
+          "memcg_disable": false,
+          "memcg_swap": false,
+          "memcg_swappiness_max": 50,
+          "memcg_period_secs": 600,
+          "memcg_period_psi_percent_limit": 1,
+          "memcg_eviction_psi_percent_limit": 1,
+          "memcg_eviction_run_aging_count_min": 3,
+          "compact_disable": false,
+          "compact_period_secs": 600,
+          "compact_period_psi_percent_limit": 1,
+          "compact_psi_percent_limit": 5,
+          "compact_sec_max": 300,
+          "compact_order": 9,
+          "compact_threshold": 1024,
+          "compact_force_times": 9223372036854775807
+        }
+      }
+    },
+    "runtime": {
+      "enable_debug": false,
+      "internetworking_model": "tcfilter",
+      "name": "virt_container",
+      "hypervisor_name": "qemu",
+      "agent_name": "kata",
+      "disable_guest_seccomp": true,
+      "enable_vcpus_pinning": false,
+      "enable_tracing": false,
+      "jaeger_endpoint": "",
+      "jaeger_user": "",
+      "jaeger_password": "",
+      "disable_new_netns": false,
+      "sandbox_cgroup_only": true,
+      "static_sandbox_resource_mgmt": true,
+      "sandbox_bind_mounts": [],
+      "vfio_mode": "guest-kernel",
+      "emptydir_mode": "shared-fs",
+      "experimental": [],
+      "enable_pprof": false,
+      "dan_conf": "/run/kata-containers/dans"
+    }
+  },
+  "commands": {
+    "kataVersion": {
+      "exit": 0,
+      "stdout": "Kata Containers containerd shim (Rust): id: io.containerd.kata.v2, version: 4.3.1, commit: 03cf2ec06a5d302f23af811744f6bcea49988bfb\n",
+      "stderr": ""
+    },
+    "qemuVersion": {
+      "exit": 0,
+      "stdout": "QEMU emulator version 11.0.1 (kata-static)\nCopyright (c) 2003-2026 Fabrice Bellard and the QEMU Project developers\n",
+      "stderr": ""
+    },
+    "ctrRunHelp": {
+      "exit": 0,
+      "stdout": "NAME:\n   ctr run - Run a container\n\nUSAGE:\n   ctr run [options] [flags] Image|RootFS ID [COMMAND] [ARG...]\n\nOPTIONS:\n   --rm                                                                               Remove the container after running, cannot be used with --detach\n   --null-io                                                                          Send all IO to /dev/null\n   --log-uri string                                                                   Log uri\n   --detach, -d                                                                       Detach from the task after it has started execution, cannot be used with --rm\n   --fifo-dir string                                                                  Directory used for storing IO FIFOs\n   --cgroup string                                                                    Cgroup path (To disable use of cgroup, set to \"\" explicitly)\n   --platform string                                                                  Run image for specific platform\n   --cni                                                                              Enable cni networking for the container\n   --sync-fs                                                                          Synchronize the underlying filesystem containing files when unpack images, false by default\n   --dump-config string                                                               Dump the generated OCI config to a file\n   --uidmap container-uid:host-uid:length [ --uidmap container-uid:host-uid:length ]  Run inside a user namespace with the specified UID mapping ranges; specified with the format container-uid:host-uid:length\n   --gidmap container-gid:host-gid:length [ --gidmap container-gid:host-gid:length ]  Run inside a user namespace with the specified GID mapping ranges; specified with the format container-gid:host-gid:length\n   --remap-labels                                                                     Provide the user namespace ID remapping to the snapshotter via label options; requires snapshotter support\n   --privileged-without-host-devices                                                  Don't pass all host devices to privileged container\n   --cpus float                                                                       Set the CFS cpu quota (default: 0)\n   --cpu-shares int                                                                   Set the cpu shares (default: 1024)\n   --cpuset-cpus string                                                               Set the CPUs the container will run in (e.g., 1-2,4)\n   --cpuset-mems string                                                               Set the memory nodes the container will run in (e.g., 1-2,4)\n   --rlimit-nofile string                                                             Set RLIMIT_NOFILE (soft:hard)\n   --runtime string                                                                   Runtime name or absolute path to runtime binary (default: \"io.containerd.runc.v2\")\n   --runtime-config-path string                                                       Optional runtime config path\n   --runc-binary string                                                               Specify runc-compatible binary\n   --runc-root string                                                                 Specify runc-compatible root\n   --runc-systemd-cgroup                                                              Start runc with systemd cgroup manager\n   --snapshotter string                                                               Snapshotter name. Empty value stands for the default value. [$CONTAINERD_SNAPSHOTTER]\n   --snapshotter-label string [ --snapshotter-label string ]                          Labels added to the new snapshot for this container.\n   --config string, -c string                                                         Path to the runtime-specific spec config file\n   --cwd string                                                                       Specify the working directory of the process\n   --env string [ --env string ]                                                      Specify additional container environment variables (e.g. FOO=bar)\n   --env-file string                                                                  Specify additional container environment variables in a file(e.g. FOO=bar, one per line)\n   --label string [ --label string ]                                                  Specify additional labels (e.g. foo=bar)\n   --annotation string [ --annotation string ]                                        Specify additional OCI annotations (e.g. foo=bar)\n   --mount string [ --mount string ]                                                  Specify additional container mount (e.g. type=bind,src=/tmp,dst=/host,options=rbind:ro)\n   --net-host                                                                         Enable host networking for the container\n   --privileged                                                                       Run privileged container\n   --read-only                                                                        Set the containers filesystem as readonly\n   --sandbox string                                                                   Create the container in the given sandbox\n   --tty, -t                                                                          Allocate a TTY for the container\n   --with-ns string [ --with-ns string ]                                              Specify existing Linux namespaces to join at container runtime (format '<nstype>:<path>')\n   --pid-file string                                                                  File path to write the task's pid\n   --gpus int [ --gpus int ]                                                          Add gpus to the container\n   --allow-new-privs                                                                  Turn off OCI spec's NoNewPrivileges feature flag\n   --memory-limit uint                                                                Memory limit (in bytes) for the container (default: 0)\n   --cap-add string [ --cap-add string ]                                              Add Linux capabilities (Set capabilities with 'CAP_' prefix)\n   --cap-drop string [ --cap-drop string ]                                            Drop Linux capabilities (Set capabilities with 'CAP_' prefix)\n   --seccomp                                                                          Enable the default seccomp profile\n   --seccomp-profile string                                                           File path to custom seccomp profile. seccomp must be set to true, before using seccomp-profile\n   --apparmor-default-profile string                                                  Enable AppArmor with the default profile with the specified name, e.g. \"cri-containerd.apparmor.d\"\n   --apparmor-profile string                                                          Enable AppArmor with an existing custom profile\n   --blockio-config-file string                                                       File path to blockio class definitions. By default class definitions are not loaded.\n   --blockio-class string                                                             Name of the blockio class to associate the container with\n   --rdt-class string                                                                 Name of the RDT class to associate the container with. Specifies a Class of Service (CLOS) for cache and memory bandwidth management.\n   --hostname string                                                                  Set the container's host name\n   --user string, -u string                                                           Username or user id, group optional (format: <name|uid>[:<group|gid>])\n   --rootfs                                                                           Use custom rootfs that is not managed by containerd snapshotter\n   --no-pivot                                                                         Disable use of pivot-root (linux only)\n   --cpu-quota int                                                                    Limit CPU CFS quota (default: -1)\n   --cpu-period uint                                                                  Limit CPU CFS period (default: 0)\n   --rootfs-propagation string                                                        Set the propagation of the container rootfs\n   --device string [ --device string ]                                                File path to a device to add to the container; or a path to a directory tree of devices to add to the container\n   --help, -h                                                                         Show help\n\nGLOBAL OPTIONS:\n   --debug                        Enable debug output in logs\n   --address string, -a string    Address for containerd's GRPC server (default: \"/run/containerd/containerd.sock\") [$CONTAINERD_ADDRESS]\n   --timeout duration             Total timeout for ctr commands (default: 0s)\n   --connect-timeout duration     Timeout for connecting to containerd (default: 0s)\n   --namespace string, -n string  Namespace to use with commands (default: \"default\") [$CONTAINERD_NAMESPACE]\n   --help, -h                     Show help\n   --version, -v                  Print the version\n",
+      "stderr": ""
+    },
+    "startContainerd": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Running as unit: nmt-poc-20261116-containerd.service; invocation ID: 0118f7f8cfb44377880fb6af2e1660a3\n"
+    },
+    "plugins": {
+      "exit": 0,
+      "stdout": "TYPE                                      ID                       PLATFORMS      STATUS    \nio.containerd.content.v1                  content                  -              ok        \nio.containerd.image-verifier.v1           bindir                   -              ok        \nio.containerd.internal.v1                 opt                      -              ok        \nio.containerd.warning.v1                  deprecations             -              ok        \nio.containerd.event.v1                    exchange                 -              ok        \nio.containerd.mount-handler.v1            erofs                    linux/amd64    ok        \nio.containerd.snapshotter.v1              blockfile                linux/amd64    skip      \nio.containerd.snapshotter.v1              btrfs                    linux/amd64    skip      \nio.containerd.snapshotter.v1              devmapper                linux/amd64    skip      \nio.containerd.snapshotter.v1              native                   linux/amd64    ok        \nio.containerd.snapshotter.v1              overlayfs                linux/amd64    ok        \nio.containerd.snapshotter.v1              zfs                      linux/amd64    skip      \nio.containerd.monitor.task.v1             cgroups                  linux/amd64    ok        \nio.containerd.snapshotter.v1              erofs                    linux/amd64    skip      \nio.containerd.metadata.v1                 bolt                     -              ok        \nio.containerd.gc.v1                       scheduler                -              ok        \nio.containerd.server.v1                   metrics                  -              skip      \nio.containerd.tracing.processor.v1        otlp                     -              skip      \nio.containerd.internal.v1                 tracing                  -              skip      \nio.containerd.nri.v1                      nri                      -              ok        \nio.containerd.ttrpc.v1                    otelttrpc                -              ok        \nio.containerd.service.v1                  containers-service       -              ok        \nio.containerd.service.v1                  content-service          -              ok        \nio.containerd.differ.v1                   erofs                    -              skip      \nio.containerd.mount-manager.v1            bolt                     -              ok        \nio.containerd.differ.v1                   walking                  linux/amd64    ok        \nio.containerd.service.v1                  diff-service             -              ok        \nio.containerd.service.v1                  images-service           -              ok        \nio.containerd.service.v1                  introspection-service    -              ok        \nio.containerd.service.v1                  namespaces-service       -              ok        \nio.containerd.service.v1                  snapshots-service        -              ok        \nio.containerd.shim.v1                     manager                  -              ok        \nio.containerd.runtime.v2                  task                     linux/amd64    ok        \nio.containerd.service.v1                  tasks-service            -              ok        \nio.containerd.grpc.v1                     containers               -              ok        \nio.containerd.grpc.v1                     content                  -              ok        \nio.containerd.grpc.v1                     diff                     -              ok        \nio.containerd.grpc.v1                     events                   -              ok        \nio.containerd.grpc.v1                     images                   -              ok        \nio.containerd.grpc.v1                     introspection            -              ok        \nio.containerd.lease.v1                    manager                  -              ok        \nio.containerd.grpc.v1                     leases                   -              ok        \nio.containerd.grpc.v1                     mounts                   -              ok        \nio.containerd.grpc.v1                     namespaces               -              ok        \nio.containerd.sandbox.store.v1            local                    -              ok        \nio.containerd.transfer.v1                 local                    -              ok        \nio.containerd.podsandbox.controller.v1    podsandbox               -              error     \nio.containerd.sandbox.controller.v1       shim                     -              ok        \nio.containerd.grpc.v1                     sandbox-controllers      -              ok        \nio.containerd.grpc.v1                     sandboxes                -              ok        \nio.containerd.grpc.v1                     snapshots                -              ok        \nio.containerd.streaming.v1                manager                  -              ok        \nio.containerd.grpc.v1                     streaming                -              ok        \nio.containerd.grpc.v1                     tasks                    -              ok        \nio.containerd.grpc.v1                     transfer                 -              ok        \nio.containerd.grpc.v1                     version                  -              ok        \nio.containerd.grpc.v1                     healthcheck              -              ok        \nio.containerd.grpc.v1                     cri                      -              error     \nio.containerd.server.v1                   ttrpc                    -              ok        \nio.containerd.monitor.container.v1        restart                  -              ok        \nio.containerd.metrics.v1                  grpc-prometheus          -              ok        \nio.containerd.metrics.v1                  grpc-otel                -              ok        \nio.containerd.server.v1                   grpc                     -              ok        \nio.containerd.server.v1                   grpc-tcp                 -              skip      \nio.containerd.http.v1                     pprof                    -              ok        \nio.containerd.server.v1                   debug                    -              skip      \n",
+      "stderr": ""
+    },
+    "pullAlpine": {
+      "exit": 0,
+      "stdout": "+++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (bc0d0fbac01b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2514\u2500\u2500manifest (f59174c9b37a)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n      \u2514\u2500\u2500config (508fb237dfd4)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\napplication/vnd.oci.image.index.v1+json sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\nPulling from OCI Registry (docker.io/library/alpine:3.23)\telapsed: 5.7 s\ttotal:  1.0 Mi\t(185.8 KiB/s)\t\ndocker.io/library/alpine:3.23           \tfetching image content\t\n\u2514\u2500\u2500index (469c9ea410b9)                 \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (7b98fcf54417)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (31c8d1ba6d31)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (0e5deb169734)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (d3a012477c61)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (644c1ad8fc45)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u251c\u2500\u2500config (164b5c6a230f)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500layer (74c614fb2c68)           \textracting \t|+++++++++++++++++++++-----------------|\t 2.1 MiB/3.7 MiB\t\n   \u251c\u2500\u2500manifest (6c05ea273689)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (0846ba292cd0)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (843a1432c85b)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (1944b01508b3)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (4242809ebada)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (05ed9b607a9c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (11aa2ac517e5)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (221778624505)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (fe51c49f7aa5)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (f20bd0fef217)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (a69938a92092)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (3191c84ce48c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (47252149c969)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (9c40308ad16c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (351387295e68)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (c82017b3877a)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (e1811e759db7)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (ed1f80e51991)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (c2806eb01556)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (38facff5ab1b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (5dda816445fa)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (0afd8daadd43)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (8f71f3177261)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (bc0d0fbac01b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2514\u2500\u2500manifest (f59174c9b37a)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n      \u2514\u2500\u2500config (508fb237dfd4)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\napplication/vnd.oci.image.index.v1+json sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\nPulling from OCI Registry (docker.io/library/alpine:3.23)\telapsed: 6.0 s\ttotal:  2.1 Mi\t(358.7 KiB/s)\t\ndocker.io/library/alpine:3.23           \tsaved\t\n\u2514\u2500\u2500index (469c9ea410b9)                 \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (7b98fcf54417)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (31c8d1ba6d31)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (0e5deb169734)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (d3a012477c61)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (644c1ad8fc45)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u251c\u2500\u2500config (164b5c6a230f)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500layer (74c614fb2c68)           \textracting \t|+++++++++++++++++++++-----------------|\t 2.1 MiB/3.7 MiB\t\n   \u251c\u2500\u2500manifest (6c05ea273689)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (0846ba292cd0)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (843a1432c85b)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (1944b01508b3)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (4242809ebada)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (05ed9b607a9c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (11aa2ac517e5)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (221778624505)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (fe51c49f7aa5)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (f20bd0fef217)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (a69938a92092)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (3191c84ce48c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (47252149c969)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (9c40308ad16c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (351387295e68)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (c82017b3877a)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (e1811e759db7)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (ed1f80e51991)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (c2806eb01556)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (38facff5ab1b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (5dda816445fa)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (0afd8daadd43)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (8f71f3177261)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (bc0d0fbac01b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2514\u2500\u2500manifest (f59174c9b37a)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n      \u2514\u2500\u2500config (508fb237dfd4)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\napplication/vnd.oci.image.index.v1+json sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\nPulling from OCI Registry (docker.io/library/alpine:3.23)\telapsed: 6.0 s\ttotal:  2.1 Mi\t(355.7 KiB/s)\t\ndocker.io/library/alpine:3.23           \tsaved\t\n\u2514\u2500\u2500index (469c9ea410b9)                 \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (7b98fcf54417)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (31c8d1ba6d31)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (0e5deb169734)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (d3a012477c61)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (644c1ad8fc45)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u251c\u2500\u2500config (164b5c6a230f)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500layer (74c614fb2c68)           \textracted  \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (6c05ea273689)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (0846ba292cd0)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (843a1432c85b)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (1944b01508b3)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (4242809ebada)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (05ed9b607a9c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (11aa2ac517e5)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (221778624505)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (fe51c49f7aa5)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (f20bd0fef217)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (a69938a92092)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (3191c84ce48c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (47252149c969)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (9c40308ad16c)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (351387295e68)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (c82017b3877a)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (e1811e759db7)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (ed1f80e51991)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (c2806eb01556)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (38facff5ab1b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (5dda816445fa)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (0afd8daadd43)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u251c\u2500\u2500manifest (8f71f3177261)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2502  \u2514\u2500\u2500config (bc0d0fbac01b)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n   \u2514\u2500\u2500manifest (f59174c9b37a)           \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\n      \u2514\u2500\u2500config (508fb237dfd4)          \tcomplete   \t|++++++++++++++++++++++++++++++++++++++|\t\napplication/vnd.oci.image.index.v1+json sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\nCompleted pull from OCI Registry (docker.io/library/alpine:3.23)\telapsed: 6.0 s\ttotal:  3.7 Mi\t(629.7 KiB/s)\t\n",
+      "stderr": ""
+    },
+    "bootGuest": {
+      "exit": 0,
+      "stdout": "Linux c12ff69d839e 6.18.56 #1 SMP Fri Oct 16 18:41:32 UTC 2026 x86_64 Linux\nbd87e977-5d54-41cd-8013-7454c4429359\ncat\n",
+      "stderr": "cat: can't open '/sys/fs/cgroup/memory.max': No such file or directory\ncat: can't open '/sys/fs/cgroup/cpu.max': No such file or directory\n"
+    }
+  }
+}

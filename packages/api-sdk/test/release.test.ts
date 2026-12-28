@@ -4,6 +4,8 @@ import { text } from "node:stream/consumers";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import axios from "axios";
+import { checkSourceBroker, contextPost } from "../src/node-request";
 import { Effect } from "effect";
 import { testNode } from "../../../tests/preflight-fixture";
 import {
@@ -14,6 +16,128 @@ import {
   prepareBuildContext,
   requestExecutionProof,
 } from "../src/node-execution";
+
+test("source custody requires the dedicated tunnel and a fresh signed ready response", async (t) => {
+  const previous = process.env;
+  const previousAdapter = axios.defaults.adapter;
+  const env: NodeJS.ProcessEnv = { ...previous };
+  process.env = env;
+  t.after(() => {
+    process.env = previous;
+    axios.defaults.adapter = previousAdapter;
+  });
+  const peer = generateKeyPairSync("ed25519");
+  const client = generateKeyPairSync("ed25519");
+  const origin = "https://source-build.nmtsolutions.in";
+  const connection = {
+    origin,
+    clientId: "source-only",
+    clientSecret: "source-credential",
+    publicKey: peer.publicKey
+      .export({ format: "der", type: "spki" })
+      .subarray(-32)
+      .toString("hex"),
+  };
+  const manager = {
+    publicKey: testNode().publicKey,
+    baseUrl: "http://127.0.0.1:18082/api/v1",
+    signingKey,
+    cloudflare: {
+      origin: "https://workloads.nmtsolutions.in",
+      clientId: "manager",
+      clientSecret: "manager-credential",
+    },
+  };
+  delete env.RELEASE_BROKER_URL;
+  env.WORKLOAD_NODE_CONNECTIONS = JSON.stringify([manager]);
+  env.RELEASE_BROKER_SIGNING_KEY = client.privateKey
+    .export({ type: "pkcs8", format: "der" })
+    .toString("base64");
+  env.RELEASE_BROKER_CONNECTION = JSON.stringify(connection);
+  const signal = AbortSignal.timeout(5000);
+  const path = "/releases/context";
+  let state = "waiting";
+  let tamper = false;
+  let requests = 0;
+  axios.defaults.adapter = async (config) => {
+    requests++;
+    assert.equal(config.method, "head");
+    assert.equal(config.url, origin + path);
+    assert.equal(config.data, undefined);
+    assert.equal(config.maxRedirects, 0);
+    assert.equal(config.proxy, false);
+    const reply = { config, data: null, statusText: "" };
+    const nonce = config.headers.get("NMT-Nonce");
+    if (!nonce) {
+      assert.equal(config.headers.has("CF-Access-Client-Secret"), false);
+      return { ...reply, status: 403, headers: {} };
+    }
+    assert.equal(
+      config.headers.get("CF-Access-Client-Id"),
+      connection.clientId,
+    );
+    assert.equal(
+      config.headers.get("CF-Access-Client-Secret"),
+      connection.clientSecret,
+    );
+    const id = randomUUID();
+    const transcript = ["nmt-source-v1", nonce, id, path, state].join("\n");
+    return {
+      ...reply,
+      status: 204,
+      headers: {
+        "nmt-challenge": id,
+        "nmt-source-state": tamper ? "ready" : state,
+        "nmt-peer": sign(
+          null,
+          Buffer.from(transcript),
+          peer.privateKey,
+        ).toString("base64url"),
+      },
+    };
+  };
+  const stage = () => contextPost({ selection: "private" }, signal);
+  assert.equal(await checkSourceBroker(signal), false);
+  await assert.rejects(stage(), /not ready/);
+  tamper = true;
+  await assert.rejects(stage(), /identity/);
+  tamper = false;
+  state = "ready";
+  assert.equal(await checkSourceBroker(signal), true);
+  const grant = await stage();
+  assert.equal(grant.url, origin + path);
+  assert.equal(grant.timeout, 80_000);
+  assert.equal(grant.proxy, false);
+  assert.equal(grant.maxRedirects, 0);
+  assert.equal(
+    grant.headers["CF-Access-Client-Secret"],
+    connection.clientSecret,
+  );
+  const [id, signature] = grant.headers.Authorization.slice(4).split(".");
+  const message = ["nmt-v1", id, "POST", path, grant.data].join("\n");
+  assert.ok(
+    verify(
+      null,
+      Buffer.from(message),
+      client.publicKey,
+      Buffer.from(signature!, "base64url"),
+    ),
+  );
+  const count = requests;
+  for (const invalid of [
+    { ...connection, clientId: manager.cloudflare.clientId },
+    { ...connection, publicKey: manager.publicKey },
+    { ...connection, origin: manager.cloudflare.origin },
+    { ...connection, clientSecret: "" },
+  ]) {
+    env.RELEASE_BROKER_CONNECTION = JSON.stringify(invalid);
+    await assert.rejects(stage(), /broker connection/);
+  }
+  env.RELEASE_BROKER_CONNECTION = JSON.stringify(connection);
+  env.RELEASE_BROKER_URL = "http://127.0.0.1:18083";
+  await assert.rejects(stage(), /broker connection/);
+  assert.equal(requests, count);
+});
 
 test("only the trusted publisher can bind a bounded image to this cleaned build", async (t) => {
   const node = testNode();

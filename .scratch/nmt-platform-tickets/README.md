@@ -11,14 +11,10 @@ resource behavior; POC and operational gates require actual bounded evidence.
 
 ## Execution order
 
-- T01 is the human's secure sample-host access handoff, existing #26.
-- Agents execute T02–T08, the bounded POC slices of source Story 1.
-- T09 reuses #27 as the POC evidence/report gate, blocked by T08 and its existing #26 prerequisite.
-- T10 is the first product/prefactoring slice. It is blocked by #27.
-- Every later ticket is natively blocked by the preceding ticket; no parallel execution is proposed.
-- All tickets are direct sub-issues of #28. Its title/body/state/labels/catalog comment were preserved.
-- Every new issue has the ready-for-agent label. #26 retains ready-for-human.
-- Missing external access or larger-host capacity blocks affected activation; it never becomes a fake PASS.
+- The completed host access and boot checks (#26 and #29) allow T10 (#36) to begin.
+- T03–T08 are independent validation tickets. Their old serial order and the blanket POC requirement before implementation are **deprecated**.
+- T09 (#27) tracks feature activation and final validation. T10–T96 retain product order. T96 (#122) also requires #27.
+- The original publication records are historical. The manifest and issue details reflect the revised dependencies.
 - UI E2E remains primary product acceptance; each resource keeps its own hardware and shares the account CU-hour pool.
 
 ## Published tickets
@@ -43,43 +39,43 @@ resource behavior; POC and operational gates require actual bounded evidence.
 
 4. **T04 — [POC: build ordinary JS/TS in a disposable VM](https://github.com/nmt-solutions/nmt-paas/issues/31)** — [local detail](issues/04-poc-build-ordinary-js-ts-in-a-disposable-vm.md)
 
-   **Blocked by:** [#30](https://github.com/nmt-solutions/nmt-paas/issues/30).
+   **Blocked by:** [#29](https://github.com/nmt-solutions/nmt-paas/issues/29).
 
    **What it delivers:** A representative FE, BE and task package builds in rootless BuildKit and exports a runnable immutable OCI image.
 
 5. **T05 — [POC: validate PostgreSQL SQL, usable storage and WAL limits](https://github.com/nmt-solutions/nmt-paas/issues/32)** — [local detail](issues/05-poc-validate-postgresql-sql-usable-storage-and-wal-limits.md)
 
-   **Blocked by:** [#31](https://github.com/nmt-solutions/nmt-paas/issues/31).
+   **Blocked by:** [#29](https://github.com/nmt-solutions/nmt-paas/issues/29).
 
    **What it delivers:** Real minimum-profile PostgreSQL survives query/connection pressure and safely enforces customer data versus protected reserves.
 
 6. **T06 — [POC: recover PostgreSQL and fence old writers](https://github.com/nmt-solutions/nmt-paas/issues/33)** — [local detail](issues/06-poc-recover-postgresql-and-fence-old-writers.md)
 
-   **Blocked by:** [#32](https://github.com/nmt-solutions/nmt-paas/issues/32).
+   **Blocked by:** [#29](https://github.com/nmt-solutions/nmt-paas/issues/29).
 
    **What it delivers:** An agent restores encrypted base/WAL backups and proves stop/wake/resize and fencing primitives on disposable targets.
 
 7. **T07 — [POC: verify available identity, image, object and email integrations](https://github.com/nmt-solutions/nmt-paas/issues/34)** — [local detail](issues/07-poc-verify-available-identity-image-object-and-email-integrations.md)
 
-   **Blocked by:** [#33](https://github.com/nmt-solutions/nmt-paas/issues/33).
+   **Blocked by:** None.
 
    **What it delivers:** An agent tests authorized WorkOS/GitHub, GHCR, R2 and Resend access and records exact activation blockers where access is missing.
 
 8. **T08 — [POC: verify available India billing and provisioning integrations](https://github.com/nmt-solutions/nmt-paas/issues/35)** — [local detail](issues/08-poc-verify-available-india-billing-and-provisioning-integrations.md)
 
-   **Blocked by:** [#34](https://github.com/nmt-solutions/nmt-paas/issues/34).
+   **Blocked by:** None.
 
    **What it delivers:** An agent checks authorized Razorpay India/INR and MAAS feasibility without assuming extra machines, live charges or provider approval.
 
 9. **T09 — [Accept the agent POC evidence and supported-capability matrix](https://github.com/nmt-solutions/nmt-paas/issues/27)** — [local detail](issues/09-accept-the-agent-poc-evidence-and-supported-capability-matrix.md)
 
-   **Blocked by:** [#26](https://github.com/nmt-solutions/nmt-paas/issues/26), [#35](https://github.com/nmt-solutions/nmt-paas/issues/35).
+   **Blocked by:** [#26](https://github.com/nmt-solutions/nmt-paas/issues/26), [#30](https://github.com/nmt-solutions/nmt-paas/issues/30), [#31](https://github.com/nmt-solutions/nmt-paas/issues/31), [#32](https://github.com/nmt-solutions/nmt-paas/issues/32), [#33](https://github.com/nmt-solutions/nmt-paas/issues/33), [#34](https://github.com/nmt-solutions/nmt-paas/issues/34), [#35](https://github.com/nmt-solutions/nmt-paas/issues/35).
 
-   **What it delivers:** The agent produces the P19 report, confirms mandatory core PASS and closes the existing validation gate before feature implementation.
+   **What it delivers:** The agent records P19 and verifies activation requirements before the full release (#122).
 
 10. **T10 — [Prefactor the existing status/log UI into the E2E acceptance harness](https://github.com/nmt-solutions/nmt-paas/issues/36)** — [local detail](issues/10-prefactor-the-existing-status-log-ui-into-the-e2e-acceptance-harness.md)
 
-    **Blocked by:** [#27](https://github.com/nmt-solutions/nmt-paas/issues/27).
+    **Blocked by:** [#29](https://github.com/nmt-solutions/nmt-paas/issues/29).
 
     **What it delivers:** A signed-in owner can inspect an existing deployment and bounded logs through a browser-tested workflow while new Effect services preserve current public contracts.
 
@@ -595,7 +591,7 @@ resource behavior; POC and operational gates require actual bounded evidence.
 
 96. **T96 — [Onboard the first consumer and enable the full production-only release](https://github.com/nmt-solutions/nmt-paas/issues/122)** — [local detail](issues/96-onboard-the-first-consumer-and-enable-the-full-production-only-release.md)
 
-    **Blocked by:** [#121](https://github.com/nmt-solutions/nmt-paas/issues/121).
+    **Blocked by:** [#121](https://github.com/nmt-solutions/nmt-paas/issues/121), [#27](https://github.com/nmt-solutions/nmt-paas/issues/27).
 
     **What it delivers:** A newly authenticated customer completes representative FE/BE/DB/Jobs/billing/provisioning journeys with ordinary JS/TS after every release gate passes.
 
@@ -689,11 +685,66 @@ resource behavior; POC and operational gates require actual bounded evidence.
 
 ## Current frontier
 
-- [#29](https://github.com/nmt-solutions/nmt-paas/issues/29): Agent-owned host inventory and real Kata guest-boot POC.
+**2026-12-22.** Start [#36](https://github.com/nmt-solutions/nmt-paas/issues/36) with public execution disabled.
+See the [validation decisions](../../docs/specs/story-1-agent-validation.md) for each capability.
+The hardware and provider evidence is independent of the product ticket sequence.
 
-Updated **2026-11-10**: [Story 0 #26](https://github.com/nmt-solutions/nmt-paas/issues/26)
-is closed after agent-verified secure SSH and sudo access to the supplied sample Pi.
-See the [sanitized initial preflight](../../docs/poc/raspberry-pi-4-preflight.md).
-The running OS disables the memory cgroup controller; KVM device/API checks have
-passed under sudo, but no guest boot or full runtime acceptance has passed yet.
-Agents own the subsequent setup, testing and evidence collection.
+## November validation history
+
+Updated **2026-11-16 UTC**: [Story 0 #26](https://github.com/nmt-solutions/nmt-paas/issues/26)
+remains closed. The supplied actual x86_64 host booted the pinned Kata stack;
+the user accepted Ubuntu 26.04.1 LTS/kernel 7.0.0-43-generic as the tested
+baseline, so P00/P01 and [#29](https://github.com/nmt-solutions/nmt-paas/issues/29)
+are resolved. See the [current POC report](../../docs/poc/actual-host-poc-results-2026-11-16.md).
+Core isolation/storage failures keep #27 open. The user requested resolving
+BLOCKED integrations one at a time. P10/private R2 in #34 now passes after real
+object/multipart/encrypted restore and separate private-bucket checks with
+replacement credentials; owned cloud fixtures were removed. On **2026-11-17**,
+the user explicitly left P14/private GHCR blocked; no further GHCR tests or scope
+requests run until resumed. Extra token requests were stopped. P15's compatible
+repository/branch/commit/source transport checks now pass using the existing
+shared GitHub PAT. The user requires provider credential reuse, recorded in
+`AGENTS.md`; additional App-key forms are stopped. Actual App authentication,
+signed push, WorkOS sign-in and ingress retain their separate acceptance gates.
+No full runtime/profile activation is approved by these prerequisite results.
+
+Later on **2026-11-17**, saved WorkOS and host SSH references were recovered and
+reused. Real WorkOS password/code, JWT, refresh and session-revocation primitives
+now pass; real inbox/UI proof remains separate. The pinned-host SSH reuse check
+also passed. The formerly missing Resend key was subsequently received securely
+and P17 passed the real provider tests below. GHCR remains deferred.
+
+P04's IPv6 startup race is now resolved: two fresh full allow/deny matrices
+passed with a bounded assigned-address readiness barrier and all new fixtures
+drained. P04 is PASS. Core P02/P03/P05/P07/P09 still prevent #27 completion.
+
+The PID failure is now traced to two source propagation drops in the pinned Kata
+4.3.1 runtime/agent path. A separately built and hashed candidate passed the real
+128-task ceiling twice, including mixed actual root/UID-1000 children, 29 EAGAIN
+denials per run and cgroup tamper denials. Installed Kata boot artifacts were
+retained, and compiler/runtime/guest fixtures were drained. P03 stays FAIL until
+candidate feature parity and all required workload/resource paths are accepted;
+the catalog remains unchanged. No user BIOS or hardware action is needed for this
+software correction.
+
+P17 Resend now PASS: one securely received parent key verified the approved domain;
+real compatibility-mail delivery and provider test bounce arrived as verified
+signed events. Lost-response retry retained one email ID, changed-payload reuse
+returned 409 and signature/timestamp negatives were denied. The agent-created
+scoped key/webhook were removed and callback stopped; the shared parent key remains
+usable. Razorpay's missing test-mode pair is being collected securely; GHCR stays
+user-deferred and #27 remains open for the independent core failures. The Razorpay
+Key ID form subsequently expired without a submission; its key pair is still
+unavailable, and no live or test billing request was executed.
+
+P15's signed repository-webhook component now also passes using the same GitHub
+PAT: real signed push-test delivery matches the pinned main commit, actual provider
+redelivery and changed-delivery-ID replay were deduplicated, tamper/signature
+negatives denied403, and the temporary hook/callback were removed. No commit or
+branch was created. P15 remains BLOCKED for actual App authentication and real
+inbox/hosted UI. The saved Cloudflare token lists the approved zone/tunnels but
+DNS records return403. The user explicitly left DNS/HTTPS blocked on 2026-11-17;
+no further DNS probes, permission/key requests or mutations are authorized until
+an explicit resume. Diagnostics enforce the deferral before credential/network
+access. General continuation excludes deferred DNS/HTTPS and GHCR. The other
+provider results and independent work retain their existing statuses.

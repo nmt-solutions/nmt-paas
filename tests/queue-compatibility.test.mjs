@@ -7,7 +7,7 @@ import { redisConfiguration } from "./redis-configuration.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHTTPServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -161,7 +161,16 @@ describe(
     before(
       async () => {
         directory = await mkdtemp(join(tmpdir(), "nmt-queue-contract-"));
-        if (kinds.includes("Go")) {
+        // Exercise the exact staged binary on a host without the Go toolchain.
+        // Never accept a path from a queue request or application configuration.
+        if (kinds.includes("Go") && process.argv[2] === "--manager") {
+          assert.equal(process.platform, "linux");
+          assert.equal(process.argv.length, 4);
+          await copyFile(
+            resolve(process.argv[3]),
+            join(directory, "node-manager"),
+          );
+        } else if (kinds.includes("Go")) {
           const go = run(
             process.env.GO_BIN || "go",
             [
@@ -833,7 +842,12 @@ describe(
 
     test("malformed JSON is rejected consistently without accepting a valid prefix", async () => {
       const before = await queue.getWaitingCount();
-      for (const body of ['{"userId":"owner","deploymentId":1}{}', "{", ""]) {
+      for (const body of [
+        '{"userId":"owner","deploymentId":1}{}',
+        "{",
+        "  ",
+        "",
+      ]) {
         const responses = await Promise.all(
           producers.map((producer) => submit(producer, body)),
         );
@@ -841,6 +855,11 @@ describe(
         for (const result of responses.slice(1))
           assert.deepEqual(responses[0], result);
         assert.equal(responses[0].body.message, "Validation Errors");
+        assert.deepEqual(responses[0].body.errors.formErrors, [
+          body.length === 0
+            ? "Invalid input: expected object, received undefined"
+            : "Invalid input: expected object, received invalid",
+        ]);
       }
       assert.equal(await queue.getWaitingCount(), before);
     });

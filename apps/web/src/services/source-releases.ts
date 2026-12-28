@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { prepareBuildContext } from "@repo/api-sdk/node-execution";
@@ -26,7 +27,7 @@ import {
   type ServiceHardware,
   type SourceRelease,
 } from "@repo/database/schema";
-import activation from "../config/activation.json";
+import { releasesEnabled } from "./release-policy";
 import { ports } from "../config/domains.json";
 import settings from "../config/releases.json";
 import { effectivePlan, lockAccountPlan } from "./account";
@@ -89,25 +90,7 @@ export class ReviewChanged extends Schema.TaggedError<ReviewChanged>()(
 type Target = typeof ReleaseTarget.Type;
 type Start = typeof starts.$inferSelect;
 type Service = typeof services.$inferSelect;
-const required = [
-  "P02",
-  "P03",
-  "P04",
-  "P05",
-  "P06",
-  "P07",
-  "P13",
-  "P14",
-  "P15",
-];
-const approvals: string[] = settings.passed;
-export const releasesEnabled =
-  activation.publicWorkloads &&
-  settings.enabled &&
-  required.every((id) => approvals.includes(id)) &&
-  settings.sourcePublicKey !== settings.publisherPublicKey &&
-  /^[a-f0-9]{64}$/.test(settings.sourcePublicKey) &&
-  /^[a-f0-9]{64}$/.test(settings.publisherPublicKey);
+export { releasesEnabled };
 
 function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -474,7 +457,7 @@ function finishedAppState(run: Start["execution"]) {
 
 function waitingStatus(reason: Start["reason"]) {
   if (reason === "storage")
-    return "Waiting for persistent storage. Release unused capacity or upgrade.";
+    return "Waiting for persistent storage. Release unused capacity.";
   return reason === "allowance"
     ? "Waiting for compute allowance"
     : "Waiting for capacity";
@@ -919,6 +902,9 @@ export const stageSource = Effect.fn("stageSource")(
       !isDeepStrictEqual(verified.source, source)
     )
       return false;
+    const now = yield* Clock.currentTimeMillis;
+    const remaining = item.deadline.getTime() - now;
+    if (remaining <= 0) return false;
     return yield* prepareBuildContext(
       {
         ownerId: item.ownerId,
@@ -928,14 +914,15 @@ export const stageSource = Effect.fn("stageSource")(
         release: releasePayload(release),
         installationId: verified.installationId,
         rootDirectory: source.rootDirectory,
+        ...(source.nodeVersion && { nodeVersion: source.nodeVersion }),
         installCommand: source.installCommand,
         buildCommand: source.buildCommand,
         startCommand: source.startCommand,
       },
       settings.sourcePublicKey,
-    );
+    ).pipe(Effect.timeout(remaining));
   },
-  Effect.timeout("20 seconds"),
+  Effect.timeout("100 seconds"),
   Effect.catch(() => Effect.succeed(false)),
 );
 
@@ -1200,7 +1187,12 @@ function publicationStatus(build: Start) {
     selected: "Waiting for source verification",
     staged: "Source and dependencies checked",
     building: "Dependencies checked",
-    dependencies: "Dependency scan failed. Check the lockfile and try again.",
+    dependencies:
+      "Couldn’t verify dependencies. Check the lockfile and try again.",
+    runtime:
+      "Couldn’t verify a matching Node.js release. Check the version in Source or your repository and retry.",
+    runtimeUnsafe:
+      "This Node.js version has a security issue. Choose a patched version in Source.",
     source: "Source archive rejected. Check the source root and links.",
     access: "Build access changed. Review your plan, source and build secrets.",
     secret:
@@ -1240,13 +1232,22 @@ function publicationStatus(build: Start) {
       allowanceDenied ||
       sourceDenied ||
       publicationFailed ||
-      ["dependencies", "source", "access", "failed"].includes(outcome),
+      [
+        "dependencies",
+        "runtime",
+        "runtimeUnsafe",
+        "source",
+        "access",
+        "failed",
+      ].includes(outcome),
   };
 }
 
 function logFor(build: Start) {
   const run = build.execution;
   const lines = ["Requested commit " + build.release!.commit];
+  const node = build.release?.provenance?.node;
+  if (node) lines.push("Node.js " + node.version);
   if (run) lines.push("Rootless BuildKit requested");
   if (run?.bootId) lines.push("Build VM started");
   if (

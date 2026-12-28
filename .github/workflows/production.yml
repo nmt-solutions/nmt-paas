@@ -1,0 +1,131 @@
+name: Production release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nmt-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the release candidate
+    if: github.repository == 'nmt-solutions/nmt-paas' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      state: ${{ steps.readiness.outputs.state }}
+    steps:
+      - name: Check out the main revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Node.js 26.13.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
+      - name: Install the Go version pinned by the node manager
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: apps/node-manager/go.mod
+          cache: false
+      - name: Install locked npm dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the jobs SDK
+        run: npm run build --workspace @nmt/jobs
+      - name: Build the database package
+        run: npm run build --workspace @repo/database
+      - name: Build the API SDK
+        run: npm run build --workspace @repo/api-sdk
+      - name: Build the Redis client
+        run: npm run build --workspace @repo/redis
+      - name: Build the queue package
+        run: npm run build --workspace @repo/queues
+      - name: Check TypeScript types
+        run: npm run check-types
+      - name: Lint all workspaces
+        run: npm run lint
+      - name: Test the production release transaction
+        run: node --test scripts/production/release.test.mjs
+      - name: Test the isolated build bridge
+        run: node --test scripts/production/bridge.test.mjs
+      - name: Test production configuration rules
+        working-directory: apps/web
+        run: node --import ./tests/server-only.mjs --import tsx --test tests/production-readiness.test.mjs
+      - name: Test automatic deployment decisions
+        working-directory: apps/web
+        run: node --import ./tests/server-only.mjs --import tsx --test tests/release-report.test.mjs
+      - name: Test customer tunnel routing
+        working-directory: apps/web
+        run: node --import ./tests/server-only.mjs --import tsx --test tests/customer-tunnel.test.mjs
+      - name: Test container image publication
+        run: npm run test:image-publication --workspace web
+      - name: Test the Linux host installer
+        run: python3 -B scripts/production/test_host.py
+      - name: Test the Go node manager
+        working-directory: apps/node-manager
+        run: go test -mod=readonly ./...
+      - name: Package the Linux amd64 release binaries
+        run: npm run stage:production -- "$RUNNER_TEMP/native"
+      - name: Verify the reviewed migration history
+        run: node --input-type=module -e 'import { reviewMigrations } from "./scripts/production/database.mjs"; reviewMigrations()'
+      - name: Determine eligibility for production approval
+        id: readiness
+        working-directory: apps/web
+        run: node --conditions=react-server --import tsx scripts/release-report.mjs "$GITHUB_EVENT_NAME" "$GITHUB_STEP_SUMMARY" "$GITHUB_OUTPUT"
+
+  release:
+    name: Deploy the approved revision
+    needs: verify
+    if: needs.verify.outputs.state == 'ready' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: Production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the main revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Node.js 26.13.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
+      - name: Install the Go version pinned by the node manager
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: apps/node-manager/go.mod
+          cache: false
+      - name: Install locked npm dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Confirm Wafa-Khan-05 approved the current main revision
+        run: node --input-type=module -e 'import { requireApproval } from "./scripts/production/approval.mjs"; await requireApproval()'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Verify the checkout matches the approved commit
+        run: node --input-type=module -e 'import { verifyCheckout } from "./scripts/production/approval.mjs"; verifyCheckout()'
+      - name: Install Vercel CLI 65.9.0
+        run: npm install --prefix "$RUNNER_TEMP/nmt-cli" --ignore-scripts --no-audit --no-fund vercel@65.9.0
+      - name: Download cloudflared 2026.12.2
+        run: curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
+      - name: Verify the cloudflared SHA-256 checksum
+        run: echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/cloudflared" | sha256sum -c -
+      - name: Grant the runner permission to execute cloudflared
+        run: chmod 700 "$RUNNER_TEMP/cloudflared"
+      - name: Execute the locked production rollout
+        run: node scripts/production/runner.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NMT_RELEASE_CONNECTION: ${{ secrets.NMT_RELEASE_CONNECTION }}
+          NMT_RELEASE_SSH_KEY: ${{ secrets.NMT_RELEASE_SSH_KEY }}
+          NMT_MIGRATION_URL: ${{ secrets.NMT_MIGRATION_URL }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.TUNNEL_SERVICE_TOKEN_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.TUNNEL_SERVICE_TOKEN_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

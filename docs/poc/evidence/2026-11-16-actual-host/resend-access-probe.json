@@ -1,0 +1,14 @@
+{
+  "checkedAt": "2026-11-17T10:42:39.112047+00:00",
+  "scope": "Read-only Resend access/domain check using one existing supplied key",
+  "httpStatus": 200,
+  "senderDomain": "nmtsolutions.in",
+  "sendingDomainVerified": true,
+  "emailSent": false,
+  "matchingDomains": [
+    {
+      "id": "913a77ed-e7ac-4783-a8d0-83b449366564",
+      "status": "verified"
+    }
+  ]
+}

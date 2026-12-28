@@ -1,0 +1,50 @@
+{
+  "packages": {
+    "apt-get -q update": {
+      "exit": 0,
+      "tail": "Hit:1 http://security.ubuntu.com/ubuntu resolute-security InRelease\nHit:2 http://archive.ubuntu.com/ubuntu resolute InRelease\nHit:3 http://archive.ubuntu.com/ubuntu resolute-updates InRelease\nHit:4 http://archive.ubuntu.com/ubuntu resolute-backports InRelease\nReading package lists...\n"
+    },
+    "apt-get -q -y": {
+      "exit": 0,
+      "tail": "se\u2026 10%\n(Reading database\u2026 15%\n(Reading database\u2026 20%\n(Reading database\u2026 25%\n(Reading database\u2026 30%\n(Reading database\u2026 35%\n(Reading database\u2026 40%\n(Reading database\u2026 45%\n(Reading database\u2026 50%\n(Reading database\u2026 55%\n(Reading database\u2026 60%\n(Reading database\u2026 65%\n(Reading database\u2026 70%\n(Reading database\u2026 75%\n(Reading database\u2026 80%\n(Reading database\u2026 85%\n(Reading database\u2026 90%\n(Reading database\u2026 95%\n(Reading database\u2026 100%\n(Reading database\u2026 195631 files and directories currently installed.)\nPreparing to unpack \u2026/quota_4.09-1build1_amd64.deb\u2026\nUnpacking quota (4.09-1build1)\u2026\nSelecting previously unselected package cryptsetup-bin.\nPreparing to unpack \u2026/cryptsetup-bin_2%3a2.8.4-1ubuntu4_amd64.deb\u2026\nUnpacking cryptsetup-bin (2:2.8.4-1ubuntu4)\u2026\nSelecting previously unselected package curl.\nPreparing to unpack \u2026/curl_8.18.0-1ubuntu2.8_amd64.deb\u2026\nUnpacking curl (8.18.0-1ubuntu2.8)\u2026\nSelecting previously unselected package libsubid5:amd64.\nPreparing to unpack \u2026/libsubid5_1%3a4.17.4-2ubuntu3_amd64.deb\u2026\nUnpacking libsubid5:amd64 (1:4.17.4-2ubuntu3)\u2026\nSelecting previously unselected package uidmap.\nPreparing to unpack \u2026/uidmap_1%3a4.17.4-2ubuntu3_amd64.deb\u2026\nUnpacking uidmap (1:4.17.4-2ubuntu3)\u2026\nSetting up cryptsetup-bin (2:2.8.4-1ubuntu4)\u2026\nSetting up libsubid5:amd64 (1:4.17.4-2ubuntu3)\u2026\nSetting up quota (4.09-1build1)\u2026\nSetting up curl (8.18.0-1ubuntu2.8)\u2026\nSetting up uidmap (1:4.17.4-2ubuntu3)\u2026\nProcessing triggers for man-db (2.13.1-1build1)\u2026\nProcessing triggers for libc-bin (2.43-2ubuntu2.7)\u2026\n"
+    }
+  },
+  "artifacts": {
+    "containerd-2.4.2-linux-amd64.tar.gz": {
+      "sha256": "35880c1dd4627e8ce56526bfabb39c144e83458ffdb197ce6f05d17d94d7d91e",
+      "size": 35901304,
+      "verified": true
+    },
+    "buildkit-v0.34.2.linux-amd64.tar.gz": {
+      "sha256": "b9f18b8e37eb450e9e5df03117045237cdd12d3c4a0034ffeeaa857852a15e13",
+      "size": 92221177,
+      "verified": true
+    },
+    "kata-static-4.3.1-amd64.tar.zst": {
+      "sha256": "1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97",
+      "size": 1021129805,
+      "verified": true
+    },
+    "node-v26.13.0-linux-x64.tar.xz": {
+      "sha256": "d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997",
+      "verified": true
+    }
+  },
+  "versions": {
+    "containerd": "containerd github.com/containerd/containerd/v2 v2.4.2 b7a25261e029d68978bbf290df0a62fc819b3c51",
+    "buildkit": "buildctl github.com/moby/buildkit v0.34.2 8c579433824224dc64a158cf8734495b6e2b186a",
+    "node": "v26.13.0"
+  },
+  "kataConfigurations": [
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-se-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-tdx-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-nvidia-gpu-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-snp-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-nvidia-gpu-snp-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-coco-dev-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-nvidia-cpu-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-runtime-rs.toml",
+    "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-qemu-nvidia-gpu-tdx-runtime-rs.toml"
+  ],
+  "kataRuntimeExecutables": ["/opt/kata/runtime-rs/bin/containerd-shim-kata-v2"]
+}

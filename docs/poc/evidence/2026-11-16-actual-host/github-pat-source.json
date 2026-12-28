@@ -1,0 +1,64 @@
+{
+  "checkedAt": "2026-11-17T07:30:17.613190+00:00",
+  "runId": "nmt-poc-app-66121700ebf5455b90ac61e6338c65c6",
+  "repository": "nmt-solutions/nmt-paas",
+  "clientId": "Iv23liHKtGsVPDkUcAH1",
+  "scope": "Read-only repository/branch/commit and pinned archive transport using the existing management PAT; not App JWT or installation-token verification",
+  "credentialMode": "Existing shared PAT",
+  "privateKeyDeliveredToGuestOrWorker": false,
+  "cases": {
+    "ExistingPatAuthentication": {
+      "httpStatus": 200,
+      "expected": [200],
+      "passed": true
+    },
+    "PatRepositoryRead": {
+      "httpStatus": 200,
+      "expected": [200],
+      "passed": true
+    },
+    "PatSelectedBranchRead": {
+      "httpStatus": 200,
+      "expected": [200],
+      "passed": true
+    },
+    "PatPinnedCommitRead": {
+      "httpStatus": 200,
+      "expected": [200],
+      "passed": true
+    },
+    "InvalidCredentialDenied": {
+      "httpStatus": 401,
+      "expected": [401],
+      "passed": true
+    },
+    "PinnedSourceRedirect": {
+      "httpStatus": 302,
+      "expected": [302],
+      "passed": true
+    }
+  },
+  "appSourcePrimitivesStatus": "UNTESTED_REQUIRES_APP_AUTHENTICATION",
+  "sourceTransportStatus": "PASS",
+  "p15Status": "BLOCKED_PENDING_FULL_IDENTITY_SOURCE_AND_INGRESS_ACCEPTANCE",
+  "selectedSource": {
+    "repositoryId": 1237099980,
+    "branch": "main",
+    "branchSelection": "Repository default; no deployed-branch setting changed",
+    "commit": "e9a996db722158e1eabb81987f0821aaa46f871a"
+  },
+  "sourceArchive": {
+    "commit": "e9a996db722158e1eabb81987f0821aaa46f871a",
+    "bytes": 799294,
+    "sha256": "c742e121d82810828b71bbcc5cf7be1b4a503a4fff17a930e0533c43efe52d65",
+    "archiveMembersInspectedWithoutExtraction": 891,
+    "credentialBearingUrlRecorded": false,
+    "privateArchiveRetainedForAgentFollowup": true
+  },
+  "cleanup": {
+    "createdTokens": 0,
+    "revocationFailures": [],
+    "sharedPatAndAppPrivateKeyRevoked": false,
+    "repositoryOrAppConfigurationChanged": false
+  }
+}

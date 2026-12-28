@@ -292,7 +292,10 @@ export async function providers() {
         user: {
           object: "user",
           id: userId,
-          email: "owner@example.invalid",
+          email:
+            userId === "user_other"
+              ? "other@example.invalid"
+              : "owner@example.invalid",
           email_verified: true,
           first_name: "Console",
           last_name: "Owner",

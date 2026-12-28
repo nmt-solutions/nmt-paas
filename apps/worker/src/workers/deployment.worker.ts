@@ -1,15 +1,13 @@
-import { Worker } from "bullmq";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import * as Schema from "effect/Schema";
 import { workerConnection } from "@repo/redis/connection";
 import { closeQueue } from "@repo/redis/shutdown";
 import { database } from "@repo/database";
 import { sql } from "@repo/database/drizzle-orm";
-import { deploymentDelivery } from "../deployment/execute-deployment.js";
+import { consumeDeployments } from "./consume-deployments.js";
 import { createProductionExecutor } from "../deployment/production-executor.js";
 
 class WorkerUnavailable extends Data.TaggedError("WorkerUnavailable") {}
@@ -27,19 +25,7 @@ const acquire = Effect.gen(function* () {
   const shutdown = new AbortController();
   return yield* Effect.acquireRelease(
     Effect.try({
-      try: () =>
-        new Worker<unknown>(
-          "deployment-queue",
-          async (job) => {
-            const request = Schema.decodeUnknownOption(deploymentDelivery, {
-              onExcessProperty: "error",
-            })(job.data);
-            if (request._tag === "None")
-              throw new Error("Invalid deployment delivery");
-            return execute(request.value, shutdown.signal);
-          },
-          { connection: workerConnection, concurrency: 5 },
-        ).on("error", () => console.error("Deployment queue unavailable.")),
+      try: () => consumeDeployments(workerConnection, execute, shutdown.signal),
       catch: () => new WorkerUnavailable(),
     }),
     (worker) =>

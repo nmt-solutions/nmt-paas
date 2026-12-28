@@ -3,6 +3,7 @@ import {
   type NextMiddleware,
   type NextRequest,
 } from "next/server";
+import { productionSites } from "./config/production-sites";
 import activation from "./config/activation.json";
 
 function acceptsRequest(request: NextRequest) {
@@ -17,7 +18,7 @@ function acceptsRequest(request: NextRequest) {
     consoleUrl.pathname !== "/api/auth/callback" ||
     (consoleUrl.protocol !== "https:" && consoleUrl.hostname !== "localhost") ||
     hostname === hosted ||
-    hostname.endsWith(`.${hosted}`) ||
+    (hostname.endsWith(`.${hosted}`) && !productionSites(callback, hosted)) ||
     request.headers.get("host") !== consoleUrl.host ||
     // Next fills these fields even for direct requests. They can only
     // corroborate the registered origin, never override it.

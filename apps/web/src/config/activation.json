@@ -1,4 +1,5 @@
 {
-  "workos": false,
+  "workos": true,
+  "privateImports": false,
   "publicWorkloads": false
 }

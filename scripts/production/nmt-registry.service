@@ -1,0 +1,29 @@
+[Unit]
+Description=NMT private container registry gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+User=nmt-registry-gw
+Group=nmt-registry
+RuntimeDirectory=nmt-registry
+RuntimeDirectoryMode=0750
+LoadCredential=ghcr-management.json:/etc/nmt/ghcr-management.json
+ExecStart=/opt/nmt/tools/node /opt/nmt/source/registry-gateway.mjs
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+MemoryMax=256M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

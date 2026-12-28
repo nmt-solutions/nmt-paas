@@ -1,0 +1,25 @@
+diff --git a/src/libs/protocols/src/trans.rs b/src/libs/protocols/src/trans.rs
+index b8e2c6e..64f3a4d 100644
+--- a/src/libs/protocols/src/trans.rs
++++ b/src/libs/protocols/src/trans.rs
+@@ -751,7 +751,7 @@ impl From<grpc::LinuxResources> for oci::LinuxResources {
+         if resources.has_CPU() {
+             oci_resources.set_cpu(Some(resources.CPU().clone().into()));
+         }
+-        if !resources.has_Pids() {
++        if resources.has_Pids() {
+             oci_resources.set_pids(Some(resources.Pids().clone().into()));
+         }
+         if resources.has_BlockIO() {
+diff --git a/src/runtime-rs/crates/runtimes/virt_container/src/container_manager/container.rs b/src/runtime-rs/crates/runtimes/virt_container/src/container_manager/container.rs
+index 92da3bb..1f4db57 100644
+--- a/src/runtime-rs/crates/runtimes/virt_container/src/container_manager/container.rs
++++ b/src/runtime-rs/crates/runtimes/virt_container/src/container_manager/container.rs
+@@ -228,7 +228,6 @@ impl Container {
+             // and satisfy the agent policy checks.
+             if let Some(resource) = linux.resources_mut() {
+                 resource.set_devices(None);
+-                resource.set_pids(None);
+                 resource.set_block_io(None);
+                 resource.set_network(None);
+             }

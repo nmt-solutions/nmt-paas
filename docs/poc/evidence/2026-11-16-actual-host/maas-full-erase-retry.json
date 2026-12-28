@@ -1,0 +1,10 @@
+{
+  "firstWipeCanarySurvived": true,
+  "retryTarget": "dxhy4x",
+  "additionalMachines": 0,
+  "releaseParameters": {
+    "erase": "true"
+  },
+  "releaseHttpStatus": 200,
+  "releaseStatus": "Disk erasing"
+}

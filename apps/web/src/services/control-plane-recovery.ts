@@ -2,6 +2,10 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import { Client, Pool } from "pg";
 import { databaseFor } from "@repo/database/access-layer/connection";
+import {
+  clusterIdentitySql,
+  storageIdentity,
+} from "@repo/database/access-layer/cluster-identity";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -79,7 +83,7 @@ async function reconcile(
   const {
     rows: [binding],
   } = await db.query<{ epoch: string; checkpoint: string | null }>(
-    `SELECT epoch,checkpoint FROM "ControlPlane" WHERE current_setting('cluster_name')=$1
+    `SELECT epoch,checkpoint FROM "ControlPlane" WHERE ${clusterIdentitySql}=$1
      AND db=current_database() FOR UPDATE`,
     [target],
   );
@@ -175,7 +179,7 @@ const reconcileDeliveries = Effect.fn("reconcileDeliveries")(function* (
           onConnect: async (client) => {
             const verified = await client.query(
               `SELECT 1 FROM "ControlPlane"
-        WHERE epoch=$1 AND cluster=current_setting('cluster_name') AND db=current_database()
+        WHERE epoch=$1 AND cluster=${clusterIdentitySql} AND db=current_database()
         AND "recoveredAt" IS NULL`,
               [next],
             );
@@ -267,7 +271,7 @@ async function clearNode(
   // Neither the reviewer nor the coordinator can clear a disk/guest hold.
   const result = await db.query(
     `DELETE FROM "ControlNodeHolds" h USING "WorkloadNodes" n,"ControlPlane" c
-    WHERE c.cluster=current_setting('cluster_name') AND c.db=current_database()
+    WHERE c.cluster=${clusterIdentitySql} AND c.db=current_database()
       AND c.activation=$7 AND c.epoch=h.epoch AND h.epoch=$1 AND n.id=h."nodeId" AND n.id=$2
       AND n.revision=h.revision AND h.revision=$3 AND n."hostId"=$4 AND n."publicKey"=$5
       AND n."bundleDigest"=$6 AND n."revokedAt" IS NULL AND n.receipt IS NULL
@@ -299,22 +303,27 @@ type Incident = {
 async function systemId(client: Client) {
   const {
     rows: [control],
-  } = await client.query<{ id: string }>(
-    "SELECT system_identifier::text AS id FROM pg_control_system()",
+  } = await client.query<{ id: string; cluster: string }>(
+    `SELECT system_identifier::text AS id, ${clusterIdentitySql} AS cluster FROM pg_control_system()`,
   );
-  if (!control) throw new RecoveryUnavailable();
-  return control.id;
+  if (!control?.cluster) throw new RecoveryUnavailable();
+  return control;
 }
 
 async function enroll(authority: Client, db: Client, proof: string) {
   // The connection URLs alone cannot establish independent storage.
-  if ((await systemId(authority)) === (await systemId(db)))
+  const witness = await systemId(authority);
+  const management = await systemId(db);
+  if (
+    witness.id === management.id ||
+    storageIdentity(witness.cluster) === storageIdentity(management.cluster)
+  )
     throw new RecoveryUnavailable();
   const {
     rows: [binding],
   } = await db.query<{ epoch: string; activation: string }>(
     `UPDATE "ControlPlane" SET epoch=coalesce(epoch,gen_random_uuid())
-      WHERE cluster<>'' AND cluster=current_setting('cluster_name') AND db=current_database()
+      WHERE cluster<>'' AND cluster=${clusterIdentitySql} AND db=current_database()
         AND checkpoint IS NULL AND "recoveredAt" IS NULL AND activation IS NOT NULL
         AND NOT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
             AND backend_type='client backend' AND pid<>pg_backend_pid())
@@ -361,7 +370,7 @@ async function seal(authority: Client, db: Client, current: Incident) {
     rows: [marker],
   } = await db.query<{ checkpoint: string }>(
     `UPDATE "ControlPlane" SET checkpoint=coalesce(checkpoint,gen_random_uuid())
-      WHERE epoch=$1 AND activation=$2 AND cluster=current_setting('cluster_name') AND db=current_database()
+      WHERE epoch=$1 AND activation=$2 AND cluster=${clusterIdentitySql} AND db=current_database()
         AND NOT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
           AND backend_type='client backend' AND pid<>pg_backend_pid())
       RETURNING checkpoint`,
@@ -389,7 +398,7 @@ async function resume(
   } = await db.query<{ activation: string }>(
     `UPDATE "ControlPlane" SET activation=coalesce(activation,gen_random_uuid())
        WHERE epoch=$1 AND cluster=$2 AND db=current_database()
-        AND cluster=current_setting('cluster_name') AND "recoveredAt" IS NOT NULL AND checkpoint IS NULL
+        AND cluster=${clusterIdentitySql} AND "recoveredAt" IS NOT NULL AND checkpoint IS NULL
         AND ($3='sealed' OR activation=$4) RETURNING activation`,
     [next, "nmt-" + next, current.phase, current.activation],
   );

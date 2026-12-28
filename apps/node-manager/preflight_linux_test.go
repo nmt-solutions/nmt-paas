@@ -7,14 +7,20 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPreflightRouteRejectsControlParameters(t *testing.T) {
@@ -77,8 +83,8 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/etc/nmt/runtime-versions", "/etc/containerd/config.toml", "/etc/kata-containers/configuration.toml",
-		"/usr/local/bin/containerd", "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2", "/opt/kata/bin/qemu-system-x86_64",
-		"/opt/kata/share/kata-containers/vmlinux.container", "/opt/kata/share/kata-containers/kata-containers.img",
+		"/usr/local/bin/containerd", "/opt/nmt/bundle/containerd-shim-kata-v2", "/opt/kata/bin/qemu-system-x86_64",
+		"/opt/kata/share/kata-containers/vmlinux.container", "/opt/nmt/bundle/kata-containers.img",
 		"/opt/nmt/bundle/buildkitd", "/opt/nmt/bundle/node", "/opt/nmt/bundle/postgres",
 	} {
 		write(path, "test")
@@ -93,7 +99,7 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	link("/proc/20/exe", filepath.Join(root, "opt/kata/runtime-rs/bin/containerd-shim-kata-v2"))
+	link("/proc/20/exe", filepath.Join(root, "opt/nmt/bundle/containerd-shim-kata-v2"))
 	link("/proc/21/exe", filepath.Join(root, "opt/kata/bin/qemu-system-x86_64"))
 	if activeKata(root) {
 		t.Fatal("accepted QEMU without KVM")
@@ -103,9 +109,26 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 		t.Fatal("accepted unverified guest files")
 	}
 	write("/proc/21/cmdline", "qemu\x00-kernel\x00/opt/kata/share/kata-containers/vmlinux.container\x00")
-	link("/proc/21/fd/9", filepath.Join(root, "opt/kata/share/kata-containers/kata-containers.img"))
+	link("/proc/21/fd/9", filepath.Join(root, "opt/nmt/bundle/kata-containers.img"))
 	if !activeKata(root) {
 		t.Fatal("rejected the approved canary")
+	}
+	const resolved = "/opt/kata/share/kata-containers/vmlinux-6.18.56-208"
+	write("/proc/21/cmdline", "qemu\x00-kernel\x00"+resolved+"\x00")
+	write(resolved, "test")
+	if activeKata(root) {
+		t.Fatal("accepted a different kernel with identical bytes")
+	}
+	if err := os.Remove(filepath.Join(root, guestKernel)); err != nil {
+		t.Fatal(err)
+	}
+	link(guestKernel, filepath.Base(resolved))
+	if !activeKata(root) {
+		t.Fatal("rejected Kata's resolved kernel symlink")
+	}
+	write("/proc/21/cmdline", "qemu\x00-kernel\x00"+resolved+"\x00-kernel\x00/other\x00")
+	if activeKata(root) {
+		t.Fatal("accepted ambiguous kernel arguments")
 	}
 	write("/proc/21/cmdline", "qemu\x00-kernel\x00/other\x00")
 	if activeKata(root) {
@@ -120,7 +143,7 @@ func TestRuntimeEvidenceRequiresLiveKVMAndExactArtifacts(t *testing.T) {
 	if err != nil || len(first) != 64 {
 		t.Fatal("missing bundle")
 	}
-	write("/opt/kata/share/kata-containers/kata-containers.img", "different")
+	write("/opt/nmt/bundle/kata-containers.img", "different")
 	second, err := bundleDigest(context.Background(), root)
 	if err != nil || first == second {
 		t.Fatal("did not measure the guest image")
@@ -142,6 +165,67 @@ func TestPrivateNetworkPeer(t *testing.T) {
 			t.Fatalf("rejected separate private network peer %s", peer)
 		}
 	}
+}
+
+func TestPrivatePeerTrust(t *testing.T) {
+	target := netip.MustParseAddrPort("10.42.0.2:443")
+	dir := filepath.Join(t.TempDir(), "private-peer")
+	system, err := peerTLS(target, dir)
+	if err != nil || system.RootCAs != nil || system.MinVersion != tls.VersionTLS13 {
+		t.Fatal("unconfigured peer must still require TLS 1.3 and system trust")
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, data []byte) {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("peer", []byte("10.42.0.2\n"))
+	reject := func() {
+		t.Helper()
+		if _, err := peerTLS(target, dir); err == nil {
+			t.Fatal("did not fail closed on incorrect peer configuration")
+		}
+	}
+	reject()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := func(ip string, ca bool) []byte {
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			NotBefore:    time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+			BasicConstraintsValid: true, IsCA: ca,
+			IPAddresses: []net.IP{net.ParseIP(ip)},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("peer.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		return der
+	}
+	certificate("10.42.0.3", false)
+	reject()
+	certificate("10.42.0.2", true)
+	reject()
+	der := certificate("10.42.0.2", false)
+	config, err := peerTLS(target, dir)
+	if err != nil || config.RootCAs == nil || config.ServerName != "10.42.0.2" || config.MinVersion != tls.VersionTLS13 || config.InsecureSkipVerify {
+		t.Fatal("failed to constrain private peer trust")
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: config.RootCAs, DNSName: config.ServerName}); err != nil {
+		t.Fatal(err)
+	}
+	write("peer", []byte("10.42.0.3"))
+	reject()
 }
 
 func TestInstalledNodePreflight(t *testing.T) {

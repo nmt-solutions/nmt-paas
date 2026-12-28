@@ -252,6 +252,7 @@ export type SourceRelease = {
   provenance?: {
     registration?: TaskRegistration;
     taskProblem?: string;
+    node?: { version: string; digest: string };
     repository: string;
     branch: string;
     // The selected guest port stays in management during the offline build.
@@ -262,6 +263,8 @@ export type SourceRelease = {
       | "staged"
       | "building"
       | "dependencies"
+      | "runtime"
+      | "runtimeUnsafe"
       | "source"
       | "access"
       | "secret"

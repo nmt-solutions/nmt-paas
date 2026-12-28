@@ -143,6 +143,11 @@ test("execution delivery rejects substituted layers and output larger than the s
           size: layer.length,
           mediaType: "application/vnd.oci.image.layer.v1.tar",
         },
+        {
+          digest: sha256(layer),
+          size: layer.length,
+          mediaType: "application/vnd.oci.image.layer.v1.tar",
+        },
       ],
     }),
   );

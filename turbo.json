@@ -29,6 +29,7 @@
         "ENV_ENCRYPTION_KEY",
         "BASE_DOMAIN",
         "API_APP_PORT",
+        "VERCEL_ENV",
         "VERCEL_URL"
       ]
     },
@@ -88,6 +89,7 @@
         "MAAS_API_KEY",
         "API_BASE_URL",
         "RELEASE_BROKER_SIGNING_KEY",
+        "RELEASE_BROKER_CONNECTION",
         "RELEASE_BROKER_URL",
         "SERVICE_SECRET_KEY",
         "SECRET_AUTHORITY_DATABASE_URL",

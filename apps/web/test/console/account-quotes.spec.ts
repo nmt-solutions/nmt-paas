@@ -8,7 +8,7 @@ test.afterEach(({ consoleApp }) => {
   consoleApp.host.identity.id = "user_owner";
 });
 
-test("Account explains why checkout is closed without approved INR prices", async ({
+test("Account compares plans without offering or accepting payments", async ({
   page,
   consoleApp: { host, origin },
 }) => {
@@ -16,10 +16,14 @@ test("Account explains why checkout is closed without approved INR prices", asyn
   await page.setViewportSize({ width: 375, height: 812 });
   await openConsole(page, origin);
   await page.goto(origin + "/account");
-  await page.getByText("Billing", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Checkout" })).toBeDisabled();
   await expect(
-    page.getByText(/merchant approval and INR prices/i),
+    page.getByRole("heading", { name: "Compare plans" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Billing|Checkout|Review options/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(/Free.*200 CU-hours per month.*Current plan/),
   ).toBeVisible();
   await expect(page.getByText(/Starter.*2,000 CU-hours/)).toBeVisible();
   await page.getByText("Starter profiles").click();
@@ -43,6 +47,35 @@ test("Account explains why checkout is closed without approved INR prices", asyn
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     375,
   );
-  await expect(page.getByText(/100, 500 or 2,000 CU-hours/)).toBeVisible();
+  await expect(page.getByText(/One-time extensions/)).toHaveCount(0);
+  await expect(page.locator('script[src*="razorpay"]')).toHaveCount(0);
+  const account = origin + "/api/trpc/account.";
+  expect((await page.request.get(account + "billing")).status()).toBe(403);
+  for (const action of [
+    "createQuote",
+    "schedulePlanChange",
+    "checkout",
+    "checkPayment",
+    "beginRenewal",
+    "checkRenewal",
+  ]) {
+    const response = await page.request.post(account + action, {
+      headers: { Origin: origin },
+      data: { json: {} },
+    });
+    expect(response.status(), action).toBe(403);
+  }
+  const checkout = await page.request.post(origin + "/api/payments/checkout", {
+    headers: { Origin: origin },
+    data: {},
+  });
+  expect(checkout.status()).toBe(404);
+  // A provider webhook has no browser cookie or Origin header.
+  const webhook = await fetch(origin + "/api/payments/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  expect(webhook.status).toBe(404);
   await expect(page.getByText(/₹/)).toHaveCount(0);
 });

@@ -1,0 +1,24 @@
+[Unit]
+Description=NMT production workload management tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=tunnel.token:/etc/nmt/workload-tunnel.token
+ExecStart=/opt/nmt/tools/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:21982 run --token-file ${CREDENTIALS_DIRECTORY}/tunnel.token
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=40
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

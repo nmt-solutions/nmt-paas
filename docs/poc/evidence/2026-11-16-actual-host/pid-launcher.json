@@ -1,0 +1,7 @@
+{
+  "candidate": "trusted guest launcher writes the PID bound, then drops to nobody with no-new-privileges before customer code",
+  "exit": 1,
+  "stdout": "",
+  "stderr": "sh: write error: Operation not permitted\n",
+  "nativeOciPidLimitStillFails": true
+}

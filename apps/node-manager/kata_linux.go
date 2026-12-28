@@ -45,7 +45,7 @@ func approved(ctx context.Context, cmd executionCommand) bool {
 	}
 	digest, err := bundleDigest(ctx, "/")
 	host := hostInventory("/")
-	return err == nil && digest == cmd.BundleDigest && host.Ubuntu == "26.04.1" && host.Kernel == "7.0.0-43-generic" && host.CgroupV2 &&
+	return err == nil && digest == cmd.BundleDigest && approvedBaseline(host) && host.CgroupV2 &&
 		usableKVM() && activeContainerd(ctx) && activeKata("/")
 }
 
@@ -113,8 +113,12 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 	if err := allocate(image, cmd.scratchBytes()/4096*4096); err != nil {
 		return err
 	}
+	inodeRatio := "1048576"
+	if cmd.Workload == "build" && cmd.Release != nil {
+		inodeRatio = "65536"
+	}
 	err := local(ctx, "/usr/sbin/mkfs.ext4",
-		"-q", "-F", "-m", "0", "-i", "1048576",
+		"-q", "-F", "-m", "0", "-i", inodeRatio,
 		"-E", "nodiscard", "-O", "^has_journal", image)
 	if err != nil {
 		return err
@@ -139,14 +143,15 @@ func (k kataAdapter) start(ctx context.Context, cmd executionCommand) error {
 		return errUnconfirmed
 	}
 	err = local(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--service-type=exec", "--unit="+unit(cmd),
-		"--description=NMT check "+cmd.VolumeID, "--property=ProtectControlGroups=yes",
+		"--description=NMT check "+cmd.VolumeID, "--property=ProtectControlGroups=private",
+		"--property=Delegate=yes", "--property=DelegateSubgroup=control",
 		"--property=KillMode=control-group", "--property=TimeoutStopSec=1s", "--property=PrivateNetwork=yes",
 		"--property=RuntimeMaxSec="+decimal(remaining)+"ms", "--property=MemorySwapMax=0",
 		"--property=MemoryMax="+decimal(cmd.HostMemory/4096*4096),
 		fmt.Sprintf("--property=CPUQuota=%d.%d%%", cmd.HostCPU/10, cmd.HostCPU%10), "--property=CPUQuotaPeriodSec=100ms",
 		"--property=TasksMax="+decimal(cmd.Pids), "--property=LimitNOFILE="+decimal(cmd.Files),
 		"--property=StandardOutput=null", "--property=StandardError=null",
-		"--setenv=PATH=/opt/kata/runtime-rs/bin:/usr/local/bin:/usr/sbin:/usr/bin", "--setenv=GOMAXPROCS=2",
+		"--setenv=PATH=/opt/nmt/bundle:/usr/local/bin:/usr/sbin:/usr/bin", "--setenv=GOMAXPROCS=2",
 		containerdBinary, "--config", isolatedConfig, "--address", socket(cmd), "--root", fs+"/root", "--state", fs+"/state")
 	if err != nil {
 		return err
@@ -172,9 +177,9 @@ func allocate(path string, size int64) error {
 }
 
 func (cmd executionCommand) scratchBytes() int64 {
-	// A database has two filesystems. Keep half of the measured overhead
-	// for the durable volume, including its metadata and final partial page.
-	if cmd.Postgres != nil {
+	// Databases and builds have a second, independently quota-limited
+	// filesystem. Reserve half of the measured overhead for each disk.
+	if cmd.Postgres != nil || (cmd.Workload == "build" && cmd.Release != nil) {
 		return cmd.Filesystem / 2
 	}
 	return cmd.Storage + cmd.Filesystem
@@ -240,12 +245,15 @@ func checkSpec(fs string, cmd executionCommand) map[string]any {
 		},
 		"mounts": []obj{
 			{"destination": "/proc", "type": "proc", "source": "proc", "options": ro},
+			// The guest agent needs a writable /dev while preparing the read-only root.
+			{"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "mode=755", "size=8m"}},
 			{"destination": "/sys", "type": "sysfs", "source": "sysfs", "options": ro},
 			{"destination": "/sys/fs/cgroup", "type": "cgroup", "source": "cgroup", "options": ro},
 			{"destination": "/volume", "type": "bind", "source": fs + "/data", "options": []string{"bind", "rw", "nosuid", "nodev", "noexec"}},
 		},
 		"linux": obj{
-			"namespaces": []obj{{"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}, {"type": "network"}, {"type": "cgroup"}},
+			"cgroupsPath": "/sandbox",
+			"namespaces":  []obj{{"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}, {"type": "network"}, {"type": "cgroup"}},
 			"resources": obj{
 				"cpu":    obj{"quota": cmd.CPU * 100, "period": 100000},
 				"memory": obj{"limit": memory, "swap": memory},

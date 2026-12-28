@@ -1,0 +1,26 @@
+{
+  "scope": "Alternative candidate for nonroot app/task execution: per-UID kernel RLIMIT_NPROC plus no-new-privileges; not proof that native OCI pids.max or all builder/PG paths are fixed",
+  "result": {
+    "exit": 0,
+    "stdout": "{\"uid\":1000,\"spawned\":121,\"denied\":29,\"rootEscalationDenied\":true,\"limits\":\"Limit                     Soft Limit           Hard Limit           Units     \\nMax cpu time              unlimited            unlimited            seconds   \\nMax file size             unlimited            unlimited            bytes     \\nMax data size             unlimited            unlimited            bytes     \\nMax stack size            8388608              unlimited            bytes     \\nMax core file size        0                    unlimited            bytes     \\nMax resident set          unlimited            unlimited            bytes     \\nMax processes             128                  128                  processes \\nMax open files            1024                 1024                 files     \\nMax locked memory         8388608              8388608              bytes     \\nMax address space         unlimited            unlimited            bytes     \\nMax file locks            unlimited            unlimited            locks     \\nMax pending signals       1590                 1590                 signals   \\nMax msgqueue size         819200               819200               bytes     \\nMax nice priority         0                    0                    \\nMax realtime priority     0                    0                    \\nMax realtime timeout      unlimited            unlimited            us        \\n\",\"status\":[\"CapEff:\\t0000000000000000\",\"NoNewPrivs:\\t1\"]}\n",
+    "stderr": ""
+  },
+  "cleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T21:38:22+05:30\" level=error msg=\"failed to load task from nmt-poc-nonroot-pid-bound\" error=\"container \\\"nmt-poc-nonroot-pid-bound\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-nonroot-pid-bound\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T21:38:22+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-nonroot-pid-bound\\\"\" error=\"container \\\"nmt-poc-nonroot-pid-bound\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-nonroot-pid-bound\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  },
+  "unmount": {
+    "exit": 0,
+    "stdout": "/var/lib/nmt-poc/20261116-actual-host/mounts/nonroot-pid-bound\n",
+    "stderr": ""
+  }
+}

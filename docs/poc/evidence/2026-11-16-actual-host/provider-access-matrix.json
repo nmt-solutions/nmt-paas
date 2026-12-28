@@ -1,0 +1,135 @@
+{
+  "checkedDate": "2026-11-17",
+  "executor": "Codex agent",
+  "secretsInEvidence": false,
+  "providers": [
+    {
+      "provider": "WorkOS",
+      "gate": "P15 / #34: real identity activation",
+      "status": "BLOCKED",
+      "authenticationPrimitivesStatus": "PASS",
+      "received": "Existing client ID and API-key reference recovered from its earlier secure handoff; no new key requested",
+      "proved": "Real password plus provider-issued verification-code exchange200; wrong password/code denied400; JWT signature/subject/client issuer validated; refresh200; session revoke200 then refresh400; owned identity deleted and GET404",
+      "missing": "Real inbox delivery/ownership and hosted browser/callback/origin acceptance remain unproved. Server-side code retrieval is not evidence of receiving email",
+      "owner": "Agent reuses existing API key. Execute real mailbox/UI acceptance separately when that flow is ready; no fresh WorkOS API key is needed",
+      "cleanup": "All identities created by the new attempts deleted and GET404 verified; final session explicitly revoked. Shared API key and ordinary users/settings retained",
+      "qualification": "Verification code retrieved via documented custom-delivery API for a reserved .test identity; no administrative email_verified=true override. Earlier example.com attempt required SSO; generic issuer assumption corrected using official selected-client discovery",
+      "evidence": [
+        "workos-report.json",
+        "workos-password-session.json",
+        "workos-magic-auth.json"
+      ]
+    },
+    {
+      "provider": "GitHub App",
+      "gate": "P15 / #34: source, push delivery and revocation",
+      "status": "BLOCKED",
+      "received": "App client ID Iv23liHKtGsVPDkUcAH1 and the user-selected existing management PAT",
+      "proved": "Saved PAT: repository/source main transport and actual HMAC-signed push-test callback passed. Real main ref/commit matched source proof; provider redelivery and changed-delivery-ID replay deduplicated; body/wrong/missing signature denied403. Temporary hook deleted204/GET404; callback stopped; shared PAT retained",
+      "missing": "Actual App JWT/installation-token authentication and revocation remain unaccepted. PAT-compatible signed push is now verified; WorkOS hosted inbox/UI and owned-domain ingress remain separate gates",
+      "owner": "Agent reuses existing provider credentials for compatible work; asks only when an actual provider-specific operation requires unavailable credentials",
+      "qualification": "PAT-managed repository webhook invoked GitHub's test API against an existing latest push; no commit/branch/deployment created. It does not establish the actual App webhook/authentication or installation lifecycle. No additional PAT requested",
+      "evidence": [
+        "github-app-discovery.json",
+        "github-pat-source.json",
+        "github-webhook-access.json",
+        "github-webhook-provider.json"
+      ],
+      "pushWebhookPrimitivesStatus": "PASS"
+    },
+    {
+      "provider": "GHCR",
+      "gate": "P14 / #34: private image publication, broker and GC",
+      "status": "BLOCKED",
+      "userDeferred": true,
+      "userDeferredDate": "2026-11-17",
+      "received": "One existing management PAT through a secure form; user explicitly selected reuse of this single token and extra role-token requests were stopped",
+      "proved": "Supplied PAT identity and organization package metadata GET 200. Previously built synthetic OCI manifest/blob hashes verified locally. Earlier isolated local registry round trip remains separate evidence",
+      "observed": "Supplied PAT advertises write:packages but not delete:packages. Earlier gh login lacked package scopes and returned 403. Deletion probe against a random verified-absent name returned 404; no package was created or deleted",
+      "missing": "Enable delete:packages on this same PAT so owned cloud fixtures can be cleaned up. Actual GHCR publication/import/negative/revocation/GC checks remain unexecuted",
+      "owner": "User explicitly deferred GHCR; agent does not retry or request scope changes until resumed and continues P15",
+      "qualification": "No new token value or three-token setup required. One broad parent token cannot by itself establish independent publisher/cleanup principals. Never revoke the shared management PAT as a disposable test credential",
+      "evidence": [
+        "ghcr-access-probe.json",
+        "ghcr-provider.json",
+        "local-registry.json"
+      ]
+    },
+    {
+      "provider": "Cloudflare R2",
+      "gate": "P10 / #34: R2-backed artifacts and backup transport",
+      "status": "PASS",
+      "received": "Account/bucket settings and replacement API Token Value, Access Key ID and Secret Access Key through three separate secure forms; values retained outside repo",
+      "proved": "Real TLS-verified R2 object/range/checksum/multipart checks, private settings, AES-GCM restore/rotation and scoped cross-prefix/cross-bucket/write denials. Two disposable private artifact/backup buckets were created and removed",
+      "missing": "No remaining P10 credential input. Production provisioning, custody/broker and PG archive integration still need later release acceptance",
+      "owner": "Agent implements production integration and repeats activation acceptance against its final resources",
+      "qualification": "Configuration API used GET only. Workers R2 Storage is an R2 permission name; no Workers deployment/execution or Basin access was used. Existing bucket settings/unrelated contents untouched; no production layout activated",
+      "cleanup": "Owned object prefixes and multipart uploads empty; disposable buckets deleted and HEAD returned 404. Recovery keys retained privately outside R2/repo",
+      "evidence": [
+        "r2-provider.json",
+        "r2-private-buckets.json",
+        "r2-replacement-verification.json"
+      ]
+    },
+    {
+      "provider": "Resend",
+      "gate": "P17 / #34: verified notification delivery",
+      "status": "PASS",
+      "received": "One parent API key through a secure form; reused for domain, sending-key and webhook operations. Sender/approved recipient retained privately",
+      "missing": "No remaining P17 credential input. Production durable outbox/UI, stable callback and sending-domain operational layout remain later acceptance",
+      "owner": "Agent implements final notification integration and repeats release acceptance; no extra human key required for scoped/revocation tests",
+      "qualification": "Uses the supplied approved From domain. Provider delivery proves receiving-server acceptance, not inbox placement or reading. Temporary Cloudflare callback required no Workers API/account token or DNS mutation",
+      "proved": "Verified approved domain; actual compatibility-mail delivery and test bounce with four real signed events; scoped management denial401, lost-response idempotent retry200 and changed-payload409; four signature/timestamp negatives401; duplicate deduplication",
+      "cleanup": "Owned webhook deleted/GET404 and scoped sending key deleted/reuse401. Tunnel and local receiver stopped. Shared parent still reads domain200; unrelated events/content not retained",
+      "evidence": [
+        "resend-access-probe.json",
+        "resend-provider.json",
+        "resend-assessment.json",
+        "resend-tunnel-tool.json"
+      ]
+    },
+    {
+      "provider": "Razorpay",
+      "gate": "P16 / #35: real India/INR checkout and renewals",
+      "status": "BLOCKED",
+      "received": "India/INR selected and account reportedly ready. Existing test-pair references, local env files and process configuration checked; pair unavailable. Latest Key ID form expired without submission; no secret field or billing request executed",
+      "proved": "Controlled local arithmetic/signature/replay fixture only",
+      "missing": "Test-mode Key ID and Key Secret through separate secure forms; actual enabled-method/merchant and approved price bindings not verified",
+      "owner": "User supplies test credentials; agent executes available test-mode flows",
+      "qualification": "No live debit/refund authorized. No production INR prices invented.",
+      "evidence": "metadata-contract-fixtures.json"
+    },
+    {
+      "provider": "MAAS",
+      "gate": "P18 / #35: provisioning activation",
+      "status": "FAIL",
+      "proved": "Real MAAS 3.7.5/API2.0 inventory, PXE commissioning, allocation, Ubuntu24 deployment/SSH and release. Independent 24GiB disk read found surviving canary after reported erase; provisioning acceptance failed",
+      "controllerApiUrl": "http://172.31.244.2:5240/MAAS/api/2.0/",
+      "controllerSystemIdNeverRelease": "rebrww",
+      "allowedDisposableVirtualSystemIds": ["dxhy4x"],
+      "privateAccessOnly": true,
+      "missing": "Agent must resolve erase behavior and mark_broken 403, retest full bootstrap/enrollment and sanitization. Physical BMC/media acceptance needs an appropriate disposable physical target",
+      "owner": "Agent owns software investigation. User supplies additional physical capability only for physical acceptance",
+      "cleanup": "VMs stopped, lab network removed, failed disk retained offline under local quarantine, BMC power-on denied 409, test SSH key removed and API token revoked (subsequent machine read 401)",
+      "qualification": "Virtual BMC is an allowlisted adapter controlling an actual disposable QEMU VM, not evidence of physical BMC compatibility. Supplied physical host and persistent PG hosts are never release targets."
+    },
+    {
+      "provider": "Ingress / DNS / HTTPS",
+      "gate": "P15 / #34: domain ownership and origin separation",
+      "status": "BLOCKED",
+      "proved": "Existing Cloudflare key lists the exact approved sender-domain zone and account tunnels200; temporary signed provider callbacks worked over HTTPS",
+      "missing": "Historical DNS-record GET403 retained as evidence. User explicitly chose to leave DNS/HTTPS blocked; no current permission or replacement-key request",
+      "owner": "User deferred this integration. Agent makes no further DNS probes, permission/key requests or mutations until the user explicitly resumes it; unrelated authorized POCs may continue",
+      "qualification": "Zone/tunnel read does not prove DNS write or owned-domain HTTPS. trycloudflare callbacks do not replace domain control. No Workers API used",
+      "evidence": [
+        "ingress-zone-access.json",
+        "ingress-domain-provider.json",
+        "dns-https-deferral.json"
+      ],
+      "userDeferred": true,
+      "userDeferredDate": "2026-11-17",
+      "userDeferredAt": "2026-11-17T11:54:59.041225+00:00",
+      "resumeRequirement": "Explicit DNS/HTTPS resume; a general continue instruction does not override this deferral"
+    }
+  ]
+}

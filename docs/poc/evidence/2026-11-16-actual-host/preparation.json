@@ -1,0 +1,186 @@
+{
+  "checkedAt": "2026-11-16T13:34:50.510433+00:00",
+  "root": "/var/lib/nmt-poc/20261116-actual-host",
+  "services": {
+    "exit": 0,
+    "output": "accounts-daemon.service       loaded active running Accounts Service\n  avahi-daemon.service          loaded active running Avahi mDNS/DNS-SD Stack\n  chrony.service                loaded active running chrony, an NTP client/server\n  colord.service                loaded active running Manage, Install and Generate Color Profiles\n  cron.service                  loaded active running Regular background program processing daemon\n  cups-browsed.service          loaded active running Make remote CUPS printers available locally\n  cups.service                  loaded active running CUPS Scheduler\n  dbus.service                  loaded active running D-Bus System Message Bus\n  gdm.service                   loaded active running GNOME Display Manager\n  ModemManager.service          loaded active running Modem Manager\n  networkd-dispatcher.service   loaded active running Dispatcher daemon for systemd-networkd\n  NetworkManager.service        loaded active running Network Manager\n  nvidia-persistenced.service   loaded active running NVIDIA Persistence Daemon\n  polkit.service                loaded active running Authorization Manager\n  power-profiles-daemon.service loaded active running Power Profiles daemon\n  rsyslog.service               loaded active running System Logging Service\n  rtkit-daemon.service          loaded active running RealtimeKit Scheduling Policy Service\n  snapd.service                 loaded active running Snap Daemon\n  ssh.service                   loaded active running OpenBSD Secure Shell server\n  switcheroo-control.service    loaded active running Switcheroo Control Proxy service\n  systemd-journald.service      loaded active running Journal Service\n  systemd-logind.service        loaded active running User Login Management\n  systemd-oomd.service          loaded active running Userspace Out-Of-Memory (OOM) Killer\n  systemd-resolved.service      loaded active running Network Name Resolution\n  systemd-udevd.service         loaded active running Rule-based Manager for Device Events and Files\n  thermald.service              loaded active running Thermal Daemon Service\n  udisks2.service               loaded active running Disk Manager\n  unattended-upgrades.service   loaded active running Unattended Upgrades Shutdown\n  upower.service                loaded active running Daemon for power management\n  user@1000.service             loaded active running User Manager for UID 1000\n  user@60578.service            loaded active running User Manager for UID 60578\n  wpa_supplicant.service        loaded active running WPA supplicant"
+  },
+  "listeningPorts": {
+    "exit": 0,
+    "output": "LISTEN 0      4096   127.0.0.53%lo:53  0.0.0.0:*\nLISTEN 0      4096         0.0.0.0:22  0.0.0.0:*\nLISTEN 0      4096       127.0.0.1:631 0.0.0.0:*\nLISTEN 0      4096      127.0.0.54:53  0.0.0.0:*\nLISTEN 0      4096           [::1]:631    [::]:*\nLISTEN 0      4096            [::]:22     [::]:*"
+  },
+  "firmware": {
+    "exit": 0,
+    "output": "American Megatrends Inc.\n1601\n05/07/2022"
+  },
+  "existingRuntimePaths": {
+    "/opt/kata": false,
+    "/run/containerd/containerd.sock": false
+  },
+  "releases": {
+    "kata-containers/kata-containers": {
+      "tag": "4.3.1",
+      "assets": [
+        {
+          "name": "kata-static-4.3.1-amd64.tar.zst",
+          "size": 1021129805,
+          "url": "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-amd64.tar.zst",
+          "digest": "sha256:1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97"
+        },
+        {
+          "name": "kata-tools-static-4.3.1-amd64.tar.zst",
+          "size": 21630933,
+          "url": "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-tools-static-4.3.1-amd64.tar.zst",
+          "digest": "sha256:511262aadef2a8596355733e448b65f7c871f4c6118b44ef7eb18afc19a5c0dd"
+        }
+      ]
+    },
+    "containerd/containerd": {
+      "tag": "v2.4.2",
+      "assets": [
+        {
+          "name": "containerd-2.4.2-linux-amd64.tar.gz",
+          "size": 35901304,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-linux-amd64.tar.gz",
+          "digest": "sha256:35880c1dd4627e8ce56526bfabb39c144e83458ffdb197ce6f05d17d94d7d91e"
+        },
+        {
+          "name": "containerd-2.4.2-linux-amd64.tar.gz.sha256sum",
+          "size": 102,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-linux-amd64.tar.gz.sha256sum",
+          "digest": "sha256:8bd72634e2514309680246e40c7d2e70fc3f3b52a215fda48e3e55de314ffda2"
+        },
+        {
+          "name": "containerd-2.4.2-linux-arm64.tar.gz.sha256sum",
+          "size": 102,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-linux-arm64.tar.gz.sha256sum",
+          "digest": "sha256:9eb47e3c30b8efd8dedfe7dfac922045482c985a74bd2c34ab20a9ec562c4ca2"
+        },
+        {
+          "name": "containerd-2.4.2-linux-riscv64.tar.gz.sha256sum",
+          "size": 104,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-linux-riscv64.tar.gz.sha256sum",
+          "digest": "sha256:5e161f3d40337179ace238fd854e29183deb89958e48dbc84d8f9c756a50d3e4"
+        },
+        {
+          "name": "containerd-2.4.2-windows-amd64.tar.gz",
+          "size": 42100467,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-windows-amd64.tar.gz",
+          "digest": "sha256:cae2a5caf41b32ebb9b741461c163e36ebfa1a9afea8d47c66b66a27b1eb2303"
+        },
+        {
+          "name": "containerd-2.4.2-windows-amd64.tar.gz.sha256sum",
+          "size": 104,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-windows-amd64.tar.gz.sha256sum",
+          "digest": "sha256:3292f532947b32649abc70f45f0674518ee86863f1cb97a777765947073ed43a"
+        },
+        {
+          "name": "containerd-static-2.4.2-linux-amd64.tar.gz",
+          "size": 34415353,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-static-2.4.2-linux-amd64.tar.gz",
+          "digest": "sha256:da656542e754c699a0f438eab925e6ffdbd6346a4428e659f83dc058f04dcffe"
+        },
+        {
+          "name": "containerd-static-2.4.2-linux-amd64.tar.gz.sha256sum",
+          "size": 109,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-static-2.4.2-linux-amd64.tar.gz.sha256sum",
+          "digest": "sha256:75734a355a4137b28c19667f4f11b467a3cff86f8e7d227b135dc2d19d71a494"
+        },
+        {
+          "name": "containerd-static-2.4.2-linux-arm64.tar.gz.sha256sum",
+          "size": 109,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-static-2.4.2-linux-arm64.tar.gz.sha256sum",
+          "digest": "sha256:1db6f1923a4bee0db307edd6b186794fc83d44d3b0b014c3f4070b5d54e5437d"
+        },
+        {
+          "name": "containerd-static-2.4.2-linux-riscv64.tar.gz.sha256sum",
+          "size": 111,
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-static-2.4.2-linux-riscv64.tar.gz.sha256sum",
+          "digest": "sha256:5c78949d6c84845fe86b8e219571bcdefe17e64fd77090921cc68127e5b1335e"
+        }
+      ]
+    },
+    "moby/buildkit": {
+      "tag": "v0.34.2",
+      "assets": [
+        {
+          "name": "buildkit-v0.34.2.darwin-amd64.provenance.json",
+          "size": 78866,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.darwin-amd64.provenance.json",
+          "digest": "sha256:f39c59453e3af6ee712071b703581e693ef60cf8beca67ddb0d22b96eb3c7f80"
+        },
+        {
+          "name": "buildkit-v0.34.2.darwin-amd64.sbom.json",
+          "size": 156060,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.darwin-amd64.sbom.json",
+          "digest": "sha256:ce71c1e06cc3a0b395f3e15976e75a0478ba7d17de2ed96aa46f6d61fa799edf"
+        },
+        {
+          "name": "buildkit-v0.34.2.darwin-amd64.sigstore.json",
+          "size": 115561,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.darwin-amd64.sigstore.json",
+          "digest": "sha256:824299a127108338980b7d8153fc98080ab2efd7e2769b354790a8eed5bf2c70"
+        },
+        {
+          "name": "buildkit-v0.34.2.darwin-amd64.tar.gz",
+          "size": 17455360,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.darwin-amd64.tar.gz",
+          "digest": "sha256:e93be26829578f6bc7cfdb7f8b0b6ee1f7641757e6147989edea1433ff3530ce"
+        },
+        {
+          "name": "buildkit-v0.34.2.linux-amd64.provenance.json",
+          "size": 147010,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.linux-amd64.provenance.json",
+          "digest": "sha256:32340da1660e304c092fbacb69b7c6ae9ed0579ad20ca6e0d72b35612988593f"
+        },
+        {
+          "name": "buildkit-v0.34.2.linux-amd64.sbom.json",
+          "size": 677159,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.linux-amd64.sbom.json",
+          "digest": "sha256:d6068e1f69f35b9310cc68004c6e2df1df8ccbc7ae896739a39f6883766924ab"
+        },
+        {
+          "name": "buildkit-v0.34.2.linux-amd64.sigstore.json",
+          "size": 206570,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.linux-amd64.sigstore.json",
+          "digest": "sha256:d364c468c37725e5f95212657e9d7bb9a420ca7e1ef065c52ce68f7e2c036027"
+        },
+        {
+          "name": "buildkit-v0.34.2.linux-amd64.tar.gz",
+          "size": 92221177,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.linux-amd64.tar.gz",
+          "digest": "sha256:b9f18b8e37eb450e9e5df03117045237cdd12d3c4a0034ffeeaa857852a15e13"
+        },
+        {
+          "name": "buildkit-v0.34.2.windows-amd64.provenance.json",
+          "size": 93122,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.windows-amd64.provenance.json",
+          "digest": "sha256:a985df31662b8876d4302d45991eb696bd0b20b57c42ff95ddeb007927e2741f"
+        },
+        {
+          "name": "buildkit-v0.34.2.windows-amd64.sbom.json",
+          "size": 538847,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.windows-amd64.sbom.json",
+          "digest": "sha256:f494f09fbd8bcb0498c7b1cc1a2bcb508dd5899a7ad1a1938aa83bd8c30139c3"
+        },
+        {
+          "name": "buildkit-v0.34.2.windows-amd64.sigstore.json",
+          "size": 134667,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.windows-amd64.sigstore.json",
+          "digest": "sha256:2fc52c6a96392b88a47abd7f404d0a60868fcf2315233fd8192a637ca4b0cff1"
+        },
+        {
+          "name": "buildkit-v0.34.2.windows-amd64.tar.gz",
+          "size": 52227002,
+          "url": "https://github.com/moby/buildkit/releases/download/v0.34.2/buildkit-v0.34.2.windows-amd64.tar.gz",
+          "digest": "sha256:346b4dc3383cd8b0be4e8717043e8a079365dc0af5f3108fd6fc197e0dfe6cde"
+        }
+      ]
+    }
+  },
+  "nodeChecksums": {
+    "matchingLines": [
+      "d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997  node-v26.13.0-linux-x64.tar.xz"
+    ]
+  }
+}

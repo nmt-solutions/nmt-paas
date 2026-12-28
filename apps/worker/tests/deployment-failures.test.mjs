@@ -108,9 +108,12 @@ test(
         failure: /Prepare builder: .*fixture start rejected/,
       },
       {
-        name: "builder preparation",
-        options: { failCommand: "apk add --no-cache git docker-cli bash" },
-        failure: /Prepare builder failed \(exit code 1\)/,
+        name: "commit checkout",
+        options: {
+          failCommand:
+            "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
+        },
+        failure: /Checkout commit failed \(exit code 1\)/,
       },
       {
         name: "installation",
@@ -128,12 +131,13 @@ test(
         failure: /Start application: .*fixture start rejected/,
       },
       {
-        name: "preparation with failed builder cleanup",
+        name: "checkout with failed builder cleanup",
         options: {
-          failCommand: "apk add --no-cache git docker-cli bash",
+          failCommand:
+            "git checkout --detach 1234567890abcdef1234567890abcdef12345678",
           failRemove: { "builder-42": "builder removal denied fixture-pat" },
         },
-        failure: /Prepare builder failed \(exit code 1\)/,
+        failure: /Checkout commit failed \(exit code 1\)/,
         cleanup: [
           /Cleanup failed for builder builder-42: .*builder removal denied \[REDACTED\]/,
         ],

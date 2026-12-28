@@ -3,7 +3,7 @@ import { createServer as https } from "node:https";
 import type { Server, Socket } from "node:net";
 import { createServer as tls } from "node:tls";
 import { privateNetwork } from "./private-network";
-import { hostedIngress } from "./hosted-ingress";
+import { customerTunnel, hostedIngress } from "./hosted-ingress";
 
 export type Certificate = { key: Buffer; cert: Buffer };
 export type MutualTLS = Certificate & { ca: Buffer | Buffer[] };
@@ -83,7 +83,7 @@ export function listenPrivate(
 }
 
 type Ingress = Parameters<typeof hostedIngress>;
-export function listenHosted(
+export async function listenHosted(
   pool: Ingress[0],
   activation: Ingress[1],
   policy: Ingress[2],
@@ -112,5 +112,20 @@ export function listenHosted(
     serve,
   );
   server.on("upgrade", (_request, socket) => socket.destroy());
-  return listenLoopback(server, signal);
+  const address = await listenLoopback(server, signal);
+  return {
+    ...address,
+    cloudflareRoute(hostname: string, tunnelId: string) {
+      return customerTunnel(
+        pool,
+        activation,
+        policy,
+        targets,
+        production,
+        { ...address, cert: identity.cert, signal },
+        hostname,
+        tunnelId,
+      );
+    },
+  };
 }

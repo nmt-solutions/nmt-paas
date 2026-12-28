@@ -8,7 +8,7 @@ import { registerDiagnosticSecrets } from "../services/diagnostics.js";
 export async function publishImage(
   docker: Docker,
   image: { imageId: string; imageName: string; deploymentId: number },
-  registry: { username: string; password: string },
+  registry: { username: string; password: string; server?: "localhost:5000" },
   signal?: AbortSignal,
 ) {
   const handle = docker.getImage(image.imageName);
@@ -27,7 +27,7 @@ export async function publishImage(
   const authconfig = {
     username: registry.username.toLowerCase(),
     password: registry.password,
-    serveraddress: "ghcr.io",
+    serveraddress: registry.server ?? "ghcr.io",
   };
   registerDiagnosticSecrets(
     Buffer.from(JSON.stringify(authconfig)).toString("base64"),

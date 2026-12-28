@@ -1,0 +1,8 @@
+{
+  "checkedAt": "2026-11-17T11:11:31.8665725Z",
+  "scope": "Read-only process audit for the exact verified POC client binary",
+  "ownedClientProcessesRemaining": 0,
+  "unrelatedClientProcessesRetained": 1,
+  "unreadableExecutablePaths": 0,
+  "unrelatedProcessesTouched": false
+}

@@ -1,4 +1,5 @@
 import { Pool, type PoolClient, type PoolConfig } from "pg";
+import { clusterIdentitySql } from "./cluster-identity";
 
 type Checkout = Parameters<Pool["connect"]>[0];
 type Binding = { epoch: string | null; activation: string; local: boolean };
@@ -16,7 +17,9 @@ class ControlPool extends Pool {
       const {
         rows: [binding],
       } = await client.query<Binding>(
-        `SELECT epoch, activation, cluster=current_setting('cluster_name') AND db=current_database()
+        `SELECT epoch, activation,
+          (cluster=${clusterIdentitySql} OR (epoch IS NULL AND cluster=current_setting('cluster_name')))
+          AND db=current_database()
           AND checkpoint IS NULL AND activation IS NOT NULL AND NOT pg_is_in_recovery() AS local
           FROM "ControlPlane" WHERE singleton`,
       );

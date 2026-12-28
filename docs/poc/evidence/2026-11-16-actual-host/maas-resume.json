@@ -1,0 +1,8 @@
+{
+  "resumeExit": 0,
+  "output": "{\"administratorReady\": true, \"apiKeyStoredPrivately\": true}\n",
+  "stderr": "",
+  "guestMemoryMiB": 6144,
+  "wholeControllerMemoryMaxBytes": 7516192768,
+  "apiKeyExportedPrivately": true
+}

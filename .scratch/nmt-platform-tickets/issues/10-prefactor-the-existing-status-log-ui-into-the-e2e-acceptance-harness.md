@@ -10,6 +10,10 @@ A signed-in owner can inspect an existing deployment and bounded logs through a 
 
 **Approved limits:** [catalog 2026-11-07.3](https://github.com/nmt-solutions/nmt-paas/issues/28#issuecomment-6705649875). No separate PG allowance, project-count fee, unsafe fallback or unsupported hardware claim.
 
+## Validation decision · 2026-12-22
+
+Ready for implementation using existing deployments and controlled test fixtures. The accepted P00/P01 baseline (#29) is sufficient. #27 now gates release (#122). Keep public workload admission and unverified integrations disabled. Preserve the browser and authorization acceptance criteria below.
+
 ## Acceptance criteria
 
 - [ ] Introduce compatible Effect services/adapters beside current entry points; migrate only the status/log journey and keep existing clients green.
@@ -20,4 +24,4 @@ A signed-in owner can inspect an existing deployment and bounded logs through a 
 
 ## Blocked by
 
-- T09 — Accept the agent POC evidence and supported-capability matrix (existing #27)
+- T02 — POC: inventory the host and boot the pinned Kata stack (#29)

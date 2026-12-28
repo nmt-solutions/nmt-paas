@@ -21,7 +21,12 @@ volumes, PostgreSQL backup manifests and WAL under their existing
 [separate recovery procedure](postgresql-restore.md). Restoring management
 does not grant permission to move, wipe, replace or attach any volume.
 
-1. Give the management cluster a unique, nonempty PostgreSQL `cluster_name`
+1. On Neon, verify the [tenant and timeline](production-release.md#neon)
+   of the new primary before its initial migration. Never substitute a branch
+   of that project for an independent authority. The restore procedure below
+   requires a separately reviewed target that supports the specified
+   `nmt-<epoch>` server name. On standard PostgreSQL, give the management
+   cluster a unique, nonempty PostgreSQL `cluster_name`
    in the deployment configuration **outside the data directory** before
    applying the management migrations. Retain the database name. A local
    database with a null epoch is unenrolled and has no disaster recovery

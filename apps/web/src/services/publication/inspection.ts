@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import * as Schema from "effect/Schema";
@@ -40,6 +40,42 @@ const imageConfig = Schema.Struct({
 
 export function sha256(data: Buffer) {
   return "sha256:" + createHash("sha256").update(data).digest("hex");
+}
+
+// Trivy reads OCI layouts as directories. Materialize only the verified
+// descriptors under digest-derived names, never the guest's tar paths.
+export async function scannerLayout(
+  root: string,
+  output: Awaited<ReturnType<typeof inspectOutput>>,
+) {
+  const layout = join(root, "scan");
+  const directory = join(layout, "blobs", "sha256");
+  await mkdir(layout, { mode: 0o700 });
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const options = { mode: 0o600, flag: "wx" };
+  const blobs = new Map(output.blobs);
+  blobs.set(output.image, output.manifest);
+  for (const [digest, contents] of blobs) {
+    if (sha256(contents) !== digest) reject();
+    await writeFile(join(directory, digest.slice(7)), contents, options);
+  }
+  const index = {
+    schemaVersion: 2,
+    manifests: [
+      {
+        mediaType: manifestType,
+        digest: output.image,
+        size: output.manifest.length,
+      },
+    ],
+  };
+  await writeFile(
+    join(layout, "oci-layout"),
+    '{"imageLayoutVersion":"1.0.0"}',
+    options,
+  );
+  await writeFile(join(layout, "index.json"), JSON.stringify(index), options);
+  return layout;
 }
 
 export class SecretDetected extends Error {
@@ -144,7 +180,10 @@ export async function inspectOutput(
   const [reference] = json(take("index.json"), indexSchema, markers).manifests;
   const blobs = new Map<string, Buffer>();
   function blob(item: typeof descriptor.Type) {
-    const content = take("blobs/sha256/" + item.digest.slice(7));
+    // Identical BuildKit layers share one archive member. Validate each
+    // descriptor and still inspect and charge every occurrence below.
+    const content =
+      blobs.get(item.digest) ?? take("blobs/sha256/" + item.digest.slice(7));
     if (content.length !== item.size || sha256(content) !== item.digest)
       reject();
     blobs.set(item.digest, content);

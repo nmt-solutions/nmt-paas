@@ -1,0 +1,79 @@
+{
+  "checkedAt": "2026-11-16T19:05:24.679443+00:00",
+  "runId": "nmt-poc-1d54a8c79e4a4e2a922c4a321723eff4",
+  "bucket": "nmt-paas",
+  "ownedPrefix": "nmt-poc-1d54a8c79e4a4e2a922c4a321723eff4/",
+  "target": "real Cloudflare R2 via TLS-verified management client",
+  "scope": "Owned synthetic artifact/backup prefixes in the supplied existing bucket; no bucket settings changed",
+  "parentCredentialsDeliveredToGuests": false,
+  "productionBucketSeparationValidated": false,
+  "cases": {
+    "ownedPrefixInitiallyEmpty": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "putArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "getArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "headArtifact": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "boundedRangeRead": {
+      "httpStatus": 206,
+      "code": null,
+      "expected": [200],
+      "passed": false
+    },
+    "listRemainingMultipart": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "listCleanupObjects": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "deleteOwnedObject-artifacts/source.bin": {
+      "httpStatus": 204,
+      "code": null,
+      "expected": [204],
+      "passed": true
+    },
+    "verifyPrefixEmpty": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    },
+    "verifyNoMultipartRemains": {
+      "httpStatus": 200,
+      "code": null,
+      "expected": [200],
+      "passed": true
+    }
+  },
+  "cleanup": {
+    "ownedObjectsRemaining": 0,
+    "ownedMultipartRemaining": 0,
+    "recoveryKeysRetainedPrivately": true
+  },
+  "objectProtocolStatus": "FAIL",
+  "p10Status": "BLOCKED_PENDING_BUCKET_CONFIGURATION_AND_LAYOUT_ACCEPTANCE"
+}

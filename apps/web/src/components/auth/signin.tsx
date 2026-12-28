@@ -2,6 +2,20 @@ import { ArrowUpRight } from "lucide-react";
 import { buttonVariants } from "../ui/button";
 import activation from "@/config/activation.json";
 
+export const switchAccountPath = "/sign-in/switch";
+
+export function SwitchAccount() {
+  if (!activation.workos) return null;
+  return (
+    <a
+      href={switchAccountPath}
+      className={buttonVariants({ variant: "outline", size: "sm" })}
+    >
+      Switch account
+    </a>
+  );
+}
+
 export default function SignIn() {
   if (!activation.workos) {
     return (

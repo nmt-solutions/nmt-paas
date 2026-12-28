@@ -1,7 +1,7 @@
 # Operational readiness for Story 74
 
 [Story 74](https://github.com/nmt-solutions/nmt-paas/issues/121) remains
-open. Public admission and hosted identity stay closed.
+open. The release enables WorkOS sign-in. Public admission remains closed.
 
 ## Approved test boundaries
 
@@ -154,7 +154,8 @@ operator, exact scope, configuration and resource references, allowed and
 denied results, recovery and verified cleanup to each new acceptance record.
 
 - **Linux and hardware.** The [accepted boot](https://github.com/nmt-solutions/nmt-paas/issues/27#issuecomment-6925427164)
-  covers Ubuntu 26.04.1 and kernel 7.0.0-43-generic.
+  covered Ubuntu 26.04.1 and kernel 7.0.0-43-generic. The
+  [current boot check](poc/kata-boot-2026-12-27.md) covers 7.0.0-48-generic.
   The [PID candidate](https://github.com/nmt-solutions/nmt-paas/issues/27#issuecomment-6944896274)
   did not close P02/P03. Require measurements for every offered host and profile
   for the actual [Kata stack](adr/0006-use-kata-containerd-qemu-for-public-workloads.md),
@@ -187,7 +188,8 @@ denied results, recovery and verified cleanup to each new acceptance record.
   defaults off with four slots and zero spend. P18 failed independent erase
   verification. Keep the [failed disk](worker-retirement.md) quarantined
   wherever attached. A controller status cannot clear it.
-- **Merchant.** P16 needs merchant and product approval, enabled INR methods
+- **Future paid release.** The current release only compares plans. Before
+  enabling payments, P16 needs merchant and product approval, enabled INR methods
   and limits, price and plan bindings, restricted account permissions and
   test-mode capture, callbacks, unknown outcomes and duplicate settlement
   checks. Independently verify separate renewal consent, replacement,

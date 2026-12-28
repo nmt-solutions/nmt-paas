@@ -42,7 +42,9 @@ console reports local logout and directs the user to check WorkOS sessions.
 
 The origin of `NEXT_PUBLIC_WORKOS_REDIRECT_URI` must serve the console
 exclusively and use HTTPS outside localhost. Its hostname must be outside
-the generated application namespace in `BASE_DOMAIN`. Keep hosted content
+the generated application namespace. The [NMT production settings](production-release.md)
+reserve only numbered app labels for workloads under the shared parent.
+Keep hosted content
 and custom domains off that host, including other ports. Ingress must
 preserve the original host and scheme and reject untrusted forwarding
 headers. Keep callback queries, cookies and verification bodies out of
@@ -59,6 +61,11 @@ An administrator must have both the signed `admin` permission and a signed
 `amr` array containing `mfa`. A missing assertion denies administrator
 sign-in. Ordinary owners can still use their own account without this role.
 
+The narrower `nodes:manage` permission requires a verified email and the
+same signed MFA assertion. It grants access to [assigned nodes](node-enrollment.md)
+only. Node changes require the same five-minute verification as admin changes.
+Release approval remains a separate GitHub permission.
+
 Initializing a disposable target, retrying cleanup, operating an approved
 test runtime or recovering another owner's publication requires a fresh
 authenticator code. Without verification the mutation stops with HTTP 428
@@ -74,5 +81,8 @@ The loopback fixtures supply signed synthetic claims and a disposable
 provider. [P15](https://github.com/nmt-solutions/nmt-paas/issues/34)
 still needs to verify hosted sign-in, the signed MFA assertion, factor
 enrollment and verification, provider rate limits, revocation and ingress.
-[Hosted WorkOS and public workloads](../apps/web/src/config/activation.json)
-remain disabled.
+The [release settings](../apps/web/src/config/activation.json) enable WorkOS
+and keep public workloads and the private Docker importer closed. The existing
+console redirected to AuthKit with the registered production callback on
+December 27, 2026. Repeat the full sign-in and revocation flow on the staged
+release before accepting P15.

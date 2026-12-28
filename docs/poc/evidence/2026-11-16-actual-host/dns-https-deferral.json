@@ -1,0 +1,13 @@
+{
+  "recordedAt": "2026-11-17T11:54:59.041225+00:00",
+  "provider": "Ingress / DNS / HTTPS",
+  "poc": "P15 component",
+  "status": "BLOCKED",
+  "userDeferred": true,
+  "decision": "Leave DNS/HTTPS blocked for now",
+  "scope": "DNS/HTTPS integration only; other POCs keep their existing statuses",
+  "noFurtherDnsProbesOrPermissionRequests": true,
+  "explicitResumeRequired": true,
+  "credentialsChanged": false,
+  "providerContacted": false
+}

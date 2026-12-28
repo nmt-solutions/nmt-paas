@@ -1,0 +1,593 @@
+{
+  "apiUrl": "http://172.31.244.2:5240/MAAS/api/2.0/",
+  "cases": {
+    "version": {
+      "httpStatus": 200,
+      "value": {
+        "capabilities": [
+          "networks-management",
+          "static-ipaddresses",
+          "ipv6-deployment-ubuntu",
+          "devices-management",
+          "storage-deployment-ubuntu",
+          "network-deployment-ubuntu",
+          "bridging-interface-ubuntu",
+          "bridging-automatic-ubuntu",
+          "authenticate-api"
+        ],
+        "version": "3.7.5",
+        "subversion": ""
+      }
+    },
+    "racks": {
+      "httpStatus": 200,
+      "value": [
+        {
+          "cpu_speed": 2900,
+          "cpu_test_status_name": "Unknown",
+          "interface_test_status_name": "Unknown",
+          "fqdn": "nmt-poc-maas-controller.maas",
+          "power_state": "unknown",
+          "node_type": 4,
+          "network_test_status_name": "Unknown",
+          "interface_test_status": -1,
+          "storage_test_status_name": "Unknown",
+          "ip_addresses": [
+            "172.31.244.2",
+            "10.0.2.15",
+            "fec0::5054:ff:fe6e:6d01"
+          ],
+          "memory": 6144,
+          "architecture": "amd64/generic",
+          "hostname": "nmt-poc-maas-controller",
+          "version": "3.7.5-18089-g.b266ed2ca",
+          "hardware_info": {
+            "system_vendor": "QEMU",
+            "system_product": "Standard PC (Q35 + ICH9, 2009)",
+            "system_family": "Unknown",
+            "system_version": "pc-q35-10.2",
+            "system_sku": "Unknown",
+            "system_serial": "Unknown",
+            "cpu_model": "Intel(R) Core(TM) i5-10400F CPU",
+            "mainboard_vendor": "Unknown",
+            "mainboard_product": "Unknown",
+            "mainboard_serial": "Unknown",
+            "mainboard_version": "Unknown",
+            "mainboard_firmware_vendor": "SeaBIOS",
+            "mainboard_firmware_date": "04/01/2014",
+            "mainboard_firmware_version": "1.17.0-debian-1.17.0-1ubuntu1",
+            "chassis_vendor": "QEMU",
+            "chassis_type": "Other",
+            "chassis_serial": "Unknown",
+            "chassis_version": "pc-q35-10.2"
+          },
+          "current_commissioning_result_id": 1,
+          "testing_status_name": "Unknown",
+          "cpu_test_status": -1,
+          "cpu_count": 2,
+          "description": "",
+          "osystem": "ubuntu",
+          "distro_series": "noble",
+          "interface_set": [
+            {
+              "firmware_version": null,
+              "type": "physical",
+              "link_speed": 0,
+              "vlan": {
+                "vid": 0,
+                "mtu": 1500,
+                "dhcp_on": true,
+                "external_dhcp": null,
+                "relay_vlan": null,
+                "space": "undefined",
+                "primary_rack": "rebrww",
+                "fabric_id": 0,
+                "id": 5001,
+                "fabric": "fabric-0",
+                "name": "untagged",
+                "secondary_rack": null,
+                "resource_uri": "/MAAS/api/2.0/vlans/5001/"
+              },
+              "enabled": true,
+              "parents": [],
+              "link_connected": true,
+              "params": {},
+              "mac_address": "52:54:00:6e:6d:02",
+              "vendor": null,
+              "discovered": null,
+              "product": null,
+              "effective_mtu": 1500,
+              "children": [],
+              "numa_node": 0,
+              "interface_speed": 0,
+              "sriov_max_vf": 0,
+              "system_id": "rebrww",
+              "links": [
+                {
+                  "id": 1,
+                  "mode": "static",
+                  "ip_address": "172.31.244.2",
+                  "subnet": {
+                    "name": "172.31.244.0/24",
+                    "description": "",
+                    "vlan": {
+                      "vid": 0,
+                      "mtu": 1500,
+                      "dhcp_on": true,
+                      "external_dhcp": null,
+                      "relay_vlan": null,
+                      "space": "undefined",
+                      "primary_rack": "rebrww",
+                      "fabric_id": 0,
+                      "id": 5001,
+                      "fabric": "fabric-0",
+                      "name": "untagged",
+                      "secondary_rack": null,
+                      "resource_uri": "/MAAS/api/2.0/vlans/5001/"
+                    },
+                    "cidr": "172.31.244.0/24",
+                    "rdns_mode": 2,
+                    "gateway_ip": "172.31.244.2",
+                    "dns_servers": ["172.31.244.2"],
+                    "allow_dns": true,
+                    "allow_proxy": true,
+                    "active_discovery": false,
+                    "managed": true,
+                    "disabled_boot_architectures": [],
+                    "space": "undefined",
+                    "id": 1,
+                    "resource_uri": "/MAAS/api/2.0/subnets/1/"
+                  }
+                }
+              ],
+              "id": 1,
+              "tags": [],
+              "name": "fabric0",
+              "resource_uri": "/MAAS/api/2.0/nodes/rebrww/interfaces/1/"
+            },
+            {
+              "firmware_version": null,
+              "type": "physical",
+              "link_speed": 0,
+              "vlan": {
+                "vid": 0,
+                "mtu": 1500,
+                "dhcp_on": false,
+                "external_dhcp": "10.0.2.2",
+                "relay_vlan": null,
+                "space": "undefined",
+                "primary_rack": null,
+                "fabric_id": 1,
+                "id": 5002,
+                "fabric": "fabric-1",
+                "name": "untagged",
+                "secondary_rack": null,
+                "resource_uri": "/MAAS/api/2.0/vlans/5002/"
+              },
+              "enabled": true,
+              "parents": [],
+              "link_connected": true,
+              "params": {},
+              "mac_address": "52:54:00:6e:6d:01",
+              "vendor": null,
+              "discovered": null,
+              "product": null,
+              "effective_mtu": 1500,
+              "children": [],
+              "numa_node": 0,
+              "interface_speed": 0,
+              "sriov_max_vf": 0,
+              "system_id": "rebrww",
+              "links": [
+                {
+                  "id": 2,
+                  "mode": "static",
+                  "ip_address": "10.0.2.15",
+                  "subnet": {
+                    "name": "10.0.2.0/24",
+                    "description": "",
+                    "vlan": {
+                      "vid": 0,
+                      "mtu": 1500,
+                      "dhcp_on": false,
+                      "external_dhcp": "10.0.2.2",
+                      "relay_vlan": null,
+                      "space": "undefined",
+                      "primary_rack": null,
+                      "fabric_id": 1,
+                      "id": 5002,
+                      "fabric": "fabric-1",
+                      "name": "untagged",
+                      "secondary_rack": null,
+                      "resource_uri": "/MAAS/api/2.0/vlans/5002/"
+                    },
+                    "cidr": "10.0.2.0/24",
+                    "rdns_mode": 2,
+                    "gateway_ip": "10.0.2.2",
+                    "dns_servers": [],
+                    "allow_dns": true,
+                    "allow_proxy": true,
+                    "active_discovery": false,
+                    "managed": true,
+                    "disabled_boot_architectures": [],
+                    "space": "undefined",
+                    "id": 2,
+                    "resource_uri": "/MAAS/api/2.0/subnets/2/"
+                  }
+                },
+                {
+                  "id": 3,
+                  "mode": "static",
+                  "ip_address": "fec0::5054:ff:fe6e:6d01",
+                  "subnet": {
+                    "name": "fec0::/64",
+                    "description": "",
+                    "vlan": {
+                      "vid": 0,
+                      "mtu": 1500,
+                      "dhcp_on": false,
+                      "external_dhcp": "10.0.2.2",
+                      "relay_vlan": null,
+                      "space": "undefined",
+                      "primary_rack": null,
+                      "fabric_id": 1,
+                      "id": 5002,
+                      "fabric": "fabric-1",
+                      "name": "untagged",
+                      "secondary_rack": null,
+                      "resource_uri": "/MAAS/api/2.0/vlans/5002/"
+                    },
+                    "cidr": "fec0::/64",
+                    "rdns_mode": 2,
+                    "gateway_ip": null,
+                    "dns_servers": [],
+                    "allow_dns": true,
+                    "allow_proxy": true,
+                    "active_discovery": false,
+                    "managed": true,
+                    "disabled_boot_architectures": [],
+                    "space": "undefined",
+                    "id": 3,
+                    "resource_uri": "/MAAS/api/2.0/subnets/3/"
+                  }
+                }
+              ],
+              "id": 2,
+              "tags": [],
+              "name": "wan0",
+              "resource_uri": "/MAAS/api/2.0/nodes/rebrww/interfaces/2/"
+            }
+          ],
+          "zone": {
+            "name": "default",
+            "description": "",
+            "id": 1,
+            "resource_uri": "/MAAS/api/2.0/zones/default/"
+          },
+          "current_testing_result_id": null,
+          "commissioning_status": 2,
+          "network_test_status": -1,
+          "storage_test_status": -1,
+          "domain": {
+            "authoritative": true,
+            "ttl": null,
+            "resource_record_count": 0,
+            "id": 0,
+            "name": "maas",
+            "is_default": true,
+            "resource_uri": "/MAAS/api/2.0/domains/0/"
+          },
+          "testing_status": -1,
+          "current_installation_result_id": null,
+          "commissioning_status_name": "Passed",
+          "hardware_uuid": null,
+          "system_id": "rebrww",
+          "tag_names": ["virtual"],
+          "status_action": "",
+          "power_type": "",
+          "memory_test_status_name": "Unknown",
+          "service_set": [
+            {
+              "name": "syslog_region",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "temporal-worker",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "reverse_proxy",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "proxy",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "ntp_region",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "bind9",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "regiond",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "temporal",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "rackd",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "tftp",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "agent",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "http",
+              "status": "running",
+              "status_info": ""
+            },
+            {
+              "name": "ntp_rack",
+              "status": "unknown",
+              "status_info": "managed by the region"
+            },
+            {
+              "name": "dhcpd",
+              "status": "off",
+              "status_info": ""
+            },
+            {
+              "name": "syslog_rack",
+              "status": "unknown",
+              "status_info": "managed by the region"
+            },
+            {
+              "name": "dhcpd6",
+              "status": "off",
+              "status_info": ""
+            },
+            {
+              "name": "proxy_rack",
+              "status": "unknown",
+              "status_info": "managed by the region"
+            }
+          ],
+          "other_test_status": -1,
+          "swap_size": null,
+          "memory_test_status": -1,
+          "node_type_name": "Region and rack controller",
+          "other_test_status_name": "Unknown",
+          "resource_uri": "/MAAS/api/2.0/rackcontrollers/rebrww/"
+        }
+      ]
+    },
+    "subnets": {
+      "httpStatus": 200,
+      "value": [
+        {
+          "name": "10.0.2.0/24",
+          "description": "",
+          "vlan": {
+            "vid": 0,
+            "mtu": 1500,
+            "dhcp_on": false,
+            "external_dhcp": "10.0.2.2",
+            "relay_vlan": null,
+            "name": "untagged",
+            "space": "undefined",
+            "id": 5002,
+            "primary_rack": null,
+            "secondary_rack": null,
+            "fabric_id": 1,
+            "fabric": "fabric-1",
+            "resource_uri": "/MAAS/api/2.0/vlans/5002/"
+          },
+          "cidr": "10.0.2.0/24",
+          "rdns_mode": 2,
+          "gateway_ip": "10.0.2.2",
+          "dns_servers": [],
+          "allow_dns": true,
+          "allow_proxy": true,
+          "active_discovery": false,
+          "managed": true,
+          "disabled_boot_architectures": [],
+          "space": "undefined",
+          "id": 2,
+          "resource_uri": "/MAAS/api/2.0/subnets/2/"
+        },
+        {
+          "name": "fec0::/64",
+          "description": "",
+          "vlan": {
+            "vid": 0,
+            "mtu": 1500,
+            "dhcp_on": false,
+            "external_dhcp": "10.0.2.2",
+            "relay_vlan": null,
+            "name": "untagged",
+            "space": "undefined",
+            "id": 5002,
+            "primary_rack": null,
+            "secondary_rack": null,
+            "fabric_id": 1,
+            "fabric": "fabric-1",
+            "resource_uri": "/MAAS/api/2.0/vlans/5002/"
+          },
+          "cidr": "fec0::/64",
+          "rdns_mode": 2,
+          "gateway_ip": null,
+          "dns_servers": [],
+          "allow_dns": true,
+          "allow_proxy": true,
+          "active_discovery": false,
+          "managed": true,
+          "disabled_boot_architectures": [],
+          "space": "undefined",
+          "id": 3,
+          "resource_uri": "/MAAS/api/2.0/subnets/3/"
+        },
+        {
+          "name": "172.31.244.0/24",
+          "description": "",
+          "vlan": {
+            "vid": 0,
+            "mtu": 1500,
+            "dhcp_on": true,
+            "external_dhcp": null,
+            "relay_vlan": null,
+            "name": "untagged",
+            "space": "undefined",
+            "id": 5001,
+            "primary_rack": "rebrww",
+            "secondary_rack": null,
+            "fabric_id": 0,
+            "fabric": "fabric-0",
+            "resource_uri": "/MAAS/api/2.0/vlans/5001/"
+          },
+          "cidr": "172.31.244.0/24",
+          "rdns_mode": 2,
+          "gateway_ip": "172.31.244.2",
+          "dns_servers": ["172.31.244.2"],
+          "allow_dns": true,
+          "allow_proxy": true,
+          "active_discovery": false,
+          "managed": true,
+          "disabled_boot_architectures": [],
+          "space": "undefined",
+          "id": 1,
+          "resource_uri": "/MAAS/api/2.0/subnets/1/"
+        }
+      ]
+    },
+    "bootSources": {
+      "httpStatus": 200,
+      "value": [
+        {
+          "created": "2026-11-16T15:58:54.920Z",
+          "updated": "2026-11-16T15:58:54.920Z",
+          "url": "http://images.maas.io/ephemeral-v3/stable/",
+          "keyring_filename": "/snap/maas/current/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg",
+          "id": 1,
+          "keyring_data": "",
+          "resource_uri": "/MAAS/api/2.0/boot-sources/1/"
+        }
+      ]
+    },
+    "images": {
+      "httpStatus": 200,
+      "value": [
+        {
+          "id": 1,
+          "type": "Synced",
+          "name": "grub-efi-signed/uefi",
+          "architecture": "amd64/generic",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/1/",
+          "last_deployed": null
+        },
+        {
+          "id": 2,
+          "type": "Synced",
+          "name": "grub-efi/uefi",
+          "architecture": "arm64/generic",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/2/",
+          "last_deployed": null
+        },
+        {
+          "id": 3,
+          "type": "Synced",
+          "name": "grub-ieee1275/open-firmware",
+          "architecture": "ppc64el/generic",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/3/",
+          "last_deployed": null
+        },
+        {
+          "id": 4,
+          "type": "Synced",
+          "name": "pxelinux/pxe",
+          "architecture": "i386/generic",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/4/",
+          "last_deployed": null
+        },
+        {
+          "id": 5,
+          "type": "Synced",
+          "name": "ubuntu/noble",
+          "architecture": "amd64/ga-24.04",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/5/",
+          "last_deployed": null,
+          "subarches": "generic,hwe-p,hwe-q,hwe-r,hwe-s,hwe-t,hwe-u,hwe-v,hwe-w,ga-16.04,ga-16.10,ga-17.04,ga-17.10,ga-18.04,ga-18.10,ga-19.04,ga-19.10,ga-20.04,ga-20.10,ga-21.04,ga-21.10,ga-22.04,ga-22.10,ga-23.04,ga-23.10,ga-24.04"
+        },
+        {
+          "id": 6,
+          "type": "Synced",
+          "name": "ubuntu/noble",
+          "architecture": "amd64/ga-24.04-lowlatency",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/6/",
+          "last_deployed": null,
+          "subarches": "generic,hwe-p,hwe-q,hwe-r,hwe-s,hwe-t,hwe-u,hwe-v,hwe-w,ga-16.04,ga-16.10,ga-17.04,ga-17.10,ga-18.04,ga-18.10,ga-19.04,ga-19.10,ga-20.04,ga-20.10,ga-21.04,ga-21.10,ga-22.04,ga-22.10,ga-23.04,ga-23.10,ga-24.04"
+        },
+        {
+          "id": 7,
+          "type": "Synced",
+          "name": "ubuntu/noble",
+          "architecture": "amd64/hwe-24.04",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/7/",
+          "last_deployed": null,
+          "subarches": "generic,hwe-p,hwe-q,hwe-r,hwe-s,hwe-t,hwe-u,hwe-v,hwe-w,ga-16.04,ga-16.10,ga-17.04,ga-17.10,ga-18.04,ga-18.10,ga-19.04,ga-19.10,ga-20.04,ga-20.10,ga-21.04,ga-21.10,ga-22.04,ga-22.10,ga-23.04,ga-23.10,ga-24.04"
+        },
+        {
+          "id": 8,
+          "type": "Synced",
+          "name": "ubuntu/noble",
+          "architecture": "amd64/hwe-24.04-edge",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/8/",
+          "last_deployed": null,
+          "subarches": "generic,hwe-p,hwe-q,hwe-r,hwe-s,hwe-t,hwe-u,hwe-v,hwe-w,ga-16.04,ga-16.10,ga-17.04,ga-17.10,ga-18.04,hwe-18.10,hwe-19.04,hwe-19.10,hwe-20.04,hwe-22.04,hwe-24.04"
+        },
+        {
+          "id": 9,
+          "type": "Synced",
+          "name": "ubuntu/noble",
+          "architecture": "amd64/hwe-24.04-lowlatency",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/9/",
+          "last_deployed": null,
+          "subarches": "generic,hwe-p,hwe-q,hwe-r,hwe-s,hwe-t,hwe-u,hwe-v,hwe-w,ga-16.04,ga-16.10,ga-17.04,ga-17.10,ga-18.04,ga-18.10,ga-19.04,ga-19.10,ga-20.04,ga-20.10,ga-21.04,ga-21.10,ga-22.04,ga-22.10,ga-23.04,ga-23.10,ga-24.04"
+        },
+        {
+          "id": 10,
+          "type": "Synced",
+          "name": "ubuntu/noble",
+          "architecture": "amd64/hwe-24.04-lowlatency-edge",
+          "resource_uri": "/MAAS/api/2.0/boot-resources/10/",
+          "last_deployed": null,
+          "subarches": "generic,hwe-p,hwe-q,hwe-r,hwe-s,hwe-t,hwe-u,hwe-v,hwe-w,ga-16.04,ga-16.10,ga-17.04,ga-17.10,ga-18.04,hwe-18.10,hwe-19.04,hwe-19.10,hwe-20.04,hwe-22.04,hwe-24.04"
+        }
+      ]
+    },
+    "machines": {
+      "httpStatus": 200,
+      "value": []
+    }
+  }
+}

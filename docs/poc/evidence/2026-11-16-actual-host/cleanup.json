@@ -1,0 +1,133 @@
+{
+  "cases": {
+    "ensureNoKataTasks": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "remainingContainers": {
+      "exit": 0,
+      "stdout": "nmt-poc-spec-template\n",
+      "stderr": ""
+    },
+    "removeTemplate": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "stop-nmt-poc-maas-virtual-bmc": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "stop-nmt-poc-maas-controller-resume": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "disablePocRuntime": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\nAlso=, or Alias= settings in the [Install] section, and DefaultInstance= for\ntemplate units). This means they are not meant to be enabled or disabled using systemctl.\n \nPossible reasons for having these kinds of units are:\n\u2022 A unit may be statically enabled by being symlinked from another unit's\n  .wants/, .requires/, or .upholds/ directory.\n\u2022 A unit's purpose may be to act as a helper for some other unit which has\n  a requirement dependency on it.\n\u2022 A unit may be started when needed via activation (socket, path, timer,\n  D-Bus, udev, scripted systemctl call, ...).\n\u2022 In case of template units, the unit is meant to be enabled with some\n  instance name specified.\n"
+    },
+    "unmount-/run/nmt-poc-20261116/io.containerd.mount-manager.v1.bolt/t/11/1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "unmount-/var/lib/nmt-poc/20261116-actual-host/pg-volume": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "unmount-/var/lib/nmt-poc/20261116-actual-host/build-scratch": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "unmount-/var/lib/nmt-poc/20261116-actual-host/pg-restore-volume": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "unmount-/var/lib/nmt-poc/20261116-actual-host/pg-archive-volume": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "inspect-nmt-poc-pg-20261116": {
+      "exit": 0,
+      "stdout": "/dev/mapper/nmt-poc-pg-20261116 is active.\n  type:    LUKS2\n  cipher:  aes-xts-plain64\n  keysize: 512 [bits]\n  key location: keyring\n  device:  /dev/loop13\n  loop:    /var/lib/nmt-poc/20261116-actual-host/pg-volume.luks\n  sector size:  512 [bytes]\n  offset:  32768 [512-byte units] (16777216 [bytes])\n  size:    12550144 [512-byte units] (6425673728 [bytes])\n  mode:    read/write\n",
+      "stderr": ""
+    },
+    "close-nmt-poc-pg-20261116": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "inspect-nmt-poc-restore-20261116": {
+      "exit": 0,
+      "stdout": "/dev/mapper/nmt-poc-restore-20261116 is active.\n  type:    LUKS2\n  cipher:  aes-xts-plain64\n  keysize: 512 [bits]\n  key location: keyring\n  device:  /dev/loop15\n  loop:    /var/lib/nmt-poc/20261116-actual-host/pg-restore.ext4\n  sector size:  512 [bytes]\n  offset:  32768 [512-byte units] (16777216 [bytes])\n  size:    8355840 [512-byte units] (4278190080 [bytes])\n  mode:    read/write\n",
+      "stderr": ""
+    },
+    "close-nmt-poc-restore-20261116": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "inspect-nmt-poc-archive-20261116": {
+      "exit": 0,
+      "stdout": "/dev/mapper/nmt-poc-archive-20261116 is active.\n  type:    LUKS2\n  cipher:  aes-xts-plain64\n  keysize: 512 [bits]\n  key location: keyring\n  device:  /dev/loop16\n  loop:    /var/lib/nmt-poc/20261116-actual-host/pg-archive.luks\n  sector size:  512 [bytes]\n  offset:  32768 [512-byte units] (16777216 [bytes])\n  size:    16744448 [512-byte units] (8573157376 [bytes])\n  mode:    read/write\n",
+      "stderr": ""
+    },
+    "close-nmt-poc-archive-20261116": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "detach-/dev/loop15": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "detach-/dev/loop13": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "detach-/dev/loop16": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "removeLabFirewall": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "remove-nmaas-target": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "remove-nmaas-ctrl": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "remove-nmaasbr0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "retainedOfflineFixtures": [
+    "encrypted PostgreSQL volume/restore/WAL files and separately stored recovery keys",
+    "encrypted backup objects for later R2 transport",
+    "installed pinned runtime binaries and bounded image/build caches",
+    "private stopped MAAS controller, quarantined target disk and controller SSH key"
+  ],
+  "unrelatedResourcesTouched": false,
+  "completed": true,
+  "apiUnavailableWhileLabStopped": true
+}

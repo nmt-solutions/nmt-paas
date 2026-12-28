@@ -1,0 +1,17 @@
+{
+  "mount": {
+    "exit": 0,
+    "stdout": "sha256:7900194cf2429d4e860306cd85f7b1d04154ef522ab603ff058bd8221b0cee62\n/var/lib/nmt-poc/20261116-actual-host/mounts/alpine-spec\n",
+    "stderr": ""
+  },
+  "run": {
+    "exit": 0,
+    "stdout": "50000 100000\n256000000\nmax\n0::/\n",
+    "stderr": ""
+  },
+  "unmount": {
+    "exit": 0,
+    "stdout": "/var/lib/nmt-poc/20261116-actual-host/mounts/alpine-spec\n",
+    "stderr": ""
+  }
+}

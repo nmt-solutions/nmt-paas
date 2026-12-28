@@ -137,6 +137,7 @@ function SourceForm({
       repoId: selected.id,
       branch: useDefault ? null : String(data.get("branch")),
       rootDirectory: String(data.get("rootDirectory")),
+      nodeVersion: String(data.get("nodeVersion")).trim(),
       installCommand: String(data.get("installCommand")),
       buildCommand: String(data.get("buildCommand")),
       startCommand: String(data.get("startCommand")),
@@ -216,6 +217,21 @@ function SourceForm({
           </label>
         )}
       </div>
+      <label className="grid gap-1">
+        Node.js version
+        <Input
+          name="nodeVersion"
+          maxLength={128}
+          defaultValue={source?.nodeVersion ?? ""}
+          placeholder="Auto from repository"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <span className="text-xs text-muted-foreground">
+          Leave blank to use the repository, or enter a version like 24 or
+          22.12.0.
+        </span>
+      </label>
       {commands.map(([name, label, placeholder]) => (
         <label className="grid gap-1" key={name}>
           {label}
@@ -230,7 +246,7 @@ function SourceForm({
       {save.isError && (
         <p role="alert" className="text-destructive">
           {save.error.data?.code === "BAD_REQUEST"
-            ? "Check the branch, commands, source root and app port."
+            ? "Check the branch, source root, Node.js version and build settings."
             : save.error.message}
         </p>
       )}

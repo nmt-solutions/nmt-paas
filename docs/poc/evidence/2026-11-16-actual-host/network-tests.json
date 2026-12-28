@@ -1,0 +1,315 @@
+{
+  "cases": {
+    "createBridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeIpv4": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeIpv6": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgeUp": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "namespace0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "veth0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgePort0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "portUp0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "movePeer0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerName0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "disableFixtureDad0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerIpv40": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerIpv60": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerUp0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "loopbackUp0": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "namespace1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "veth1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgePort1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "portUp1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "movePeer1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerName1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "disableFixtureDad1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerIpv41": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerIpv61": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerUp1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "loopbackUp1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "namespace2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "veth2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bridgePort2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "portUp2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "movePeer2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerName2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "disableFixtureDad2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerIpv42": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerIpv62": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "peerUp2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "loopbackUp2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "applyOwnedFirewall": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "startAllowedServer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "startForeignServer": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "serverNetwork": {
+      "exit": 0,
+      "stdout": "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1077 1 0000000000000000 100 0 0 10 0\n\n",
+      "stderr": ""
+    },
+    "allowedAndDeniedGuestPaths": {
+      "exit": 1,
+      "stdout": "4cd47500-2358-46c5-9eae-9ae766bb21ae\n1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000\n    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n    inet 127.0.0.1/8 scope host lo\n       valid_lft forever preferred_lft forever\n    inet6 ::1/128 scope host noprefixroute \n       valid_lft forever preferred_lft forever\n2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP qlen 1000\n    link/ether ce:5b:c9:59:97:22 brd ff:ff:ff:ff:ff:ff\n    inet 172.31.240.3/28 brd 172.31.240.15 scope global eth0\n       valid_lft forever preferred_lft forever\n    inet6 fd4e:4d54:706f:1::3/64 scope global tentative \n       valid_lft forever preferred_lft forever\n    inet6 fe80::cc5b:c9ff:fe59:9722/64 scope link tentative \n       valid_lft forever preferred_lft forever\n172.31.240.0/28 dev eth0 scope link  src 172.31.240.3 \nfd4e:4d54:706f:1::/64 dev eth0  metric 256 \nfe80::/64 dev eth0  metric 256 \nPING 172.31.240.2 (172.31.240.2): 56 data bytes\n64 bytes from 172.31.240.2: seq=0 ttl=64 time=0.174 ms\n\n--- 172.31.240.2 ping statistics ---\n1 packets transmitted, 1 packets received, 0% packet loss\nround-trip min/avg/max = 0.174/0.174/0.174 ms\nallowed-ipv4=project-private-ok\nallowed-ipv6=denied:http://172.31.240.4:8080/\ndenied:http://[fd4e:4d54:706f:1::4]:8080/\ndenied:http://172.31.240.1:22/\ndenied:http://[fd4e:4d54:706f:1::1]:22/\ndenied:http://172.31.240.1:5432/\ndenied:http://172.31.240.1:6379/\ndenied:http://172.31.240.1:5240/\ndenied:http://169.254.169.254/\nabsent:/run/containerd/containerd.sock\nabsent:/var/run/docker.sock\nabsent:/dev/kvm\nabsent:/var/lib/nmt-poc/20261116-actual-host/secrets/pg-volume.key\ndenied:arbitrary-mount\n",
+      "stderr": "wget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: download timed out\nwget: can't connect to remote host (169.254.169.254): Network unreachable\n"
+    },
+    "bridgeFirewallCounters": {
+      "exit": 0,
+      "stdout": "table bridge nmt_poc_20261116 {\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy accept;\n\t\tiifname \"npoca1h\" oifname \"npoca2h\" counter packets 22 bytes 1614 accept\n\t\tiifname \"npoca2h\" oifname \"npoca1h\" counter packets 34 bytes 2257 accept\n\t\tiifname { \"npocbh\", \"npoca1h\", \"npoca2h\" } counter packets 63 bytes 4588 drop\n\t\toifname { \"npocbh\", \"npoca1h\", \"npoca2h\" } counter packets 0 bytes 0 drop\n\t}\n}\n",
+      "stderr": ""
+    },
+    "hostFirewallCounters": {
+      "exit": 0,
+      "stdout": "table inet nmt_poc_20261116 {\n\tchain input {\n\t\ttype filter hook input priority -200; policy accept;\n\t\tiifname \"npocbr0\" counter packets 22 bytes 2723 drop\n\t}\n\n\tchain forward {\n\t\ttype filter hook forward priority -200; policy accept;\n\t\tiifname \"npocbr0\" counter packets 0 bytes 0 drop\n\t\toifname \"npocbr0\" counter packets 0 bytes 0 drop\n\t}\n}\n",
+      "stderr": ""
+    },
+    "cleanupKill-nmt-poc-net-a1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupTask-nmt-poc-net-a1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:01:20+05:30\" level=warning msg=\"task nmt-poc-net-a1 exit with non-zero exit code 137\"\n"
+    },
+    "cleanupContainer-nmt-poc-net-a1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupKill-nmt-poc-net-b": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupTask-nmt-poc-net-b": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:01:20+05:30\" level=warning msg=\"task nmt-poc-net-b exit with non-zero exit code 137\"\n"
+    },
+    "cleanupContainer-nmt-poc-net-b": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupKill-nmt-poc-net-a2": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "ctr: container \"nmt-poc-net-a2\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "cleanupTask-nmt-poc-net-a2": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:01:20+05:30\" level=error msg=\"failed to load task from nmt-poc-net-a2\" error=\"container \\\"nmt-poc-net-a2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-net-a2\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "cleanupContainer-nmt-poc-net-a2": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:01:20+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-net-a2\\\"\" error=\"container \\\"nmt-poc-net-a2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-net-a2\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "cleanupFirewall-bridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupFirewall-inet": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupNamespace-npoc-a1": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupNamespace-npoc-a2": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupNamespace-npoc-b": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupPort-npoca1h": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Cannot find device \"npoca1h\"\n"
+    },
+    "cleanupPort-npoca2h": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupPort-npocbh": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "cleanupBridge": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "topology": "disposable private dual-stack bridge; A1/A2 allowed by bridge ports, B isolated, host ingress denied"
+}

@@ -617,6 +617,7 @@ test("the private listener stages only the signed selection, consumes the challe
     await rm(directory, { recursive: true, force: true });
   });
   const commands = {
+    nodeVersion: "26.15.1",
     installCommand: "npm ci",
     buildCommand: "npm run build",
     startCommand: "npm start",
@@ -662,6 +663,7 @@ test("the private listener stages only the signed selection, consumes the challe
     sourceKey: source.privateKey,
     publisherKey: publisher.privateKey,
     baseImage: "node@sha256:" + "1".repeat(64),
+    jobBaseImage: "node@sha256:" + "2".repeat(64),
     githubAppJwt: async () => "fixture",
     registryBearer: deny,
     pullBearer: deny,
@@ -775,6 +777,16 @@ test("the private listener stages only the signed selection, consumes the challe
   await assert.rejects(broker.prepare(command, peer));
   await assert.rejects(broker.prepare(command, peer));
   assert.deepEqual(seen, ["selected"]);
+  const {
+    rows: [record],
+  } = await db.query(
+    'select release from "ResourceStarts" where "requestId"=$1',
+    [job.releaseId],
+  );
+  assert.deepEqual(record.release.provenance.node, {
+    version: commands.nodeVersion,
+    digest: "2".repeat(64),
+  });
   await broker.close();
   assert.deepEqual(await readdir(directory), []);
 });

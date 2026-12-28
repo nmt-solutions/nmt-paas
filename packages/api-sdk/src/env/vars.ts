@@ -16,11 +16,18 @@ export function readWorkloadConnections() {
   return workloadConnections.parse(process.env);
 }
 
-const releaseConnection = z.object({
-  NODE_SIGNING_KEY: z.string().nonempty().optional(),
-  RELEASE_BROKER_SIGNING_KEY: z.string().nonempty(),
-  RELEASE_BROKER_URL: z.string().nonempty(),
-});
+const releaseConnection = z
+  .object({
+    NODE_SIGNING_KEY: z.string().nonempty().optional(),
+    RELEASE_BROKER_SIGNING_KEY: z.string().nonempty(),
+    RELEASE_BROKER_URL: z.string().nonempty().optional(),
+    RELEASE_BROKER_CONNECTION: z.string().nonempty().optional(),
+  })
+  .refine(
+    (settings) =>
+      Boolean(settings.RELEASE_BROKER_URL) !==
+      Boolean(settings.RELEASE_BROKER_CONNECTION),
+  );
 
 export function readReleaseConnection() {
   const result = releaseConnection.safeParse(process.env);

@@ -1,0 +1,39 @@
+{
+  "checkedAt": "2026-11-17T07:00:47.807986+00:00",
+  "scope": "Offline generated-key parsing/signature fixture; not real GitHub authentication",
+  "realAppAuthenticationVerified": false,
+  "cases": [
+    {
+      "format": "PrivateFormat.TraditionalOpenSSL",
+      "input": "original",
+      "passed": true
+    },
+    {
+      "format": "PrivateFormat.TraditionalOpenSSL",
+      "input": "escaped",
+      "passed": true
+    },
+    {
+      "format": "PrivateFormat.TraditionalOpenSSL",
+      "input": "flattened",
+      "passed": true
+    },
+    {
+      "format": "PrivateFormat.PKCS8",
+      "input": "original",
+      "passed": true
+    },
+    {
+      "format": "PrivateFormat.PKCS8",
+      "input": "escaped",
+      "passed": true
+    },
+    {
+      "format": "PrivateFormat.PKCS8",
+      "input": "flattened",
+      "passed": true
+    }
+  ],
+  "malformedInputsRejected": 3,
+  "syntheticPrivateKeyStoredOrPrinted": false
+}

@@ -1,0 +1,8 @@
+{
+  "rootlessWorker": {
+    "exit": 42,
+    "stdout": "uid=1000(user) gid=1000(user) groups=1000(user)\nbuildkitd github.com/moby/buildkit v0.34.2 8c579433824224dc64a158cf8734495b6e2b186a\nrootlesskit version 3.2.0\n\nuser namespace configuration:\n8120\nuser:100000:65536\nuser:100000:65536\n\nrootless worker probe:\n[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 34 [0 1000 1 1 100000 65536] failed: newuidmap: Could not set caps\n: exit status 1\n",
+    "stderr": ""
+  },
+  "processSandboxDisabled": false
+}

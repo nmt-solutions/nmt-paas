@@ -68,11 +68,12 @@ release of ambiguous uploads.
 
 ## Private broker setup
 
-Apply the `postgres_backups` migration. Keep the shipped review disabled.
-Approval requires the existing [PostgreSQL gates](postgresql-provisioning.md),
-the additional P10 review on the deployed storage path, and explicit
-approval in the backup configuration. The synthetic approvals exist only
-in the isolated browser copy. Provider and host validation remain pending.
+The [private bucket checks](private-artifacts.md) cover P10. The backup
+adapter encrypted and restored test bytes on the deployment host. The
+archive connection and recovery root are staged separately from the task
+worker. Database admission and scheduled backups remain closed. They still
+require the [PostgreSQL gates](postgresql-provisioning.md), the reviewed
+migration and a physical restore with WAL replay on the approved runtime.
 
 The approved broker supplies the fifth `initializePostgres` argument with
 its private address, port, endpoint trust file and a dedicated, encrypted,

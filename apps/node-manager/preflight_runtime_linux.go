@@ -20,10 +20,10 @@ import (
 const (
 	stackFile        = "/etc/nmt/runtime-versions"
 	containerdBinary = "/usr/local/bin/containerd"
-	shimBinary       = "/opt/kata/runtime-rs/bin/containerd-shim-kata-v2"
+	shimBinary       = "/opt/nmt/bundle/containerd-shim-kata-v2"
 	qemuBinary       = "/opt/kata/bin/qemu-system-x86_64"
 	guestKernel      = "/opt/kata/share/kata-containers/vmlinux.container"
-	guestImage       = "/opt/kata/share/kata-containers/kata-containers.img"
+	guestImage       = "/opt/nmt/bundle/kata-containers.img"
 )
 
 func contents(path string) string {
@@ -34,11 +34,8 @@ func contents(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// The administrator independently hashes this exact inventory from the
-// reviewed installation. No path comes from the network or a manifest.
-func bundleDigest(ctx context.Context, root string) (string, error) {
-	bundle := sha256.New()
-	for _, path := range []string{
+func bundlePaths() []string {
+	return []string{
 		stackFile,
 		"/etc/containerd/config.toml",
 		"/etc/kata-containers/configuration.toml",
@@ -50,7 +47,14 @@ func bundleDigest(ctx context.Context, root string) (string, error) {
 		"/opt/nmt/bundle/buildkitd",
 		"/opt/nmt/bundle/node",
 		"/opt/nmt/bundle/postgres",
-	} {
+	}
+}
+
+// The administrator independently hashes this exact inventory from the
+// reviewed installation. No path comes from the network or a manifest.
+func bundleDigest(ctx context.Context, root string) (string, error) {
+	bundle := sha256.New()
+	for _, path := range bundlePaths() {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -134,7 +138,15 @@ func verifyVM(root string, shim, qemu int, name string) bool {
 	}
 	args := strings.Split(contents(filepath.Join(proc, "cmdline")), "\x00")
 	kernel := slices.Index(args, "-kernel")
-	if kernel < 0 || kernel+1 >= len(args) || args[kernel+1] != guestKernel {
+	if kernel < 0 || kernel+1 >= len(args) || slices.Contains(args[kernel+1:], "-kernel") {
+		return false
+	}
+	// Kata resolves the installed symlink before invoking QEMU. Only the
+	// pinned path and its exact canonical target identify this kernel.
+	actual := args[kernel+1]
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, guestKernel))
+	if err != nil || !filepath.IsAbs(actual) || filepath.Clean(actual) != actual ||
+		(actual != guestKernel && filepath.Join(root, actual) != resolved) {
 		return false
 	}
 	image, err := os.Stat(filepath.Join(root, guestImage))

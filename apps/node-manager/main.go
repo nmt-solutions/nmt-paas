@@ -49,7 +49,30 @@ func response(status, code int, message string, data, errs any) apiResponse {
 	return apiResponse{Status: state, StatusCode: code, Message: message, Data: data, Errors: errs}
 }
 
-func main() {
+func managerMain() {
+	if len(os.Args) == 2 && os.Args[1] == "check-workload-tunnel" {
+		if err := checkWorkloadTunnel(); err != nil {
+			fmt.Fprintln(os.Stderr, "Workload tunnel rehearsal failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "production" {
+		// The public workload listener has no Docker or legacy queue routes.
+		router := productionManager(os.Getenv("NODE_VERIFICATION_KEY"))
+		go superviseExecutions()
+		if err := router.Run("127.0.0.1:18082"); err != nil {
+			panic(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "check-host" {
+		// Local diagnostics must never start the listener or load a deployment key.
+		if !checkHost(os.Stdout) {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "release-broker" {
 		if runReleaseBroker() != nil {
 			os.Exit(1)
@@ -66,6 +89,25 @@ func main() {
 	if err := router.Run("127.0.0.1:" + cfg.port); err != nil {
 		panic(err)
 	}
+}
+
+func productionManager(verificationKey string) *gin.Engine {
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.RedirectTrailingSlash = false
+	router.GET("/api/v1/health", health)
+	api := router.Group("/api/v1", requireAPIAuth(verificationKey))
+	api.HEAD("/*path", func(c *gin.Context) { c.Status(204) })
+	workloadRoutes(api)
+	return router
+}
+
+func workloadRoutes(api *gin.RouterGroup) {
+	api.POST("/node/preflight", installedPreflight())
+	api.POST("/node/bootstrap", bootstrapHandler("/"))
+	api.POST("/node/executions", installedExecution())
+	api.POST("/node/tasks", installedTaskChannel())
 }
 
 func nodeManager(cfg config, client *http.Client) *gin.Engine {
@@ -90,10 +132,7 @@ func nodeManager(cfg config, client *http.Client) *gin.Engine {
 		})
 	})
 	authenticated.POST("/node/operations", nodeOperationHandler(client))
-	authenticated.POST("/node/preflight", installedPreflight())
-	authenticated.POST("/node/bootstrap", bootstrapHandler("/"))
-	authenticated.POST("/node/executions", installedExecution())
-	authenticated.POST("/node/tasks", installedTaskChannel())
+	workloadRoutes(authenticated)
 	authenticated.POST("/initialization/inspect", initializationHandler(client, false))
 	authenticated.POST("/initialization/remove", initializationHandler(client, true))
 	return router
@@ -168,14 +207,18 @@ var hostOption = regexp.MustCompile("(?i)^(runtime|mounts?|binds?|volumes?|devic
 
 func queueHandler(cfg config, publication bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Match the authenticated Express parser. An absent body is undefined,
+		// whitespace is invalid JSON, and {} has missing fields.
+		reader := bufio.NewReader(c.Request.Body)
+		if _, err := reader.Peek(1); err == io.EOF {
+			validationError(c, []string{"Invalid input: expected object, received undefined"}, nil)
+			return
+		}
 		var raw json.RawMessage
-		decoder := json.NewDecoder(c.Request.Body)
+		decoder := json.NewDecoder(reader)
 		if err := decoder.Decode(&raw); err != nil {
-			if err != io.EOF {
-				validationError(c, []string{"Invalid input: expected object, received invalid"}, nil)
-				return
-			}
-			raw = json.RawMessage(`{}`)
+			validationError(c, []string{"Invalid input: expected object, received invalid"}, nil)
+			return
 		}
 		var trailing any
 		if decoder.Decode(&trailing) != io.EOF {

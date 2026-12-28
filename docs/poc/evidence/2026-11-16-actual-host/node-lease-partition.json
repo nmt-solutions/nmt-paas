@@ -1,0 +1,35 @@
+{
+  "guestRunningBeforePartition": true,
+  "partitionRuleResult": {
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "validHeartbeats": 36,
+  "invalidHeartbeats": 1,
+  "watchdogPid": 20365,
+  "leaseSeconds": 2,
+  "leaseExpired": true,
+  "terminationProved": true,
+  "replacementAllowed": true,
+  "controllerStillRunningDuringPartition": true,
+  "controllerPid": 20366,
+  "expiryToObservedTerminationSeconds": 2.0693235089984228,
+  "firewallCounters": "table inet nmt_poc_lease_20261116 {\n\tchain output {\n\t\ttype filter hook output priority -200; policy accept;\n\t\tip daddr 127.0.0.1 udp dport 19616 counter packets 11 bytes 1045 drop\n\t}\n}\n",
+  "independentHostProcessCheck": true,
+  "watchdogIndependentOfController": true,
+  "scope": "Real loopback UDP management-heartbeat partition and independent node watchdog fencing a real Kata VM. No physical-host reboot or production multi-host scheduler acceptance.",
+  "cleanup": {
+    "task": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:55:23+05:30\" level=error msg=\"failed to load task from nmt-poc-partitioned-execution-2\" error=\"container \\\"nmt-poc-partitioned-execution-2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-partitioned-execution-2\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "container": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "time=\"2026-11-16T20:55:23+05:30\" level=error msg=\"failed to delete container \\\"nmt-poc-partitioned-execution-2\\\"\" error=\"container \\\"nmt-poc-partitioned-execution-2\\\" in namespace \\\"nmt-poc-20261116\\\": not found\"\nctr: container \"nmt-poc-partitioned-execution-2\" in namespace \"nmt-poc-20261116\": not found\n"
+    },
+    "terminationProved": true
+  }
+}

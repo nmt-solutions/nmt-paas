@@ -60,6 +60,15 @@ function runSetup(t, extraEnv = {}) {
       return Buffer.from('');
     };
     childProcess.spawnSync = (command, args, options) => {
+      if (args[0] === "build") {
+        if (!options.input.includes("RUN apk add --no-cache git=") || args.at(-1) !== "-") {
+          throw new Error("Expected only a pinned Dockerfile on stdin");
+        }
+        if (process.env.FAIL_BUILDER) return {status: 18, stderr: "Builder unavailable"};
+      }
+      if (args.includes("{{.State.Health.Status}}")) {
+        return {status: 0, stdout: process.env.FAIL_REDIS ? "unhealthy" : "healthy"};
+      }
       if (args[0] === 'compose' && args.includes('up')) {
         if (options.env.REDIS_PASSWORD !== 'fixture-redis-secret') {
           throw new Error('Environment was not forwarded');
@@ -93,6 +102,8 @@ test("setup keeps validation and stage diagnostics without dumping fixture secre
   const output = result.stdout + result.stderr;
   assert.match(output, /Environment: OK/);
   assert.match(output, /Docker: OK/);
+  assert.match(output, /Preparing deployment builder/);
+  assert.match(output, /Redis: healthy/);
   assert.match(output, /Starting worker/);
   assert.match(output, /NMT PaaS setup completed/);
   for (const value of Object.values(fixtures).filter((value) =>
@@ -104,6 +115,15 @@ test("setup keeps validation and stage diagnostics without dumping fixture secre
     );
   }
   assert.doesNotMatch(output, /Worker Env Vars|UNRELATED_SECRET/);
+});
+
+test("an unavailable builder or unhealthy Redis blocks worker startup", (t) => {
+  for (const failure of [{ FAIL_BUILDER: "1" }, { FAIL_REDIS: "1" }]) {
+    const result = runSetup(t, failure);
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout, /Starting worker/);
+    assert.match(result.stderr, /Builder unavailable|Redis became unhealthy/);
+  }
 });
 
 test("setup failure preserves the stage, exit status and safe Docker diagnostics", (t) => {

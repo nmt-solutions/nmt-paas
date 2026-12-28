@@ -1,0 +1,22 @@
+[Unit]
+Description=NMT private source broker tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=tunnel.token:/etc/nmt/source-tunnel.token
+ExecStart=/opt/nmt/tools/cloudflared tunnel --no-autoupdate --protocol http2 --metrics 127.0.0.1:21983 run --token-file ${CREDENTIALS_DIRECTORY}/tunnel.token
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

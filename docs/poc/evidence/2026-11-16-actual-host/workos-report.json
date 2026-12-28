@@ -1,0 +1,43 @@
+{
+  "provider": "WorkOS",
+  "checkedAtEpoch": 1794841509,
+  "cases": {
+    "authorizedApiAccess": {
+      "httpStatus": 200,
+      "code": null,
+      "requestId": null
+    },
+    "createDisposableIdentity": {
+      "httpStatus": 201,
+      "code": null,
+      "requestId": null
+    },
+    "wrongPassword": {
+      "httpStatus": 400,
+      "code": "invalid_credentials",
+      "requestId": null
+    },
+    "passwordAuthentication": {
+      "httpStatus": 403,
+      "code": "email_verification_required",
+      "requestId": null
+    },
+    "sendVerificationEmail": {
+      "httpStatus": 200,
+      "code": null,
+      "requestId": null
+    }
+  },
+  "testIdentity": {
+    "userId": "user_01M7JE80WWZ2N6W7ZACRVMSAE3",
+    "emailHash": "9ec820b36acc2701a3b236bc68c2b397a9e254282a029ae8709f365449fbc88f"
+  },
+  "status": "BLOCKED_PENDING_FRESH_VERIFIED_AUTHENTICATION",
+  "challengeCode": "email_verification_required",
+  "cleanup": {
+    "deleteHttpStatus": 200,
+    "subsequentReadHttpStatus": 404,
+    "onlyOwnedDisposableIdentityDeleted": true
+  },
+  "continuation": "Old verification request expired without a code; owned identity and pending credentials removed. Create a fresh owned identity/challenge when completing the test."
+}
