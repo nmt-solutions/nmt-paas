@@ -250,6 +250,9 @@ test("a frontend and backend keep their draft through a separate GitHub setup an
   await page.getByRole("link", { name: /Frontend/ }).click();
   await expect(page.getByRole("checkbox", { name: "Frontend" })).toBeChecked();
   await page.getByLabel("Project name").fill("Bakery");
+  await expect(page.getByText(/Deployments are paused/)).toBeInViewport({
+    ratio: 1,
+  });
   const connect = page.getByRole("button", { name: "Connect GitHub" });
   await expect(connect).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: test.info().outputPath("github-prompt.png") });
@@ -511,7 +514,24 @@ test("an owner saves a production source on a phone without starting work", asyn
   await page.reload();
   await expect(project.getByText("Not running")).toHaveCount(4);
   await expect(project.getByText("main", { exact: true })).toBeVisible();
-  await edit.click();
+  await expect(page.getByText("Deployments paused")).toBeVisible();
+  await project
+    .getByRole("button", { name: "Release status for Frontend" })
+    .click();
+  await expect(dialog.getByText("Deployments paused")).toBeVisible();
+  await expect(
+    dialog.getByText(/Your repository and branch are saved/),
+  ).toBeVisible();
+  await dialog.getByText(/Pending platform checks/).click();
+  await expect(
+    dialog.getByText(/Verify isolation of management traffic/),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Build and run" }),
+  ).toHaveCount(0);
+  await dialog.getByText(/Pending platform checks/).click();
+  await page.screenshot({ path: test.info().outputPath("release-paused.png") });
+  await dialog.getByRole("button", { name: "Review source" }).click();
   await expect(repo).toHaveValue("4567");
   await expect(useDefault).toBeChecked();
   await expect(dialog.getByLabel("Source root")).toHaveValue("apps/site");

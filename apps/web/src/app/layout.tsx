@@ -1,4 +1,5 @@
-import { consoleSession } from "@/services/console-session";
+import { consoleSessionState } from "@/services/console-session";
+import { SessionRetry } from "@/components/auth/signin";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Spinner } from "@/components/ui/spinner";
@@ -25,7 +26,8 @@ async function ConsoleSession({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = await consoleSession();
+  const session = await consoleSessionState();
+  if (session === "unavailable") return <SessionRetry />;
   const user = session?.user;
   const profile = user
     ? {

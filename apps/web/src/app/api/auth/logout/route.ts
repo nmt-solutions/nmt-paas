@@ -12,9 +12,12 @@ import {
   ConsoleIdentity,
   loginState,
   readConsoleSession,
-  cookieOptions,
-  sessionCookie,
 } from "@/services/console-session";
+import {
+  cookieOptions,
+  renewalCookie,
+  sessionCookie,
+} from "@/config/session-cookies";
 
 function clearSession(request: NextRequest, response: NextResponse) {
   // A callback from a previous tab must not restore the account being left.
@@ -28,6 +31,7 @@ function clearSession(request: NextRequest, response: NextResponse) {
     }
   }
   response.cookies.set(sessionCookie, "", { ...cookieOptions, maxAge: 0 });
+  response.cookies.set(renewalCookie, "", { ...cookieOptions, maxAge: 0 });
   response.cookies.set(verificationCookie, "", { ...cookieOptions, maxAge: 0 });
   return response;
 }

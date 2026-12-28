@@ -180,6 +180,10 @@ export async function providers() {
     unavailable: false,
     hasAuthenticator: true,
     tokenAgeSeconds: 0,
+    tokenLifetimeSeconds: 3600,
+    accessExpires: 0,
+    changeSessionOnRefresh: false,
+    refreshes: 0,
   };
   const sessions = new Map<
     string,
@@ -187,20 +191,30 @@ export async function providers() {
       id: string;
       user_id: string;
       status: string;
+      created_at: string;
       expires_at: string;
       ended_at: string | null;
     }
   >();
-  const issueToken = (userId: string) => {
+  const refreshTokens = new Map<string, string>();
+  const createSession = (userId: string) => {
     const sid = randomUUID();
     sessions.set(sid, {
       id: sid,
       user_id: userId,
       status: "active",
+      created_at: new Date().toISOString(),
       expires_at: new Date(Date.now() + 3600_000).toISOString(),
       ended_at: null,
     });
-    return new SignJWT({
+    return sid;
+  };
+  const issueTokens = async (userId: string, sid: string) => {
+    const refreshToken = "console-refresh-" + randomUUID();
+    refreshTokens.set(refreshToken, sid);
+    identity.accessExpires =
+      Math.floor(Date.now() / 1000) + identity.tokenLifetimeSeconds;
+    const accessToken = await new SignJWT({
       sid,
       permissions: [...permissions],
       amr: identity.mfa ? ["pwd", "mfa"] : ["pwd"],
@@ -208,8 +222,23 @@ export async function providers() {
       .setProtectedHeader({ alg: "RS256", kid: "console" })
       .setSubject(userId)
       .setIssuedAt(Math.floor(Date.now() / 1000) - identity.tokenAgeSeconds)
-      .setExpirationTime("1h")
+      .setExpirationTime(identity.accessExpires)
       .sign(privateKey);
+    return {
+      user: {
+        object: "user",
+        id: userId,
+        email:
+          userId === "user_other"
+            ? "other@example.invalid"
+            : "owner@example.invalid",
+        email_verified: true,
+        first_name: "Console",
+        last_name: "Owner",
+      },
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    };
   };
 
   const apiKey = randomBytes(32).toString("hex");
@@ -267,6 +296,38 @@ export async function providers() {
     ) {
       const body = await readJson(request).catch(() => undefined);
       if (
+        body &&
+        typeof body === "object" &&
+        "grant_type" in body &&
+        body.grant_type === "refresh_token" &&
+        "refresh_token" in body &&
+        typeof body.refresh_token === "string"
+      ) {
+        if (identity.unavailable) {
+          response.statusCode = 503;
+          json({ message: "private-provider-diagnostic" });
+          return;
+        }
+        const sid = refreshTokens.get(body.refresh_token);
+        const session = sid && sessions.get(sid);
+        if (
+          !session ||
+          session.status !== "active" ||
+          Date.parse(session.expires_at) <= Date.now()
+        ) {
+          response.statusCode = 400;
+          json({ error: "invalid_grant" });
+          return;
+        }
+        refreshTokens.delete(body.refresh_token);
+        identity.refreshes++;
+        const refreshedId = identity.changeSessionOnRefresh
+          ? createSession(session.user_id)
+          : session.id;
+        json(await issueTokens(session.user_id, refreshedId));
+        return;
+      }
+      if (
         !body ||
         typeof body !== "object" ||
         !("code" in body) ||
@@ -288,21 +349,7 @@ export async function providers() {
       }
       codes.delete(body.code);
       const { userId } = login;
-      json({
-        user: {
-          object: "user",
-          id: userId,
-          email:
-            userId === "user_other"
-              ? "other@example.invalid"
-              : "owner@example.invalid",
-          email_verified: true,
-          first_name: "Console",
-          last_name: "Owner",
-        },
-        access_token: await issueToken(userId),
-        refresh_token: "console-refresh",
-      });
+      json(await issueTokens(userId, createSession(userId)));
       return;
     }
 

@@ -2,7 +2,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import {
   ConsoleIdentity,
   needsOperatorVerification,
-  readConsoleSession,
+  readSessionState,
 } from "@/services/console-session";
 import { hasVerification } from "@/services/admin-verification";
 import { managementLimit, rateMessage } from "@/services/management-limit";
@@ -12,7 +12,15 @@ import superjson from "superjson";
 // ConsoleIdentity reads the session from the current Next request.
 export const createTRPCContext = () => {
   const context = Effect.gen(function* () {
-    const userInfo = (yield* readConsoleSession) ?? { user: null };
+    const userInfo = (yield* readSessionState) ?? { user: null };
+    if (userInfo === "unavailable") {
+      return yield* Effect.fail(
+        new TRPCError({
+          code: "SERVICE_UNAVAILABLE",
+          message: "Couldn’t verify your session. Try again.",
+        }),
+      );
+    }
     if (userInfo.user && needsOperatorVerification(userInfo.permissions)) {
       return {
         userInfo,

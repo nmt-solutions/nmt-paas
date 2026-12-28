@@ -64,8 +64,8 @@ diff --git a/apps/web/src/services/console-session.ts b/apps/web/src/services/co
  import { cache } from "react";
  import settings from "@/config/session.json";
 +import { previewSessionPassword } from "./preview-session";
+ import { sessionCookie } from "@/config/session-cookies";
  
- export const sessionCookie = "__Host-nmt-session";
  export const sessionLifetime = settings.sessionSeconds;
 @@ -90,7 +92,7 @@ export function identityRequest<A>(request: () => Promise<A>) {
  export const cookiePassword = Effect.fnUntraced(function* (

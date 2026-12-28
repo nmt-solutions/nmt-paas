@@ -31,7 +31,8 @@ import { ProjectRetirementPanel } from "@/components/projects/project-retirement
 import { ServiceRow } from "@/components/projects/service-fields";
 import { AddServices } from "@/components/projects/add-services";
 import { ServiceRetirements } from "@/components/projects/service-retirement";
-import releases from "@/config/releases.json";
+import { releasesEnabled } from "@/services/release-policy";
+import { DeploymentPause } from "@/components/projects/deployment-pause";
 
 const ProjectsPage = () => {
   const trpc = useTRPC();
@@ -59,7 +60,7 @@ const ProjectsPage = () => {
         ) ?? false,
       retry: false,
       gcTime: 0,
-      refetchInterval: releases.enabled ? 5000 : false,
+      refetchInterval: releasesEnabled ? 5000 : false,
     }),
   );
   const [selectedId, setSelectedId] = useState<number>();
@@ -86,6 +87,7 @@ const ProjectsPage = () => {
 
   return (
     <div className="w-full space-y-8">
+      {!releasesEnabled && <DeploymentPause />}
       {isError ? (
         <div role="alert" className="space-y-3">
           <p>Couldn’t load your projects.</p>

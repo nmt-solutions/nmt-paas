@@ -4,7 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { NextResponse } from "next/server";
 import settings from "@/config/session.json";
-import { ConsoleIdentity, cookieOptions } from "./console-session";
+import { cookieOptions } from "@/config/session-cookies";
+import { ConsoleIdentity } from "./console-session";
 import { requestBytes } from "./request-body";
 
 const account = Schema.Struct({

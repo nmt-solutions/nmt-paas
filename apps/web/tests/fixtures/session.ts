@@ -5,6 +5,8 @@ import { randomBytes } from "node:crypto";
 // Standalone route tests run outside Next. The console browser suite uses
 // real cookies and the WorkOS SDK against its loopback provider.
 export function mockSession(currentUser: () => string | null) {
+  const createdAt = new Date().toISOString();
+
   mock.module("next/headers.js", {
     namedExports: {
       cookies: async () => ({
@@ -35,6 +37,7 @@ export function mockSession(currentUser: () => string | null) {
                 id: "fixture-session",
                 userId: currentUser(),
                 status: "active",
+                createdAt,
                 expiresAt: "2100-01-01T00:00:00Z",
                 endedAt: null,
               },

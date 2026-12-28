@@ -27,15 +27,27 @@ The console sets Secure, HttpOnly, host-only `__Host-` cookies at path
 complete the provider redirect. Only display fields and permissions go to
 the sidebar. The access and refresh tokens stay in the SDK's sealed session.
 
-The earliest of token expiry, provider session expiry and one hour from
-token issuance ends access. There is no silent renewal. Each request checks
-the signed identity against the provider's latest 100 sessions for that
-user. A missing, revoked, impersonated or unconfirmed session denies access.
+On a browser request near or after access-token expiry, the console uses
+[WorkOS session renewal](https://workos.com/docs/authkit/sessions) before
+the page or API handler runs. The HttpOnly `__Host-nmt-renew` cookie only
+schedules the check. The server opens the original seal and validates the
+replacement token, user, session, organization and operator permissions.
+It forwards the rotated seal to the same request and saves it in the
+browser. Concurrent requests can share an in-progress exchange. A mutation
+runs once and the console never resubmits it to recover a session.
+
+The provider's expiry and the one-hour limit from the original WorkOS
+session still apply. Renewal cannot extend either limit or the five-minute
+operator verification. Each request checks the signed identity against the
+provider's latest 100 sessions for that user. A missing, revoked, impersonated
+or unconfirmed session denies access. A temporary provider failure leaves
+the cookie in place so the owner can retry. The console returns HTTP 503
+for a failed renewal or unavailable identity check on a project request.
 The live log monitor repeats this check every 2.5 seconds alongside deployment
 ownership. Each provider operation has a five-second deadline.
 
-**Log out** asks WorkOS to revoke the session and clears both the session
-and verification cookies. If the provider cannot confirm revocation the
+**Log out** asks WorkOS to revoke the session and clears the session,
+renewal and verification cookies. If the provider cannot confirm revocation the
 console reports local logout and directs the user to check WorkOS sessions.
 
 ## Management origin
