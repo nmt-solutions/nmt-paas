@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, GitBranch } from "lucide-react";
+import { ArrowRight, CirclePause, GitBranch } from "lucide-react";
 import {
   RepositoryAccess,
   RepositorySelect,
@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import type { Repository } from "@/models/repositories";
 import type { ProjectDraft, ServiceDraft } from "./project-draft";
 import { serviceOptions } from "./service-options";
+import { releasesEnabled } from "@/services/release-policy";
 
 export function ServicePicker({
   draft,
@@ -45,10 +46,20 @@ export function ServicePicker({
         <FieldLegend>
           {taken ? "Services" : "What are you building?"}
         </FieldLegend>
-        {!taken && (
-          <p className="text-sm text-muted-foreground">
-            Choose one or more services, or start with an empty project.
+        {needsGitHub && !releasesEnabled ? (
+          <p
+            className="flex items-start gap-2 text-sm text-warning"
+            role="note"
+          >
+            <CirclePause aria-hidden className="mt-0.5 size-4 shrink-0" />
+            Deployments are paused. You can still save your setup.
           </p>
+        ) : (
+          !taken && (
+            <p className="text-sm text-muted-foreground">
+              Choose one or more services, or start with an empty project.
+            </p>
+          )
         )}
         <div className="grid grid-cols-2 gap-2.5">
           {serviceOptions.map(({ kind, label, description, icon: Icon }) => {

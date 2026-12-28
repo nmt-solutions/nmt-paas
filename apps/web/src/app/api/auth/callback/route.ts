@@ -1,16 +1,15 @@
 import { type NextRequest, NextResponse } from "next/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
+import { cookieOptions, setSessionCookies } from "@/config/session-cookies";
 import { accountPlan } from "@/services/account";
 import { emailDigest } from "@/services/login-request";
 import { auditIdentity } from "@/services/security-audit";
 import {
   authenticate,
-  cookieOptions,
   ConsoleIdentity,
   loginState,
-  sessionCookie,
-  sessionLifetime,
   SignInFailed,
 } from "@/services/console-session";
 
@@ -44,7 +43,8 @@ export async function GET(request: NextRequest) {
     }
     const identity = yield* ConsoleIdentity;
     const sealedSession = yield* identity.exchange(code, codeVerifier);
-    const { user, sessionId } = yield* authenticate(sealedSession);
+    const { session, deadline, renewAt } = yield* authenticate(sealedSession);
+    const { user, sessionId } = session;
     // An upstream provider can reuse a cached identity even after logout.
     // Only the verified address chosen for this login may open the console.
     if (
@@ -60,9 +60,10 @@ export async function GET(request: NextRequest) {
       Effect.match({ onSuccess: () => "/", onFailure: () => "/account" }),
     );
     const response = redirectTo(destination);
-    response.cookies.set(sessionCookie, sealedSession, {
-      ...cookieOptions,
-      maxAge: sessionLifetime,
+    setSessionCookies(response, {
+      renewAt,
+      sealedSession,
+      maxAge: deadline - DateTime.toEpochSeconds(yield* DateTime.now),
     });
     return response;
   });

@@ -16,8 +16,8 @@ diff --git a/apps/web/src/instrumentation.ts b/apps/web/src/instrumentation.ts
 diff --git a/apps/web/src/proxy.ts b/apps/web/src/proxy.ts
 --- a/apps/web/src/proxy.ts
 +++ b/apps/web/src/proxy.ts
-@@ -5,11 +5,35 @@ import {
- } from "next/server";
+@@ -10,11 +10,35 @@ import {
+ } from "./config/session-cookies";
  import { productionSites } from "./config/production-sites";
  import activation from "./config/activation.json";
  
@@ -69,17 +69,14 @@ diff --git a/apps/web/src/proxy.ts b/apps/web/src/proxy.ts
      return false;
    }
  
-@@ -95,7 +118,12 @@ const proxy: NextMiddleware = (request) => {
-         headers: { "Cache-Control": "no-store" },
-       });
-     }
--    const response = NextResponse.next();
+@@ -136,6 +159,10 @@ const proxy: NextMiddleware = async (request) => {
+     const renewal = await renewBrowserSession(request);
+     if (renewal instanceof NextResponse) return renewal;
+     const headers = new Headers(request.headers);
 +    // The exact Host and X-Forwarded-Host checks above include any port.
 +    // Vercel's internal server port does not describe the public origin.
-+    const headers = new Headers(request.headers);
 +    headers.delete("forwarded");
 +    headers.set("x-forwarded-port", "443");
-+    const response = NextResponse.next({ request: { headers } });
+     const response = NextResponse.next({ request: { headers } });
+     renewal?.(response);
      response.headers.set("Cache-Control", "private, no-store");
-     response.headers.set("Referrer-Policy", "same-origin");
-     response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");

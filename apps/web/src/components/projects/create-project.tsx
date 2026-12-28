@@ -10,7 +10,6 @@ import { Field, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useTRPC } from "@/trpc/client";
-import activation from "@/config/activation.json";
 import { useProjectDraft } from "./project-draft";
 import { ServicePicker } from "./service-picker";
 
@@ -83,9 +82,7 @@ export function CreateProject({
           {needsSource
             ? "You can connect a repository later. "
             : "Creating a project is free. "}
-          {hasSource && !activation.publicWorkloads
-            ? "App deployments are paused. "
-            : "Nothing starts automatically. "}
+          Nothing starts automatically.{" "}
           <Link
             href="/account"
             className="inline-flex items-center gap-1 font-medium text-primary hover:underline"

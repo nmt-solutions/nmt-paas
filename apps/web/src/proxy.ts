@@ -3,6 +3,11 @@ import {
   type NextMiddleware,
   type NextRequest,
 } from "next/server";
+import {
+  renewalCookie,
+  sessionCookie,
+  setSessionCookies,
+} from "./config/session-cookies";
 import { productionSites } from "./config/production-sites";
 import activation from "./config/activation.json";
 
@@ -78,7 +83,46 @@ function acceptsRequest(request: NextRequest) {
   );
 }
 
-const proxy: NextMiddleware = (request) => {
+async function renewBrowserSession(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (pathname === "/api/auth/login" || pathname === "/api/auth/callback") {
+    return;
+  }
+
+  // The hint avoids loading database and identity clients on every page and
+  // API call. Browsers with a pre-upgrade cookie can acquire it on navigation.
+  const hint = request.cookies.get(renewalCookie);
+  if (!hint && request.headers.get("sec-fetch-dest") !== "document") return;
+  if (hint && Number(hint.value) > Date.now() / 1000) return;
+  const data = request.cookies.get(sessionCookie);
+  if (!data) return;
+
+  const { renewConsoleSession } = await import("./services/console-session");
+  const renewed = await renewConsoleSession(data.value);
+  if (renewed === "unavailable") {
+    if (pathname === "/api/auth/logout") return;
+    return new NextResponse(
+      "Couldn’t verify your session. Try again in a moment.",
+      {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store", "Retry-After": "2" },
+      },
+    );
+  }
+  if (!renewed) {
+    // Refuse this request without clearing a newer session from another tab.
+    request.cookies.delete(sessionCookie);
+    return;
+  }
+  // Forward the new cookie on this request as well as saving it in the
+  // browser. Otherwise the first request after expiry still sees a 401.
+  if (renewed.sealedSession) {
+    request.cookies.set(sessionCookie, renewed.sealedSession);
+  }
+  return (response: NextResponse) => setSessionCookies(response, renewed);
+}
+
+const proxy: NextMiddleware = async (request) => {
   const { pathname } = request.nextUrl;
   const isRead = request.method === "GET" || request.method === "HEAD";
   if (isRead && pathname === "/favicon.ico") {
@@ -96,7 +140,11 @@ const proxy: NextMiddleware = (request) => {
         headers: { "Cache-Control": "no-store" },
       });
     }
-    const response = NextResponse.next();
+    const renewal = await renewBrowserSession(request);
+    if (renewal instanceof NextResponse) return renewal;
+    const headers = new Headers(request.headers);
+    const response = NextResponse.next({ request: { headers } });
+    renewal?.(response);
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Referrer-Policy", "same-origin");
     response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");

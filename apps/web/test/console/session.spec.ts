@@ -1,5 +1,11 @@
-import { expect } from "@playwright/test";
-import { openConsole, signIn, test, verifyAdmin } from "./fixture";
+import { expect, type Page } from "@playwright/test";
+import {
+  openConsole,
+  signIn,
+  test,
+  verifyAdmin,
+  type ConsoleFixture,
+} from "./fixture";
 import { targetId, runtimeId } from "./providers";
 
 import type { PGlite } from "@electric-sql/pglite";
@@ -42,6 +48,9 @@ test.afterEach(({ consoleApp: { host } }) => {
   host.identity.unavailable = false;
   host.identity.hasAuthenticator = true;
   host.identity.tokenAgeSeconds = 0;
+  host.identity.tokenLifetimeSeconds = 3600;
+  host.identity.changeSessionOnRefresh = false;
+  host.identity.refreshes = 0;
   host.permissions.clear();
 });
 
@@ -231,6 +240,7 @@ test("an ambiguous sign-in callback consumes the verifier and allows a fresh log
     false,
   );
   expect(names).not.toContain("__Host-nmt-session");
+  expect(names).not.toContain("__Host-nmt-renew");
   host.identity.duplicateLoginCode = false;
   await page.getByRole("link", { name: "Log in" }).click();
   await expect(page.getByRole("link", { name: "Open console" })).toBeVisible();
@@ -459,6 +469,7 @@ test("logging out revokes this session and clears the console cookie", async ({
     (cookie) => cookie.name,
   );
   expect(names).not.toContain("__Host-nmt-session");
+  expect(names).not.toContain("__Host-nmt-renew");
   expect(
     (await page.request.get(`${origin}/api/trpc/account.plan`)).status(),
   ).toBe(401);
@@ -497,18 +508,135 @@ test("sign-in keeps the session in a secure cookie on the console host", async (
   const cookies = await page.context().cookies(origin);
   expect(cookies.map(({ name }) => name)).toContain("__Host-nmt-session");
   const session = cookies.find(({ name }) => name === "__Host-nmt-session");
-  expect(session).toMatchObject({
+  const scope = {
     domain: "localhost",
     path: "/",
     secure: true,
     httpOnly: true,
     sameSite: "Lax",
-  });
+  };
+  expect(session).toMatchObject(scope);
+  expect(cookies.find(({ name }) => name === "__Host-nmt-renew")).toMatchObject(
+    scope,
+  );
   expect(cookies.map(({ name }) => name)).not.toContain("wos-session");
   expect(await page.evaluate(() => document.cookie)).not.toContain(
     "__Host-nmt-session",
   );
   expect(await page.context().cookies("http://app.localhost")).toEqual([]);
+});
+
+test("temporary WorkOS failures keep the owner's session for a retry", async ({
+  page,
+  consoleApp: { origin, host },
+}) => {
+  await openConsole(page, origin);
+  const endpoint = origin + "/api/trpc/account.plan";
+  host.identity.unavailable = true;
+  const failed = await page.request.get(endpoint);
+  expect(failed.status()).toBe(503);
+  expect(await failed.text()).not.toContain("private-provider-diagnostic");
+  await page.goto(origin + "/projects");
+  await expect(
+    page.getByRole("heading", { name: "Couldn’t verify your session" }),
+  ).toBeVisible();
+  host.identity.unavailable = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Projects", exact: true }),
+  ).toBeVisible();
+  expect((await page.request.get(endpoint)).status()).toBe(200);
+});
+
+async function expireAccessToken(page: Page, { origin, host }: ConsoleFixture) {
+  host.identity.tokenLifetimeSeconds = 8;
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in" }).first().click();
+  await expect(page.getByRole("link", { name: "Open console" })).toBeVisible({
+    timeout: 15000,
+  });
+  const current = [...host.sessions.values()].at(-1)!;
+  host.identity.tokenLifetimeSeconds = 3600;
+  await expect
+    .poll(() => Date.now(), { timeout: 12000 })
+    .toBeGreaterThan(host.identity.accessExpires * 1000);
+  expect(current.status).toBe("active");
+  return current;
+}
+
+test("project polling survives short access token expiry while WorkOS remains active", async ({
+  page,
+  consoleApp,
+}) => {
+  const { origin, host } = consoleApp;
+  const current = await expireAccessToken(page, consoleApp);
+  const endpoint = origin + "/api/trpc/project.appStatuses";
+  const requests = await Promise.all([
+    page.request.get(endpoint),
+    page.request.get(endpoint),
+  ]);
+  expect(requests.map((response) => response.status())).toEqual([200, 200]);
+  expect(host.identity.refreshes).toBe(1);
+  await page.goto(origin + "/projects");
+  await expect(
+    page.getByRole("heading", { name: "Projects", exact: true }),
+  ).toBeVisible();
+  expect([...host.sessions.values()].at(-1)).toBe(current);
+  current.created_at = new Date(Date.now() - 3601_000).toISOString();
+  expect((await page.request.get(endpoint)).status()).toBe(401);
+});
+
+test("logging out after access token expiry revokes the session and clears both cookies", async ({
+  page,
+  consoleApp,
+}) => {
+  const { origin } = consoleApp;
+  const current = await expireAccessToken(page, consoleApp);
+  const response = await page.request.post(origin + "/api/auth/logout", {
+    headers: { Origin: origin },
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBe(303);
+  expect(current.status).toBe("revoked");
+  const names = (await page.context().cookies(origin)).map(({ name }) => name);
+  expect(names).not.toContain("__Host-nmt-session");
+  expect(names).not.toContain("__Host-nmt-renew");
+});
+
+test("a temporary refresh failure can recover on navigation without a new login", async ({
+  page,
+  consoleApp,
+}) => {
+  const { origin, host } = consoleApp;
+  const current = await expireAccessToken(page, consoleApp);
+  host.identity.unavailable = true;
+  const failure = await page.request.get(origin + "/api/trpc/account.plan");
+  expect(failure.status()).toBe(503);
+  expect(await failure.text()).not.toContain("private-provider-diagnostic");
+  host.identity.unavailable = false;
+  await page.goto(origin + "/projects");
+  await expect(
+    page.getByRole("heading", { name: "Projects", exact: true }),
+  ).toBeVisible();
+  expect([...host.sessions.values()].at(-1)).toBe(current);
+  expect(host.identity.refreshes).toBe(1);
+  current.status = "revoked";
+  expect(
+    (await page.request.get(origin + "/api/trpc/account.plan")).status(),
+  ).toBe(401);
+});
+
+test("an expired token cannot be renewed into a different WorkOS session", async ({
+  page,
+  consoleApp,
+}) => {
+  const { origin, host } = consoleApp;
+  await expireAccessToken(page, consoleApp);
+  host.identity.changeSessionOnRefresh = true;
+  const response = await page.request.get(origin + "/api/trpc/account.plan");
+  expect(response.status()).toBe(401);
+  expect(host.identity.refreshes).toBe(1);
+  expect(response.headers()["set-cookie"]).toBeUndefined();
 });
 
 test("an active provider session cannot extend the one-hour console lifetime", async ({

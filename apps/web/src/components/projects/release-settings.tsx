@@ -1,6 +1,8 @@
 "use client";
 
 import { FormLoading } from "@/components/console-loading";
+import { releasesEnabled } from "@/services/release-policy";
+import { DeploymentPause } from "./deployment-pause";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -92,9 +94,11 @@ function ResizeApp({
 export function ReleaseSettings({
   projectId,
   service,
+  editSource,
 }: {
   projectId: number;
   service: { id: string; name: string };
+  editSource: () => void;
 }) {
   const router = useRouter();
   const fromNotice = useSearchParams().get("release") === service.id;
@@ -115,7 +119,19 @@ export function ReleaseSettings({
         retry: false,
         gcTime: 0,
         staleTime: 0,
-        refetchInterval: open ? 2000 : false,
+        refetchInterval: ({ state: { data } }) => {
+          if (!open) return false;
+          if (
+            data &&
+            !data.enabled &&
+            !data.busy &&
+            !data.controls.length &&
+            !data.lifecycle &&
+            !data.registration
+          )
+            return false;
+          return 2000;
+        },
       },
     ),
   );
@@ -262,8 +278,16 @@ export function ReleaseSettings({
       }}
     >
       <DialogTrigger asChild>
-        <Button size="sm" aria-label={`Release ${service.name}`}>
-          Release
+        <Button
+          size="sm"
+          variant={releasesEnabled ? "default" : "outline"}
+          aria-label={
+            releasesEnabled
+              ? `Release ${service.name}`
+              : `Release status for ${service.name}`
+          }
+        >
+          {releasesEnabled ? "Release" : "Release status"}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[92dvh] gap-4 overflow-y-auto p-5 text-sm sm:p-6">
@@ -275,10 +299,22 @@ export function ReleaseSettings({
             Production
           </DialogDescription>
         </DialogHeader>
-        {status.isError && <p role="alert">Release status unavailable.</p>}
+        {status.isError && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p role="alert">Release status unavailable.</p>
+            <Button
+              variant="outline"
+              disabled={status.isFetching}
+              onClick={() => void status.refetch()}
+            >
+              {status.isFetching ? "Checking…" : "Try again"}
+            </Button>
+          </div>
+        )}
         {status.isPending && <FormLoading label="Checking release…" />}
         {data && (
           <>
+            {!data.enabled && <DeploymentPause saved={!!data.repository} />}
             <p role="status" className="font-medium">
               {data.status}
             </p>
@@ -463,7 +499,7 @@ export function ReleaseSettings({
                 {data.repository} · {data.branch}
                 {data.port && ` · Port ${data.port}`}
               </span>
-              {data.proposal.job && data.commit ? (
+              {(data.proposal.job || !data.enabled) && data.commit ? (
                 <details className="min-w-0 text-xs text-muted-foreground">
                   <summary className="cursor-pointer">
                     Selected commit <code>{data.commit.slice(0, 8)}</code>
@@ -501,7 +537,18 @@ export function ReleaseSettings({
               </div>
             )}
             {!data.enabled ? (
-              <p>Builds are unavailable while platform checks are pending.</p>
+              <Button
+                className="justify-self-start"
+                variant="outline"
+                onClick={() => {
+                  setOpen(false);
+                  if (fromNotice)
+                    router.replace("/projects", { scroll: false });
+                  editSource();
+                }}
+              >
+                Review source
+              </Button>
             ) : !data.hardware ? (
               <p>
                 {data.lifecycle?.observed === "stopped"

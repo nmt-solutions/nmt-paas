@@ -2,11 +2,11 @@ import { managementLimit } from "@/services/management-limit";
 import * as Effect from "effect/Effect";
 import { NextResponse } from "next/server";
 import { auditIdentity } from "@/services/security-audit";
+import { cookieOptions } from "@/config/session-cookies";
 import {
   ConsoleIdentity,
   needsOperatorVerification,
-  readConsoleSession,
-  cookieOptions,
+  readSessionState,
   identityRequest,
 } from "@/services/console-session";
 import {
@@ -17,7 +17,12 @@ import {
 
 export function POST(request: Request) {
   const verification = Effect.gen(function* () {
-    const session = yield* readConsoleSession;
+    const session = yield* readSessionState;
+    if (session === "unavailable") {
+      return new NextResponse("Verification unavailable. Try again.", {
+        status: 503,
+      });
+    }
     if (!session) {
       return new NextResponse("Log in again.", { status: 401 });
     }

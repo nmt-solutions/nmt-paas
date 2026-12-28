@@ -111,7 +111,11 @@ export function ServiceRow({
         {database ? (
           <HardwareSettings projectId={projectId} service={service} />
         ) : service.source ? (
-          <ReleaseSettings projectId={projectId} service={service} />
+          <ReleaseSettings
+            projectId={projectId}
+            service={service}
+            editSource={() => setEditing(true)}
+          />
         ) : (
           <Button
             size="sm"

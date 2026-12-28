@@ -13,15 +13,9 @@ import { decodeJwt } from "jose";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import settings from "@/config/session.json";
+import { sessionCookie } from "@/config/session-cookies";
 
-export const sessionCookie = "__Host-nmt-session";
 export const sessionLifetime = settings.sessionSeconds;
-export const cookieOptions = {
-  path: "/",
-  secure: true,
-  httpOnly: true,
-  sameSite: "lax",
-} as const;
 
 export class SignInFailed extends Schema.TaggedError<SignInFailed>()(
   "SignInFailed",
@@ -32,6 +26,13 @@ export class MfaRequired extends Schema.TaggedError<MfaRequired>()(
   "MfaRequired",
   {},
 ) {}
+
+class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()(
+  "SessionUnavailable",
+  {},
+) {}
+
+const unavailable = Effect.mapError(() => new SessionUnavailable());
 
 const tokenClaims = Schema.Struct({
   sub: Schema.NonEmptyString,
@@ -56,6 +57,7 @@ const providerSession = Schema.Struct({
   status: Schema.Literal("active"),
   endedAt: Schema.Null,
   impersonator: Schema.optional(Schema.Null),
+  createdAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
 });
 const controlBinding = Schema.Struct({
@@ -171,6 +173,12 @@ function provider(signal: AbortSignal) {
           })
           .authenticate(),
       ),
+    refresh: (sessionData: string, cookiePassword: string) =>
+      identityRequest(() =>
+        sdk()
+          .userManagement.loadSealedSession({ sessionData, cookiePassword })
+          .refresh(),
+      ).pipe(unavailable),
     user: (userId: string) =>
       identityRequest(() => sdk().userManagement.getUser(userId)),
     session: (userId: string, sessionId: string) =>
@@ -223,10 +231,12 @@ export class ConsoleIdentity extends Context.Service<
 
 export const authenticate = Effect.fn("authenticate")(function* (
   sessionData: string,
-): Effect.fn.Return<UserInfo, SignInFailed | MfaRequired, ConsoleIdentity> {
+) {
   const identity = yield* ConsoleIdentity;
-  const password = yield* cookiePassword("session");
-  const result = yield* identity.unseal(sessionData, password);
+  const password = yield* cookiePassword("session").pipe(unavailable);
+  const result = yield* identity
+    .unseal(sessionData, password)
+    .pipe(unavailable);
   if (
     !result.authenticated ||
     !result.sessionId ||
@@ -235,8 +245,9 @@ export const authenticate = Effect.fn("authenticate")(function* (
   ) {
     return yield* new SignInFailed();
   }
-  yield* verifySession(result);
-  return result;
+  const session: UserInfo = result;
+  const timing = yield* verifySession(session);
+  return { session, ...timing };
 });
 
 export function needsOperatorVerification(permissions?: readonly string[]) {
@@ -245,13 +256,22 @@ export function needsOperatorVerification(permissions?: readonly string[]) {
   );
 }
 
-const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
-  // Only inspect claims after the WorkOS SDK has verified the JWT signature.
-  const claims = yield* Effect.try({
-    try: () =>
-      Schema.decodeUnknownSync(tokenClaims)(decodeJwt(identity.accessToken)),
+function readClaims(accessToken: string) {
+  return Effect.try({
+    try: () => Schema.decodeUnknownSync(tokenClaims)(decodeJwt(accessToken)),
     catch: () => new SignInFailed(),
   });
+}
+
+function renewAt(claims: typeof tokenClaims.Type) {
+  // Leave a little time for the request to reach the route on a cold start.
+  const lead = Math.min(30, Math.floor((claims.exp - claims.iat) / 5));
+  return claims.exp - lead;
+}
+
+const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
+  // Only grant access after the WorkOS SDK has verified the JWT signature.
+  const claims = yield* readClaims(identity.accessToken);
   if (claims.sub !== identity.user.id || claims.sid !== identity.sessionId) {
     return yield* new SignInFailed();
   }
@@ -278,7 +298,9 @@ const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
   // A signed access token can outlive a provider revocation. Check the exact
   // session on every request, including the callback before creating an account.
   const provider = yield* ConsoleIdentity;
-  const current = yield* provider.session(identity.user.id, identity.sessionId);
+  const current = yield* provider
+    .session(identity.user.id, identity.sessionId)
+    .pipe(unavailable);
   const session = yield* Schema.decodeUnknownEffect(providerSession)(
     current,
   ).pipe(Effect.mapError(() => new SignInFailed()));
@@ -286,18 +308,96 @@ const verifySession = Effect.fn("checkSession")(function* (identity: UserInfo) {
     return yield* new SignInFailed();
   }
 
-  const now = yield* DateTime.now;
-  const seconds = DateTime.toEpochMillis(now) / 1000;
+  // A refresh advances iat. Anchor the console limit to the provider session.
+  const seconds = DateTime.toEpochSeconds(yield* DateTime.now);
+  const deadline = Math.min(
+    DateTime.toEpochSeconds(session.createdAt) + sessionLifetime,
+    DateTime.toEpochSeconds(session.expiresAt),
+    claims.iat + sessionLifetime,
+  );
+  if (claims.iat > seconds || seconds >= Math.min(claims.exp, deadline)) {
+    return yield* new SignInFailed();
+  }
+  return { renewAt: renewAt(claims), deadline };
+});
+
+// Only the SDK can open the previous seal. Its expired claims are useful for
+// continuity checks, never as credentials for an authenticated request.
+const renew = Effect.fn("renewConsoleSession")(function* (sessionData: string) {
+  const password = yield* cookiePassword("session").pipe(unavailable);
+  const previous = yield* identityRequest(() =>
+    workos().userManagement.getSessionFromCookie({
+      sessionData,
+      cookiePassword: password,
+    }),
+  );
+  if (!previous?.user?.id || !previous.refreshToken || previous.impersonator) {
+    return yield* new SignInFailed();
+  }
+  const claims = yield* readClaims(previous.accessToken);
+  const now = DateTime.toEpochSeconds(yield* DateTime.now);
+  if (claims.sub !== previous.user.id || now >= claims.iat + sessionLifetime) {
+    return yield* new SignInFailed();
+  }
+  const scheduled = renewAt(claims);
+  if (now < scheduled) {
+    return {
+      renewAt: scheduled,
+      sealedSession: null,
+      maxAge: claims.iat + sessionLifetime - now,
+    };
+  }
+
+  const provider = yield* ConsoleIdentity;
+  const refreshed = yield* provider.refresh(sessionData, password);
+  if (!refreshed.authenticated || !refreshed.sealedSession) {
+    return yield* new SignInFailed();
+  }
+  // refresh() exchanges credentials. authenticate() also checks the signature,
+  // operator MFA, current control epoch, revocation and original session limit.
+  const verified = yield* authenticate(refreshed.sealedSession);
   if (
-    !DateTime.isGreaterThan(session.expiresAt, now) ||
-    claims.iat > seconds ||
-    seconds >= Math.min(claims.exp, claims.iat + sessionLifetime)
+    verified.session.user.id !== claims.sub ||
+    verified.session.sessionId !== claims.sid ||
+    verified.session.organizationId !== previous.organizationId
   ) {
     return yield* new SignInFailed();
   }
+  return {
+    renewAt: verified.renewAt,
+    sealedSession: refreshed.sealedSession,
+    maxAge: verified.deadline - DateTime.toEpochSeconds(yield* DateTime.now),
+  };
 });
 
-export const readConsoleSession = Effect.gen(function* () {
+function exchangeSession(sessionData: string) {
+  return Effect.runPromise(
+    renew(sessionData).pipe(
+      Effect.provide(ConsoleIdentity.layer),
+      Effect.match({
+        onSuccess: (renewed) => renewed,
+        onFailure: (error) =>
+          error._tag === "SessionUnavailable" ? ("unavailable" as const) : null,
+      }),
+    ),
+  );
+}
+
+// Concurrent page and API requests can arrive with the same rotating token.
+// Share only the exchange in progress. Every route still checks its own session.
+const renewing = new Map<string, ReturnType<typeof exchangeSession>>();
+
+export function renewConsoleSession(sessionData: string) {
+  const pending = renewing.get(sessionData);
+  if (pending) return pending;
+  const exchange = exchangeSession(sessionData).finally(() => {
+    renewing.delete(sessionData);
+  });
+  renewing.set(sessionData, exchange);
+  return exchange;
+}
+
+export const readSessionState = Effect.gen(function* () {
   const data = (yield* Effect.promise(() => cookies())).get(
     sessionCookie,
   )?.value;
@@ -305,17 +405,33 @@ export const readConsoleSession = Effect.gen(function* () {
     return null;
   }
   return yield* authenticate(data).pipe(
+    Effect.map(({ session }) => session),
+    Effect.catchTag("SessionUnavailable", () =>
+      Effect.succeed("unavailable" as const),
+    ),
     Effect.catch(() => Effect.succeed(null)),
   );
 });
 
+export const readConsoleSession = readSessionState.pipe(
+  Effect.map((state) => (state === "unavailable" ? null : state)),
+);
+
 // Compatibility boundaries for server components and existing live streams.
-export const consoleSession = cache(() =>
+export const consoleSessionState = cache(() =>
   Effect.runPromise(
-    readConsoleSession.pipe(Effect.provide(ConsoleIdentity.layer)),
+    readSessionState.pipe(Effect.provide(ConsoleIdentity.layer)),
   ),
 );
 
+export async function consoleSession() {
+  const state = await consoleSessionState();
+  return state === "unavailable" ? null : state;
+}
+
 export function checkSession(identity: UserInfo) {
-  return verifySession(identity).pipe(Effect.provide(ConsoleIdentity.layer));
+  return verifySession(identity).pipe(
+    Effect.asVoid,
+    Effect.provide(ConsoleIdentity.layer),
+  );
 }
