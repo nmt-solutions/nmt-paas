@@ -413,6 +413,31 @@ test("reject drift, another schema, a shared preview, and a standby", () => {
   assert.throws(() => pending([{ id: "unrecognized", hash: "wrong" }], []));
 });
 
+test("the Vercel launcher can require Next middleware without the local .next package manifest", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "nmt-launcher-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const root = join(folder, "production");
+  stageWeb(root, { name: "fixture" }, revision, "console");
+  const web = join(root, "apps/web");
+  const server = join(web, ".next/server");
+  mkdirSync(server, { recursive: true });
+  // Vercel loads the generated CommonJS entry under apps/web/package.json.
+  writeFileSync(
+    join(server, "middleware.js"),
+    "module.exports = { handler() {} };",
+  );
+  writeFileSync(
+    join(web, "___next_launcher.cjs"),
+    'const { handler } = require("./.next/server/middleware.js"); handler();',
+  );
+  const result = spawnSync(
+    process.execPath,
+    ["--no-experimental-require-module", "___next_launcher.cjs"],
+    { cwd: web, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("a direct Vercel production build cannot ship the unstaged console", () => {
   const web = new URL("../../apps/web/", import.meta.url);
   const config = JSON.parse(readFileSync(new URL("vercel.json", web), "utf8"));
@@ -991,6 +1016,41 @@ test("the staged web build verifies the App identity and signed Push destination
   );
 });
 
+test("production resolves the actual domain assignment after promotion", async () => {
+  const project = {
+    id: "prj_IMAGsgCoyf3XhkcMCHBeTDEQSQeW",
+    accountId: "team_KcQIKHFr0SKxNkZqEpi2M1Hh",
+    rootDirectory: "apps/web",
+    name: "nmt-paas-web",
+    targets: { production: { id: "dpl_current", alias: [] } },
+  };
+  const binding = {
+    alias: "deploy.nmtsolutions.in",
+    projectId: project.id,
+    deploymentId: "dpl_current",
+    redirect: null,
+  };
+  const read = (changes = {}) =>
+    production(async ([command, path]) => {
+      assert.equal(command, "api");
+      if (path === "/v9/projects/" + project.id) return JSON.stringify(project);
+      assert.equal(path, "/v4/aliases/deploy.nmtsolutions.in");
+      return JSON.stringify({ ...binding, ...changes });
+    });
+  assert.equal(await read(), "dpl_current");
+  // The old deployment can still list the domain after another version takes it.
+  project.targets.production.alias.push(binding.alias);
+  for (const change of [
+    { deploymentId: "dpl_competing" },
+    { projectId: "prj_other" },
+    { alias: "other.example.org" },
+    { deletedAt: 123 },
+    { redirect: "https://other.example.org" },
+  ]) {
+    await assert.rejects(read(change), /console domain/);
+  }
+});
+
 test("web staging cannot assign domains or accept a preview", async () => {
   const project = {
     id: "prj_IMAGsgCoyf3XhkcMCHBeTDEQSQeW",
@@ -1009,7 +1069,19 @@ test("web staging cannot assign domains or accept a preview", async () => {
     ],
   };
   await assert.rejects(
-    production(async () => JSON.stringify(project), true),
+    production(
+      async ([, path]) =>
+        JSON.stringify(
+          path.startsWith("/v4/aliases/")
+            ? {
+                alias: "deploy.nmtsolutions.in",
+                projectId: project.id,
+                deploymentId: "dpl_existing",
+              }
+            : project,
+        ),
+      true,
+    ),
     (error) => {
       assert.match(error.message, /Missing production connections/);
       assert.match(error.message, /ARTIFACT_ENDPOINT/);

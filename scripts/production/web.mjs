@@ -99,10 +99,27 @@ export async function production(cli, checkConnections = false) {
     current.accountId !== project.orgId ||
     current.rootDirectory !== "apps/web" ||
     current.name !== project.projectName ||
-    !/^dpl_[A-Za-z0-9]+$/.test(live?.id) ||
-    !live.alias?.includes(new URL(origin).hostname)
+    !/^dpl_[A-Za-z0-9]+$/.test(live?.id)
   )
-    throw Error("Verify the existing production project and console domain.");
+    throw Error("Verify the existing production project.");
+
+  // A deployment created with --skip-domain can retain an empty alias list
+  // after promotion. Verify the current assignment before switching traffic.
+  const hostname = new URL(origin).hostname;
+  const binding = JSON.parse(
+    await cli(["api", "/v4/aliases/" + hostname, "--raw"]),
+  );
+  if (
+    binding?.alias !== hostname ||
+    binding.projectId !== project.projectId ||
+    binding.deploymentId !== live.id ||
+    binding.deletedAt != null ||
+    binding.redirect != null
+  )
+    throw Error(
+      "Verify the console domain points to the production deployment.",
+    );
+
   if (checkConnections) {
     const configured = new Set(
       current.env
