@@ -31,7 +31,8 @@ npm(
   "@repo/queues",
 );
 npm("run", "check:production", "--workspace", "web");
-// The console-only build has just verified that every execution path is closed.
+// The source broker runs on the Linux host. A console rollout can queue work
+// before that host is installed.
 if (config.target === "platform") {
   const { checkSourceBroker } = await import("@repo/api-sdk/node-preflight");
   try {

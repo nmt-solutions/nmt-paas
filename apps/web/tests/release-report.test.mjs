@@ -23,7 +23,7 @@ const open = {
   workloads: [],
 };
 
-test("console approval requires a closed runtime, private imports off and outgoing mail paused", (t) => {
+test("console approval rejects partial admission, private imports and outgoing mail", (t) => {
   for (const [configuration, closed] of [
     [
       activation,
@@ -90,6 +90,13 @@ test("console approval requires a closed runtime, private imports off and outgoi
       configuration[key] = old;
     }
   }
+  activation.publicWorkloads = true;
+  settings.enabled = true;
+  settings.taskExecution = true;
+  assert.deepEqual(productionConsoleSettingsBlockers(), []);
+  for (const event of ["push", "workflow_dispatch"]) {
+    assert.equal(releaseDecision(productionSettingsReport(), event), "console");
+  }
 });
 
 test("only an explicitly closed automatic release can pause", () => {
@@ -150,22 +157,40 @@ test("the Actions output only authorizes a ready revision", (t) => {
     ...open,
     publicWorkloads: false,
     outgoingMail: false,
+    sourceReleases: false,
+    taskExecution: false,
     workloads: ["Missing hardware."],
   };
   for (const [event, settings, expected] of [
     ["push", { ...closed, target: "console" }, "console"],
+    [
+      "push",
+      {
+        ...closed,
+        target: "console",
+        publicWorkloads: true,
+        sourceReleases: true,
+        taskExecution: true,
+      },
+      "console",
+    ],
     ["push", closed, "paused"],
     ["workflow_dispatch", closed, "blocked"],
     ["push", open, "ready"],
   ]) {
-    const output = join(directory, expected);
+    const output = join(directory, expected + "-" + settings.publicWorkloads);
     const summary = output + ".md";
     assert.equal(reportRelease(settings, event, summary, output), expected);
     assert.equal(readFileSync(output, "utf8"), "state=" + expected + "\n");
     const text = readFileSync(summary, "utf8");
     if (expected === "console") {
-      assert.match(text, /Vercel console only/);
-      assert.match(text, /Customer workloads remain closed/);
+      if (settings.publicWorkloads) {
+        assert.match(text, /releases and tasks enabled/);
+        assert.doesNotMatch(text, /Customer workloads remain closed/);
+      } else {
+        assert.match(text, /Vercel console only/);
+        assert.match(text, /Customer workloads remain closed/);
+      }
       assert.match(text, /Missing hardware/);
       assert.doesNotMatch(text, /No approval requested/);
     } else if (expected === "ready") {

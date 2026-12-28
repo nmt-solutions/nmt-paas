@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ServiceHardware, ProjectServices } from "@repo/database/schema";
 import { catalog, planTerms } from "./platform-catalog";
+import { releasesEnabled } from "./release-policy";
 import reports from "../config/hardware-evidence.json";
 
 export const RuntimeEvidence = Context.Reference<unknown>(
@@ -110,6 +111,19 @@ function buildProfile(profileId: string) {
   )?.[1];
 }
 
+// With an empty fleet, the catalog describes requests, never allocations.
+// A malformed or incompatible report must not turn into an empty fleet.
+export function emptyFleet(evidence: unknown) {
+  if (!releasesEnabled) return false;
+  if (isDeepStrictEqual(evidence, { profiles: [] })) return true;
+  const decoded = decodeEvidence(evidence);
+  return (
+    Option.isSome(decoded) &&
+    decoded.value.profiles.length === 0 &&
+    isDeepStrictEqual(decoded.value.runtime, catalog.runtime)
+  );
+}
+
 // These two classes have no customer-selectable CPU or disk input. Builds
 // follow the current tier. Backup maintenance uses its own reviewed envelope.
 export function platformHardware(
@@ -120,6 +134,18 @@ export function platformHardware(
 ): ServiceHardware | undefined {
   if ((kind === "database") !== (workload === "maintenance")) return;
   const profileId = workload === "build" ? terms.buildProfile : "maintenance";
+  if (workload === "build" && emptyFleet(evidence)) {
+    const build = buildProfile(profileId);
+    if (!build) return;
+    return {
+      catalogVersion: catalog.catalogVersion,
+      profileId,
+      cpuMillicores: build.cpuMillicores,
+      memoryBytes: build.memoryBytes,
+      storageBytes: build.scratchBytes,
+      milliCu: build.cu * 1000,
+    };
+  }
   const reports = approvedReports(
     reviewedProfiles(evidence),
     workload,
@@ -197,8 +223,7 @@ export function planAllowsSize(
   );
 }
 
-// Billing describes the tier. Only hardwareChoices checks which sizes
-// have been verified for a particular workload on the host.
+// Billing describes the tier. Placement separately verifies each host.
 export function planSizes(terms: Terms) {
   const build = buildProfile(terms.buildProfile);
   if (!build) throw new Error("Unknown build profile");
@@ -221,6 +246,7 @@ export function hardwareChoices(
 ) {
   const choices: ServiceHardware[] = [];
   const profiles = reviewedProfiles(evidence);
+  const catalogOnly = emptyFleet(evidence);
   const workload =
     kind === "job" ? (hook ? "customer-hook-attempt" : "task-attempt") : kind;
   const storage = kind === "database" ? terms.postgresql : terms;
@@ -234,6 +260,7 @@ export function hardwareChoices(
         storageBytes,
       );
       if (
+        catalogOnly ||
         reports.some(
           (report) =>
             report.cpuMillicores === size.cpuMillicores &&

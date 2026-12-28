@@ -106,6 +106,7 @@ type ConsoleWorker = {
     | "pending"
     | "artifacts"
     | "identity"
+    | "emptyFleet"
     | "quotes"
     | "payments"
     | "import"
@@ -315,7 +316,26 @@ export const test = base.extend<object, ConsoleWorker>({
             JSON.stringify(payments?.settings ?? quotePrices),
           );
         }
-        if (integrations === "pending") {
+        // Exercise the paused console independently of the shipped approvals.
+        if (integrations === "identity") {
+          const path = join(dir, "src/config/releases.json");
+          const settings = JSON.parse(await readFile(path, "utf8"));
+          await writeFile(
+            path,
+            JSON.stringify({ ...settings, enabled: false, passed: [] }),
+          );
+        }
+        if (integrations === "emptyFleet") {
+          // Match the Vercel export. No recovery process or fake node is running.
+          await writeFile(
+            join(dir, "src/instrumentation.ts"),
+            "export async function register() {}\nexport async function stopRecovery() {}\n",
+          );
+          await writeFile(
+            join(dir, "src/config/hardware-evidence.json"),
+            JSON.stringify({ profiles: [] }),
+          );
+        } else if (integrations === "pending") {
           await writeFile(
             join(dir, "src/config/activation.json"),
             JSON.stringify({
@@ -500,6 +520,7 @@ export const test = base.extend<object, ConsoleWorker>({
         let custody: PGlite | undefined;
         if (
           integrations === "secrets" ||
+          integrations === "emptyFleet" ||
           integrations === "release" ||
           postgresSuite
         ) {
@@ -618,11 +639,13 @@ export const test = base.extend<object, ConsoleWorker>({
           suite === "taskSchedules"
             ? cleanup.use(await taskRedis())
             : undefined;
-        if (redis) {
-          await redis.queue.pause();
+        if (redis) await redis.queue.pause();
+        if (integrations !== "emptyFleet") {
+          const path = join(dir, "src/config/releases.json");
+          const settings = JSON.parse(await readFile(path, "utf8"));
           await writeFile(
-            join(dir, "src/config/releases.json"),
-            JSON.stringify({ taskExecution: true }),
+            path,
+            JSON.stringify({ ...settings, taskExecution: !!redis }),
           );
         }
         const serviceKey = randomBytes(32).toString("hex");

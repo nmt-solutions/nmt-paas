@@ -4,17 +4,10 @@ import activation from "../config/activation.json";
 import artifacts from "../config/artifacts.json";
 import { plansOnly } from "../config/billing-policy";
 import domains from "../config/domains.json";
-import evidence from "../config/hardware-evidence.json";
 import backups from "../config/postgres-backups.json";
 import postgres from "../config/postgresql.json";
 import privateHost from "../config/private-host.json";
 import settings from "../config/releases.json";
-import {
-  hardwareChoices,
-  platformHardware,
-  reviewedProfiles,
-} from "./hardware-profiles";
-import { planNames, planTerms } from "./plan-terms";
 import { approvedPostgres, postgresBackupsEnabled } from "./postgres-admission";
 import {
   missingReleaseChecks,
@@ -47,32 +40,6 @@ export function separateDatabases(primary: string, custody: string) {
   const control = database(primary);
   const authority = database(custody);
   return !!control && !!authority && control !== authority;
-}
-
-// Read the same catalog and measured profiles used for placement. Invalid,
-// boot-only and synthetic unmeasured reports cannot create public capacity.
-function hardwareGaps() {
-  const profiles = reviewedProfiles(evidence).filter(
-    (profile) => profile.measurements,
-  );
-  const measured = { ...evidence, profiles };
-  const gaps: string[] = [];
-  for (const name of planNames) {
-    const terms = planTerms(name);
-    const missing: string[] = [];
-    if (!platformHardware(terms, "frontend", "build", measured))
-      missing.push("build");
-    for (const kind of ["frontend", "backend", "database", "job"] as const) {
-      if (!hardwareChoices(terms, kind, measured).length) missing.push(kind);
-    }
-    if (!hardwareChoices(terms, "job", measured, true).length)
-      missing.push("hooks");
-    if (!platformHardware(terms, "database", "maintenance", measured))
-      missing.push("maintenance");
-    if (missing.length)
-      gaps.push(name + " needs measured hardware for " + missing.join(", "));
-  }
-  return gaps;
 }
 
 function configurationBlockers() {
@@ -109,10 +76,16 @@ function configurationBlockers() {
     blockers.push("Keep checkout and payment collection off for this release.");
   }
   if (settings.productionTarget === "console") {
+    // A web rollout can accept work without installing a worker. Requests
+    // still need a physical reservation before the coordinator can start them.
     if (
-      activation.publicWorkloads !== false ||
-      settings.enabled !== false ||
-      settings.taskExecution !== false ||
+      typeof activation.publicWorkloads !== "boolean" ||
+      settings.enabled !== activation.publicWorkloads ||
+      settings.taskExecution !== activation.publicWorkloads
+    ) {
+      blockers.push("Set workload, release and task admission together.");
+    }
+    if (
       postgres.enabled !== false ||
       backups.enabled !== false ||
       domains.verification !== false ||
@@ -120,7 +93,7 @@ function configurationBlockers() {
       domains.publicIngress.length !== 0
     ) {
       blockers.push(
-        "Close all customer execution and routing for a console release.",
+        "Use a platform release to activate database hosting or public routing.",
       );
     }
     if (receiptScope()?.enabled !== false) {
@@ -145,10 +118,6 @@ function workloadBlockers() {
   if (settings.enabled !== true) blockers.push("Source releases are disabled.");
   if (settings.taskExecution !== true)
     blockers.push("Job execution is disabled.");
-  for (const id of missingReleaseChecks) {
-    blockers.push(id + " · " + releaseChecks[id] + ".");
-  }
-  blockers.push(...hardwareGaps());
   if (!approvedPostgres(postgres))
     blockers.push("Verify the PostgreSQL workload image and limits.");
   if (!postgresBackupsEnabled || !backups.bucket)
@@ -159,12 +128,23 @@ function workloadBlockers() {
 // A closed launch can pause automatic deployment. It must never hide a
 // broken console configuration or weaken the strict CLI and runtime checks.
 export function productionSettingsReport() {
+  const configuration = configurationBlockers();
+  const workloads = workloadBlockers();
+  const admission =
+    settings.productionTarget === "console" && activation.publicWorkloads
+      ? configuration
+      : workloads;
+  for (const id of missingReleaseChecks) {
+    admission.push(id + " · " + releaseChecks[id] + ".");
+  }
   return {
     target: settings.productionTarget,
     publicWorkloads: activation.publicWorkloads,
+    sourceReleases: settings.enabled,
+    taskExecution: settings.taskExecution,
     outgoingMail: receiptScope()?.enabled,
-    configuration: configurationBlockers(),
-    workloads: workloadBlockers(),
+    configuration,
+    workloads,
   };
 }
 
@@ -176,7 +156,7 @@ export function productionSettingsBlockers() {
 // A console release has no worker or host installer. The normal release,
 // worker and CLI still require all independent workload evidence.
 export function productionConsoleSettingsBlockers() {
-  const blockers = configurationBlockers();
+  const blockers = productionSettingsReport().configuration;
   if (settings.productionTarget !== "console") {
     blockers.push("This revision is not configured for a console release.");
   }

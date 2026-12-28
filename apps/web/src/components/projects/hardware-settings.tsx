@@ -11,6 +11,7 @@ import type { ProjectServices, ServiceHardware } from "@repo/database/schema";
 import { capacity, sizeLabel } from "@/lib/hardware";
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
+import { CapacityNotice } from "./capacity-notice";
 import { PostgresSettings } from "./postgres-settings";
 import { PostgresDisks, stopReasons } from "./postgres-disks";
 import activation from "@/config/activation.json";
@@ -258,6 +259,7 @@ function HardwareForm({
       }}
     >
       {saved ?? <p className="text-muted-foreground">No size saved yet.</p>}
+      {data.catalogOnly && <CapacityNotice />}
       {unavailable && !data.pausedOn && (
         <p role="status">Your saved size is no longer available.</p>
       )}
@@ -458,6 +460,9 @@ function StartControls({
           <>
             <div>
               <p role="status">{reservationStatus(start)} · Not running</p>
+              {start.state === "waiting" && start.reason === "host" && (
+                <CapacityNotice queued />
+              )}
               {start.state === "waiting" && (
                 <p className="text-xs text-muted-foreground">
                   {start.reason === "host" && (

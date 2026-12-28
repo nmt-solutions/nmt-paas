@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Cpu, HardDrive, ListOrdered, Network, Timer } from "lucide-react";
 import type { inferRouterOutputs } from "@trpc/server";
 import { Button } from "@/components/ui/button";
+import { CapacityNotice } from "@/components/projects/capacity-notice";
 import { capacity, sizeLabel } from "@/lib/hardware";
 import type { AppRouter } from "@/trpc/routers/_app";
 
@@ -19,7 +20,7 @@ const hardwareLabels = {
 
 export function Hardware({ plan, hardware }: Pick<Plan, "plan" | "hardware">) {
   const { choices, unavailable } = hardware;
-  const verified = Object.values(choices).some((sizes) => sizes.length > 0);
+  const hasSizes = Object.values(choices).some((sizes) => sizes.length > 0);
   return (
     <section
       aria-labelledby="hardware"
@@ -29,7 +30,7 @@ export function Hardware({ plan, hardware }: Pick<Plan, "plan" | "hardware">) {
         <h3 id="hardware" className="text-lg font-semibold">
           Hardware
         </h3>
-        {verified && (
+        {hasSizes && (
           <Link
             href="/projects"
             className="font-medium text-primary hover:underline"
@@ -64,10 +65,11 @@ export function Hardware({ plan, hardware }: Pick<Plan, "plan" | "hardware">) {
           </p>
         </div>
       )}
-      {verified ? (
+      {hardware.catalogOnly && <CapacityNotice />}
+      {hasSizes ? (
         <details className="mt-1">
           <summary className="cursor-pointer py-1 font-medium text-primary">
-            Verified sizes
+            {hardware.catalogOnly ? "Plan sizes" : "Verified sizes"}
           </summary>
           <p className="mt-1 text-muted-foreground">
             These sizes fit your plan. Each start still needs capacity and

@@ -7,9 +7,15 @@ export function releaseDecision(report, event) {
   if (!["push", "workflow_dispatch"].includes(event)) return "blocked";
   if (report.configuration.length) return "blocked";
   if (report.target === "console") {
-    return report.publicWorkloads === false && report.outgoingMail === false
-      ? "console"
-      : "blocked";
+    const admission = report.publicWorkloads;
+    if (typeof admission !== "boolean" || report.outgoingMail !== false)
+      return "blocked";
+    if (
+      report.sourceReleases !== admission ||
+      report.taskExecution !== admission
+    )
+      return "blocked";
+    return "console";
   }
   if (event === "push" && report.publicWorkloads === false) return "paused";
   if (report.publicWorkloads !== true || report.workloads.length)
@@ -30,8 +36,9 @@ export function reportRelease(report, event, summary, output) {
   if (state === "ready")
     message = "Only Wafa-Khan-05 can approve this revision.";
   if (state === "console") {
-    message =
-      "Wafa-Khan-05 can approve database migrations and the Vercel console only. The Linux host will stay unchanged.";
+    message = report.publicWorkloads
+      ? "Wafa-Khan-05 can approve database migrations and the Vercel console with releases and tasks enabled. Work waits for available capacity. The Linux host will stay unchanged."
+      : "Wafa-Khan-05 can approve database migrations and the Vercel console only. The Linux host will stay unchanged.";
   }
   const lines = [
     "## " + title,
@@ -45,7 +52,12 @@ export function reportRelease(report, event, summary, output) {
         ]
       : []),
     ...(state === "console"
-      ? ["### Customer workloads remain closed", ""]
+      ? [
+          report.publicWorkloads
+            ? "### Separate worker and routing checks"
+            : "### Customer workloads remain closed",
+          "",
+        ]
       : []),
     ...reasons.map((reason) => "- " + reason),
   ];

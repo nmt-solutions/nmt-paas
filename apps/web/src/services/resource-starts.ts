@@ -43,7 +43,11 @@ import {
   resizeAllocation,
   startDemands,
 } from "./capacity-policy";
-import { hardwareChoices, platformHardware } from "./hardware-profiles";
+import {
+  emptyFleet,
+  hardwareChoices,
+  platformHardware,
+} from "./hardware-profiles";
 import { capacity, fresh, inspectNode } from "./node-enrollment";
 import { planMachine } from "./provisioning";
 import { postgresEnabled } from "./postgres-admission";
@@ -78,7 +82,7 @@ export const CancelRequest = Schema.Struct({
 type Target = typeof HardwareTarget.Type;
 type Start = typeof starts.$inferSelect;
 
-const expiredWait = and(
+export const expiredWait = and(
   inArray(starts.state, ["queued", "waiting"]),
   sql`${starts.deadline} <= clock_timestamp()`,
 );
@@ -369,7 +373,17 @@ async function checkCapacity(
     resize ? { ...request, hardware: resize } : request,
     evidence,
   );
-  if (!demands.length) return "size" as const;
+  // New requests can wait for the first worker. No node or allocation can
+  // match an empty demand list. Keep checking account limits before queuing.
+  if (
+    !demands.length &&
+    (!emptyFleet(evidence) ||
+      request.nodeId ||
+      resize ||
+      restore ||
+      workload === "maintenance")
+  )
+    return "size" as const;
 
   // A committed assignment is never transferred, even if another host
   // can run the same size. Lock in stable order across management replicas.
@@ -789,6 +803,7 @@ export async function reserve(
     // A task attempt either acquires hardware in this transaction or rolls
     // back. Its existing queued run and deadline remain authoritative.
     const capacityPlanned =
+      result.shortfall.length > 0 &&
       options?.taskTimeoutMs === undefined &&
       (await planMachine(tx, request, result.shortfall, result.periodGuard));
     return { ...request, capacityPlanned };

@@ -289,10 +289,6 @@ test("a staged private console cannot pass the public release check by adding cr
     GITHUB_APP_CLIENT_ID: "fixture-only",
   });
   assert.ok(blockers.includes("Customer workloads are closed."));
-  assert.ok(
-    blockers.some((reason) =>
-      reason.startsWith("Free needs measured hardware"),
-    ),
-  );
+  assert.doesNotMatch(blockers.join("\n"), /measured hardware/);
   assert.doesNotMatch(blockers.join("\n"), /fixture-only/);
 });

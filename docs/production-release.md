@@ -9,17 +9,26 @@ the same approval, concurrency group, migration transaction and Vercel rollback.
 
 ## Console release
 
-With `productionTarget` set to `console`, the workflow requests approval
-only when WorkOS is configured and customer workloads, private imports,
-source releases, jobs, database hosting, customer routing and outgoing mail
-are closed. The summary still lists every outstanding workload check.
-No launch evidence is granted by this release.
+With `productionTarget` set to `console`, the workflow deploys the web
+app independently of the Linux worker. WorkOS must be configured. Private
+imports, database hosting, customer routing and outgoing mail stay off.
+Public workloads, source releases and task execution must be enabled
+together or disabled together. An open console requires all nine release
+checks and distinct source and publisher keys.
+
+The current revision enables manual releases, GitHub pushes and tasks.
+An empty worker pool does not block deployment of the app. Customers can
+select [plan sizes](service-hardware.md) and queue requests. The console
+shows **We’re at capacity** while a request waits for a worker. Waiting
+does not reserve compute. The request expires after 15 minutes. A new
+request requires a fresh review. The summary lists outstanding worker
+checks separately.
 
 The approved runner verifies the enrolled database identity, migration
 history, Vercel project and DNS before applying pending migrations. It
 builds the console without assigning domains, checks the GitHub App,
 database connections and WorkOS callback, then promotes the deployment.
-It checks the exact revision, database, closed workload settings and
+It checks the exact revision, database, expected workload settings and
 sign-in redirect. A failed check restores the previous deployment if this
 run still owns the live revision. Committed migrations stay in place.
 

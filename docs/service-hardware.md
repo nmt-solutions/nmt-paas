@@ -65,8 +65,11 @@ requires review and a new pin. Decimal MB and GB are used throughout.
 One CU-hour is 3,600,000,000 milli-CU-milliseconds.
 
 [Runtime evidence](../apps/web/src/config/hardware-evidence.json) ships
-empty. P01 proves boot only. Profile and storage evidence remains pending
-in #30–32. No selection opens public workloads or activates a provider.
+empty. With release admission enabled, an empty fleet offers the plan's
+sizes for saved requests. **We’re at capacity** means the request can wait
+for a worker. The catalog alone cannot allocate a machine, issue a grant
+or start a guest. Malformed and conflicting reports do not count as an
+empty fleet.
 An evidence file must match `catalogVersion` and the full `runtime` object.
 In `profiles`, each entry records `workload`, `profileId`, `cpuMillicores`,
 `memoryBytes`, `storageBytes`, a `report` reference, `status` and the list of

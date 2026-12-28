@@ -1778,11 +1778,11 @@ test("concurrent hardware saves in different projects fit two Free volumes and p
   }
 
   assert.deepEqual(await effects(), initial);
-  // The console has no runtime evidence. All fourteen choices require
-  // verification, but only the two persistent disks consume capacity.
+  // Catalog selections survive an empty fleet. Only the two persistent
+  // disks consume the account's storage allowance.
   const { hardware, capacity, ...current } = await caller.account.plan();
-  assert.equal(hardware.unavailable.length, 14);
-  assert.ok(hardware.unavailable.every((item) => item.entitled));
+  assert.equal(hardware.catalogOnly, true);
+  assert.deepEqual(hardware.unavailable, []);
   assert.deepEqual(capacity, {
     ...before.capacity,
     persistentBytes: 2_000_000_000,

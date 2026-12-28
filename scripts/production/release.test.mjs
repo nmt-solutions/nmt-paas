@@ -704,7 +704,31 @@ test("both Vercel exports share the proxy and have distinct settings", async (t)
     JSON.parse(read(consoleExport, "release.json")).target,
     "console",
   );
-  await verifyReleaseProbe(dir, consoleExport, consoleProbe, "console");
+  // Exercise both supported modes without changing the checked-in settings.
+  const consoleConfig = join(consoleExport, "apps/web/src/config");
+  const releases = JSON.parse(read(consoleExport, "src/config/releases.json"));
+  for (const enabled of [false, true]) {
+    writeFileSync(
+      join(consoleConfig, "activation.json"),
+      JSON.stringify({ ...activation, publicWorkloads: enabled }),
+    );
+    writeFileSync(
+      join(consoleConfig, "releases.json"),
+      JSON.stringify({
+        ...releases,
+        productionTarget: "console",
+        enabled,
+        taskExecution: enabled,
+      }),
+    );
+    await verifyReleaseProbe(
+      dir,
+      consoleExport,
+      consoleProbe,
+      "console",
+      enabled,
+    );
+  }
   assert.match(read(prod, "web-build.mjs"), /await checkGitHubApp\(/);
   assert.equal(
     read(prod, "github-app.mjs"),
@@ -799,7 +823,13 @@ test("a successful worker connection check exits without starting recovery", asy
   assert.equal(run("--check-connections", "--start").status, 1);
 });
 
-async function verifyReleaseProbe(dir, prod, probe, scope = "platform") {
+async function verifyReleaseProbe(
+  dir,
+  prod,
+  probe,
+  scope = "platform",
+  publicWorkloads = true,
+) {
   // Exercise the actual exported route with disposable database and node stubs.
   const stub = join(dir, "probe-dependencies.mjs");
   writeFileSync(
@@ -819,7 +849,10 @@ async function verifyReleaseProbe(dir, prod, probe, scope = "platform") {
     }
   `,
   );
-  const outfile = join(dir, "probe-test-" + scope + ".mjs");
+  const outfile = join(
+    dir,
+    "probe-test-" + scope + "-" + publicWorkloads + ".mjs",
+  );
   await build({
     entryPoints: [join(prod, "apps/web/src/app/api/health/route.ts")],
     tsconfig: "apps/web/tsconfig.json",
@@ -843,18 +876,19 @@ async function verifyReleaseProbe(dir, prod, probe, scope = "platform") {
   assert.deepEqual(await (await request()).json(), { release: revision });
   assert.equal((await request("wrong")).status, 403);
   const verified = await request(probe);
+  assert.equal(verified.status, 200);
   if (scope === "console") {
     const result = await verified.json();
     assert.deepEqual(result, {
       release: revision,
       target: "console",
-      publicWorkloads: false,
+      publicWorkloads,
     });
-    assert.equal(matchesHealth(result, revision, scope), true);
+    assert.equal(matchesHealth(result, revision, scope, publicWorkloads), true);
     assert.equal(matchesHealth(result, revision, "platform"), false);
     assert.equal(matchesHealth(result, "wrong", scope), false);
     assert.equal(
-      matchesHealth({ ...result, publicWorkloads: true }, revision, scope),
+      matchesHealth(result, revision, scope, !publicWorkloads),
       false,
     );
     assert.equal((await request(probe)).status, 200);

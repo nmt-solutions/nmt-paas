@@ -97,6 +97,7 @@ test("a signed deployed-branch push queues a release that survives reopening the
   await page.reload();
   await button("Release Shop").click();
   await expect(dialog.getByRole("status")).toHaveText("Waiting for capacity");
+  await expect(dialog.getByRole("alert")).toContainText("We’re at capacity.");
   await dialog.getByText("Push history").click();
   await expect(dialog.getByRole("listitem")).toContainText("bbbbbbbb");
   await expect(dialog.getByRole("listitem")).toContainText(

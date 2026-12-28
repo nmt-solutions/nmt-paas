@@ -19,6 +19,7 @@ import {
 } from "@repo/database/schema";
 
 import {
+  emptyFleet,
   hardwareChoices,
   planAllowsSize,
   platformHardware,
@@ -88,7 +89,7 @@ export async function accountHardware(
       }
     }
   }
-  return { choices, unavailable };
+  return { choices, unavailable, catalogOnly: emptyFleet(evidence) };
 }
 
 export function waitingStarts(tx: Transaction, ownerId: string) {

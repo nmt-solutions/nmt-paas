@@ -112,7 +112,7 @@ async function deployConsole(directory, env) {
   delete env.NMT_MIGRATION_URL;
 
   await releaseStep(
-    "Check that customer execution and routing are disabled",
+    "Check console admission settings and independently managed integrations",
     () =>
       execFileSync(
         process.execPath,

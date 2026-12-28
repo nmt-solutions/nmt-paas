@@ -49,8 +49,11 @@ test("an owner builds a selected production commit and serves only its published
   await dialog.getByLabel("GitHub repository").selectOption("4567");
   await button("Save source").click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByText("Deployments paused")).toHaveCount(0);
   await button("Release Store").click({ timeout: 7000 });
   await expect(dialog).toContainText("a".repeat(40));
+  await expect(dialog.getByText("Deployments paused")).toHaveCount(0);
+  await expect(dialog.getByText(/Pending platform checks/)).toHaveCount(0);
   host.releases.verifyRuntime = createHash("sha256")
     .update(privateInputs[1]!)
     .digest("hex");

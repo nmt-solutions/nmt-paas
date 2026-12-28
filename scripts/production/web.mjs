@@ -8,6 +8,7 @@ import { copyWeb } from "../web-inputs.mjs";
 import { requireApproval, verifyCheckout } from "./approval.mjs";
 import { migrate, migrationBytes } from "./database.mjs";
 import { releaseStep } from "./step.mjs";
+import activation from "../../apps/web/src/config/activation.json" with { type: "json" };
 
 const project = {
   projectId: "prj_IMAGsgCoyf3XhkcMCHBeTDEQSQeW",
@@ -193,10 +194,17 @@ export async function deployWeb(cli) {
   return deployment.id;
 }
 
-export function matchesHealth(status, id, scope) {
+export function matchesHealth(
+  status,
+  id,
+  scope,
+  publicWorkloads = activation.publicWorkloads,
+) {
   if (status?.release !== id) return false;
   if (scope === "console") {
-    return status.target === "console" && status.publicWorkloads === false;
+    return (
+      status.target === "console" && status.publicWorkloads === publicWorkloads
+    );
   }
   return (
     scope === "platform" &&
@@ -246,7 +254,7 @@ async function health(id, probe, scope) {
   }
   throw Error(
     scope === "console"
-      ? "The production console failed its database, revision or closed workload check."
+      ? "The production console failed its database, revision or workload admission check."
       : "The production console failed its database, revision, workload tunnel or source broker check.",
   );
 }

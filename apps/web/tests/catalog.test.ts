@@ -9,9 +9,68 @@ import {
 } from "../src/services/platform-catalog";
 import {
   hardwareChoices,
+  platformHardware,
   postgresSizes,
 } from "../src/services/hardware-profiles";
 import { fixtureEvidence } from "../test/hardware-evidence";
+import { startDemands } from "../src/services/capacity-policy";
+
+test("an empty fleet offers plan sizes without creating physical capacity", () => {
+  const evidence = { profiles: [] };
+  for (const plan of ["Free", "Starter", "Pro"]) {
+    const terms = planTerms(plan);
+    const build = platformHardware(terms, "frontend", "build", evidence);
+    assert.ok(build);
+    assert.deepEqual(
+      startDemands({ plan, workload: "build", hardware: build }, evidence),
+      [],
+    );
+    for (const kind of ["frontend", "backend", "job", "database"] as const) {
+      const [hardware] = hardwareChoices(terms, kind, evidence);
+      assert.ok(hardware);
+      const workload = kind === "job" ? "task-attempt" : kind;
+      assert.deepEqual(
+        startDemands({ plan, workload, hardware }, evidence),
+        [],
+      );
+    }
+    assert.equal(
+      platformHardware(terms, "database", "maintenance", evidence),
+      undefined,
+    );
+    assert.deepEqual(
+      hardwareChoices(terms, "frontend", { profiles: [{ status: "FAILED" }] }),
+      [],
+    );
+  }
+});
+
+test("host reservations cover the guest and overhead in separate whole pages", () => {
+  const evidence = fixtureEvidence();
+  const terms = planTerms("Free");
+  const [database] = hardwareChoices(terms, "database", evidence);
+  const [app] = hardwareChoices(terms, "frontend", evidence);
+
+  const request = {
+    plan: "Free",
+    workload: "database",
+    hardware: database!,
+  } as const;
+  const memory = () =>
+    startDemands(request, evidence)[0]!.allocation.memoryBytes;
+  assert.equal(memory(), 1_000_001_536 + 1_073_741_824);
+
+  const pg = evidence.profiles.find((item) => item.profileId === "pg-0.25")!;
+  pg.measurements.p99.memoryBytes = 1_200_000_001;
+  assert.equal(memory(), 1_000_001_536 + 1_500_000_256);
+  assert.equal(database!.memoryBytes, 1_000_000_000);
+
+  const [aligned] = startDemands(
+    { plan: "Free", workload: "frontend", hardware: app! },
+    evidence,
+  );
+  assert.equal(aligned!.allocation.memoryBytes, 256_000_000 + 1_073_741_824);
+});
 
 test("full jitter uses a five-second exponential window capped at fifteen minutes and never reaches the deadline", () => {
   const stopped = 1_000_000;

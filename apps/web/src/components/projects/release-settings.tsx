@@ -3,6 +3,7 @@
 import { FormLoading } from "@/components/console-loading";
 import { releasesEnabled } from "@/services/release-policy";
 import { DeploymentPause } from "./deployment-pause";
+import { CapacityNotice } from "./capacity-notice";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -318,6 +319,7 @@ export function ReleaseSettings({
             <p role="status" className="font-medium">
               {data.status}
             </p>
+            {data.waitingForHost && <CapacityNotice queued />}
             {data.exhausted && (
               <p className="text-muted-foreground">
                 Compute is paused until your allowance resets.{" "}

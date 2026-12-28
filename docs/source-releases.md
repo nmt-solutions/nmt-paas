@@ -8,11 +8,11 @@
 - The private source broker checks the independent signing identity and selected repository and commit. Loopback acceptance cannot establish real GitHub or registry access.
 - The guest adapter checks bounded OCI export and rejection at the actual byte boundary. Only the separate approved Linux host can establish rootless process sandboxing, exact multi-file scratch enforcement, independent egress control and complete guest cleanup.
 
-Keep public workloads, release admission and provider activation closed. Issues #52 through #55 retain their separate dependencies and real acceptance. The P02, P03 and P05 failures remain open. #57 covers broker custody, scanning and publication acceptance. #58 covers warning and force behavior.
+The [production console](production-release.md) accepts manual releases and signed pushes. Each build and service still needs an eligible size and a reviewed node to run. Issues #52 through #55 retain their separate dependencies and real acceptance. #57 covers broker custody, scanning and publication acceptance. #58 covers warning and force behavior.
 
 ## Owner workflow
 
-Save the production repository and branch in **Source** and choose a verified size under **Hardware**. The release dialog shows the full selected commit. **Build and run** requests that specific selection. See [Apply a production release](apply-releases.md) for warnings, force, job images and the owner CLI. [Automatic releases](automatic-releases.md) follow verified pushes. Save Source again to refresh a changed branch head if a push was missed. A replay of the same owner and request ID retains its original meaning. Credentials, log text, image names, build profiles and runtime options are absent from the customer request.
+Save the production repository and branch in **Source** and choose a size under **Hardware**. The release dialog shows the full selected commit. **Build and run** requests that specific selection. See [Apply a production release](apply-releases.md) for warnings, force, job images and the owner CLI. [Automatic releases](automatic-releases.md) follow verified pushes. Save Source again to refresh a changed branch head if a push was missed. A replay of the same owner and request ID retains its original meaning. Credentials, log text, image names, build profiles and runtime options are absent from the customer request.
 
 A release can wait for account or node capacity for up to 900 seconds. **Build log** shows bounded platform events from the durable request and signed observations, including cleanup and the verified digest. It never renders raw repository output. The display expires after the plan's log retention period. The private cleanup proof and immutable identities remain with the reservation.
 
@@ -30,7 +30,7 @@ Only a matching publisher signature and authenticated node cleanup can queue a n
 
 ## Private handoff contract
 
-The public workload switch and `apps/web/src/config/releases.json` both default to closed. Admission requires distinct approved raw Ed25519 keys for source and publication in lowercase hex and passing P02, P03, P04, P05, P06, P07, P13, P14 and P15. Node approval separately requires these gates, the exact profile, reviewed runtime bundle and `releaseBrokerDigest` in the root-owned execution review. The digest pins the local broker executable. Connection settings confer no approval.
+Admission requires [public workloads](../apps/web/src/config/activation.json) and [source releases](../apps/web/src/config/releases.json) to be enabled, distinct approved raw Ed25519 keys for source and publication in lowercase hex, and acceptance of P02, P03, P04, P05, P06, P07, P13, P14 and P15. Node approval separately requires these gates, the exact profile, reviewed runtime bundle and `releaseBrokerDigest` in the root-owned execution review. The digest pins the local broker executable. Connection settings confer no approval.
 
 Management signs requests with a dedicated Ed25519 `RELEASE_BROKER_SIGNING_KEY` (base64 PKCS#8 DER). Production uses the [source broker's Cloudflare connection](source-broker.md). A local test installation can instead supply `RELEASE_BROKER_URL` for a private loopback listener. Setting both destinations is an error.
 

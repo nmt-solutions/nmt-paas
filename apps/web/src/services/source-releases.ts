@@ -54,7 +54,12 @@ import {
   ProjectId,
   ProjectUnavailable,
 } from "./project-definitions";
-import { checkStatus, computeExhaustedFor, reserve } from "./resource-starts";
+import {
+  checkStatus,
+  computeExhaustedFor,
+  expiredWait,
+  reserve,
+} from "./resource-starts";
 import { buildSecretsChanged, serviceState } from "./service-lifecycle";
 import { PostgresAdmission } from "./postgres-admission";
 import { SecretError } from "./secret-custody";
@@ -601,6 +606,12 @@ async function reviewRelease(
     eq(starts.serviceId, service.id),
     isNotNull(starts.release),
   );
+  // A newly deployed console can receive releases before the first recovery
+  // worker starts. An elapsed wait must no longer occupy the service slot.
+  await tx
+    .update(starts)
+    .set({ state: "expired", reason: null })
+    .where(and(target, expiredWait));
   // A prior publication still requires the existing compatibility review
   // even if its task metadata or independent cleanup evidence is missing.
   const [published] = await tx
@@ -1755,6 +1766,7 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
         let status = "Not running";
         if (current) {
           if (current.item.state === "queued") status = "Queued";
+          else if (current.item.state === "expired") status = "Wait expired";
           else if (current.item.state === "waiting")
             status = waitingStatus(current.item.reason);
           else if (
@@ -1899,6 +1911,8 @@ export const releaseStatus = Effect.fn("releaseStatus")(function* (
             : null;
         return {
           enabled: releasesEnabled,
+          waitingForHost:
+            current?.item.state === "waiting" && current.item.reason === "host",
           exhausted,
           api,
           lifecycle,

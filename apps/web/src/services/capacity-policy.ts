@@ -9,6 +9,7 @@ import { approvedReports, reviewedProfiles } from "./hardware-profiles";
 import { catalog, planTerms } from "./platform-catalog";
 
 type Start = typeof ResourceStarts.$inferSelect;
+type HardwareRequest = Pick<Start, "plan" | "workload" | "hardware">;
 type Inventory = typeof NodeOccupancy.$inferSelect;
 
 const defaults = catalog.admissionDefaults;
@@ -33,6 +34,12 @@ function margin(value: number, floor = 0) {
     floor,
     Math.ceil((value * (100 + defaults.measuredOverheadSafetyPercent)) / 100),
   );
+}
+
+// Kata rounds guest RAM up, while the Linux manager rounds the outer
+// cgroup limit down. Reserve whole pages for both parts on the x86_64 host.
+function pageBytes(bytes: number) {
+  return Math.ceil(bytes / 4096) * 4096;
 }
 
 // The writer and successor never run together. Hold enough of each resource
@@ -142,7 +149,7 @@ export function accountFits(held: Start[], request: Start) {
   );
 }
 
-export function startDemands(request: Start, evidence: unknown) {
+export function startDemands(request: HardwareRequest, evidence: unknown) {
   const profiles = reviewedProfiles(evidence);
   const { hardware, workload } = request;
   const platformWork = workload === "build" || workload === "maintenance";
@@ -176,7 +183,7 @@ export function startDemands(request: Start, evidence: unknown) {
 type Profiles = ReturnType<typeof reviewedProfiles>;
 
 function physicalDemand(
-  request: Start,
+  request: HardwareRequest,
   profiles: Profiles,
   measurements: NonNullable<Profiles[number]["measurements"]>,
   storageVerified: boolean,
@@ -213,13 +220,15 @@ function physicalDemand(
     workload === "customer-hook-attempt" ||
     workload === "build" ||
     workload === "maintenance";
+  const memoryOverhead = margin(
+    p99.memoryBytes,
+    defaults.perSandboxMemoryOverheadFloorBytes,
+  );
   const allocation = {
     cpuMillicores:
       hardware.cpuMillicores +
       margin(p99.cpuMillicores, defaults.perSandboxCpuOverheadFloorMillicores),
-    memoryBytes:
-      hardware.memoryBytes +
-      margin(p99.memoryBytes, defaults.perSandboxMemoryOverheadFloorBytes),
+    memoryBytes: pageBytes(hardware.memoryBytes) + pageBytes(memoryOverhead),
     dataBytes: temporary ? 0 : hardware.storageBytes,
     scratchBytes: temporary ? hardware.storageBytes : 0,
     filesystemBytes: margin(

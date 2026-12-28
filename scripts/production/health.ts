@@ -8,6 +8,7 @@ import { sql } from "@repo/database/drizzle-orm";
 import release from "../../../../release.json";
 import activation from "../../../config/activation.json";
 import settings from "../../../config/releases.json";
+import { releasesEnabled } from "../../../services/release-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -25,15 +26,19 @@ export async function GET(request: Request) {
     if (release.target === "console" && probe !== null) {
       if (
         settings.productionTarget !== "console" ||
-        activation.publicWorkloads !== false ||
+        activation.publicWorkloads !== releasesEnabled ||
         activation.privateImports !== false ||
-        settings.enabled !== false ||
-        settings.taskExecution !== false
+        settings.enabled !== releasesEnabled ||
+        settings.taskExecution !== releasesEnabled
       ) {
         return new Response(null, { status: 503 });
       }
       return Response.json(
-        { release: release.id, target: release.target, publicWorkloads: false },
+        {
+          release: release.id,
+          target: release.target,
+          publicWorkloads: releasesEnabled,
+        },
         { headers: { "Cache-Control": "no-store" } },
       );
     }

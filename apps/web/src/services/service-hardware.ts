@@ -12,6 +12,7 @@ import {
 import { persistentBytes } from "./account-capacity";
 import { effectivePlan, lockAccountPlan } from "./account";
 import {
+  emptyFleet,
   hardwareChoices,
   planAllowsSize,
   RuntimeEvidence,
@@ -165,6 +166,7 @@ export const serviceHardware = Effect.fn("serviceHardware")(function* (
   const evidence = yield* RuntimeEvidence;
   return {
     selection: service.selection,
+    catalogOnly: emptyFleet(evidence),
     pausedOn:
       service.retainedBytes !== null &&
       service.selection &&

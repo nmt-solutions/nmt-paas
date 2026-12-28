@@ -1560,7 +1560,7 @@ test("racing owners fit one measured sandbox including simultaneous image and sy
     {
       allocation: {
         cpuMillicores: 627,
-        memoryBytes: 2_500_000_002,
+        memoryBytes: 2_500_001_792,
         dataBytes: 1_000_000_000,
         scratchBytes: 0,
         imageBytes: 4_000_000_000,
