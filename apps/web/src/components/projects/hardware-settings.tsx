@@ -1,5 +1,7 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
+
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@/trpc/routers/_app";
@@ -57,7 +59,7 @@ export function HardwareSettings({ projectId, service }: HardwareProps) {
       <DialogTrigger asChild>
         <Button
           size="sm"
-          variant="outline"
+          variant={service.kind === "database" ? "secondary" : "ghost"}
           aria-label={`Hardware for ${service.name}`}
         >
           Hardware
@@ -135,11 +137,7 @@ function HardwareForm({
   const [storageBytes, setStorageBytes] = useState<number>();
 
   if (isPending) {
-    return (
-      <p role="status" className="text-sm">
-        Loading sizes…
-      </p>
-    );
+    return <FormLoading label="Loading sizes…" />;
   }
   if (isError) {
     return (

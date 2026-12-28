@@ -1,5 +1,7 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
+
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -274,7 +276,7 @@ export function ReleaseSettings({
           </DialogDescription>
         </DialogHeader>
         {status.isError && <p role="alert">Release status unavailable.</p>}
-        {status.isPending && <p>Checking release…</p>}
+        {status.isPending && <FormLoading label="Checking release…" />}
         {data && (
           <>
             <p role="status" className="font-medium">

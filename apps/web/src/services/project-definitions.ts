@@ -5,6 +5,11 @@ import { getUserProjects } from "@repo/database/access-layer/project.dal";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { database, type Transaction } from "@repo/database";
+import {
+  InstallationChanged,
+  lockUserInstallation,
+} from "@repo/database/access-layer/github.dal";
+import { ports } from "@/config/domains.json";
 import { and, eq, or, sql } from "@repo/database/drizzle-orm";
 import {
   Apps,
@@ -13,6 +18,11 @@ import {
   ServiceKind,
 } from "@repo/database/schema";
 import { lockAccountPlan } from "./account";
+import {
+  readSources,
+  SourceSelection,
+  SourceUnavailable,
+} from "./source-selection";
 
 const name = Schema.Trim.check(
   Schema.isMaxLength(80),
@@ -22,7 +32,12 @@ const name = Schema.Trim.check(
 const Service = Schema.Struct({
   name,
   kind: Schema.Literals(ServiceKind.enumValues),
-});
+  source: Schema.optionalKey(SourceSelection),
+}).check(
+  Schema.makeFilter(
+    (service) => service.kind !== "database" || !service.source,
+  ),
+);
 
 export const NewProject = Schema.Struct({
   name,
@@ -150,6 +165,20 @@ const saveDefinitions = Effect.fn("saveDefinitions")(function* (
   userId: string,
   input: typeof NewProject.Type | typeof AddServices.Type,
 ) {
+  const selections = input.services.map(({ kind, source }) => {
+    if (!source) return undefined;
+    return {
+      ...source,
+      installCommand: "",
+      buildCommand: "",
+      startCommand: "",
+      ...((kind === "frontend" || kind === "backend") && { port: ports[kind] }),
+    };
+  });
+  const verified = selections.some(Boolean)
+    ? yield* readSources(userId, selections)
+    : undefined;
+
   return yield* Effect.tryPromise({
     try: () =>
       database.transaction(async (tx) => {
@@ -160,11 +189,16 @@ const saveDefinitions = Effect.fn("saveDefinitions")(function* (
 
         if (input.services.length) {
           await checkServiceCreations(tx, userId, input.services.length);
+          if (verified) {
+            await lockUserInstallation(tx, userId, verified.installationId);
+          }
           const saved = await tx
             .insert(ProjectServices)
             .values(
-              input.services.map((service) => ({
-                ...service,
+              input.services.map(({ kind, name }, index) => ({
+                name,
+                kind,
+                source: verified?.sources[index],
                 projectId: project.id,
                 createdBy: userId,
                 createdAt: sql`statement_timestamp()`,
@@ -185,7 +219,9 @@ const saveDefinitions = Effect.fn("saveDefinitions")(function* (
       cause instanceof ProjectUnavailable ||
       cause instanceof CreationLimit
         ? cause
-        : new DefinitionUnavailable(),
+        : cause instanceof InstallationChanged
+          ? new SourceUnavailable()
+          : new DefinitionUnavailable(),
   }).pipe(Effect.uninterruptible);
 });
 

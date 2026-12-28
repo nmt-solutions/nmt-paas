@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
+import { LinkFeedback } from "@/components/link-feedback";
 import { usePathname } from "next/navigation";
 import {
   SidebarMenu,
@@ -15,6 +17,16 @@ const navItems = appRoutes.filter((route) => route.isSidebarItem);
 export function NavMain({ permissions }: { permissions?: string[] }) {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
+  const lastPath = useRef(pathname);
+
+  // Keep the tapped link and its progress indicator visible until navigation.
+  useEffect(() => {
+    if (lastPath.current !== pathname) {
+      setOpenMobile(false);
+      lastPath.current = pathname;
+    }
+  }, [pathname, setOpenMobile]);
+
   const visibleItems = navItems.filter(
     (item) =>
       !item.sidebarPermission || permissions?.includes(item.sidebarPermission),
@@ -36,9 +48,13 @@ export function NavMain({ permissions }: { permissions?: string[] }) {
                 <Link
                   href={item.path}
                   aria-current={active ? "page" : undefined}
-                  onClick={() => setOpenMobile(false)}
+                  onClick={() => {
+                    if (pathname === item.path) setOpenMobile(false);
+                  }}
                 >
-                  <item.icon />
+                  <LinkFeedback label={`Opening ${item.label}`}>
+                    <item.icon />
+                  </LinkFeedback>
                   <span>{item.label}</span>
                 </Link>
               </SidebarMenuButton>

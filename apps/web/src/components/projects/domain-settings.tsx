@@ -1,5 +1,7 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
+
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -38,7 +40,7 @@ export function DomainSettings({
     <Dialog>
       <DialogTrigger asChild>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           aria-label={`Domains for ${service.name}`}
         >
@@ -78,7 +80,7 @@ function Domains(service: { projectId: number; serviceId: string }) {
       },
     }),
   );
-  if (query.isPending) return <p role="status">Loading domains…</p>;
+  if (query.isPending) return <FormLoading label="Loading domains…" />;
   if (query.isError) return <p role="alert">Domains are unavailable.</p>;
   const { entries, environmentId, verification } = query.data;
   const scope = { ...service, environmentId };

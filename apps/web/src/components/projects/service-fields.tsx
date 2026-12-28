@@ -1,22 +1,16 @@
 "use client";
 
-import {
-  AppWindow,
-  Database,
-  GitBranch,
-  ListChecks,
-  Server,
-} from "lucide-react";
+import { Folder, GitBranch } from "lucide-react";
+import { serviceOptions } from "./service-options";
 import { useQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import postgres from "@/config/postgresql.json";
 import { useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import type { ProjectServices } from "@repo/database/schema";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@/trpc/routers/_app";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { SourceSettings } from "./source-settings";
 import { HardwareSettings, reservationStatus } from "./hardware-settings";
 import { stopReasons } from "./postgres-disks";
@@ -31,92 +25,6 @@ export type Service = Pick<
   typeof ProjectServices.$inferSelect,
   "kind" | "name"
 >;
-
-const options = [
-  { kind: "frontend", label: "Frontend", icon: AppWindow },
-  { kind: "backend", label: "Backend", icon: Server },
-  { kind: "database", label: "Database", icon: Database },
-  { kind: "job", label: "Job service", icon: ListChecks },
-] as const;
-
-export function ServiceFields({
-  taken,
-  services,
-  onChange,
-}: {
-  taken?: ReadonlySet<Service["kind"]>;
-  services: Service[];
-  onChange: (services: Service[]) => void;
-}) {
-  return (
-    <fieldset>
-      <legend className="mb-3 text-sm font-medium">
-        {taken ? "Services" : "Services (optional)"}
-      </legend>
-      <div
-        className={
-          taken
-            ? "grid grid-cols-2 gap-2"
-            : "grid grid-cols-2 gap-2 sm:grid-cols-4"
-        }
-      >
-        {options.map(({ kind, label, icon: Icon }) => {
-          const disabled = taken?.has(kind);
-          return (
-            <label
-              key={kind}
-              className="flex cursor-pointer items-center gap-2 rounded-lg border bg-card px-2 py-3 text-sm hover:bg-muted has-checked:border-primary has-checked:bg-primary/5 has-disabled:cursor-default has-disabled:border-border has-disabled:bg-muted has-disabled:text-muted-foreground sm:px-3"
-            >
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-primary"
-                disabled={disabled}
-                checked={
-                  disabled || services.some((service) => service.kind === kind)
-                }
-                onChange={(event) => {
-                  if (event.target.checked) {
-                    onChange([...services, { kind, name: label }]);
-                  } else {
-                    onChange(
-                      services.filter((service) => service.kind !== kind),
-                    );
-                  }
-                }}
-              />
-              <Icon className="hidden size-4 text-muted-foreground sm:block" />
-              {label}
-            </label>
-          );
-        })}
-      </div>
-      {services.map((service) => {
-        const option = options.find(({ kind }) => kind === service.kind);
-        return (
-          <label
-            key={service.kind}
-            className="mt-3 grid items-center gap-2 text-sm sm:grid-cols-[9rem_1fr]"
-          >
-            {option?.label} name
-            <Input
-              required
-              maxLength={80}
-              value={service.name}
-              onChange={(event) => {
-                const name = event.target.value;
-                onChange(
-                  services.map((item) =>
-                    item === service ? { ...item, name } : item,
-                  ),
-                );
-              }}
-            />
-          </label>
-        );
-      })}
-    </fieldset>
-  );
-}
 
 function DatabaseStatus({
   projectId,
@@ -168,88 +76,122 @@ export function ServiceRow({
   environmentId: string;
   appStatus?: inferRouterOutputs<AppRouter>["project"]["appStatuses"][string];
 }) {
-  const router = useRouter();
   const resumeSource = useSearchParams().get("source") === service.id;
   const [editing, setEditing] = useState(false);
-  const option = options.find(({ kind }) => kind === service.kind);
+  const option = serviceOptions.find(({ kind }) => kind === service.kind);
   if (!option) return null;
   const status = service.source ? appStatus : undefined;
+  const database = service.kind === "database";
 
   return (
     <div
       role="group"
       aria-label={service.name}
-      className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3"
+      className="flex min-w-0 flex-col rounded-xl border bg-card"
     >
-      <option.icon className="size-4 shrink-0 text-primary" />
-      <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
-        <p className="font-brand font-medium">{service.name}</p>
-        <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-          {service.name !== option.label && <span>{option.label}</span>}
-          <span
-            className={status?.serving ? "font-medium text-success" : undefined}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:px-4">
+        <option.icon className="size-5 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1 basis-28 wrap-anywhere">
+          <p className="font-brand font-medium">{service.name}</p>
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            {service.name !== option.label && <span>{option.label}</span>}
+            <span
+              className={
+                status?.serving ? "font-medium text-success" : undefined
+              }
+            >
+              {database ? (
+                <DatabaseStatus projectId={projectId} serviceId={service.id} />
+              ) : (
+                (status?.state ?? "Not running")
+              )}
+            </span>
+          </p>
+        </div>
+        {database ? (
+          <HardwareSettings projectId={projectId} service={service} />
+        ) : service.source ? (
+          <ReleaseSettings projectId={projectId} service={service} />
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-label={`Source for ${service.name}`}
+            aria-description="Connect a GitHub repository"
+            onClick={() => setEditing(true)}
           >
-            {service.kind === "database" ? (
-              <DatabaseStatus projectId={projectId} serviceId={service.id} />
-            ) : (
-              (status?.state ?? "Not running")
-            )}
-          </span>
-        </p>
+            <GitBranch data-icon="inline-start" /> Connect repo
+          </Button>
+        )}
         {service.source && (
-          <p className="mt-1 flex items-center gap-1 text-xs">
-            <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-            {status?.serving ? (
+          <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span className="min-w-0 wrap-anywhere">
+              {service.source.repository}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <GitBranch className="size-3 shrink-0" />
+              <span className="min-w-0 wrap-anywhere">
+                {service.source.resolvedBranch}
+              </span>
+            </span>
+            {service.source.rootDirectory !== "." && (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <Folder className="size-3 shrink-0" />
+                <span className="min-w-0 wrap-anywhere">
+                  {service.source.rootDirectory}
+                </span>
+              </span>
+            )}
+            {status?.serving && (
               <span>
                 <code>{status.serving.commit.slice(0, 8)}</code> · Port{" "}
                 {status.serving.port}
               </span>
-            ) : (
-              <span>{service.source.resolvedBranch}</span>
             )}
-          </p>
+          </div>
         )}
       </div>
-      <HardwareSettings projectId={projectId} service={service} />
-      {(service.kind === "frontend" || service.kind === "backend") && (
-        <DomainSettings projectId={projectId} service={service} />
-      )}
-      {service.kind !== "database" && (
-        <ConnectionSettings projectId={projectId} service={service} />
-      )}
-      <SecretSettings projectId={projectId} service={service} />
-      {service.kind !== "database" && (
-        <ArtifactSettings projectId={projectId} service={service} />
-      )}
-      {service.kind !== "database" && (
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`Source for ${service.name}`}
-          onClick={() => setEditing(true)}
-        >
-          Source
-        </Button>
-      )}
-      {service.kind !== "database" && (editing || resumeSource) && (
+      <div className="flex flex-wrap items-center gap-x-0.5 border-t px-1 py-1">
+        {service.source && !database && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Source for ${service.name}`}
+            onClick={() => setEditing(true)}
+          >
+            Source
+          </Button>
+        )}
+        {!database && (
+          <HardwareSettings projectId={projectId} service={service} />
+        )}
+        {(service.kind === "frontend" || service.kind === "backend") && (
+          <DomainSettings projectId={projectId} service={service} />
+        )}
+        {!database && (
+          <ConnectionSettings projectId={projectId} service={service} />
+        )}
+        <SecretSettings projectId={projectId} service={service} />
+        {!database && (
+          <ArtifactSettings projectId={projectId} service={service} />
+        )}
+        <RetireService
+          production={{ projectId, environmentId }}
+          service={service}
+        />
+      </div>
+      {!database && (editing || resumeSource) && (
         <SourceSettings
           projectId={projectId}
           service={service}
           onClose={() => {
             setEditing(false);
             if (resumeSource) {
-              router.replace("/projects", { scroll: false });
+              window.history.replaceState(null, "", "/projects");
             }
           }}
         />
       )}
-      {service.source && service.kind !== "database" && (
-        <ReleaseSettings projectId={projectId} service={service} />
-      )}
-      <RetireService
-        production={{ projectId, environmentId }}
-        service={service}
-      />
     </div>
   );
 }

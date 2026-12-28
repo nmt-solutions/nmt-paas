@@ -1,5 +1,6 @@
 "use client";
 
+import { FormLoading } from "@/components/console-loading";
 import { FrameworkConfigPreset } from "@/models/framework";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -21,7 +22,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import toast, { Toast } from "../toast/toast";
 import { Button } from "../ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+import { Card, CardContent } from "../ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -184,13 +185,7 @@ const ImportRepository = ({
   }
 
   if (isPending) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Loading...</CardTitle>
-        </CardHeader>
-      </Card>
-    );
+    return <FormLoading label="Loading repository settings…" />;
   }
 
   if (isFrameworksError) {
@@ -205,13 +200,7 @@ const ImportRepository = ({
   }
 
   if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Loading...</CardTitle>
-        </CardHeader>
-      </Card>
-    );
+    return <FormLoading label="Loading repository settings…" />;
   }
 
   return (

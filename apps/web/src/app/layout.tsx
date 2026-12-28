@@ -1,5 +1,7 @@
 import { consoleSession } from "@/services/console-session";
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { Spinner } from "@/components/ui/spinner";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/space-grotesk";
 import "@fontsource-variable/geist";
@@ -18,12 +20,12 @@ export const metadata: Metadata = {
   icons: { icon: "/assets/nmt-logo.svg" },
 };
 
-export default async function RootLayout({
+async function ConsoleSession({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = activation.workos ? await consoleSession() : null;
+  const session = await consoleSession();
   const user = session?.user;
   const profile = user
     ? {
@@ -35,6 +37,25 @@ export default async function RootLayout({
         permissions: session.permissions,
       }
     : null;
+  return <AppSidebarProvider profile={profile}>{children}</AppSidebarProvider>;
+}
+
+function OpeningConsole() {
+  return (
+    <div
+      role="status"
+      className="flex min-h-screen items-center justify-center gap-3 font-heading text-lg font-semibold"
+    >
+      <Spinner className="size-5 text-primary" /> Opening NMT Deploy…
+    </div>
+  );
+}
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <body className="min-h-full flex flex-col">
@@ -47,9 +68,9 @@ export default async function RootLayout({
           >
             <TooltipProvider>
               {activation.workos ? (
-                <AppSidebarProvider profile={profile}>
-                  {children}
-                </AppSidebarProvider>
+                <Suspense fallback={<OpeningConsole />}>
+                  <ConsoleSession>{children}</ConsoleSession>
+                </Suspense>
               ) : (
                 children
               )}

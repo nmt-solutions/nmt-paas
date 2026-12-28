@@ -84,6 +84,7 @@ function projects(page: Page, origin: string) {
       await dialog.getByLabel("Deployed branch").fill("release/api");
     }
     await dialog.getByLabel("Source root").fill(app.root);
+    await dialog.getByText("Build and run settings").click();
     await dialog
       .getByLabel("Install command")
       .fill("npm ci --workspace " + app.script);
@@ -132,6 +133,7 @@ function projects(page: Page, origin: string) {
     await button("Source for " + app.name).click();
     await expect(dialog.getByLabel("GitHub repository")).toHaveValue("4567");
     await expect(dialog.getByLabel("Source root")).toHaveValue(app.root);
+    await dialog.getByText("Build and run settings").click();
     await expect(dialog.getByLabel("Install command")).toHaveValue(
       "npm ci --workspace " + app.script,
     );

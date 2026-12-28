@@ -6,7 +6,13 @@ import type { ProjectServices } from "@repo/database/schema";
 import type { Repository } from "@/models/repositories";
 import { useTRPC } from "@/trpc/client";
 import { ports } from "@/config/domains.json";
-import ConnectGithub from "@/components/github/connect-github";
+import {
+  RepositoryAccess,
+  RepositorySelect,
+  useRepositories,
+} from "@/components/github/repository-access";
+import { Spinner } from "@/components/ui/spinner";
+import { useConnectingGithub } from "@/components/github/connect-github";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -35,18 +41,14 @@ type SourceProps = {
 export function SourceSettings(props: SourceProps) {
   const { service, onClose } = props;
   const { source } = service;
-  const trpc = useTRPC();
-  const repositories = useQuery({
-    ...trpc.github.getUserGithubRepos.queryOptions(),
-    retry: false,
-  });
+  const repositories = useRepositories();
   const options = repositories.isError
     ? []
     : (repositories.data?.repositories ?? []);
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-h-[92dvh] gap-3 overflow-y-auto p-5 sm:p-6">
+      <DialogContent className="flex max-h-[92dvh] flex-col gap-3 overflow-y-auto p-5 sm:p-6">
         <DialogHeader>
           <DialogTitle className="wrap-anywhere text-xl font-semibold">
             {service.name} source
@@ -61,35 +63,13 @@ export function SourceSettings(props: SourceProps) {
             )}
           </DialogDescription>
         </DialogHeader>
-        {repositories.isPending ? (
-          <p role="status" className="text-sm">
-            Loading repositories…
-          </p>
-        ) : (
-          <>
-            {!options.length && (
-              <div className="space-y-3 text-sm">
-                <p role="alert">
-                  {source
-                    ? `Can’t access ${source.repository}.`
-                    : "No repositories available."}{" "}
-                  Check your GitHub connection.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <ConnectGithub serviceId={service.id} />
-                  <Button
-                    variant="outline"
-                    onClick={() => void repositories.refetch()}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              </div>
-            )}
-            {(options.length > 0 || source) && (
-              <SourceForm {...props} options={options} />
-            )}
-          </>
+        <RepositoryAccess
+          query={repositories}
+          serviceId={service.id}
+          repository={source?.repository}
+        />
+        {!repositories.isPending && (options.length > 0 || source) && (
+          <SourceForm {...props} options={options} />
         )}
       </DialogContent>
     </Dialog>
@@ -113,6 +93,7 @@ function SourceForm({
   const app = kind === "frontend" || kind === "backend";
   const [repoId, setRepoId] = useState(source?.repoId);
   const [useDefault, setUseDefault] = useState(source?.branch == null);
+  const connecting = useConnectingGithub();
   const selected = options.find((repo) => repo.id === repoId);
   const save = useMutation(
     trpc.project.saveSource.mutationOptions({
@@ -126,7 +107,7 @@ function SourceForm({
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) {
+    if (!selected || connecting || save.isPending) {
       return;
     }
 
@@ -146,103 +127,103 @@ function SourceForm({
   }
 
   return (
-    <form className="grid min-w-0 gap-3 text-sm" onSubmit={submit}>
-      <label className="grid min-w-0 gap-1">
-        GitHub repository
-        <select
-          className="h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base md:text-sm"
-          required
-          disabled={!options.length}
-          value={selected?.id ?? ""}
-          onChange={(event) => setRepoId(Number(event.target.value))}
+    <form className="flex min-h-0 flex-col gap-3 text-sm" onSubmit={submit}>
+      <div className="min-h-0 scroll-py-2 overflow-y-auto overscroll-contain p-1">
+        <fieldset
+          disabled={save.isPending || connecting}
+          className="grid min-w-0 gap-3"
         >
-          <option value="" disabled>
-            Choose repository
-          </option>
-          {options.map((repo) => (
-            <option key={repo.id} value={repo.id}>
-              {repo.owner.name}/{repo.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {source && options.length > 0 && !selected && (
-        <p role="alert" className="text-destructive">
-          Can’t access {source.repository}. Choose another repository or restore
-          GitHub access.
-        </p>
-      )}
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          className="size-4 shrink-0 accent-primary"
-          checked={useDefault}
-          onChange={(event) => setUseDefault(event.target.checked)}
-        />
-        Use default branch{selected && ` (${selected.defaultBranch})`}
-      </label>
-      {!useDefault && (
-        <label className="grid gap-1">
-          Deployed branch
-          <Input
-            required
-            name="branch"
-            maxLength={255}
-            defaultValue={source?.branch ?? ""}
+          <RepositorySelect
+            options={options}
+            repoId={selected?.id}
+            onChange={setRepoId}
           />
-        </label>
-      )}
-      <div className="flex gap-3">
-        <label className="grid min-w-0 flex-1 gap-1">
-          Source root
-          <Input
-            required
-            name="rootDirectory"
-            maxLength={512}
-            defaultValue={source?.rootDirectory ?? "."}
-          />
-        </label>
-        {app && (
-          <label className="grid w-24 gap-1">
-            App port
-            <Input
-              required
-              type="number"
-              inputMode="numeric"
-              name="port"
-              min={1024}
-              max={65535}
-              defaultValue={source?.port ?? ports[kind]}
+          {source && options.length > 0 && !selected && (
+            <p role="alert" className="text-destructive">
+              Can’t access {source.repository}. Choose another repository or
+              restore GitHub access.
+            </p>
+          )}
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              checked={useDefault}
+              onChange={(event) => setUseDefault(event.target.checked)}
             />
+            Use default branch{selected && ` (${selected.defaultBranch})`}
           </label>
-        )}
+          {!useDefault && (
+            <label className="grid gap-1">
+              Deployed branch
+              <Input
+                required
+                name="branch"
+                maxLength={255}
+                defaultValue={source?.branch ?? ""}
+              />
+            </label>
+          )}
+          <div className="flex gap-3">
+            <label className="grid min-w-0 flex-1 gap-1">
+              Source root
+              <Input
+                required
+                name="rootDirectory"
+                maxLength={512}
+                defaultValue={source?.rootDirectory ?? "."}
+              />
+            </label>
+            {app && (
+              <label className="grid w-24 gap-1">
+                App port
+                <Input
+                  required
+                  type="number"
+                  inputMode="numeric"
+                  name="port"
+                  min={1024}
+                  max={65535}
+                  defaultValue={source?.port ?? ports[kind]}
+                />
+              </label>
+            )}
+          </div>
+          <details>
+            <summary className="cursor-pointer py-1 font-medium text-primary">
+              Build and run settings
+            </summary>
+            <div className="mt-3 grid min-w-0 gap-3">
+              <label className="grid gap-1">
+                Node.js version
+                <Input
+                  name="nodeVersion"
+                  maxLength={128}
+                  defaultValue={source?.nodeVersion ?? ""}
+                  placeholder="Auto from repository"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <span className="text-xs text-muted-foreground">
+                  Leave blank to use the repository, or enter a version like 24
+                  or 22.12.0.
+                </span>
+              </label>
+              {commands.map(([name, label, placeholder]) => (
+                <label className="grid gap-1" key={name}>
+                  {label}
+                  <Input
+                    name={name}
+                    maxLength={1024}
+                    defaultValue={source?.[name]}
+                    placeholder={placeholder}
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
+        </fieldset>
       </div>
-      <label className="grid gap-1">
-        Node.js version
-        <Input
-          name="nodeVersion"
-          maxLength={128}
-          defaultValue={source?.nodeVersion ?? ""}
-          placeholder="Auto from repository"
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <span className="text-xs text-muted-foreground">
-          Leave blank to use the repository, or enter a version like 24 or
-          22.12.0.
-        </span>
-      </label>
-      {commands.map(([name, label, placeholder]) => (
-        <label className="grid gap-1" key={name}>
-          {label}
-          <Input
-            name={name}
-            maxLength={1024}
-            defaultValue={source?.[name]}
-            placeholder={placeholder}
-          />
-        </label>
-      ))}
       {save.isError && (
         <p role="alert" className="text-destructive">
           {save.error.data?.code === "BAD_REQUEST"
@@ -250,9 +231,10 @@ function SourceForm({
             : save.error.message}
         </p>
       )}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t pt-3">
         <p className="text-xs text-muted-foreground">Saving won’t deploy.</p>
-        <Button disabled={save.isPending || !selected}>
+        <Button disabled={save.isPending || connecting || !selected}>
+          {save.isPending && <Spinner data-icon="inline-start" />}
           {save.isPending ? "Checking…" : "Save source"}
         </Button>
       </div>

@@ -65,6 +65,7 @@ const accessible = Schema.Array(
   Schema.Struct({
     id,
     app_id: id,
+    account: Schema.optional(Schema.NullOr(account)),
     suspended_at: Schema.NullOr(Schema.String),
   }),
 );
@@ -91,11 +92,26 @@ const packageJson = Schema.fromJsonString(
   }),
 );
 
+const installationId = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/))
+  .pipe(Schema.decodeTo(Schema.NumberFromString))
+  .check(Schema.isInt());
+const connectionState = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{64}(?:\.[1-9]\d{0,15})?$/),
+);
+
+export const GithubAuthorization = Schema.Struct({
+  installationId: Schema.optionalKey(installationId),
+  state: Schema.optionalKey(connectionState),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      (input.installationId === undefined) === (input.state === undefined),
+  ),
+);
+
 export const GithubCallback = Schema.Struct({
-  installationId: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/))
-    .pipe(Schema.decodeTo(Schema.NumberFromString))
-    .check(Schema.isInt()),
-  state: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  installationId: Schema.optionalKey(installationId),
+  state: connectionState,
   code: Schema.NonEmptyString.check(Schema.isMaxLength(512)),
 });
 
@@ -174,28 +190,35 @@ function github(signal: AbortSignal) {
   });
 
   const authorize = Effect.fn("Github.authorize")(function* (
-    installationId: number,
+    requestedId: number | undefined,
     code: string,
   ) {
     const oauth = yield* userAuthorization();
-    const allowed = yield* githubRequest(async () => {
+    const choices = yield* githubRequest(async () => {
       const app = new App({ appId, privateKey, oauth, Octokit: client });
       const user = await app.oauth.getUserOctokit({ code });
+      const matches: { id: number; login: string }[] = [];
       for await (const page of user.paginate.iterator(
         "GET /user/installations",
         { per_page: 100 },
       )) {
         const entries = Schema.decodeUnknownSync(accessible)(page.data);
-        const match = entries.find((item) => item.id === installationId);
-        if (match) {
-          return match.app_id === appId && match.suspended_at === null;
+        for (const item of entries) {
+          if (item.app_id !== appId || item.suspended_at !== null) continue;
+          if (requestedId && item.id !== requestedId) continue;
+          matches.push({
+            id: item.id,
+            login: item.account?.login ?? "Installation " + item.id,
+          });
+          if (requestedId) return matches;
         }
       }
-      return false;
+      return matches;
     }, "Unable to verify GitHub authorization. Start Connect Github again.");
-    if (!allowed) {
+    if (!choices.length) {
       return yield* appMismatch();
     }
+    return choices;
   });
 
   const open = Effect.fn("Github.open")(function* (installationId: number) {
@@ -204,18 +227,23 @@ function github(signal: AbortSignal) {
         installationId,
       ),
     );
-    const app = yield* githubRequest(
-      () => octokit.request("GET /apps/{app_slug}", { app_slug: slug }),
-      undefined,
-      new GithubError({
-        code: "NOT_FOUND",
-        message: "Github App is not installed.",
-      }),
-    );
-    const details = yield* githubRequest(() =>
-      octokit.request("GET /app/installations/{installation_id}", {
-        installation_id: installationId,
-      }),
+    const [app, details] = yield* Effect.all(
+      [
+        githubRequest(
+          () => octokit.request("GET /apps/{app_slug}", { app_slug: slug }),
+          undefined,
+          new GithubError({
+            code: "NOT_FOUND",
+            message: "Github App is not installed.",
+          }),
+        ),
+        githubRequest(() =>
+          octokit.request("GET /app/installations/{installation_id}", {
+            installation_id: installationId,
+          }),
+        ),
+      ],
+      { concurrency: 2 },
     );
     const installed = yield* Schema.decodeUnknownEffect(appDetails)(
       app.data,
@@ -323,12 +351,26 @@ export type GithubInstallation = Effect.Success<
 
 export const startConnection = Effect.fn("startConnection")(function* (
   userId: string,
+  authorization?: typeof GithubAuthorization.Type,
 ) {
-  yield* userAuthorization();
-  const state = yield* Effect.try({
+  const { clientId } = yield* userAuthorization();
+  if (authorization?.state) {
+    const digest = hashState(authorization.state);
+    const pending = yield* connection(() =>
+      getPendingUserGithubConnection(userId, digest),
+    );
+    if (!pending) return yield* invalidState();
+  }
+
+  const nonce = yield* Effect.try({
     try: () => randomBytes(32).toString("hex"),
     catch: () => unavailable(),
   });
+  // An OAuth-only return has no installation_id. Bind an explicit choice
+  // to the new one-time state, then check it again with the user token.
+  const state = authorization?.installationId
+    ? nonce + "." + authorization.installationId
+    : nonce;
   const expires = DateTime.add(yield* DateTime.now, { minutes: 15 });
   yield* connection(() =>
     startUserGithubConnection(
@@ -337,8 +379,24 @@ export const startConnection = Effect.fn("startConnection")(function* (
       DateTime.toDateUtc(expires),
     ),
   ).pipe(Effect.uninterruptible);
+  const url = authorization
+    ? new URL("https://github.com/login/oauth/authorize")
+    : new URL(
+        "https://github.com/apps/" +
+          env.variables.GITHUB_APP_SLUG +
+          "/installations/new",
+      );
+  if (authorization) {
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set(
+      "redirect_uri",
+      new URL("/connect/github", env.variables.NEXT_PUBLIC_WORKOS_REDIRECT_URI)
+        .href,
+    );
+  }
+  url.searchParams.set("state", state);
   return {
-    url: `https://github.com/apps/${env.variables.GITHUB_APP_SLUG}/installations/new?state=${state}`,
+    url: url.href,
     redirect: true,
     message: "Redirecting to Github App Install Wizard.",
   };
@@ -356,11 +414,26 @@ export const verifyConnection = Effect.fn("verifyConnection")(function* (
     return yield* invalidState();
   }
 
+  const [, chosen] = input.state.split(".");
+  if (
+    chosen &&
+    input.installationId &&
+    Number(chosen) !== input.installationId
+  ) {
+    return yield* appMismatch();
+  }
   const provider = yield* Github;
-  yield* provider.authorize(input.installationId, input.code);
-  const { appName } = yield* provider.open(input.installationId);
+  const choices = yield* provider.authorize(
+    chosen ? Number(chosen) : input.installationId,
+    input.code,
+  );
+  const [only] = choices;
+  if (!only || choices.length !== 1) {
+    return { app: null, choices };
+  }
+  const { appName } = yield* provider.open(only.id);
   const completed = yield* connection(() =>
-    completeUserGithubConnection(userId, digest, input.installationId),
+    completeUserGithubConnection(userId, digest, only.id),
   ).pipe(Effect.uninterruptible);
   if (!completed.length) {
     return yield* invalidState();
@@ -408,12 +481,22 @@ const summary = Effect.fnUntraced(function* (
 export const getGithubRepositories = Effect.fn("getGithubRepositories")(
   function* (userId: string) {
     const provider = yield* Github;
-    const { repositories } = yield* provider.repositories(userId);
+    const { repositories, user } = yield* provider.repositories(userId);
     const repos = yield* Effect.forEach(repositories, summary);
     repos.sort((a, b) => b.updatedAt - a.updatedAt);
-    return { total_count: repos.length, repositories: repos };
+    return {
+      account: user.login,
+      total_count: repos.length,
+      repositories: repos,
+    };
   },
-  Effect.mapError(() => unavailable("Unable to load GitHub repositories.")),
+  Effect.mapError((error) =>
+    error.code === "BAD_REQUEST" ||
+    error.code === "FORBIDDEN" ||
+    error.code === "NOT_FOUND"
+      ? error
+      : unavailable("Unable to load GitHub repositories."),
+  ),
 );
 
 const detectFramework = Effect.fn("detectFramework")(function* (

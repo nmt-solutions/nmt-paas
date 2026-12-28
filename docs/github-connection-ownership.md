@@ -17,12 +17,24 @@ the same GitHub App as `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`:
 
 Set the GitHub App's first **Callback URL** to
 `https://<web-origin>/connect/github` and enable **Request user authorization
-(OAuth) during installation**. This uses the OAuth callback in place of the old
-setup-only redirect. The callback must carry `installation_id`, `state`, and
-`code`. The existing WorkOS login and `/api/auth/callback` configuration is
-independent and stays in place. Missing GitHub OAuth configuration rejects
-Connect Github with `PRECONDITION_FAILED`; it does not prevent ordinary sign-in
-or use of an existing saved installation.
+(OAuth) during installation**. Use the same console origin as
+`NEXT_PUBLIC_WORKOS_REDIRECT_URI`. Keep the WorkOS login callback at
+`/api/auth/callback`. Missing GitHub OAuth configuration rejects new connection
+attempts with `PRECONDITION_FAILED`. Ordinary sign-in and saved installations
+remain available.
+
+Owners can start from **New project**, **Add service** or **Connect repo**.
+The console handles three ways to return from GitHub.
+
+- With `state`, `code` and `installation_id`, the server verifies the selected
+  installation immediately.
+- With `state` and `installation_id` alone, a setup redirect starts a separate
+  authorization after the server checks the pending request. It binds the
+  installation ID to fresh state and requires a user authorization code.
+- **Use existing installation** requests user authorization directly. For a
+  return with `state` and `code` alone, the console uses the only accessible
+  installation or asks the owner to choose among multiple accounts. The
+  server verifies the selected installation again with fresh authorization.
 
 The server exchanges `code` and checks all pages of `GET /user/installations`
 with the returning GitHub user's token. Only an accessible, unsuspended
@@ -37,8 +49,9 @@ and [accessible installations](https://docs.github.com/en/rest/apps/installation
 
 ## Callback lifetime and recovery
 
-Each Connect Github request creates a fresh 256-bit random state. Only its
-SHA-256 digest is stored, with a **15-minute** expiration. Starting another
+Each connection request creates a fresh 256-bit random value. If an installation
+was selected before authorization, the state also includes its ID. Only the
+SHA-256 digest of the entire state is stored, with a **15-minute** expiration. Starting another
 connection replaces the pending state. A successful callback atomically checks
 the authenticated owner, active record, pending state and expiration, saves the
 installation, marks the attempt completed, and clears the digest and expiration.
@@ -49,11 +62,11 @@ GitHub requests run outside it.
 Missing, malformed, expired, reused, foreign-owner, and inactive state cannot
 complete a connection. Numeric connection-row IDs from older callback links are
 no longer valid state. Failed verification preserves an already saved
-installation. Start Connect Github again after an invalid callback, lost
-response, provider failure, or an installation approval that outlasts the
-15-minute window. Complete it while signed in as the same platform user who
-started it, and authorize a GitHub account with access to that installation.
-Setup-only callbacks without an OAuth code cannot establish a connection.
+installation. Retry **Connect GitHub** after an invalid callback, lost
+response or provider failure. If the organization needs to approve a request,
+wait for approval and choose **Use existing installation**. Complete the
+connection while signed in as the same platform user who started it, and
+authorize a GitHub account with access to that installation.
 
 ## Schema rollout
 

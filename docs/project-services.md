@@ -30,20 +30,34 @@
 
 ## Create a project
 
-Select **New project**, enter a name and choose any services you need.
-Leave every box unchecked to start empty. Select **Create project** to
-save your choices together. In **Projects**, use **Add service** to fill
+Choose a service from the empty dashboard or select **New project**.
+Enter a name and choose any services you need. Leave every card unselected
+to start empty. In **Projects**, use **Add service** to fill
 an open slot or add another job service. Each project can have one
 frontend, one backend, one database and any number of job services.
 Project and service names are single lines of up to 80 characters.
 
+Selecting a frontend, backend or job service immediately shows **Connect GitHub**
+or the repositories already shared with the console. If the GitHub App is
+already installed, choose **Use existing installation**. In the same tab, the
+console restores your project and service choices after authorization. This
+uses tab storage scoped to the signed-in owner. See [GitHub connections](github-connection-ownership.md).
+
+Choose **Frontend repository** and **Backend repository** separately.
+Selecting a repository for one service leaves the other unchanged. For a
+monorepo, select the same repository twice and set **Source root** to the
+corresponding folders, for example `apps/web` and `apps/api`. Each service
+can follow its own branch. Leave **Deployed branch** blank to follow the
+default branch. You can also connect a repository later.
+**Create project** and **Save** verify selected repositories and
+branches before saving all choices together. A failed check leaves the
+project unchanged.
+
 The console shows **Not running** for these definitions. Creating them
 does not issue credentials, allocate hardware, queue deployments, charge
-fees or add compute. The **Import from GitHub** tab loads repositories only
-when opened. Switching back to **Choose services** keeps the current draft.
-Connecting GitHub leaves the page and returns to the import tab. Deployments
-still require separate admission. Existing imported apps keep their identities
-and are not reclassified into service types.
+fees or add compute. Where private imports are enabled, the separate
+**Import from GitHub** tab retains the existing import workflow. Switching
+back to **Choose services** keeps the current draft.
 
 **Shared limits** opens [Account](account-plan.md). The Free plan has no
 account-wide project, app or job-service count cap. Its 200 monthly
@@ -60,13 +74,15 @@ and [GitHub imports](first-import-operations.md). The database assigns a unique,
 required production environment ID on the project itself. Its lifetime matches
 the project. This release provides no preview or staging creation.
 
-In **Projects**, choose **Source** on a frontend, backend or job service.
+In **Projects**, choose **Connect repo** on a frontend, backend or job service.
+Use **Source** to change an existing selection.
 Connecting GitHub in the same tab reopens that service's settings. If the
 browser blocks tab storage, return to **Projects** and reopen **Source**.
 Select a repository. Keep **Use default branch**
 checked to follow the repository default or clear it and enter an exact
 branch name. Use `.` for the repository root or a relative directory such
-as `apps/web`. Enter the install, build and start commands you need.
+as `apps/web`. Expand **Build and run settings** to set a Node.js version
+and the install, build and start commands you need.
 Leave unused commands blank. Keep credentials out of commands.
 
 **Save source** checks the current owner's GitHub installation, repository

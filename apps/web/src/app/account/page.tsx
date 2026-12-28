@@ -1,5 +1,7 @@
 "use client";
 
+import { ConsoleLoading } from "@/components/console-loading";
+
 import { useQuery } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
 import { useState } from "react";
@@ -297,7 +299,7 @@ export default function AccountPage() {
   );
 
   if (isPending) {
-    return <p role="status">Loading account…</p>;
+    return <ConsoleLoading label="Loading account" />;
   }
 
   if (isError) {

@@ -1,12 +1,14 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, type PropsWithChildren } from "react";
+import { createContext, useEffect, type PropsWithChildren } from "react";
 import { AppSidebar, type Profile } from "@/components/app-sidebar/app-sidebar";
 import { SiteHeader } from "@/components/app-sidebar/site-header";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { getActiveRoute } from "@/routes";
 import SignIn, { SwitchAccount } from "@/components/auth/signin";
+
+export const ConsoleOwner = createContext<string | null>(null);
 
 export default function AppSidebarProvider({
   children,
@@ -68,7 +70,7 @@ export default function AppSidebarProvider({
               <SwitchAccount />
             </div>
           )}
-          {children}
+          <ConsoleOwner value={ownerId}>{children}</ConsoleOwner>
         </div>
       </SidebarInset>
     </SidebarProvider>

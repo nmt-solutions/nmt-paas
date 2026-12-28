@@ -1,6 +1,9 @@
 "use client";
 
+import { FirstProject } from "@/components/projects/first-project";
 import Link from "next/link";
+import { LinkFeedback } from "@/components/link-feedback";
+import { DashboardLoading } from "@/components/console-loading";
 import { Box, ChevronRight, Folder, GitCommitHorizontal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
@@ -18,11 +21,7 @@ export default function Dashboard() {
   const projects = useQuery(trpc.project.list.queryOptions());
 
   if (projects.isPending) {
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading projects…
-      </p>
-    );
+    return <DashboardLoading />;
   }
 
   if (projects.isError) {
@@ -46,18 +45,7 @@ export default function Dashboard() {
   apps.sort((a, b) => (b.latest?.id ?? 0) - (a.latest?.id ?? 0));
 
   if (!projects.data.length) {
-    return (
-      <section className="glass-panel p-8 text-center sm:py-16">
-        <Box className="mx-auto size-7 text-primary" />
-        <h2 className="mt-4 text-xl font-semibold">No projects yet</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Start with an empty project or choose services now.
-        </p>
-        <Button className="mt-6" asChild>
-          <Link href="/projects/new">Create project</Link>
-        </Button>
-      </section>
-    );
+    return <FirstProject />;
   }
 
   const deployments = apps.flatMap((app) => app.deployments);
@@ -102,25 +90,33 @@ export default function Dashboard() {
             {apps.length ? "Recent apps" : "Recent projects"}
           </h2>
           <Link
-            className="font-heading text-sm font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-2 font-heading text-sm font-medium text-primary hover:underline"
             href="/projects"
           >
-            All projects
+            All projects <LinkFeedback label="Opening projects" />
           </Link>
         </div>
         <ul className="divide-y">
           {!apps.length &&
             projects.data.slice(0, 5).map((project) => (
-              <li
-                key={project.id}
-                className="flex items-center justify-between gap-3 px-5 py-5 sm:px-7"
-              >
-                <span className="font-brand font-medium">{project.name}</span>
-                <span className="shrink-0 text-sm text-muted-foreground">
-                  {project.services.length === 1
-                    ? "1 service"
-                    : `${project.services.length} services`}
-                </span>
+              <li key={project.id}>
+                <Link
+                  href={`/projects#project-${project.id}`}
+                  className="group flex items-center gap-3 px-5 py-5 transition-colors hover:bg-accent/40 sm:px-7"
+                >
+                  <Folder className="size-5 shrink-0 text-primary" />
+                  <span className="mr-auto min-w-0 font-brand font-medium">
+                    {project.name}
+                  </span>
+                  <span className="shrink-0 text-sm text-muted-foreground">
+                    {project.services.length === 1
+                      ? "1 service"
+                      : `${project.services.length} services`}
+                  </span>
+                  <LinkFeedback label={`Opening ${project.name}`}>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                  </LinkFeedback>
+                </Link>
               </li>
             ))}
           {apps.slice(0, 5).map((app) => (
@@ -150,7 +146,9 @@ export default function Dashboard() {
                   />
                   {deploymentSummary(app.latest)}
                 </span>
-                <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary" />
+                <LinkFeedback label={`Opening ${app.appName}`}>
+                  <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary" />
+                </LinkFeedback>
               </Link>
             </li>
           ))}

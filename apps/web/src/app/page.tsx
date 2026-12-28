@@ -1,5 +1,6 @@
 import { consoleSession } from "@/services/console-session";
 import Link from "next/link";
+import { LinkFeedback } from "@/components/link-feedback";
 import {
   ArrowDown,
   ArrowUpRight,
@@ -67,7 +68,10 @@ export default async function Home() {
           {isLoggedIn ? (
             <Button asChild className="max-sm:h-10 max-sm:px-3 max-sm:text-xs">
               <Link href="/dashboard">
-                Open console <ArrowUpRight className="hidden sm:block" />
+                Open console{" "}
+                <LinkFeedback label="Opening console">
+                  <ArrowUpRight className="hidden sm:block" />
+                </LinkFeedback>
               </Link>
             </Button>
           ) : activation.workos ? (
@@ -106,7 +110,10 @@ export default async function Home() {
               <Button size="lg" asChild>
                 {isLoggedIn ? (
                   <Link href="/projects">
-                    View projects <ArrowUpRight />
+                    View projects{" "}
+                    <LinkFeedback label="Opening projects">
+                      <ArrowUpRight />
+                    </LinkFeedback>
                   </Link>
                 ) : (
                   <a href="#how-it-works">
