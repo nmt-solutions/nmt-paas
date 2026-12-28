@@ -1984,7 +1984,11 @@ test(
           h(
             TRPCProvider,
             { trpcClient: client, queryClient, children: null },
-            h(ProjectsPage),
+            h(
+              SearchParamsContext.Provider,
+              { value: new URLSearchParams() },
+              h(ProjectsPage),
+            ),
           ),
         ),
       ),
